@@ -20,6 +20,7 @@ import {
   Sparkles,
   FileSpreadsheet,
   ShieldAlert,
+  GitMerge,
   LogOut,
 } from "lucide-react";
 import { Button } from "./ui/button";
@@ -63,6 +64,9 @@ const navigationGroups: NavSection[] = [
       { name: "Evidence Explorer", href: "/dashboard/evidence", icon: ShieldCheck },
   { name: "Saved Analyses", href: "/dashboard/analyses", icon: BookmarkCheck },
   { name: "Feedback & Eval", href: "/dashboard/feedback", icon: ShieldCheck },
+      { name: "KPI Alerts", href: "/dashboard/alerts", icon: Bell },
+      { name: "Governed Joins", href: "/dashboard/joins", icon: GitMerge },
+      { name: "Schema Monitoring", href: "/dashboard/monitoring", icon: Activity },
       { name: "DB AI Insights", href: "/dashboard/insights", icon: Sparkles },
       { name: "CSV / File Analytics", href: "/dashboard/csv-analytics", icon: FileSpreadsheet },
       { name: "AI Insights", href: "/dashboard/ai-insights", icon: Lightbulb },

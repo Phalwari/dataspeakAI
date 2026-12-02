@@ -17,6 +17,11 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Added — Governed Joins UI & NR-5.1 Navigation Polish (2026-12-02)
+- **Frontend UI (`src/app/pages/dashboard/JoinsPage.tsx`)**: Added Governed Joins management page with connection/status filtering, catalog sync (`POST /api/joins/sync/{connection_id}`), join creation (`POST /api/joins`), inline approve/deprecate review (`POST /api/joins/{join_id}/review`), and interactive join path resolution (`POST /api/joins/resolve-path`).
+- **Routing & Sidebar Navigation**: Registered `/dashboard/joins` in `src/app/routes.ts` and added `KPI Alerts`, `Governed Joins`, and `Schema Monitoring` links to `src/app/components/DashboardLayout.tsx`.
+- **Verification**: Verified all 10 NR-5.1 backend tests (`tests/test_kpi_alerts.py`, `tests/test_governed_joins.py`, `tests/test_schema_quality_monitoring.py`) pass.
+
 ### Added — Schema & Data-Quality Monitoring (NR-5.1-C) (2026-12-02)
 - **Database Models & Migration (`018_schema_quality_monitoring.py`)**: Added `SourceSchemaSnapshot`, `SchemaDriftEvent`, `SourceDependency`, and `QualityRule` in `backend/models.py`.
 - **Monitoring Service & API (`/api/monitoring`)**: Implemented `backend/services/monitoring_service.py` and `backend/routers/monitoring.py` for immutable schema/profile snapshots, drift & quality breach detection (`column_added`, `column_removed`, `type_changed`, `relationship_changed`, `freshness_gap`, `null_spike`, `quality_rule_breach`), dependency impact marking (`stale`/`invalid`), reviewed column mapping repair preview/apply, and revalidation.
@@ -805,6 +810,11 @@ To maintain seamless multi-developer and AI agent collaboration:
   - Added dedicated Archived / Completed Tasks tracking section.
 - **AI Agent Protocol & Instruction Standardization ([`AGENTS.md`](file:///d:/dataspeak/AGENTS.md), [`Guidelines.md`](file:///d:/dataspeak/docs/setup/Guidelines.md), [`AI_TASK_TEMPLATE.md`](file:///d:/dataspeak/docs/templates/AI_TASK_TEMPLATE.md))**:
   - Codified Section 5.5 in `AGENTS.md`: Mandatory rules requiring agents to mark tasks as `[x]`, append completion metadata, move completed items to the Archived section in `todo.md`, and log updates under `## [Unreleased]
+
+### Added — Governed Joins UI & NR-5.1 Navigation Polish (2026-12-02)
+- **Frontend UI (`src/app/pages/dashboard/JoinsPage.tsx`)**: Added Governed Joins management page with connection/status filtering, catalog sync (`POST /api/joins/sync/{connection_id}`), join creation (`POST /api/joins`), inline approve/deprecate review (`POST /api/joins/{join_id}/review`), and interactive join path resolution (`POST /api/joins/resolve-path`).
+- **Routing & Sidebar Navigation**: Registered `/dashboard/joins` in `src/app/routes.ts` and added `KPI Alerts`, `Governed Joins`, and `Schema Monitoring` links to `src/app/components/DashboardLayout.tsx`.
+- **Verification**: Verified all 10 NR-5.1 backend tests (`tests/test_kpi_alerts.py`, `tests/test_governed_joins.py`, `tests/test_schema_quality_monitoring.py`) pass.
 
 ### Added — Schema & Data-Quality Monitoring (NR-5.1-C) (2026-12-02)
 - **Database Models & Migration (`018_schema_quality_monitoring.py`)**: Added `SourceSchemaSnapshot`, `SchemaDriftEvent`, `SourceDependency`, and `QualityRule` in `backend/models.py`.
