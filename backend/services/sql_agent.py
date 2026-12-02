@@ -294,6 +294,12 @@ class SQLAgent:
 
         conv_ctx = f"CONVERSATION CONTEXT:\n{conversation_history}\n\n" if conversation_history else ""
 
+        from services.glossary_service import get_approved_glossary_context
+        glossary_text = get_approved_glossary_context(
+            db_session, t_id, getattr(db_conn, "id", None)
+        )
+        glossary_ctx = f"{glossary_text}\n\n" if glossary_text else ""
+
         base_prompt = (
             f"You are a Senior SQL & Database Engineer. Given the following database schema context and user question, "
             f"generate a valid, read-only SQL query ({dialect} dialect) and a short explanation.\n\n"
@@ -310,6 +316,7 @@ class SQLAgent:
             "  2. Build upon the preceding query and table structure rather than querying disconnected tables or failing.\n"
             "  3. Retain existing valid filters from preceding queries unless the user explicitly requests replacing them.\n\n"
             f"DATABASE SCHEMA:\n{schema_ctx}\n\n"
+            f"{glossary_ctx}"
             f"{conv_ctx}"
             f"USER QUESTION: {user_question}"
         )

@@ -59,6 +59,7 @@ const navigationGroups: NavSection[] = [
     items: [
       { name: "Databases", href: "/dashboard/databases", icon: Database },
       { name: "Knowledge Base", href: "/dashboard/knowledge-base", icon: BookOpen },
+      { name: "Business Glossary", href: "/dashboard/glossary", icon: BookOpen },
       { name: "DB AI Insights", href: "/dashboard/insights", icon: Sparkles },
       { name: "CSV / File Analytics", href: "/dashboard/csv-analytics", icon: FileSpreadsheet },
       { name: "AI Insights", href: "/dashboard/ai-insights", icon: Lightbulb },

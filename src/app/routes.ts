@@ -73,6 +73,13 @@ export const router = createBrowserRouter([
         Component: KnowledgeBasePage,
       },
       {
+        path: "glossary",
+        async lazy() {
+          const mod = await import("./pages/dashboard/GlossaryPage");
+          return { Component: mod.GlossaryPage };
+        },
+      },
+      {
         path: "upload-documents",
         Component: UploadDocumentsPage,
       },

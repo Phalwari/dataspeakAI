@@ -17,6 +17,13 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Added — Business Glossary & Approved Metrics (NR-4.1-A / Feature F-01) (2026-12-02)
+
+- **Tenant-Scoped Business Glossary (`backend/models.py`, `backend/migrations/versions/012_business_glossary.py`, `backend/routers/glossary.py`)**: Added `GlossaryTerm` model and `/api/glossary` endpoints supporting `draft`, `approved`, and `deprecated` lifecycles. Any tenant member can propose draft terms, while only Tenant Admins (`require_tenant_admin`) can approve, deprecate, delete, or edit non-draft terms.
+- **AI Prompt Injection (`backend/services/glossary_service.py`, `backend/services/sql_agent.py`, `backend/services/mongo_query.py`)**: Injected approved tenant glossary definitions, aliases, and expressions into SQL and MongoDB query generation prompts.
+- **Business Glossary UI (`src/app/pages/dashboard/GlossaryPage.tsx`, `src/app/routes.ts`, `src/app/components/DashboardLayout.tsx`)**: Added `/dashboard/glossary` page with search, status filters, draft proposal modal, and admin approval/deprecation controls.
+- **Verification (`tests/test_business_glossary.py`)**: Added 3 unit/integration tests covering CRUD, tenant isolation, admin governance, and `SQLAgent` prompt injection (3/3 passing; `alembic heads` at `012_business_glossary`).
+
 ### Merged & Remediated — Fast-forward merge of `origin/pull_review_all_changes` & Pre-merge Remediation (2026-11-23)
 
 - **Merged Branch**: Fast-forward merged remote branch `origin/pull_review_all_changes` (81 commits ahead of `origin/main`), incorporating major architectural stabilization across query execution, connection pooling, deterministic insights planning, hybrid RAG retrieval, and conversational UI.
