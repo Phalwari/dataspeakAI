@@ -17,6 +17,13 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Added — KPI Alerts & Anomaly Investigation (NR-5.1-A) (2026-12-02)
+
+- **Database & Schemas (`backend/models.py`, `backend/migrations/versions/016_kpi_alerts.py`, `backend/schemas.py`)**: Added `AlertRule`, `AlertEvaluationRun`, `AlertEvent`, and `AlertFeedback` models supporting threshold and seasonal anomaly rules over approved metric versions, cooldown/mute state, and false-positive feedback.
+- **Alert Engine & API (`backend/services/alert_service.py`, `backend/routers/alerts.py`, `backend/main.py`)**: Implemented `/api/alerts` endpoints with deterministic threshold checks, seasonal/baseline anomaly detection, `insufficient_data` and `source_unhealthy` states, cooldown suppression, governed segment contributor ranking, authorized recipient filtering, and historical preview mode.
+- **Frontend (`src/app/pages/dashboard/AlertsPage.tsx`, `src/app/routes.ts`)**: Added `/dashboard/alerts` for creating, activating, pausing, muting, acknowledging, and marking false-positive alerts.
+- **Verification (`tests/test_kpi_alerts.py`)**: Verified threshold evaluation, cooldown suppression, seasonal anomaly detection, insufficient-data/source-unhealthy handling, segment contributors, and preview mode (3/3 tests passing).
+
 ### Added — Feedback & Evaluation Workspace (NR-4.2-B) (2026-12-02)
 
 - **Database & Schemas (`backend/models.py`, `backend/migrations/versions/015_feedback_evaluation.py`, `backend/schemas.py`)**: Added `MessageFeedback`, `EvaluationDataset`, `EvaluationCase`, `PromptVersion`, and `EvaluationRun` models covering categorized feedback, sanitized provenance, reviewer triage, PII-redacted evaluation cases, and review-gated prompt/model versioning with rollback references.
@@ -785,6 +792,13 @@ To maintain seamless multi-developer and AI agent collaboration:
   - Added dedicated Archived / Completed Tasks tracking section.
 - **AI Agent Protocol & Instruction Standardization ([`AGENTS.md`](file:///d:/dataspeak/AGENTS.md), [`Guidelines.md`](file:///d:/dataspeak/docs/setup/Guidelines.md), [`AI_TASK_TEMPLATE.md`](file:///d:/dataspeak/docs/templates/AI_TASK_TEMPLATE.md))**:
   - Codified Section 5.5 in `AGENTS.md`: Mandatory rules requiring agents to mark tasks as `[x]`, append completion metadata, move completed items to the Archived section in `todo.md`, and log updates under `## [Unreleased]
+
+### Added — KPI Alerts & Anomaly Investigation (NR-5.1-A) (2026-12-02)
+
+- **Database & Schemas (`backend/models.py`, `backend/migrations/versions/016_kpi_alerts.py`, `backend/schemas.py`)**: Added `AlertRule`, `AlertEvaluationRun`, `AlertEvent`, and `AlertFeedback` models supporting threshold and seasonal anomaly rules over approved metric versions, cooldown/mute state, and false-positive feedback.
+- **Alert Engine & API (`backend/services/alert_service.py`, `backend/routers/alerts.py`, `backend/main.py`)**: Implemented `/api/alerts` endpoints with deterministic threshold checks, seasonal/baseline anomaly detection, `insufficient_data` and `source_unhealthy` states, cooldown suppression, governed segment contributor ranking, authorized recipient filtering, and historical preview mode.
+- **Frontend (`src/app/pages/dashboard/AlertsPage.tsx`, `src/app/routes.ts`)**: Added `/dashboard/alerts` for creating, activating, pausing, muting, acknowledging, and marking false-positive alerts.
+- **Verification (`tests/test_kpi_alerts.py`)**: Verified threshold evaluation, cooldown suppression, seasonal anomaly detection, insufficient-data/source-unhealthy handling, segment contributors, and preview mode (3/3 tests passing).
 
 ### Added — Feedback & Evaluation Workspace (NR-4.2-B) (2026-12-02)
 

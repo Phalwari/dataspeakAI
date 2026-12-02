@@ -101,6 +101,13 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: "alerts",
+        async lazy() {
+          const mod = await import("./pages/dashboard/AlertsPage");
+          return { Component: mod.AlertsPage };
+        },
+      },
+      {
         path: "upload-documents",
         Component: UploadDocumentsPage,
       },

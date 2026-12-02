@@ -89,13 +89,13 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | NR2 / Phase NR-4 — Improve the Analyst Experience |
-| Planning status | **NR-4.1-A (Business Glossary & Approved Metrics)** COMPLETED & VERIFIED (2026-12-02); **NR-4.1-B (Evidence Explorer)** COMPLETED & VERIFIED (2026-12-02); **NR-4.1-C (Conversational Follow-ups)** COMPLETED; **NR-4.2-A (Saved Analyses & Scheduled Reports)** COMPLETED & VERIFIED (2026-12-02); **NR-4.2-B (Feedback & Evaluation Workspace)** COMPLETED & VERIFIED (2026-12-02) |
-| Baseline revision / working directory | Audited `7ce8d39b20a4b78304c435e7ed6669da29188997` (merged `origin/pull_review_all_changes`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\compare_main_remote_branch` & `d:\dataspeak` |
-| Planner / implementation owner / reviewer | Antigravity AI Engineer (planning, remediation, verification) / Swarm Auditors (`db_security_auditor`, `insights_rag_auditor`) |
-| Repository delivery target | `main` (synchronized locally across worktrees at `7ce8d39`; remote publication gated on user authorization) |
-| First ready task | NR-3.1-A durable services/recovery prerequisite; then close `QA-NR2-20261019-EVIDENCE` |
-| Last update | 2026-11-23 — Fast-forward merge of `origin/pull_review_all_changes` (81 commits) & Pre-merge Remediation (RBAC in connections.py, SSRF in update, AutoML trend calculation honest reporting, Alembic migration 011_user_avatar_and_phone, test imports) |
+| Selected release / phase | NR3 / Phase NR-5 — Automation and enterprise capabilities |
+| Planning status | **NR-5.1-A (KPI Alerts & Anomaly Investigation) COMPLETED & VERIFIED (2026-12-02)**; Next: **NR-5.1-B (Governed Cross-Table Analysis)** |
+| Baseline revision / working directory | `8283796` (`origin/main` synced) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\merge_main_trail_updates` |
+| Planner / implementation owner / reviewer | Antigravity AI Engineer |
+| Repository delivery target | `main` |
+| First ready task | `NR-5.1-A-T01` (Define alert rules over approved metric versions with threshold/comparison, filters, cadence, and minimum data requirements) |
+| Last update | 2026-12-02 — Synced with `origin/main` (`8283796`), refreshed Trail graph, and initialized Phase NR-5 (`NR-5.1-A`). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
