@@ -1063,3 +1063,33 @@ class AlertFeedback(Base):
     is_false_positive = Column(Boolean, default=False, nullable=False)
     comment = Column(Text, nullable=True)
     created_at = Column(DateTime, default=utc_now)
+
+
+# --- Governed Cross-Table Analysis (NR-5.1-B) ---
+
+class ApprovedJoin(Base):
+    """Governed join definition between two tables in a connection (NR-5.1-B-T01, T02)."""
+    __tablename__ = "approved_joins"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = Column(Integer, ForeignKey("database_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    schema_id = Column(Integer, ForeignKey("database_schemas.id", ondelete="SET NULL"), nullable=True, index=True)
+    source_table = Column(String(255), nullable=False, index=True)
+    source_columns = Column(JSON, nullable=False)  # list[str]
+    target_table = Column(String(255), nullable=False, index=True)
+    target_columns = Column(JSON, nullable=False)  # list[str]
+    cardinality = Column(String(30), nullable=False, default="many_to_one")  # many_to_one | one_to_many | one_to_one | many_to_many
+    direction = Column(String(20), nullable=False, default="left")  # inner | left
+    source_kind = Column(String(30), nullable=False, default="foreign_key")  # foreign_key | inferred | manual
+    status = Column(String(30), nullable=False, default="approved", index=True)  # approved | pending_review | rejected
+    version = Column(Integer, nullable=False, default=1)
+    constraint_name = Column(String(255), nullable=True)
+    reviewed_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        Index("idx_approved_joins_conn_status", "connection_id", "status"),
+    )

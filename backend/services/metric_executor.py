@@ -46,6 +46,7 @@ class MetricRequest:
     unit: Optional[str] = None
     date_field: Optional[str] = None
     missing_value_policy: str = "zero"
+    join_path: Optional[List[int]] = None
 
 
 @dataclass
@@ -57,6 +58,7 @@ class MetricResult:
     data: Optional[List[Dict[str, Any]]] = None
     dimension: Optional[str] = None
     sql: str = ""
+    join_provenance: Optional[List[Dict[str, Any]]] = None
 
 
 class MetricExecutor:
@@ -112,14 +114,20 @@ class MetricExecutor:
         # 2. Parse dimension reference (if provided)
         dim_table: Optional[str] = None
         dim_col: Optional[str] = None
+        join_plan = None
         if request.dimension_ref:
             dim_table, dim_col = parse_column_ref(request.dimension_ref)
 
-            # Phase 1.5B Constraint: Enforce same-table metrics (no unvalidated joins)
+            # NR-5.1-B: Governed cross-table join validation
             if dim_table != target_table:
-                raise ValueError(
-                    f"Cross-table metric requires a validated relationship path. "
-                    f"Target '{target_table}' and Dimension '{dim_table}' belong to different tables."
+                from services.join_service import validate_join_path
+                join_plan = validate_join_path(
+                    db=db,
+                    connection_id=db_conn.id,
+                    tenant_id=db_conn.tenant_id,
+                    source_table=target_table,
+                    target_table=dim_table,
+                    join_path_ids=request.join_path,
                 )
 
         # 3. Verify Table and Column against SchemaRegistry
