@@ -261,6 +261,30 @@ def get_run_snapshot(
     return {"run_id": run.id, "status": run.status, "snapshot": run.snapshot_json or {}}
 
 
+@router.post("/runs/{run_id}/cancel", response_model=schemas.AnalysisRunOut)
+def cancel_analysis_run(
+    run_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    tenant_id = _ensure_tenant(current_user)
+    run = (
+        db.query(models.AnalysisRun)
+        .filter(models.AnalysisRun.id == run_id, models.AnalysisRun.tenant_id == tenant_id)
+        .first()
+    )
+    if not run:
+        raise HTTPException(status_code=404, detail="Analysis run not found")
+    _get_accessible_analysis(db, current_user, run.analysis_id, require_owner=True)
+    if run.status not in ("pending", "running"):
+        raise HTTPException(status_code=400, detail=f"Cannot cancel run in status '{run.status}'")
+    run.status = "cancelled"
+    run.completed_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(run)
+    return run
+
+
 @router.get("/{analysis_id}/schedule", response_model=Optional[schemas.AnalysisScheduleOut])
 def get_analysis_schedule(
     analysis_id: int,

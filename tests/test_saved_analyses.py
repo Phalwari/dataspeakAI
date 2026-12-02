@@ -248,3 +248,68 @@ def test_schedule_timezone_preview_and_recipient_validation(db_session):
     assert preview.status_code == 200
     assert len(preview.json()["next_runs"]) == 5
 
+
+def test_celery_idempotent_execution_auto_pause_cancel_and_retention(db_session):
+    from services.analysis_scheduler import execute_scheduled_run, purge_expired_runs
+
+    tenant, user, headers = _create_tenant_and_user(
+        db_session, company="Exec Corp", email="exec@acme.test"
+    )
+    analysis = models.SavedAnalysis(
+        tenant_id=tenant.id,
+        owner_id=user.id,
+        title="Invalid Source Analysis",
+        analysis_type="query_template",
+        source_id=999999,  # non-existent connection
+    )
+    db_session.add(analysis)
+    db_session.commit()
+    db_session.refresh(analysis)
+
+    schedule = models.AnalysisSchedule(
+        analysis_id=analysis.id,
+        tenant_id=tenant.id,
+        owner_id=user.id,
+        timezone="UTC",
+        recurrence="daily",
+        recipients_json=[user.email],
+        retention_days=30,
+    )
+    db_session.add(schedule)
+    db_session.commit()
+    db_session.refresh(schedule)
+
+    # Invalid source -> fails & auto-pauses schedule
+    run = execute_scheduled_run(db_session, schedule.id, "sched-invalid-1")
+    assert run is not None
+    assert run.status == "failed"
+    db_session.refresh(schedule)
+    assert schedule.is_paused is True
+    assert "Invalid source" in (schedule.pause_reason or "")
+
+    # Idempotent on same run_key
+    run_dup = execute_scheduled_run(db_session, schedule.id, "sched-invalid-1")
+    assert run_dup.id == run.id
+
+    # Cancel pending run
+    pending_run = models.AnalysisRun(
+        analysis_id=analysis.id,
+        tenant_id=tenant.id,
+        run_key="manual-pending-1",
+        status="pending",
+        expires_at=datetime.now(timezone.utc) - timedelta(days=1),
+    )
+    db_session.add(pending_run)
+    db_session.commit()
+    db_session.refresh(pending_run)
+
+    client = TestClient(app)
+    cancel_res = client.post(f"/api/analyses/runs/{pending_run.id}/cancel", headers=headers)
+    assert cancel_res.status_code == 200
+    assert cancel_res.json()["status"] == "cancelled"
+
+    # Retention cleanup
+    deleted = purge_expired_runs(db_session)
+    assert deleted >= 1
+
+
