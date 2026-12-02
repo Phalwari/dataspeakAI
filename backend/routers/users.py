@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File
+from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta, timezone
 from typing import cast, Any
 import models, schemas, auth
 from database import get_db
+from services import audit_service, oidc_service
 from google.oauth2 import id_token
 from google.auth.transport import requests
 import random
@@ -135,10 +136,24 @@ def register_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=f"Registration failed: {str(e)}")
 
 @router.post("/login", response_model=schemas.Token)
-def login_user(user: schemas.UserLogin, db: Session = Depends(get_db)):
+def login_user(user: schemas.UserLogin, request: Request, db: Session = Depends(get_db)):
     user_email = user.email.lower()
+    client_ip = request.client.host if request.client else None
     db_user = db.query(models.User).filter(models.User.email == user_email).first()
     if not db_user or not auth.verify_password(user.password, db_user.hashed_password):
+        if db_user and db_user.tenant_id:
+            audit_service.record_audit_event(
+                db=db,
+                tenant_id=db_user.tenant_id,
+                actor_user_id=db_user.id,
+                actor_email=db_user.email,
+                action="auth.login_failed",
+                target_type="user",
+                target_id=str(db_user.id),
+                ip_address=client_ip,
+                details={"reason": "invalid_credentials"},
+                commit=True,
+            )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -148,12 +163,44 @@ def login_user(user: schemas.UserLogin, db: Session = Depends(get_db)):
     if not getattr(db_user, "is_active", True):
         raise HTTPException(status_code=403, detail="User account is inactive or disabled")
 
+    enforcing_provider = oidc_service.tenant_enforces_sso(db, db_user.tenant_id)
+    if enforcing_provider:
+        audit_service.record_audit_event(
+            db=db,
+            tenant_id=db_user.tenant_id,
+            actor_user_id=db_user.id,
+            actor_email=db_user.email,
+            action="auth.login_blocked_sso_enforced",
+            target_type="user",
+            target_id=str(db_user.id),
+            ip_address=client_ip,
+            details={"provider_id": enforcing_provider.id, "slug": enforcing_provider.slug},
+            commit=True,
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="SSO is enforced for your organization. Sign in with Enterprise SSO or use a break-glass recovery code.",
+        )
+
     if not db_user.is_verified:
         raise HTTPException(status_code=403, detail="Please verify your email before logging in.")
     
     access_token_expires = timedelta(minutes=auth.ACCESS_TOKEN_EXPIRE_MINUTES)
     access_token = auth.create_access_token(
         data={"sub": db_user.email, "tv": getattr(db_user, "token_version", 1)}, expires_delta=access_token_expires
+    )
+
+    audit_service.record_audit_event(
+        db=db,
+        tenant_id=db_user.tenant_id,
+        actor_user_id=db_user.id,
+        actor_email=db_user.email,
+        action="auth.login",
+        target_type="user",
+        target_id=str(db_user.id),
+        ip_address=client_ip,
+        details={"method": "password"},
+        commit=True,
     )
     
     return {"access_token": access_token, "token_type": "bearer", "user": db_user}
@@ -162,7 +209,8 @@ import requests as sync_requests
 import os
 
 @router.post("/github-login", response_model=schemas.Token)
-def github_login(data: schemas.GithubLoginRequest, db: Session = Depends(get_db)):
+def github_login(data: schemas.GithubLoginRequest, request: Request, db: Session = Depends(get_db)):
+    client_ip = request.client.host if request.client else None
     try:
         client_id = os.getenv("GITHUB_CLIENT_ID")
         client_secret = os.getenv("GITHUB_CLIENT_SECRET")
@@ -207,9 +255,10 @@ def github_login(data: schemas.GithubLoginRequest, db: Session = Depends(get_db)
             email = primary_email or emails[0]["email"]
             
         name = user_data.get("name") or user_data.get("login")
+        normalized_email = str(email).strip().lower()
         
         # Check if user exists
-        db_user = db.query(models.User).filter(models.User.email == email).first()
+        db_user = db.query(models.User).filter(models.User.email == normalized_email).first()
         
         if not db_user:
             new_tenant = models.Tenant(name=f"{name}'s Company")
@@ -220,7 +269,7 @@ def github_login(data: schemas.GithubLoginRequest, db: Session = Depends(get_db)
             dummy_password = auth.get_password_hash(secrets.token_urlsafe(32))
             
             db_user = models.User(
-                email=email,
+                email=normalized_email,
                 full_name=name,
                 hashed_password=dummy_password,
                 tenant_id=new_tenant.id,
@@ -235,9 +284,41 @@ def github_login(data: schemas.GithubLoginRequest, db: Session = Depends(get_db)
         if not getattr(db_user, "is_active", True):
             raise HTTPException(status_code=403, detail="User account is inactive or disabled")
 
+        enforcing_provider = oidc_service.tenant_enforces_sso(db, db_user.tenant_id)
+        if enforcing_provider:
+            audit_service.record_audit_event(
+                db=db,
+                tenant_id=db_user.tenant_id,
+                actor_user_id=db_user.id,
+                actor_email=db_user.email,
+                action="auth.login_blocked_sso_enforced",
+                target_type="user",
+                target_id=str(db_user.id),
+                ip_address=client_ip,
+                details={"method": "github", "provider_id": enforcing_provider.id, "slug": enforcing_provider.slug},
+                commit=True,
+            )
+            raise HTTPException(
+                status_code=403,
+                detail="SSO is enforced for your organization. Sign in with Enterprise SSO or use a break-glass recovery code.",
+            )
+
         access_token_expires = timedelta(minutes=auth.ACCESS_TOKEN_EXPIRE_MINUTES)
         access_token = auth.create_access_token(
             data={"sub": db_user.email, "tv": getattr(db_user, "token_version", 1)}, expires_delta=access_token_expires
+        )
+
+        audit_service.record_audit_event(
+            db=db,
+            tenant_id=db_user.tenant_id,
+            actor_user_id=db_user.id,
+            actor_email=db_user.email,
+            action="auth.login",
+            target_type="user",
+            target_id=str(db_user.id),
+            ip_address=client_ip,
+            details={"method": "github"},
+            commit=True,
         )
         
         return {"access_token": access_token, "token_type": "bearer", "user": db_user}
@@ -252,7 +333,7 @@ def github_login(data: schemas.GithubLoginRequest, db: Session = Depends(get_db)
 from dependencies import get_current_user
 
 @router.post("/change-password")
-def change_password(data: schemas.UserChangePassword, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+def change_password(data: schemas.UserChangePassword, request: Request, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     current_hash = str(current_user.hashed_password or "")
     if not auth.verify_password(data.current_password, current_hash):
         raise HTTPException(status_code=400, detail="Incorrect current password")
@@ -260,6 +341,18 @@ def change_password(data: schemas.UserChangePassword, db: Session = Depends(get_
     setattr(current_user, "hashed_password", auth.get_password_hash(data.new_password))
     # Bump token version to invalidate all other active sessions (Task NR-1.1-A-T05)
     current_user.token_version = getattr(current_user, "token_version", 1) + 1
+    audit_service.record_audit_event(
+        db=db,
+        tenant_id=current_user.tenant_id,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        action="auth.password_changed",
+        target_type="user",
+        target_id=str(current_user.id),
+        ip_address=request.client.host if request.client else None,
+        details={"token_version": current_user.token_version},
+        commit=False,
+    )
     db.commit()
     return {"message": "Password updated successfully"}
 
@@ -524,7 +617,7 @@ def verify_otp(data: schemas.VerifyOTPRequest, db: Session = Depends(get_db)):
     return {"message": "OTP verified successfully"}
 
 @router.post("/reset-password")
-def reset_password(data: schemas.ResetPasswordRequest, db: Session = Depends(get_db)):
+def reset_password(data: schemas.ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
     # Re-verify OTP for security during reset
     otp_entry = db.query(models.PasswordResetOTP).filter(
         models.PasswordResetOTP.email == data.email,
@@ -545,6 +638,18 @@ def reset_password(data: schemas.ResetPasswordRequest, db: Session = Depends(get
     
     # Clean up OTP after use
     db.delete(otp_entry)
+    audit_service.record_audit_event(
+        db=db,
+        tenant_id=db_user.tenant_id,
+        actor_user_id=db_user.id,
+        actor_email=db_user.email,
+        action="auth.password_reset",
+        target_type="user",
+        target_id=str(db_user.id),
+        ip_address=request.client.host if request.client else None,
+        details={"token_version": db_user.token_version},
+        commit=False,
+    )
     db.commit()
     
     return {"message": "Password reset successfully"}

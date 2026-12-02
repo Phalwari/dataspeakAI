@@ -142,6 +142,7 @@ class UserResponse(UserBase):
     is_active: bool
     is_verified: bool
     tenant_id: Optional[int] = None
+    scim_external_id: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -1940,3 +1941,317 @@ class AlertFeedbackResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# ---------------------------------------------------------------------------
+# Enterprise Identity, SCIM 2.0 Provisioning & Audit History (NR-5.2-A)
+# ---------------------------------------------------------------------------
+
+ALLOWED_SSO_ROLES = {"Admin", "Developer", "Business Owner", "Analyst", "Viewer"}
+
+
+def _validate_sso_role(role: str) -> str:
+    if role not in ALLOWED_SSO_ROLES:
+        raise ValueError(f"Invalid role '{role}'. Allowed roles: {sorted(ALLOWED_SSO_ROLES)}")
+    return role
+
+
+def _normalize_domains(domains: Optional[List[str]]) -> List[str]:
+    if not domains:
+        return []
+    cleaned = []
+    for item in domains:
+        if not isinstance(item, str):
+            continue
+        val = item.strip().lower().lstrip("@")
+        if val and val not in cleaned:
+            cleaned.append(val)
+    return cleaned
+
+
+def _normalize_group_mapping(mapping: Optional[Dict[str, str]]) -> Dict[str, str]:
+    if not mapping:
+        return {}
+    out: Dict[str, str] = {}
+    for group_name, role_name in mapping.items():
+        g = str(group_name).strip()
+        if not g:
+            continue
+        r = _validate_sso_role(str(role_name).strip())
+        out[g] = r
+    return out
+
+
+class OIDCProviderCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=150)
+    slug: Optional[str] = Field(default=None, max_length=100)
+    issuer_url: str = Field(..., min_length=1, max_length=500)
+    client_id: str = Field(..., min_length=1, max_length=255)
+    client_secret: Optional[str] = Field(default=None, max_length=1000)
+    authorization_endpoint: Optional[str] = Field(default=None, max_length=500)
+    token_endpoint: Optional[str] = Field(default=None, max_length=500)
+    jwks_uri: Optional[str] = Field(default=None, max_length=500)
+    jwks_static_json: Optional[Dict[str, Any]] = None
+    scopes: str = Field(default="openid email profile", max_length=255)
+    allowed_domains: List[str] = Field(default_factory=list)
+    group_role_mapping: Dict[str, str] = Field(default_factory=dict)
+    default_role: str = Field(default="Viewer")
+    enforce_sso: bool = False
+    is_enabled: bool = True
+
+    @field_validator("slug", mode="before")
+    @classmethod
+    def validate_slug(cls, v):
+        if v is None or str(v).strip() == "":
+            return None
+        s = str(v).strip().lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,98}[a-z0-9]?", s):
+            raise ValueError("Slug must contain only lowercase letters, numbers, and hyphens")
+        return s
+
+    @field_validator("allowed_domains", mode="before")
+    @classmethod
+    def validate_domains(cls, v):
+        return _normalize_domains(v)
+
+    @field_validator("group_role_mapping", mode="before")
+    @classmethod
+    def validate_group_mapping(cls, v):
+        return _normalize_group_mapping(v)
+
+    @field_validator("default_role")
+    @classmethod
+    def validate_default_role(cls, v):
+        return _validate_sso_role(v)
+
+
+class OIDCProviderUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    slug: Optional[str] = Field(default=None, max_length=100)
+    issuer_url: Optional[str] = Field(default=None, min_length=1, max_length=500)
+    client_id: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    client_secret: Optional[str] = Field(default=None, max_length=1000)
+    authorization_endpoint: Optional[str] = Field(default=None, max_length=500)
+    token_endpoint: Optional[str] = Field(default=None, max_length=500)
+    jwks_uri: Optional[str] = Field(default=None, max_length=500)
+    jwks_static_json: Optional[Dict[str, Any]] = None
+    scopes: Optional[str] = Field(default=None, max_length=255)
+    allowed_domains: Optional[List[str]] = None
+    group_role_mapping: Optional[Dict[str, str]] = None
+    default_role: Optional[str] = None
+    enforce_sso: Optional[bool] = None
+    is_enabled: Optional[bool] = None
+
+    @field_validator("slug", mode="before")
+    @classmethod
+    def validate_slug(cls, v):
+        if v is None or str(v).strip() == "":
+            return None
+        s = str(v).strip().lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,98}[a-z0-9]?", s):
+            raise ValueError("Slug must contain only lowercase letters, numbers, and hyphens")
+        return s
+
+    @field_validator("allowed_domains", mode="before")
+    @classmethod
+    def validate_domains(cls, v):
+        if v is None:
+            return None
+        return _normalize_domains(v)
+
+    @field_validator("group_role_mapping", mode="before")
+    @classmethod
+    def validate_group_mapping(cls, v):
+        if v is None:
+            return None
+        return _normalize_group_mapping(v)
+
+    @field_validator("default_role")
+    @classmethod
+    def validate_default_role(cls, v):
+        if v is None:
+            return None
+        return _validate_sso_role(v)
+
+
+class OIDCProviderOut(BaseModel):
+    id: int
+    tenant_id: int
+    name: str
+    slug: str
+    issuer_url: str
+    client_id: str
+    has_client_secret: bool = False
+    authorization_endpoint: Optional[str] = None
+    token_endpoint: Optional[str] = None
+    jwks_uri: Optional[str] = None
+    scopes: str
+    allowed_domains: List[str] = Field(default_factory=list)
+    group_role_mapping: Dict[str, str] = Field(default_factory=dict)
+    default_role: str
+    enforce_sso: bool
+    is_enabled: bool
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class OIDCDiscoverOut(BaseModel):
+    provider_id: int
+    tenant_id: int
+    name: str
+    slug: str
+    issuer_url: str
+    authorization_endpoint: Optional[str] = None
+    enforce_sso: bool
+
+
+class OIDCAuthorizeRequest(BaseModel):
+    provider_id: int
+    redirect_uri: str = Field(..., min_length=1, max_length=1000)
+
+
+class OIDCAuthorizeOut(BaseModel):
+    authorization_url: str
+    state: str
+    nonce: str
+
+
+class OIDCCallbackRequest(BaseModel):
+    provider_id: int
+    state: str
+    id_token: Optional[str] = None
+    code: Optional[str] = None
+    nonce: Optional[str] = None
+    redirect_uri: Optional[str] = None
+
+
+class OIDCLinkRequest(BaseModel):
+    link_token: str = Field(..., min_length=1)
+
+
+class OIDCRecoveryGenerateOut(BaseModel):
+    recovery_code: str
+    expires_at: datetime
+
+
+class OIDCRecoveryRedeemRequest(BaseModel):
+    email: EmailStr
+    recovery_code: str = Field(..., min_length=1)
+
+
+class ScimTokenCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=150)
+    expires_in_days: Optional[int] = Field(default=None, ge=1, le=3650)
+
+
+class ScimTokenOut(BaseModel):
+    id: int
+    name: str
+    token_prefix: str
+    is_active: bool = True
+    last_used_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ScimTokenCreatedOut(ScimTokenOut):
+    token: str
+
+
+class ScimEmail(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    value: str
+    primary: Optional[bool] = True
+    type: Optional[str] = None
+
+
+class ScimName(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    formatted: Optional[str] = None
+    givenName: Optional[str] = None
+    familyName: Optional[str] = None
+
+
+class ScimUserPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    schemas: Optional[List[str]] = None
+    externalId: Optional[str] = None
+    userName: Optional[str] = None
+    displayName: Optional[str] = None
+    name: Optional[ScimName] = None
+    emails: Optional[List[ScimEmail]] = None
+    active: Optional[bool] = True
+    groups: Optional[List[Dict[str, Any]]] = None
+    roles: Optional[List[Any]] = None
+
+
+class ScimPatchOp(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    op: str
+    path: Optional[str] = None
+    value: Optional[Any] = None
+
+
+class ScimPatchRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    schemas: Optional[List[str]] = None
+    Operations: List[ScimPatchOp] = Field(default_factory=list)
+
+
+class ScimGroupMember(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    value: str
+    display: Optional[str] = None
+
+
+class ScimGroupPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    schemas: Optional[List[str]] = None
+    externalId: Optional[str] = None
+    displayName: str = Field(..., min_length=1, max_length=255)
+    members: Optional[List[ScimGroupMember]] = None
+
+
+class SessionRevokeOut(BaseModel):
+    user_id: int
+    token_version: int
+    revoked_at: datetime
+
+
+class ScheduleTransferOwnerRequest(BaseModel):
+    new_owner_id: int
+    resume: bool = False
+
+
+class AuditLogOut(BaseModel):
+    id: int
+    tenant_id: int
+    user_id: Optional[int] = None
+    actor_email: Optional[str] = None
+    action: str
+    target_type: Optional[str] = None
+    target_id: Optional[str] = None
+    ip_address: Optional[str] = None
+    details: Optional[Any] = None
+    timestamp: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AuditLogSearchOut(BaseModel):
+    items: List[AuditLogOut]
+    total: int
+    retention_days: int
+
+
+class AuditRetentionPruneRequest(BaseModel):
+    retention_days: int = Field(..., ge=7, le=3650)
+
+
+class AuditRetentionPruneOut(BaseModel):
+    deleted_count: int
+    retention_days: int
+    cutoff_at: datetime

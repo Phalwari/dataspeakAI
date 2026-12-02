@@ -161,6 +161,13 @@ export const router = createBrowserRouter([
         path: "settings",
         Component: SettingsPage,
       },
+      {
+        path: "enterprise-identity",
+        async lazy() {
+          const mod = await import("./pages/dashboard/EnterpriseIdentityPage");
+          return { Component: mod.EnterpriseIdentityPage };
+        },
+      },
     ],
   },
   {

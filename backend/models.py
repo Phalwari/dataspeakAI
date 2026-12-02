@@ -57,6 +57,7 @@ class User(Base):
     tenant_id = Column(Integer, ForeignKey("tenants.id"), nullable=True)
     avatar_url = Column(String(500), nullable=True)
     phone = Column(String(50), nullable=True)
+    scim_external_id = Column(String(255), nullable=True, index=True)
     created_at = Column(DateTime, default=utc_now)
 
     tenant = relationship("Tenant", back_populates="users")
@@ -745,10 +746,18 @@ class AuditLog(Base):
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    actor_email = Column(String(255), nullable=True)
     action = Column(String(255), nullable=False)
+    target_type = Column(String(64), nullable=True, index=True)
+    target_id = Column(String(128), nullable=True)
     ip_address = Column(String(50), nullable=True)
     details = Column(JSON, nullable=True)
     timestamp = Column(DateTime, default=utc_now)
+
+    __table_args__ = (
+        Index("idx_audit_tenant_ts", "tenant_id", "timestamp"),
+        Index("idx_audit_tenant_action", "tenant_id", "action"),
+    )
 
     tenant = relationship("Tenant", back_populates="audit_logs")
     user = relationship("User")
@@ -1175,3 +1184,101 @@ class QualityRule(Base):
     is_enabled = Column(Boolean, default=True, nullable=False)
     created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=utc_now)
+
+
+# --- Enterprise Identity, Provisioning & Audit (NR-5.2-A) ---
+
+
+class TenantIdentityProvider(Base):
+    """Tenant-scoped OIDC identity provider configuration (NR-5.2-A)."""
+    __tablename__ = "tenant_identity_providers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(150), nullable=False)
+    slug = Column(String(100), nullable=False, unique=True, index=True)
+    provider_type = Column(String(30), default="oidc", nullable=False)
+    issuer_url = Column(String(500), nullable=False)
+    client_id = Column(String(255), nullable=False)
+    encrypted_client_secret = Column(Text, nullable=True)
+    authorization_endpoint = Column(String(500), nullable=True)
+    token_endpoint = Column(String(500), nullable=True)
+    jwks_uri = Column(String(500), nullable=True)
+    jwks_static_json = Column(JSON, nullable=True)
+    scopes = Column(String(255), default="openid email profile", nullable=False)
+    allowed_domains = Column(JSON, default=list, nullable=False)
+    group_role_mapping = Column(JSON, default=dict, nullable=False)
+    default_role = Column(String(50), default="Viewer", nullable=False)
+    enforce_sso = Column(Boolean, default=False, nullable=False)
+    is_enabled = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant")
+    identity_links = relationship("ExternalIdentityLink", back_populates="provider", cascade="all, delete-orphan")
+
+    @property
+    def has_client_secret(self) -> bool:
+        return bool(self.encrypted_client_secret)
+
+
+class ExternalIdentityLink(Base):
+    """Strict (provider_id, issuer, subject) binding to a tenant-scoped local user."""
+    __tablename__ = "external_identity_links"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider_id = Column(Integer, ForeignKey("tenant_identity_providers.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    issuer = Column(String(500), nullable=False)
+    subject = Column(String(255), nullable=False)
+    email = Column(String(255), nullable=True)
+    last_login_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("provider_id", "issuer", "subject", name="uq_ext_identity_provider_iss_sub"),
+        Index("idx_ext_identity_tenant_user", "tenant_id", "user_id"),
+    )
+
+    tenant = relationship("Tenant")
+    provider = relationship("TenantIdentityProvider", back_populates="identity_links")
+    user = relationship("User")
+
+
+class ScimToken(Base):
+    """Tenant-scoped SHA-256 hashed SCIM 2.0 bearer token."""
+    __tablename__ = "scim_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    name = Column(String(150), nullable=False)
+    token_prefix = Column(String(32), nullable=False, index=True)
+    token_hash = Column(String(128), nullable=False, unique=True, index=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    last_used_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+    tenant = relationship("Tenant")
+    created_by = relationship("User", foreign_keys=[created_by_user_id])
+
+
+class TenantRecoveryToken(Base):
+    """Single-use, short-lived, SHA-256 hashed break-glass admin recovery code."""
+    __tablename__ = "tenant_recovery_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    token_prefix = Column(String(32), nullable=False)
+    token_hash = Column(String(128), nullable=False, unique=True, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+    tenant = relationship("Tenant")
+    user = relationship("User", foreign_keys=[user_id])
+    created_by = relationship("User", foreign_keys=[created_by_user_id])
