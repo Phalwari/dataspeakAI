@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { API_BASE_URL } from "../../config/api";
+import { EvidenceInspector, EvidenceInspectorData } from "../../components/EvidenceInspector";
 import {
   MessageSquare,
   Plus,
@@ -149,6 +150,7 @@ export function ChatPage() {
   // Citation Inspection Modal
   const [selectedCitation, setSelectedCitation] = useState<SourceCitation | null>(null);
   const [expandedSources, setExpandedSources] = useState<Record<number, boolean>>({});
+  const [evidenceDrawerData, setEvidenceDrawerData] = useState<EvidenceInspectorData | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1131,6 +1133,24 @@ export function ChatPage() {
                                 </p>
                                 <div className="flex items-center justify-between text-[9px] text-blue-600 font-medium pt-1">
                                   <span>Inspect chunk</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setEvidenceDrawerData({
+                                        message_id: msg.id,
+                                        answer: msg.content,
+                                        query_type: msg.query_type,
+                                        sources: msg.metadata_json?.sources || [],
+                                        grounding_data: msg.metadata_json?.grounding || null,
+                                        sql_data: msg.metadata_json?.sql_data || null,
+                                        sql_agent: msg.metadata_json?.sql_agent || null,
+                                      });
+                                    }}
+                                    className="underline hover:text-blue-800 mr-2"
+                                  >
+                                    Inspect Evidence
+                                  </button>
                                   <ExternalLink className="w-2.5 h-2.5" />
                                 </div>
                               </div>
@@ -1303,6 +1323,26 @@ export function ChatPage() {
           )}
         </DialogContent>
       </Dialog>
+      {/* Evidence Explorer Slide-Over Drawer (NR-4.1-B) */}
+      {evidenceDrawerData && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-xs">
+          <div className="w-full max-w-lg bg-background border-l border-border h-full flex flex-col shadow-2xl p-5">
+            <div className="flex items-center justify-between pb-3 mb-3 border-b border-border">
+              <h3 className="text-base font-semibold text-foreground">Evidence Explorer</h3>
+              <button
+                type="button"
+                onClick={() => setEvidenceDrawerData(null)}
+                className="px-2.5 py-1 rounded-md text-xs border border-border hover:bg-muted"
+              >
+                Close
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto">
+              <EvidenceInspector data={evidenceDrawerData} />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -577,6 +577,7 @@ class Message(Base):
     sanitized_content = Column(Text, nullable=True)
     query_type = Column(String(20), default="rag")
     metadata_json = Column(JSON, nullable=True)
+    grounding_data = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
     conversation = relationship("Conversation", back_populates="messages")
