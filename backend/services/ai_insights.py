@@ -113,7 +113,7 @@ Return ONLY a valid JSON array of objects with the following keys:
             db.commit()
             return created_insights
         else:
-            logger.error(f"Gemini API returned status code {res.status_code}: {res.text}")
+            logger.error(f"LLMGateway failed to generate AI insights: {raw_text}")
 
     except Exception as e:
         logger.error(f"Failed to generate Gemini AI insights: {e}")
