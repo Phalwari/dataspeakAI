@@ -90,12 +90,12 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | NR3 / Phase NR-5 — Automation and enterprise capabilities |
-| Planning status | **NR-3.1-B (Atomic Limits & Usage Ledger) COMPLETED & VERIFIED (2026-12-02)**; Next: **NR-5.2-B (Subscriptions, billing, and budgets — unblocked)** |
-| Baseline revision / working directory | `1126081` (`recent_prs_status_overview` / PR #29) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\recent_prs_status_overview` |
+| Planning status | **Phase NR-5 (NR-5.1 + NR-5.2-A/B) COMPLETED & VERIFIED (2026-12-02)**; Remaining release gates: **NR-3.1-A (Durable S3/Celery storage) & NR-3.2 (CI/Release Readiness)** |
+| Baseline revision / working directory | `48379c8` (`nr31b_usage_ledger_quotas`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\recent_prs_status_overview` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `NR-5.2-B-T01` |
-| Last update | 2026-12-02 — Completed & verified NR-3.1-B (atomic quota reservations, lease-based limits, and reconciled usage ledger); Next: NR-5.2-B (unblocked). |
+| First ready task | `NR-3.1-A-T01` |
+| Last update | 2026-12-02 — Completed & verified NR-5.2-B (Stripe subscriptions, webhooks, entitlements, and tenant budgets); Remaining release gates: NR-3.1-A & NR-3.2. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
@@ -663,6 +663,8 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **NR-5.2-B** — Implement Subscriptions, Stripe Billing, Entitlements & Tenant Budgets (`021_billing_subscriptions_budgets`): integer minor-unit `Subscription`/`Invoice`/`Payment`, `BillingWebhookEvent` & `TenantBudgetPolicy`, HMAC-SHA256 `Stripe-Signature` verification + `httpx` Stripe REST/test-mode fallback (zero `stripe` imports), webhook deduplication & stale-event ordering, past-due grace reconciliation, measured-spend-only budget enforcement (`reject` -> 402/paused run, `downgrade_model` override), `/api/billing/*`, and `/dashboard/billing` (`BillingPage.tsx`). [Completed: 2026-12-02 | Antigravity | `alembic heads`: `021_billing_subscriptions_budgets (head)`; `backend` `pytest tests`: 8 passed; root `pytest` (`test_billing_subscriptions_budgets.py`: 8, `test_usage_ledger_quotas.py`: 9, `test_enterprise_identity.py`: 9, `test_saved_analyses.py`: 4, `test_nr1_widget_isolation.py`: 8): 38 passed; `npm.cmd test`: 8 test files passed, 61 passed (`BillingPage.test.tsx`: 3/3, `UsagePage.test.tsx`: 3/3, `EnterpriseIdentityPage.test.tsx`: 5/5); `npm.cmd run build` & `npm.cmd run build:widget` passed; `py_compile` on 11 `.py` files passed, zero `backend.` or `stripe` imports.]
 
 - [x] **NR-3.1-B** — Implement Atomic Limits, Reconciled Usage Ledger & Cost Controls (`020_usage_ledger_quotas`): `UsageReservation` & `UsageLedgerEntry` models, fail-closed Redis rate/quota enforcement (`503` in production / `ENFORCE_REDIS_FAIL_CLOSED=true`), bounded-TTL stream leases, serialized atomic `reserve_monthly_quota` & idempotent `settle_usage_reservation` on `(request_id, attempt_number)`, `/api/usage`, `/api/analytics/usage`, `/api/usage/ledger`, `/api/usage/reconcile`, `/api/system/resource-health`, and `UsagePage.tsx` Measured vs Estimated ledger UI. [Completed: 2026-12-02 | Antigravity | `alembic heads`: `020_usage_ledger_quotas (head)`; `backend` `pytest tests`: 8 passed; root `pytest` (`test_usage_ledger_quotas.py`: 9, `test_enterprise_identity.py`: 9, `test_nr1_widget_isolation.py`: 8, `test_phase2_security_qa_followups.py`: 13, `test_phase7_1_2_streaming_backend.py`: 12): 51 passed; `npm.cmd test`: 7 test files passed, 58 passed (`UsagePage.test.tsx`: 3/3, `EnterpriseIdentityPage.test.tsx`: 5/5); `npm.cmd run build` & `npm.cmd run build:widget` passed; `py_compile` on 12 `.py` files passed, zero `backend.` imports.]
 

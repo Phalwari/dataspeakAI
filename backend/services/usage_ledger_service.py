@@ -103,31 +103,17 @@ def _inc_expired_reconciled(tenant_id: int, count: int) -> None:
 
 
 def get_tenant_plan_limits(db: Session, tenant_id: int) -> Dict[str, Any]:
-    """Resolve tenant token and billable-unit monthly limits from Subscription / Tenant.plan / RateLimit."""
-    sub = (
-        db.query(models.Subscription)
-        .filter(
-            models.Subscription.tenant_id == tenant_id,
-            models.Subscription.status.in_(["active", "trialing"]),
-        )
-        .order_by(models.Subscription.id.desc())
-        .first()
-    )
-    tenant = db.query(models.Tenant).filter(models.Tenant.id == tenant_id).first()
+    """Resolve tenant token and billable-unit monthly limits from billing_service entitlements + RateLimit overrides."""
+    from services import billing_service
 
-    raw_plan = None
-    quota_source = "default"
-    if sub and sub.plan_tier:
-        raw_plan = sub.plan_tier.strip()
-        quota_source = "subscription"
-    elif tenant and getattr(tenant, "plan", None):
-        raw_plan = str(tenant.plan).strip()
-        quota_source = "plan_policy"
-
-    normalized = (raw_plan or "starter").lower()
-    policy = PLAN_LIMITS.get(normalized, PLAN_LIMITS["starter"]).copy()
-    if raw_plan and normalized not in PLAN_LIMITS:
-        policy["plan"] = raw_plan
+    entitlements = billing_service.get_effective_entitlements(db, tenant_id)
+    quota_source = entitlements.get("quota_source", "default")
+    policy: Dict[str, Any] = {
+        "plan": entitlements["display_name"],
+        "token_limit": int(entitlements["monthly_tokens"]),
+        "billable_units_limit": int(entitlements["monthly_billable_units"]),
+        "current_cost": f"${int(entitlements['unit_amount_minor']) // 100}",
+    }
 
     # Optional tenant RateLimit override for monthly_billable_units / monthly_tokens
     custom_units = (

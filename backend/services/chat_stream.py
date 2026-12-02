@@ -38,6 +38,8 @@ async def stream_chat_response(
     static_fallback: Optional[str] = None,
     stream_lease_id: Optional[str] = None,
     on_abort: Optional[Callable[[str], Any]] = None,
+    provider: str = "auto",
+    model: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """
     Yields real-time Server-Sent Events (SSE) lines from the LLM token stream.
@@ -157,6 +159,8 @@ async def stream_chat_response(
 
         token_stream = gateway.generate_stream(
             prompt=prompt,
+            provider=provider,
+            model=model,
             tenant_id=tenant_id,
             purpose="chat" if query_type != "sql" else "sql_summary"
         )

@@ -22,6 +22,7 @@ import {
   ShieldAlert,
   GitMerge,
   KeyRound,
+  CreditCard,
   LogOut,
 } from "lucide-react";
 import { Button } from "./ui/button";
@@ -86,6 +87,7 @@ const navigationGroups: NavSection[] = [
       { name: "Usage", href: "/dashboard/usage", icon: Activity },
       { name: "Logs", href: "/dashboard/logs", icon: FileText },
       { name: "Identity & Audit", href: "/dashboard/enterprise-identity", icon: KeyRound },
+      { name: "Billing & Budgets", href: "/dashboard/billing", icon: CreditCard },
       { name: "Settings", href: "/dashboard/settings", icon: Settings },
     ],
   },

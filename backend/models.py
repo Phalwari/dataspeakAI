@@ -671,10 +671,19 @@ class Subscription(Base):
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False)
     stripe_id = Column(String(255), unique=True, index=True, nullable=True)
+    stripe_customer_id = Column(String(255), nullable=True, index=True)
+    stripe_price_id = Column(String(255), nullable=True)
     plan_tier = Column(String(50), default="free")
+    plan_version = Column(Integer, default=1, nullable=False)
     status = Column(String(50), default="active")
+    currency = Column(String(10), default="usd", nullable=False)
+    unit_amount_minor = Column(Integer, default=0, nullable=False)
+    cancel_at_period_end = Column(Boolean, default=False, nullable=False)
     current_period_end = Column(DateTime, nullable=True)
+    grace_period_ends_at = Column(DateTime, nullable=True)
+    last_event_created = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     tenant = relationship("Tenant", back_populates="subscriptions")
     invoices = relationship("Invoice", back_populates="subscription", cascade="all, delete-orphan")
@@ -684,10 +693,17 @@ class Invoice(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     subscription_id = Column(Integer, ForeignKey("subscriptions.id", ondelete="CASCADE"), nullable=False)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True, index=True)
+    stripe_invoice_id = Column(String(255), unique=True, nullable=True, index=True)
     amount_due = Column(Float, nullable=False, default=0.0)
+    amount_due_minor = Column(Integer, default=0, nullable=False)
+    amount_paid_minor = Column(Integer, default=0, nullable=False)
+    currency = Column(String(10), default="usd", nullable=False)
     billing_period_start = Column(DateTime, nullable=True)
     billing_period_end = Column(DateTime, nullable=True)
     status = Column(String(50), default="pending")
+    hosted_invoice_url = Column(String(500), nullable=True)
+    failure_reason = Column(Text, nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
     subscription = relationship("Subscription", back_populates="invoices")
@@ -698,9 +714,14 @@ class Payment(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     invoice_id = Column(Integer, ForeignKey("invoices.id", ondelete="CASCADE"), nullable=False)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True, index=True)
+    stripe_payment_intent_id = Column(String(255), unique=True, nullable=True, index=True)
     payment_method = Column(String(50), default="stripe")
     status = Column(String(50), default="succeeded")
+    amount_minor = Column(Integer, default=0, nullable=False)
+    currency = Column(String(10), default="usd", nullable=False)
     transaction_id = Column(String(255), nullable=True)
+    failure_message = Column(Text, nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
     invoice = relationship("Invoice", back_populates="payments")
@@ -1341,3 +1362,40 @@ class UsageLedgerEntry(Base):
 
     tenant = relationship("Tenant")
     user = relationship("User", foreign_keys=[user_id])
+
+
+# --- Subscriptions, Billing Webhooks & Tenant Budgets (NR-5.2-B) ---
+
+
+class BillingWebhookEvent(Base):
+    """Idempotent Stripe webhook event deduplication log (NR-5.2-B)."""
+    __tablename__ = "billing_webhook_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_id = Column(String(255), unique=True, index=True, nullable=False)
+    event_type = Column(String(100), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="SET NULL"), nullable=True, index=True)
+    event_created = Column(Integer, nullable=False, default=0)
+    status = Column(String(32), nullable=False, default="processed")
+    payload_json = Column(JSON, nullable=True)
+    processed_at = Column(DateTime, default=utc_now)
+
+    tenant = relationship("Tenant")
+
+
+class TenantBudgetPolicy(Base):
+    """Tenant monthly measured-spend budget policy and hard-limit enforcement action (NR-5.2-B)."""
+    __tablename__ = "tenant_budget_policies"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
+    monthly_budget_minor = Column(Integer, nullable=True)
+    currency = Column(String(10), default="usd", nullable=False)
+    hard_limit_action = Column(String(32), default="alert_only", nullable=False)
+    downgrade_provider = Column(String(64), nullable=True)
+    downgrade_model = Column(String(128), nullable=True)
+    warning_threshold_pct = Column(Integer, default=80, nullable=False)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant")

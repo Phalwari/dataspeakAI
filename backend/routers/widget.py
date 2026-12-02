@@ -20,7 +20,8 @@ from services.widget_session_service import (
     verify_widget_continuity_token
 )
 from services.widget_rate_limiter import EnforcementUnavailableError, widget_limiter
-from services import usage_ledger_service
+from services import billing_service, usage_ledger_service
+from services.billing_service import BudgetExceededError
 from services.usage_ledger_service import QuotaExceededError
 from services.sql_engine import validate_widget_sql, generate_sql_from_nl, execute_safe_sql
 from routers.chat import sanitize_evidence_text
@@ -107,12 +108,25 @@ def mask_pii_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sanitized
 
 
-def call_gemini_api(prompt: str, api_key: str = "", timeout: int = 25, tenant_id: Optional[int] = None) -> Optional[str]:
+def call_gemini_api(
+    prompt: str,
+    api_key: str = "",
+    timeout: int = 25,
+    tenant_id: Optional[int] = None,
+    provider: str = "auto",
+    model: Optional[str] = None,
+) -> Optional[str]:
     if os.getenv("PYTEST_CURRENT_TEST"):
         return "Simulated assistant response."
     try:
         from services.llm_generation_service import llm_gateway
-        raw = llm_gateway.generate_sync(prompt=prompt, tenant_id=tenant_id, purpose="widget_chat")
+        raw = llm_gateway.generate_sync(
+            prompt=prompt,
+            provider=provider,
+            model=model,
+            tenant_id=tenant_id,
+            purpose="widget_chat",
+        )
         if raw and not raw.startswith("Sorry, all AI providers"):
             return raw.strip()
     except Exception as e:
@@ -441,6 +455,26 @@ def process_widget_chat(
     if not user_query:
         raise HTTPException(status_code=400, detail="Query cannot be empty")
 
+    # 5a. Tenant monthly measured-spend budget enforcement (NR-5.2-B)
+    try:
+        budget_eval = billing_service.evaluate_tenant_budget(db, tenant_id)
+    except BudgetExceededError as b_err:
+        raise HTTPException(
+            status_code=status.HTTP_402_PAYMENT_REQUIRED,
+            detail=b_err.detail,
+        )
+
+    effective_provider = (
+        budget_eval["downgrade_provider"]
+        if budget_eval.get("decision") == "downgrade" and budget_eval.get("downgrade_provider")
+        else "auto"
+    )
+    effective_model = (
+        budget_eval["downgrade_model"]
+        if budget_eval.get("decision") == "downgrade" and budget_eval.get("downgrade_model")
+        else None
+    )
+
     # 5b. Atomic pre-execution monthly tenant quota reservation (NR-3.1-B)
     request_id = f"widget-{uuid.uuid4().hex}"
     try:
@@ -461,7 +495,15 @@ def process_widget_chat(
     lease_id: Optional[str] = None
     settled = False
 
-    def _safe_settle(outcome: str, billable_units: int, *, provider: Optional[str] = None, input_tokens: Optional[int] = None, output_tokens: Optional[int] = None) -> None:
+    def _safe_settle(
+        outcome: str,
+        billable_units: int,
+        *,
+        provider: Optional[str] = None,
+        model_name: Optional[str] = None,
+        input_tokens: Optional[int] = None,
+        output_tokens: Optional[int] = None,
+    ) -> None:
         nonlocal settled
         if settled:
             return
@@ -472,11 +514,13 @@ def process_widget_chat(
                 tenant_id=tenant_id,
                 feature="widget_chat",
                 provider=provider,
+                model_name=model_name,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
                 is_estimated=True,
                 billable_units=billable_units,
                 outcome=outcome,
+                metadata={"budget_decision": budget_eval.get("decision", "allow")},
             )
             settled = True
         except Exception:
@@ -742,7 +786,8 @@ def process_widget_chat(
                 _safe_settle(
                     "completed",
                     1,
-                    provider="llm_gateway",
+                    provider=effective_provider if budget_eval.get("decision") == "downgrade" else "llm_gateway",
+                    model_name=effective_model,
                     input_tokens=in_toks,
                     output_tokens=out_toks,
                 )
@@ -771,6 +816,8 @@ def process_widget_chat(
                     static_fallback=assistant_answer or "I couldn't verify an answer. AI generation is temporarily unavailable; please try again.",
                     stream_lease_id=lease_id,
                     on_abort=on_stream_abort,
+                    provider=effective_provider,
+                    model=effective_model,
                 ),
                 media_type="text/event-stream",
                 headers={"Vary": "Origin", "Cache-Control": "no-cache"}
@@ -778,7 +825,16 @@ def process_widget_chat(
 
         # Non-streaming synchronous path: single generation
         if prompt and not assistant_answer:
-            ans = call_gemini_api(prompt, gemini_api_key or "", tenant_id=tenant_id)
+            if budget_eval.get("decision") == "downgrade":
+                ans = call_gemini_api(
+                    prompt,
+                    gemini_api_key or "",
+                    tenant_id=tenant_id,
+                    provider=effective_provider,
+                    model=effective_model,
+                )
+            else:
+                ans = call_gemini_api(prompt, gemini_api_key or "", tenant_id=tenant_id)
             if ans:
                 assistant_answer = ans
 
@@ -865,7 +921,12 @@ def process_widget_chat(
         _safe_settle(
             "completed",
             1,
-            provider="gemini" if prompt else "deterministic",
+            provider=(
+                effective_provider
+                if budget_eval.get("decision") == "downgrade"
+                else ("gemini" if prompt else "deterministic")
+            ),
+            model_name=effective_model,
             input_tokens=in_toks,
             output_tokens=out_toks,
         )
