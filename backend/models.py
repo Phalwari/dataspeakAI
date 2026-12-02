@@ -1093,3 +1093,85 @@ class ApprovedJoin(Base):
     __table_args__ = (
         Index("idx_approved_joins_conn_status", "connection_id", "status"),
     )
+
+
+# --- Schema & Data-Quality Monitoring (NR-5.1-C) ---
+
+class SourceSchemaSnapshot(Base):
+    """Point-in-time schema and profile snapshot for a database connection (NR-5.1-C-T01)."""
+    __tablename__ = "source_schema_snapshots"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = Column(Integer, ForeignKey("database_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    version = Column(Integer, nullable=False, default=1)
+    schema_hash = Column(String(64), nullable=False, index=True)
+    tables_json = Column(JSON, nullable=False, default=dict)  # {table_name: {columns: [{name, type, nullable}], fks: [...]}}
+    profile_json = Column(JSON, nullable=False, default=dict)  # {table_name: {row_count, null_rates: {col: float}, last_updated_at}}
+    collected_at = Column(DateTime, default=utc_now, index=True)
+
+    __table_args__ = (
+        Index("idx_snapshots_conn_version", "connection_id", "version"),
+    )
+
+
+class SchemaDriftEvent(Base):
+    """Detected schema or data-quality change event between snapshots (NR-5.1-C-T02, T06)."""
+    __tablename__ = "schema_drift_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = Column(Integer, ForeignKey("database_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    snapshot_id = Column(Integer, ForeignKey("source_schema_snapshots.id", ondelete="CASCADE"), nullable=False, index=True)
+    previous_snapshot_id = Column(Integer, ForeignKey("source_schema_snapshots.id", ondelete="SET NULL"), nullable=True)
+    event_type = Column(String(50), nullable=False, index=True)  # column_added | column_removed | type_changed | relationship_changed | freshness_gap | null_spike | quality_rule_breach
+    severity = Column(String(20), nullable=False, default="info", index=True)  # info | warning | breaking
+    target_table = Column(String(255), nullable=False, index=True)
+    target_column = Column(String(255), nullable=True)
+    summary = Column(Text, nullable=False)
+    measurements_json = Column(JSON, nullable=False, default=dict)
+    status = Column(String(30), nullable=False, default="open", index=True)  # open | acknowledged | repaired | dismissed
+    acknowledged_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    acknowledged_at = Column(DateTime, nullable=True)
+    repair_mapping_json = Column(JSON, nullable=True)
+    repaired_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    repaired_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now, index=True)
+
+
+class SourceDependency(Base):
+    """Dependency from a metric, governed join, or saved analysis to a source table/column (NR-5.1-C-T03, T04)."""
+    __tablename__ = "source_dependencies"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = Column(Integer, ForeignKey("database_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    dependent_type = Column(String(40), nullable=False, index=True)  # metric_definition | governed_join | saved_analysis
+    dependent_id = Column(Integer, nullable=False, index=True)
+    dependent_name = Column(String(255), nullable=False)
+    table_name = Column(String(255), nullable=False, index=True)
+    column_name = Column(String(255), nullable=True)
+    health_status = Column(String(30), nullable=False, default="healthy", index=True)  # healthy | stale | invalid
+    status_reason = Column(Text, nullable=True)
+    last_validated_snapshot_id = Column(Integer, ForeignKey("source_schema_snapshots.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        Index("idx_source_deps_conn_table", "connection_id", "table_name"),
+    )
+
+
+class QualityRule(Base):
+    """Configurable data-quality rule per connection/table (NR-5.1-C-T02)."""
+    __tablename__ = "quality_rules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = Column(Integer, ForeignKey("database_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    table_name = Column(String(255), nullable=False, index=True)
+    column_name = Column(String(255), nullable=True)
+    rule_type = Column(String(40), nullable=False)  # max_null_rate | max_freshness_hours | min_row_count
+    threshold = Column(Float, nullable=False)
+    is_enabled = Column(Boolean, default=True, nullable=False)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
