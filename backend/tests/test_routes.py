@@ -1,4 +1,5 @@
 import pytest
+from fastapi import HTTPException
 
 from services.erd_service import validate_sqlite_path_security
 
@@ -22,5 +23,5 @@ def test_api_keys_requires_auth(client):
 
 
 def test_validate_sqlite_path_rejects_traversal():
-    with pytest.raises(Exception):
+    with pytest.raises(HTTPException):
         validate_sqlite_path_security("../secret.db")
