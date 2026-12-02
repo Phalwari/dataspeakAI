@@ -1799,3 +1799,144 @@ class EvaluationRunResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# --- NR-5.1-A: KPI Alerts & Anomaly Investigation ---
+
+class AlertRuleCreate(BaseModel):
+    name: str
+    description: Optional[str] = None
+    kpi_id: Optional[int] = None
+    glossary_term_id: Optional[int] = None
+    connection_id: Optional[int] = None
+    metric_version: int = 1
+    rule_type: str = "threshold"  # threshold | anomaly
+    comparison_op: str = "gt"  # gt | gte | lt | lte | eq
+    threshold_value: Optional[float] = None
+    anomaly_z_threshold: float = 2.5
+    baseline_window_days: int = 28
+    seasonal_period_days: int = 7
+    min_data_points: int = 7
+    filters_json: Optional[Dict[str, Any]] = None
+    segment_column: Optional[str] = None
+    cadence: str = "daily"
+    cooldown_minutes: int = 60
+    recipient_user_ids_json: Optional[List[int]] = None
+    status: str = "preview"  # preview | active | paused | muted
+
+
+class AlertRuleUpdate(BaseModel):
+    name: Optional[str] = None
+    description: Optional[str] = None
+    threshold_value: Optional[float] = None
+    comparison_op: Optional[str] = None
+    anomaly_z_threshold: Optional[float] = None
+    baseline_window_days: Optional[int] = None
+    seasonal_period_days: Optional[int] = None
+    min_data_points: Optional[int] = None
+    filters_json: Optional[Dict[str, Any]] = None
+    segment_column: Optional[str] = None
+    cadence: Optional[str] = None
+    cooldown_minutes: Optional[int] = None
+    recipient_user_ids_json: Optional[List[int]] = None
+    status: Optional[str] = None
+    muted_until: Optional[datetime] = None
+
+
+class AlertRuleResponse(BaseModel):
+    id: int
+    tenant_id: int
+    created_by_user_id: Optional[int] = None
+    kpi_id: Optional[int] = None
+    glossary_term_id: Optional[int] = None
+    connection_id: Optional[int] = None
+    name: str
+    description: Optional[str] = None
+    metric_version: int
+    rule_type: str
+    comparison_op: str
+    threshold_value: Optional[float] = None
+    anomaly_z_threshold: float
+    baseline_window_days: int
+    seasonal_period_days: int
+    min_data_points: int
+    filters_json: Optional[Dict[str, Any]] = None
+    segment_column: Optional[str] = None
+    cadence: str
+    cooldown_minutes: int
+    recipient_user_ids_json: Optional[List[int]] = None
+    status: str
+    muted_until: Optional[datetime] = None
+    last_evaluated_at: Optional[datetime] = None
+    last_triggered_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class AlertEvaluateRequest(BaseModel):
+    series: Optional[List[float]] = None
+    observed_value: Optional[float] = None
+    segment_breakdown: Optional[List[Dict[str, Any]]] = None
+    source_healthy: bool = True
+    source_error: Optional[str] = None
+
+
+class AlertEvaluationRunResponse(BaseModel):
+    id: int
+    rule_id: int
+    tenant_id: int
+    status: str
+    observed_value: Optional[float] = None
+    baseline_value: Optional[float] = None
+    anomaly_score: Optional[float] = None
+    sample_count: int
+    details_json: Optional[Dict[str, Any]] = None
+    error_message: Optional[str] = None
+    evaluated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class AlertEventResponse(BaseModel):
+    id: int
+    rule_id: int
+    run_id: Optional[int] = None
+    tenant_id: int
+    dedup_key: str
+    severity: str
+    title: str
+    summary: str
+    contributors_json: Optional[List[Dict[str, Any]]] = None
+    evidence_json: Optional[Dict[str, Any]] = None
+    delivery_status: str
+    delivered_to_json: Optional[List[int]] = None
+    status: str
+    acknowledged_by_user_id: Optional[int] = None
+    acknowledged_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class AlertFeedbackCreate(BaseModel):
+    is_false_positive: bool = False
+    comment: Optional[str] = None
+
+
+class AlertFeedbackResponse(BaseModel):
+    id: int
+    event_id: int
+    rule_id: int
+    tenant_id: int
+    user_id: Optional[int] = None
+    is_false_positive: bool
+    comment: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True

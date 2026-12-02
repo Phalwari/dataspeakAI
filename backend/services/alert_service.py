@@ -1,0 +1,271 @@
+"""KPI Alerts & Anomaly Investigation service (NR-5.1-A)."""
+
+from datetime import datetime, timedelta, timezone
+import hashlib
+import math
+from typing import Any, Dict, List, Optional, Tuple
+from sqlalchemy.orm import Session
+
+import models
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def evaluate_threshold(observed: float, comparison_op: str, threshold: Optional[float]) -> Tuple[bool, str]:
+    """Evaluate a deterministic threshold comparison (NR-5.1-A-T02)."""
+    if threshold is None:
+        return False, "No threshold configured"
+    ops = {
+        "gt": (observed > threshold, f"{observed:.4g} > {threshold:.4g}"),
+        "gte": (observed >= threshold, f"{observed:.4g} >= {threshold:.4g}"),
+        "lt": (observed < threshold, f"{observed:.4g} < {threshold:.4g}"),
+        "lte": (observed <= threshold, f"{observed:.4g} <= {threshold:.4g}"),
+        "eq": (math.isclose(observed, threshold, rel_tol=1e-6), f"{observed:.4g} == {threshold:.4g}"),
+    }
+    if comparison_op not in ops:
+        return False, f"Unsupported comparison operator '{comparison_op}'"
+    return ops[comparison_op]
+
+
+def evaluate_seasonal_anomaly(
+    series: List[float],
+    z_threshold: float = 2.5,
+    seasonal_period: int = 7,
+    min_data_points: int = 7,
+) -> Dict[str, Any]:
+    """
+    Evaluate seasonal/baseline-aware anomaly on a time series (NR-5.1-A-T03).
+    Returns status ('ok' | 'triggered' | 'insufficient_data'), observed, baseline, z_score, and reason.
+    """
+    if len(series) < max(2, min_data_points):
+        return {
+            "status": "insufficient_data",
+            "observed": series[-1] if series else None,
+            "baseline": None,
+            "anomaly_score": None,
+            "sample_count": len(series),
+            "reason": f"Need at least {min_data_points} data points; got {len(series)}.",
+        }
+
+    observed = float(series[-1])
+    history = [float(x) for x in series[:-1]]
+
+    # Prefer seasonal lag points if enough history exists; otherwise use full baseline window
+    seasonal_points = [
+        history[i]
+        for i in range(len(history) - seasonal_period, -1, -seasonal_period)
+    ] if seasonal_period > 0 and len(history) >= seasonal_period else []
+
+    baseline_pool = seasonal_points if len(seasonal_points) >= 3 else history
+    mean_val = sum(baseline_pool) / len(baseline_pool)
+    variance = sum((x - mean_val) ** 2 for x in baseline_pool) / len(baseline_pool)
+    std_val = math.sqrt(variance)
+
+    if std_val == 0.0:
+        is_diff = not math.isclose(observed, mean_val, rel_tol=1e-6)
+        z_score = float("inf") if is_diff else 0.0
+        triggered = is_diff
+    else:
+        z_score = abs(observed - mean_val) / std_val
+        triggered = z_score >= z_threshold
+
+    return {
+        "status": "triggered" if triggered else "ok",
+        "observed": observed,
+        "baseline": round(mean_val, 4),
+        "anomaly_score": round(z_score, 4) if math.isfinite(z_score) else 999.0,
+        "sample_count": len(series),
+        "reason": (
+            f"Observed {observed:.4g} deviates from baseline {mean_val:.4g} (z={z_score:.2f} >= {z_threshold})"
+            if triggered
+            else f"Observed {observed:.4g} within baseline {mean_val:.4g} (z={z_score:.2f} < {z_threshold})"
+        ),
+    }
+
+
+def compute_segment_contributors(segment_breakdown: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """
+    Rank governed segment contributions by absolute delta from baseline (NR-5.1-A-T05).
+    Each item may include: segment, current_value, baseline_value.
+    """
+    if not segment_breakdown:
+        return []
+    ranked: List[Dict[str, Any]] = []
+    for item in segment_breakdown:
+        seg = str(item.get("segment", "unknown"))
+        curr = float(item.get("current_value", 0.0))
+        base = float(item.get("baseline_value", 0.0))
+        delta = curr - base
+        pct_change = ((delta / base) * 100.0) if base != 0 else None
+        ranked.append({
+            "segment": seg,
+            "current_value": round(curr, 4),
+            "baseline_value": round(base, 4),
+            "delta": round(delta, 4),
+            "pct_change": round(pct_change, 2) if pct_change is not None else None,
+        })
+    ranked.sort(key=lambda x: abs(x["delta"]), reverse=True)
+    return ranked[:10]
+
+
+def is_suppressed_or_muted(rule: models.AlertRule, now: Optional[datetime] = None) -> Tuple[bool, Optional[str]]:
+    """Check mute state and cooldown window to prevent alert flooding (NR-5.1-A-T04)."""
+    now = now or _utc_now()
+    if rule.status == "muted":
+        if rule.muted_until is None or rule.muted_until > now:
+            return True, "Rule is currently muted"
+    if rule.last_triggered_at and rule.cooldown_minutes > 0:
+        cooldown_end = rule.last_triggered_at + timedelta(minutes=rule.cooldown_minutes)
+        if now < cooldown_end:
+            return True, f"Within {rule.cooldown_minutes}m cooldown window"
+    return False, None
+
+
+def filter_authorized_recipients(
+    db: Session,
+    tenant_id: int,
+    recipient_user_ids: Optional[List[int]],
+) -> List[int]:
+    """Filter out revoked, inactive, or cross-tenant recipients (NR-5.1-A-T06)."""
+    if not recipient_user_ids:
+        return []
+    users = (
+        db.query(models.User.id)
+        .filter(
+            models.User.tenant_id == tenant_id,
+            models.User.is_active == True,  # noqa: E712
+            models.User.id.in_(recipient_user_ids),
+        )
+        .all()
+    )
+    return [u.id for u in users]
+
+
+def evaluate_alert_rule(
+    db: Session,
+    rule: models.AlertRule,
+    series: Optional[List[float]] = None,
+    observed_value: Optional[float] = None,
+    segment_breakdown: Optional[List[Dict[str, Any]]] = None,
+    source_healthy: bool = True,
+    source_error: Optional[str] = None,
+    preview_only: bool = False,
+) -> Dict[str, Any]:
+    """
+    Execute an alert rule evaluation (NR-5.1-A-T02..T07).
+    Stale or failed sources produce `source_unhealthy` rather than a fabricated anomaly.
+    """
+    now = _utc_now()
+    if not source_healthy:
+        run = models.AlertEvaluationRun(
+            rule_id=rule.id,
+            tenant_id=rule.tenant_id,
+            status="source_unhealthy",
+            sample_count=0,
+            error_message=source_error or "Source health check failed",
+            evaluated_at=now,
+        )
+        if not preview_only:
+            db.add(run)
+            rule.last_evaluated_at = now
+            db.commit()
+            db.refresh(run)
+        return {"run": run, "event": None}
+
+    values = list(series or [])
+    if observed_value is not None and not values:
+        values = [float(observed_value)]
+
+    if rule.rule_type == "anomaly":
+        eval_res = evaluate_seasonal_anomaly(
+            series=values,
+            z_threshold=rule.anomaly_z_threshold,
+            seasonal_period=rule.seasonal_period_days,
+            min_data_points=rule.min_data_points,
+        )
+        run_status = eval_res["status"]
+        obs = eval_res["observed"]
+        base = eval_res["baseline"]
+        score = eval_res["anomaly_score"]
+        sample_count = eval_res["sample_count"]
+        reason = eval_res["reason"]
+    else:
+        if not values:
+            run_status = "insufficient_data"
+            obs = None
+            base = rule.threshold_value
+            score = None
+            sample_count = 0
+            reason = "No data points available for threshold evaluation."
+        else:
+            obs = float(values[-1])
+            base = rule.threshold_value
+            score = None
+            sample_count = len(values)
+            triggered, reason = evaluate_threshold(obs, rule.comparison_op, rule.threshold_value)
+            run_status = "triggered" if triggered else "ok"
+
+    suppressed_reason = None
+    if run_status == "triggered" and not preview_only:
+        is_supp, suppressed_reason = is_suppressed_or_muted(rule, now=now)
+        if is_supp:
+            run_status = "suppressed"
+
+    contributors = compute_segment_contributors(segment_breakdown)
+    details = {"reason": reason, "suppressed_reason": suppressed_reason, "preview_only": preview_only}
+
+    run = models.AlertEvaluationRun(
+        rule_id=rule.id,
+        tenant_id=rule.tenant_id,
+        status=run_status,
+        observed_value=obs,
+        baseline_value=base,
+        anomaly_score=score,
+        sample_count=sample_count,
+        details_json=details,
+        evaluated_at=now,
+    )
+
+    event = None
+    if not preview_only:
+        db.add(run)
+        db.flush()
+        rule.last_evaluated_at = now
+
+        if run_status == "triggered":
+            dedup_raw = f"{rule.tenant_id}:{rule.id}:{now.strftime('%Y-%m-%d-%H')}"
+            dedup_key = hashlib.sha256(dedup_raw.encode("utf-8")).hexdigest()[:32]
+            authorized_recipients = filter_authorized_recipients(db, rule.tenant_id, rule.recipient_user_ids_json)
+            severity = "high" if (score is not None and score >= rule.anomaly_z_threshold * 1.5) else "medium"
+            event = models.AlertEvent(
+                rule_id=rule.id,
+                run_id=run.id,
+                tenant_id=rule.tenant_id,
+                dedup_key=dedup_key,
+                severity=severity,
+                title=f"Alert: {rule.name}",
+                summary=reason,
+                contributors_json=contributors,
+                evidence_json={
+                    "metric_version": rule.metric_version,
+                    "observed_value": obs,
+                    "baseline_value": base,
+                    "anomaly_score": score,
+                    "sample_count": sample_count,
+                },
+                delivery_status="delivered" if authorized_recipients else "skipped",
+                delivered_to_json=authorized_recipients,
+                status="open",
+                created_at=now,
+            )
+            db.add(event)
+            rule.last_triggered_at = now
+
+        db.commit()
+        db.refresh(run)
+        if event is not None:
+            db.refresh(event)
+
+    return {"run": run, "event": event, "contributors": contributors}

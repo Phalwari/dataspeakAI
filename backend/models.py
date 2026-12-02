@@ -975,3 +975,91 @@ class EvaluationRun(Base):
     created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime, default=utc_now)
     completed_at = Column(DateTime, default=utc_now)
+
+
+# --- KPI Alerts & Anomaly Investigation (NR-5.1-A) ---
+
+class AlertRule(Base):
+    """Alert rule bound to an approved metric/KPI version (NR-5.1-A-T01)."""
+    __tablename__ = "alert_rules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    kpi_id = Column(Integer, ForeignKey("kpi_definitions.id", ondelete="SET NULL"), nullable=True, index=True)
+    glossary_term_id = Column(Integer, ForeignKey("glossary_terms.id", ondelete="SET NULL"), nullable=True, index=True)
+    connection_id = Column(Integer, ForeignKey("database_connections.id", ondelete="SET NULL"), nullable=True, index=True)
+    name = Column(String(200), nullable=False)
+    description = Column(Text, nullable=True)
+    metric_version = Column(Integer, default=1, nullable=False)
+    rule_type = Column(String(30), default="threshold", nullable=False)  # threshold | anomaly
+    comparison_op = Column(String(10), default="gt", nullable=False)  # gt | gte | lt | lte | eq
+    threshold_value = Column(Float, nullable=True)
+    anomaly_z_threshold = Column(Float, default=2.5, nullable=False)
+    baseline_window_days = Column(Integer, default=28, nullable=False)
+    seasonal_period_days = Column(Integer, default=7, nullable=False)
+    min_data_points = Column(Integer, default=7, nullable=False)
+    filters_json = Column(JSON, nullable=True)
+    segment_column = Column(String(120), nullable=True)
+    cadence = Column(String(30), default="daily", nullable=False)
+    cooldown_minutes = Column(Integer, default=60, nullable=False)
+    recipient_user_ids_json = Column(JSON, nullable=True)
+    status = Column(String(30), default="preview", nullable=False, index=True)  # preview | active | paused | muted
+    muted_until = Column(DateTime, nullable=True)
+    last_evaluated_at = Column(DateTime, nullable=True)
+    last_triggered_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+
+class AlertEvaluationRun(Base):
+    """Evaluation run record for an alert rule (NR-5.1-A-T02, T03, T06)."""
+    __tablename__ = "alert_evaluation_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    rule_id = Column(Integer, ForeignKey("alert_rules.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    status = Column(String(30), nullable=False, index=True)  # ok | triggered | suppressed | insufficient_data | source_unhealthy
+    observed_value = Column(Float, nullable=True)
+    baseline_value = Column(Float, nullable=True)
+    anomaly_score = Column(Float, nullable=True)
+    sample_count = Column(Integer, default=0, nullable=False)
+    details_json = Column(JSON, nullable=True)
+    error_message = Column(Text, nullable=True)
+    evaluated_at = Column(DateTime, default=utc_now)
+
+
+class AlertEvent(Base):
+    """Triggered alert event with deduplication, contributors, and acknowledgement state (NR-5.1-A-T04..T06)."""
+    __tablename__ = "alert_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    rule_id = Column(Integer, ForeignKey("alert_rules.id", ondelete="CASCADE"), nullable=False, index=True)
+    run_id = Column(Integer, ForeignKey("alert_evaluation_runs.id", ondelete="SET NULL"), nullable=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    dedup_key = Column(String(160), nullable=False, index=True)
+    severity = Column(String(20), default="medium", nullable=False)
+    title = Column(String(255), nullable=False)
+    summary = Column(Text, nullable=False)
+    contributors_json = Column(JSON, nullable=True)
+    evidence_json = Column(JSON, nullable=True)
+    delivery_status = Column(String(30), default="pending", nullable=False)
+    delivered_to_json = Column(JSON, nullable=True)
+    status = Column(String(30), default="open", nullable=False, index=True)  # open | acknowledged | muted | resolved
+    acknowledged_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    acknowledged_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+
+class AlertFeedback(Base):
+    """False-positive or helpfulness feedback on an alert event (NR-5.1-A-T07)."""
+    __tablename__ = "alert_feedback"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_id = Column(Integer, ForeignKey("alert_events.id", ondelete="CASCADE"), nullable=False, index=True)
+    rule_id = Column(Integer, ForeignKey("alert_rules.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    is_false_positive = Column(Boolean, default=False, nullable=False)
+    comment = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
