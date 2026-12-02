@@ -17,6 +17,12 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Added — Evidence Explorer (NR-4.1-B) (2026-12-02)
+
+- **Backend Persistence & API (`backend/models.py`, `backend/migrations/versions/013_evidence_explorer.py`, `backend/routers/chat.py`, `backend/routers/evidence.py`, `backend/schemas.py`)**: Added `grounding_data` JSON column to `messages`, persisted grounding metadata in streaming and non-streaming chat paths, and exposed tenant-scoped `GET /api/evidence` (with `grounding_status`, `query_type`, and `search` filters) and `GET /api/evidence/{message_id}`.
+- **Frontend Inspector & Audit Page (`src/app/components/EvidenceInspector.tsx`, `src/app/pages/dashboard/ChatPage.tsx`, `src/app/pages/dashboard/EvidenceExplorerPage.tsx`, `src/app/routes.ts`, `src/app/components/DashboardLayout.tsx`)**: Added a shared `<EvidenceInspector />` component with Claims, Sources, and SQL Lineage tabs, wired an inline slide-over drawer into `ChatPage.tsx`, and added `/dashboard/evidence` for cross-session evidence auditing.
+- **Verification (`tests/test_evidence_explorer.py`)**: Verified `GET /api/evidence` filtering, detail retrieval, and cross-tenant 404 isolation.
+
 ### Changed — Marketing Landing Page Redesign & Product Context (2026-12-02)
 
 - **Marketing Page Redesign (`src/app/pages/LandingPage.tsx`)**: Redesigned the public landing page from scratch in a modern, 3D-animated B2B SaaS layout featuring a mouse-reactive 3D perspective hero stage (`Hero3DStage`) with interactive NL-to-SQL, RAG Documents, Schema ERD, and Embeddable Widget tabs, 4 core capability pillars, and an enterprise security guardrails section while preserving GitHub OAuth `?code=` callback and `/login` / `/signup` flows.
@@ -764,7 +770,13 @@ To maintain seamless multi-developer and AI agent collaboration:
   - Defined mandatory 4-step task lifecycle protocol for AI agents and human developers.
   - Added dedicated Archived / Completed Tasks tracking section.
 - **AI Agent Protocol & Instruction Standardization ([`AGENTS.md`](file:///d:/dataspeak/AGENTS.md), [`Guidelines.md`](file:///d:/dataspeak/docs/setup/Guidelines.md), [`AI_TASK_TEMPLATE.md`](file:///d:/dataspeak/docs/templates/AI_TASK_TEMPLATE.md))**:
-  - Codified Section 5.5 in `AGENTS.md`: Mandatory rules requiring agents to mark tasks as `[x]`, append completion metadata, move completed items to the Archived section in `todo.md`, and log updates under `## [Unreleased]` in `CHANGELOG.md`.
+  - Codified Section 5.5 in `AGENTS.md`: Mandatory rules requiring agents to mark tasks as `[x]`, append completion metadata, move completed items to the Archived section in `todo.md`, and log updates under `## [Unreleased]
+
+### Added — Evidence Explorer (NR-4.1-B) (2026-12-02)
+
+- **Backend Persistence & API (`backend/models.py`, `backend/migrations/versions/013_evidence_explorer.py`, `backend/routers/chat.py`, `backend/routers/evidence.py`, `backend/schemas.py`)**: Added `grounding_data` JSON column to `messages`, persisted grounding metadata in streaming and non-streaming chat paths, and exposed tenant-scoped `GET /api/evidence` (with `grounding_status`, `query_type`, and `search` filters) and `GET /api/evidence/{message_id}`.
+- **Frontend Inspector & Audit Page (`src/app/components/EvidenceInspector.tsx`, `src/app/pages/dashboard/ChatPage.tsx`, `src/app/pages/dashboard/EvidenceExplorerPage.tsx`, `src/app/routes.ts`, `src/app/components/DashboardLayout.tsx`)**: Added a shared `<EvidenceInspector />` component with Claims, Sources, and SQL Lineage tabs, wired an inline slide-over drawer into `ChatPage.tsx`, and added `/dashboard/evidence` for cross-session evidence auditing.
+- **Verification (`tests/test_evidence_explorer.py`)**: Verified `GET /api/evidence` filtering, detail retrieval, and cross-tenant 404 isolation.` in `CHANGELOG.md`.
   - Updated `Guidelines.md` and `AI_TASK_TEMPLATE.md` to enforce `todo.md` and `CHANGELOG.md` synchronization across all delegated agent tasks.
 
 - **Pyright / Pylance Static Typing Hardening & Test Isolation (`backend/routers/analytics.py`, `backend/services/document_db_profiler.py`, `backend/services/metric_adapter.py`, `backend/services/cache_service.py`, `tests/`, `scratch/`)**:

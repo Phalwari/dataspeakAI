@@ -80,6 +80,13 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: "evidence",
+        async lazy() {
+          const mod = await import("./pages/dashboard/EvidenceExplorerPage");
+          return { Component: mod.EvidenceExplorerPage };
+        },
+      },
+      {
         path: "upload-documents",
         Component: UploadDocumentsPage,
       },

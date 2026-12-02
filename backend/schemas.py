@@ -1510,3 +1510,36 @@ class GlossaryTermResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
+
+
+# --- Evidence Explorer (NR-4.1-B) ---
+
+
+class EvidenceItemSummary(BaseModel):
+    message_id: int
+    conversation_id: int
+    conversation_title: Optional[str] = None
+    query: str
+    answer_preview: str
+    query_type: str = "rag"
+    grounding_status: Optional[str] = None
+    grounding_confidence: Optional[float] = None
+    claim_coverage_ratio: Optional[float] = None
+    source_count: int = 0
+    has_sql: bool = False
+    created_at: datetime
+
+
+class EvidenceDetail(EvidenceItemSummary):
+    answer: str
+    sources: List[Dict[str, Any]] = Field(default_factory=list)
+    grounding_data: Optional[Dict[str, Any]] = None
+    sql_data: Optional[Dict[str, Any]] = None
+    sql_agent: Optional[Dict[str, Any]] = None
+
+
+class EvidenceListResponse(BaseModel):
+    items: List[EvidenceItemSummary]
+    total: int
+    limit: int
+    offset: int

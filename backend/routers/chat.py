@@ -1581,7 +1581,8 @@ def chat_endpoint(
                 content=full_answer,
                 sanitized_content=full_answer,
                 query_type=route_type,
-                metadata_json=msg_metadata
+                metadata_json=msg_metadata,
+                grounding_data=msg_metadata.get("grounding")
             )
             db.add(assistant_msg)
             conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
@@ -1646,7 +1647,8 @@ def chat_endpoint(
         content=assistant_answer,
         sanitized_content=assistant_answer,
         query_type=route_type,
-        metadata_json=msg_metadata
+        metadata_json=msg_metadata,
+        grounding_data=msg_metadata.get("grounding")
     )
     db.add(assistant_msg)
     conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
