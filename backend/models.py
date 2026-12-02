@@ -764,3 +764,33 @@ class SystemMetric(Base):
 
     connection = relationship("DatabaseConnection", back_populates="system_metrics")
 
+
+class GlossaryTerm(Base):
+    """Tenant-scoped business glossary term or approved metric definition."""
+    __tablename__ = "glossary_terms"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    connection_id = Column(Integer, ForeignKey("database_connections.id", ondelete="SET NULL"), nullable=True, index=True)
+    term = Column(String(150), nullable=False)
+    definition = Column(Text, nullable=False)
+    synonyms = Column(JSON, default=list)
+    sql_expression = Column(Text, nullable=True)
+    status = Column(String(20), default="draft", nullable=False, index=True)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    approved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        Index("idx_glossary_tenant_status", "tenant_id", "status"),
+        Index("idx_glossary_tenant_term", "tenant_id", "term"),
+    )
+
+    tenant = relationship("Tenant")
+    connection = relationship("DatabaseConnection")
+    creator = relationship("User", foreign_keys=[created_by])
+    approver = relationship("User", foreign_keys=[approved_by])
+
+

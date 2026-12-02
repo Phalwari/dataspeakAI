@@ -1411,6 +1411,43 @@ class ErdTable(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+# --- Business Glossary & Approved Metrics (NR-4.1-A / F-01) ---
+
+class GlossaryTermCreate(BaseModel):
+    term: str = Field(..., min_length=1, max_length=150)
+    definition: str = Field(..., min_length=1, max_length=4000)
+    synonyms: List[str] = Field(default_factory=list)
+    sql_expression: Optional[str] = Field(None, max_length=2000)
+    connection_id: Optional[int] = None
+
+
+class GlossaryTermUpdate(BaseModel):
+    term: Optional[str] = Field(None, min_length=1, max_length=150)
+    definition: Optional[str] = Field(None, min_length=1, max_length=4000)
+    synonyms: Optional[List[str]] = None
+    sql_expression: Optional[str] = Field(None, max_length=2000)
+    connection_id: Optional[int] = None
+
+
+class GlossaryTermResponse(BaseModel):
+    id: int
+    tenant_id: int
+    connection_id: Optional[int] = None
+    term: str
+    definition: str
+    synonyms: List[str] = Field(default_factory=list)
+    sql_expression: Optional[str] = None
+    status: str
+    created_by: Optional[int] = None
+    approved_by: Optional[int] = None
+    approved_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+
 class ErdRelationship(BaseModel):
     id: str
     kind: str = "foreign_key"  # "foreign_key" | "inferred"
@@ -1436,3 +1473,40 @@ class DatabaseErdResponse(BaseModel):
     relationships: List[ErdRelationship] = []
 
     model_config = ConfigDict(populate_by_name=True)
+
+
+# --- Business Glossary & Approved Metrics (NR-4.1-A / F-01) ---
+
+class GlossaryTermCreate(BaseModel):
+    term: str = Field(..., min_length=1, max_length=150)
+    definition: str = Field(..., min_length=1, max_length=4000)
+    synonyms: List[str] = Field(default_factory=list)
+    sql_expression: Optional[str] = Field(None, max_length=2000)
+    connection_id: Optional[int] = None
+
+
+class GlossaryTermUpdate(BaseModel):
+    term: Optional[str] = Field(None, min_length=1, max_length=150)
+    definition: Optional[str] = Field(None, min_length=1, max_length=4000)
+    synonyms: Optional[List[str]] = None
+    sql_expression: Optional[str] = Field(None, max_length=2000)
+    connection_id: Optional[int] = None
+
+
+class GlossaryTermResponse(BaseModel):
+    id: int
+    tenant_id: int
+    connection_id: Optional[int] = None
+    term: str
+    definition: str
+    synonyms: List[str] = Field(default_factory=list)
+    sql_expression: Optional[str] = None
+    status: str
+    created_by: Optional[int] = None
+    approved_by: Optional[int] = None
+    approved_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
