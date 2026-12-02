@@ -1,96 +1,749 @@
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { useEffect, useRef, useState } from 'react';
-import { motion, MotionConfig, useReducedMotion, useScroll, useTransform } from 'motion/react';
-import { ArrowDown, ArrowRight, ArrowUpRight, Check, ChevronDown, Database, FileText, Globe2, Menu, MessageSquareCode, Pause, Play, ShieldCheck, Sparkles, X } from 'lucide-react';
+import {
+  motion,
+  MotionConfig,
+  AnimatePresence,
+  useMotionValue,
+  useSpring,
+  useTransform,
+  useReducedMotion,
+} from 'motion/react';
+import {
+  ArrowUpRight,
+  Database,
+  FileText,
+  BarChart3,
+  MessageSquareCode,
+  ShieldCheck,
+  Sparkles,
+  Menu,
+  X,
+  CheckCircle2,
+  Lock,
+  Zap,
+  Globe,
+  Pause,
+  Play,
+  Terminal,
+  Layers,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE_URL } from '../config/api';
-import { ChatScene, RevenueChart, WidgetScene } from '../components/landing/ProductScenes';
-import { IntegrationCards } from '../components/landing/IntegrationCards';
-import './LandingPage.css';
 
-const faqs = [
-  ['What can I connect?', 'Connect PostgreSQL, MySQL, SQLite, MongoDB or Firebase, and upload CSV/Excel datasets or documents. Analysis capabilities depend on the selected source.'],
-  ['Does DataSpeakAI generate a whole dashboard?', 'Business Insights analyzes a selected database and table scope to produce available KPIs, charts, comparisons and summaries. Missing metrics are marked unavailable rather than invented. The walkthrough above uses sample data.'],
-  ['How is the chatbot different from a general AI chat?', 'DataSpeakAI answers using selected database and document context. SQL mode queries supported data sources, RAG searches documents, and Hybrid brings both together. You can inspect results and supporting sources.'],
-  ['Can I use it on my own website?', 'Yes. Configure your widget title, greeting, color and selected sources, then embed it using the script and publishable key from your dashboard. Approved website origins and verified visitor sessions control access.'],
-  ['Can I verify the AI’s answers?', 'Review the underlying data, generated queries and document citations where available. Grounding information helps you inspect evidence; important decisions still need your review.'],
+type StageTab = 'sql' | 'rag' | 'erd' | 'widget';
+
+const STAGE_TABS: { id: StageTab; label: string; icon: React.ReactNode }[] = [
+  { id: 'sql', label: 'NL-to-SQL', icon: <Database className="w-4 h-4" /> },
+  { id: 'rag', label: 'RAG Documents', icon: <FileText className="w-4 h-4" /> },
+  { id: 'erd', label: 'Schema ERD', icon: <Layers className="w-4 h-4" /> },
+  { id: 'widget', label: 'Embeddable Widget', icon: <MessageSquareCode className="w-4 h-4" /> },
 ];
 
-function Hero({ paused }: { paused: boolean }) {
-  const ref = useRef<HTMLElement>(null);
-  const reduced = useReducedMotion();
-  const { scrollYProgress } = useScroll({ target: ref, offset: ['start start', 'end start'] });
-  const y = useTransform(scrollYProgress, [0, 1], [0, 140]);
-  const rotate = useTransform(scrollYProgress, [0, .7], [-13, 0]);
-  const scale = useTransform(scrollYProgress, [0, .7], [1, 1.12]);
-  const disabled = paused || reduced;
-  return <section ref={ref} className="lp-hero">
-    <div className="lp-hero-atmosphere" aria-hidden="true"><div /><div /><div /></div>
-    <div className="lp-hero-copy"><span className="lp-overline"><span className="lp-dot" /> INTELLIGENCE, IN YOUR ELEMENT.</span><h1>Your data.<br /><span>Beyond limits.</span></h1><p>Ask bigger questions. See the whole picture.<br />One AI workspace for your databases, documents<br className="lp-desktop" /> and every decision that comes next.</p><div className="lp-actions"><Link className="lp-button" to="/signup">Get started <ArrowUpRight size={18} /></Link><a className="lp-text-link" href="#insights">Explore the experience <ArrowDown size={17} /></a></div></div>
-    <motion.div className="lp-hero-art" style={{ y: disabled ? 0 : y }}>
-      <div className="lp-metal-ring" aria-hidden="true" /><div className="lp-orbit-path" aria-hidden="true" />
-      <motion.div className="lp-hero-card lp-hero-card-main" style={{ rotate: disabled ? -6 : rotate, scale: disabled ? 1 : scale }}><div><span><Sparkles size={17} /> DataSpeakAI</span><span className="lp-overline">INSIGHTS</span></div><small>Clarity. On demand.</small><strong>$35,600</strong><span className="lp-hero-card-sub">Revenue · illustrative dataset</span><RevenueChart compact /><div className="lp-hero-card-bottom"><span>240 orders</span><span>6 months of possibilities ↗</span></div></motion.div>
-      <div className="lp-hero-card lp-hero-chat"><div><Sparkles size={16} /><b>Ask your data.</b></div><p>What’s driving our revenue?</p><span><Check size={13} /> Context connected. Ready to explore.</span></div>
-      <div className="lp-hero-source"><Database /><span>DATABASES<br /><b>Connected to possibility.</b></span></div>
-    </motion.div>
-    <div className="lp-hero-bottom"><span>DATABASES. DOCUMENTS. ONE CONVERSATION.</span><a href="#sources" aria-label="Explore data connections"><ArrowDown size={20} /></a><span>SCROLL TO DISCOVER</span></div>
-  </section>;
+function Hero3DStage({ stopMotion }: { stopMotion: boolean }) {
+  const [activeTab, setActiveTab] = useState<StageTab>('sql');
+  const stageRef = useRef<HTMLDivElement>(null);
+
+  const mouseX = useMotionValue(0);
+  const mouseY = useMotionValue(0);
+
+  const springConfig = { stiffness: 180, damping: 24, mass: 0.6 };
+  const rotateX = useSpring(useTransform(mouseY, [-0.5, 0.5], [7, -7]), springConfig);
+  const rotateY = useSpring(useTransform(mouseX, [-0.5, 0.5], [-8, 8]), springConfig);
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (stopMotion || !stageRef.current) return;
+    const rect = stageRef.current.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width - 0.5;
+    const y = (e.clientY - rect.top) / rect.height - 0.5;
+    mouseX.set(x);
+    mouseY.set(y);
+  };
+
+  const handleMouseLeave = () => {
+    mouseX.set(0);
+    mouseY.set(0);
+  };
+
+  return (
+    <div
+      ref={stageRef}
+      onMouseMove={handleMouseMove}
+      onMouseLeave={handleMouseLeave}
+      className="relative mx-auto mt-12 max-w-5xl"
+      style={{ perspective: 1200 }}
+    >
+      {/* Subtle 3D ambient depth glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -inset-6 rounded-3xl bg-gradient-to-tr from-blue-600/15 via-indigo-500/10 to-cyan-400/15 blur-2xl"
+      />
+
+      <motion.div
+        style={stopMotion ? undefined : { rotateX, rotateY, transformStyle: 'preserve-3d' }}
+        initial={stopMotion ? false : { opacity: 0, y: 24, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+        className="relative rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.14)] overflow-hidden"
+      >
+        {/* Window Chrome */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-slate-50/90 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <span className="h-3 w-3 rounded-full bg-slate-300" />
+            <span className="h-3 w-3 rounded-full bg-slate-300" />
+            <span className="h-3 w-3 rounded-full bg-slate-300" />
+            <span className="ml-3 text-xs font-medium text-slate-500">
+              DataSpeakAI Workspace · Synthetic Preview
+            </span>
+          </div>
+
+          {/* Interactive Stage Tabs */}
+          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/60 p-1">
+            {STAGE_TABS.map((tab) => {
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`relative flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    isActive
+                      ? 'text-slate-950'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {isActive && (
+                    <motion.span
+                      layoutId="stage-tab-pill"
+                      transition={{ type: 'spring', stiffness: 380, damping: 30 }}
+                      className="absolute inset-0 rounded-md bg-white shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center gap-1.5">
+                    {tab.icon}
+                    {tab.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Stage Body */}
+        <div className="p-5 sm:p-7 bg-white">
+          <AnimatePresence mode="wait">
+            {activeTab === 'sql' && (
+              <motion.div
+                key="sql"
+                initial={stopMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={stopMotion ? undefined : { opacity: 0, y: -8 }}
+                transition={{ duration: 0.25 }}
+                className="grid gap-6 lg:grid-cols-12 items-start text-left"
+              >
+                <div className="lg:col-span-5 space-y-4">
+                  <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-4">
+                    <div className="text-xs font-semibold uppercase tracking-wider text-blue-700 mb-1.5">
+                      Natural Language Query
+                    </div>
+                    <p className="text-sm font-medium text-slate-900">
+                      “Show Q3 revenue by region for active enterprise accounts, capped at 100 rows.”
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-200 bg-slate-950 p-4 text-slate-100">
+                    <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+                      <span className="flex items-center gap-1.5 font-mono">
+                        <Terminal className="w-3.5 h-3.5 text-blue-400" />
+                        Verified PostgreSQL
+                      </span>
+                      <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                        SELECT-only · 14ms
+                      </span>
+                    </div>
+                    <pre className="overflow-x-auto font-mono text-xs leading-relaxed text-slate-200">
+{`SELECT r.region_name,
+       SUM(o.amount_usd) AS q3_revenue
+FROM orders o
+JOIN accounts a ON a.id = o.account_id
+JOIN regions r ON r.id = a.region_id
+WHERE o.quarter = :quarter
+  AND a.tier = :tier
+GROUP BY r.region_name
+ORDER BY q3_revenue DESC
+LIMIT 100;`}
+                    </pre>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-slate-50/70 p-5">
+                  <div className="flex items-center justify-between mb-4">
+                    <div>
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        Q3 Revenue by Region
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Parameterized execution · Read-only connection
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      4 regions
+                    </span>
+                  </div>
+
+                  <div className="space-y-3">
+                    {[
+                      { region: 'North America', amount: '$482,400', pct: 88 },
+                      { region: 'EMEA', amount: '$341,900', pct: 64 },
+                      { region: 'APAC', amount: '$218,500', pct: 42 },
+                      { region: 'LATAM', amount: '$114,200', pct: 24 },
+                    ].map((row) => (
+                      <div key={row.region} className="space-y-1">
+                        <div className="flex justify-between text-xs font-medium">
+                          <span className="text-slate-700">{row.region}</span>
+                          <span className="tabular-nums text-slate-950">{row.amount}</span>
+                        </div>
+                        <div className="h-2.5 w-full rounded-full bg-slate-200/80 overflow-hidden">
+                          <motion.div
+                            initial={stopMotion ? false : { width: 0 }}
+                            animate={{ width: `${row.pct}%` }}
+                            transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+                            className="h-full rounded-full bg-gradient-to-r from-blue-600 to-indigo-500"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </motion.div>
+            )}
+
+            {activeTab === 'rag' && (
+              <motion.div
+                key="rag"
+                initial={stopMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={stopMotion ? undefined : { opacity: 0, y: -8 }}
+                transition={{ duration: 0.25 }}
+                className="grid gap-6 lg:grid-cols-12 text-left"
+              >
+                <div className="lg:col-span-5 space-y-3">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <div className="text-xs font-semibold text-slate-500 mb-2">
+                      Indexed Knowledge Base (FAISS)
+                    </div>
+                    <div className="space-y-2">
+                      {[
+                        { name: 'Q3_Board_Deck.pdf', chunks: '42 chunks · Gemini Vision OCR' },
+                        { name: 'Enterprise_SLA_2026.pdf', chunks: '18 chunks · pdfplumber' },
+                        { name: 'Security_Whitepaper.pdf', chunks: '29 chunks · all-MiniLM-L6-v2' },
+                      ].map((doc) => (
+                        <div
+                          key={doc.name}
+                          className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                        >
+                          <span className="font-medium text-slate-900">{doc.name}</span>
+                          <span className="text-slate-500">{doc.chunks}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-blue-700 mb-2">
+                    Cited Answer
+                  </div>
+                  <p className="text-sm leading-relaxed text-slate-700 mb-4">
+                    Per <span className="font-semibold text-slate-950">Enterprise_SLA_2026.pdf (p. 4)</span>,
+                    dedicated tenant clusters include a 99.95% uptime commitment and automated
+                    10-second SQL statement timeouts to prevent runaway analytical queries.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <span className="rounded-md bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 border border-blue-100">
+                      Source: Enterprise_SLA_2026.pdf · p.4
+                    </span>
+                    <span className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
+                      Cosine similarity: 0.91
+                    </span>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+
+            {activeTab === 'erd' && (
+              <motion.div
+                key="erd"
+                initial={stopMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={stopMotion ? undefined : { opacity: 0, y: -8 }}
+                transition={{ duration: 0.25 }}
+                className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-left"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      Catalog-First Schema Introspection
+                    </h3>
+                    <p className="text-xs text-slate-500">
+                      SQLAlchemy 2.0 bulk reflection across PostgreSQL, MySQL, and SQLite
+                    </p>
+                  </div>
+                  <span className="rounded-md bg-white px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200">
+                    3 tables · 2 foreign keys
+                  </span>
+                </div>
+                <div className="grid gap-4 sm:grid-cols-3">
+                  {[
+                    { table: 'accounts', cols: ['id (PK)', 'tenant_id', 'tier', 'region_id (FK)'] },
+                    { table: 'orders', cols: ['id (PK)', 'account_id (FK)', 'amount_usd', 'quarter'] },
+                    { table: 'regions', cols: ['id (PK)', 'region_name', 'currency'] },
+                  ].map((t) => (
+                    <div
+                      key={t.table}
+                      className="rounded-lg border border-slate-200 bg-white p-3.5 shadow-sm"
+                    >
+                      <div className="border-b border-slate-100 pb-2 mb-2 text-xs font-bold text-slate-900 font-mono">
+                        {t.table}
+                      </div>
+                      <ul className="space-y-1 text-xs font-mono text-slate-600">
+                        {t.cols.map((c) => (
+                          <li key={c}>{c}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </motion.div>
+            )}
+
+            {activeTab === 'widget' && (
+              <motion.div
+                key="widget"
+                initial={stopMotion ? false : { opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={stopMotion ? undefined : { opacity: 0, y: -8 }}
+                transition={{ duration: 0.25 }}
+                className="grid gap-6 lg:grid-cols-12 items-center text-left"
+              >
+                <div className="lg:col-span-6 space-y-3">
+                  <h3 className="text-base font-semibold text-slate-900">
+                    Embeddable, Origin-Checked AI Assistant
+                  </h3>
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    Drop a single script tag onto any site with a publishable{' '}
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono text-slate-900">
+                      pk_live_...
+                    </code>{' '}
+                    key. Sessions are signed with HMAC, rate-limited per IP, and streamed over SSE.
+                  </p>
+                  <div className="rounded-xl bg-slate-950 p-3.5 font-mono text-xs text-slate-200 overflow-x-auto">
+                    {`<script src="https://app.dataspeak.ai/widget.js" data-key="pk_live_..." async></script>`}
+                  </div>
+                </div>
+                <div className="lg:col-span-6 flex justify-center">
+                  <div className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden">
+                    <div className="bg-blue-600 px-4 py-3 text-white flex items-center justify-between">
+                      <span className="text-sm font-semibold">DataSpeakAI Assistant</span>
+                      <span className="h-2 w-2 rounded-full bg-emerald-300" />
+                    </div>
+                    <div className="p-4 space-y-3 bg-slate-50 text-xs">
+                      <div className="rounded-lg bg-white p-2.5 border border-slate-200 text-slate-700">
+                        Hi! Ask me anything about our docs or live product data.
+                      </div>
+                      <div className="ml-auto max-w-[85%] rounded-lg bg-blue-600 p-2.5 text-white">
+                        What is our Q3 enterprise SLA uptime?
+                      </div>
+                      <div className="rounded-lg bg-white p-2.5 border border-slate-200 text-slate-700">
+                        99.95% uptime commitment per Enterprise_SLA_2026.pdf.
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </motion.div>
+    </div>
+  );
 }
 
 export function LandingPage() {
   const navigate = useNavigate();
   const reduced = useReducedMotion();
   const [paused, setPaused] = useState(false);
-  const [menu, setMenu] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [hasScrolled, setHasScrolled] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const exchangeStarted = useRef(false);
+
   const stopMotion = paused || !!reduced;
+
   useEffect(() => {
     const updateHeader = () => setHasScrolled(window.scrollY > 8);
     updateHeader();
     window.addEventListener('scroll', updateHeader, { passive: true });
     return () => window.removeEventListener('scroll', updateHeader);
   }, []);
+
+  // Preserve GitHub OAuth ?code= callback
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get('code');
     if (!code || exchangeStarted.current) return;
     exchangeStarted.current = true;
+
     const exchange = async () => {
       setIsLoggingIn(true);
       try {
-        const response = await fetch(`${API_BASE_URL}/api/auth/github-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+        const response = await fetch(`${API_BASE_URL}/api/auth/github-login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code }),
+        });
         if (!response.ok) throw new Error('Login failed');
         const data = await response.json();
         if (!data.access_token) throw new Error('Missing token');
         localStorage.setItem('token', data.access_token);
         window.history.replaceState({}, document.title, window.location.pathname);
         navigate('/dashboard');
-      } catch { toast.error('GitHub sign-in could not be completed. Please try again.'); }
-      finally { setIsLoggingIn(false); }
+      } catch {
+        toast.error('GitHub sign-in could not be completed. Please try again.');
+      } finally {
+        setIsLoggingIn(false);
+      }
     };
+
     void exchange();
   }, [navigate]);
+
   useEffect(() => {
-    if (!menu) return;
-    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') { setMenu(false); document.getElementById('landing-menu-toggle')?.focus(); } };
+    if (!menuOpen) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMenuOpen(false);
+        document.getElementById('landing-menu-toggle')?.focus();
+      }
+    };
     window.addEventListener('keydown', close);
     return () => window.removeEventListener('keydown', close);
-  }, [menu]);
-  return <MotionConfig reducedMotion={stopMotion ? 'always' : 'user'}><div className="ds-landing" data-paused={stopMotion}>
-    <a className="lp-skip" href="#main">Skip to content</a>
-    {isLoggingIn && <div className="lp-login-overlay" role="status"><Sparkles /> Completing secure login…</div>}
-    <header className={`lp-nav${hasScrolled ? ' is-scrolled' : ''}`}><Link to="/" className="lp-brand" aria-label="DataSpeakAI home"><MessageSquareCode /><span>DataSpeak<span>AI</span></span></Link><nav id="landing-navigation" className={menu ? 'is-open' : ''} aria-label="Main navigation">{[['Platform', 'sources'], ['AI insights', 'insights'], ['AI chat', 'demo'], ['For your website', 'widget']].map(([label, id]) => <a key={id} href={`#${id}`} onClick={() => setMenu(false)}>{label}</a>)}</nav><div className="lp-nav-actions"><Link to="/login">Log in</Link><Link to="/signup" className="lp-button lp-small">Sign up <ArrowUpRight size={14} /></Link><button id="landing-menu-toggle" className="lp-menu" aria-expanded={menu} aria-controls="landing-navigation" aria-label={menu ? 'Close navigation' : 'Open navigation'} onClick={() => setMenu(!menu)}>{menu ? <X /> : <Menu />}</button></div></header>
-    <button className="lp-motion-toggle" aria-pressed={paused} onClick={() => setPaused(!paused)} aria-label={paused ? 'Resume animations' : 'Pause animations'} disabled={!!reduced}>{stopMotion ? <Play size={14} /> : <Pause size={14} />}<span>{reduced ? 'Reduced motion' : paused ? 'Resume motion' : 'Pause motion'}</span></button>
-    <main id="main"><Hero paused={stopMotion} />
-<section id="sources" className="lp-section lp-connections"><div className="lp-section-heading"><span className="lp-overline">ALL YOUR SOURCES. ALL YOUR POSSIBILITIES.</span><h2>Everything connects.<br /><span>Then everything clicks.</span></h2><p>From your first spreadsheet to your business database.<br />Bring the knowledge. We’ll help you find the answers.</p></div><IntegrationCards paused={stopMotion} /></section>
-      <section id="insights" className="lp-section lp-insights"><div className="lp-section-heading"><span className="lp-overline">FROM CONNECTED DATA TO A COMPLETE PICTURE</span><h2>The dashboard.<br /><span>Already thought through.</span></h2><p>Your KPIs. Your trends. Your next question.<br />Explore the approved Business Insights dashboard.</p></div><iframe className="lp-approved-dashboard" title="DataSpeakAI approved five-domain dashboard" src="/dashboards-5-domains.html" loading="lazy" /></section>
-      <section id="demo" className="lp-section lp-chat-section"><div className="lp-section-heading"><span className="lp-overline">MEET YOUR DATA’S BETTER HALF</span><h2>A conversation.<br /><span>A world of answers.</span></h2><p>Your chatbot already knows where to look.<br />Explore database answers, document evidence and hybrid context.</p></div><ChatScene paused={stopMotion} /><Link className="lp-button" to="/signup">Start your own conversation <ArrowUpRight size={17} /></Link></section>
-      <section id="widget" className="lp-section lp-widget-section"><div className="lp-section-heading"><span className="lp-overline">BUILT BY YOU. POWERED BY YOUR KNOWLEDGE.</span><h2>Your website.<br /><span>Now with answers.</span></h2><p>Make the assistant look at home. Give it your sources.<br />Take your AI from the workspace to your website.</p></div><WidgetScene paused={stopMotion} /></section>
-      <section id="security" className="lp-section lp-security"><div className="lp-security-art" aria-hidden="true"><div /><div /><ShieldCheck size={120} strokeWidth={.8} /><span>YOUR DATA, IN YOUR CONTROL</span></div><div><span className="lp-overline">OPEN POSSIBILITIES. DEFINED BOUNDARIES.</span><h2>Curiosity.<br /><span>With confidence.</span></h2><p>Keep conversations within your organization’s data access. Control roles, database permissions and the sources your website visitors can reach.</p><ul><li><Check size={17} /> Tenant-scoped data access</li><li><Check size={17} /> Safe database query controls</li><li><Check size={17} /> Origin-checked widget sessions</li></ul><a href="#faq" className="lp-text-link">Get to know the details <ArrowRight size={16} /></a></div></section>
-      <section className="lp-section lp-start"><span className="lp-overline">THREE STEPS. ONE BIG LEAP.</span><h2>Make your next move.</h2><div>{[['01', 'Connect.', 'Add a database, dataset or document.'], ['02', 'Explore.', 'Ask a question. Generate insights. Follow the evidence.'], ['03', 'Share.', 'Bring your team in, or put your assistant on your website.']].map(([n, t, p]) => <article key={n}><span>{n}</span><h3>{t}</h3><p>{p}</p></article>)}</div></section>
-      <section id="faq" className="lp-section lp-faq"><div><span className="lp-overline">A LITTLE MORE CLARITY</span><h2>Good questions.</h2></div><div>{faqs.map(([q, a]) => <details key={q}><summary>{q}<ChevronDown size={18} /></summary><p>{a}</p></details>)}</div></section>
-      <section className="lp-final"><div className="lp-final-orb" aria-hidden="true" /><span className="lp-overline">THE POSSIBILITIES ARE IN YOUR DATA</span><h2>Let’s find<br /><span>what’s next.</span></h2><Link to="/signup" className="lp-button">Get started with DataSpeakAI <ArrowUpRight size={18} /></Link></section>
-    </main><footer className="lp-footer"><div><Link className="lp-brand" to="/"><MessageSquareCode />DataSpeakAI</Link><p>A whole new conversation with your business.</p></div><nav aria-label="Footer"><a href="#sources">Connections</a><a href="#insights">Insights</a><a href="#demo">AI Chat</a><a href="#widget">Widget</a><a href="#faq">FAQs</a></nav><div className="lp-footer-bottom"><span>© {new Date().getFullYear()} DataSpeakAI</span><span><Globe2 size={14} /> Built for curious minds.</span></div></footer>
-  </div></MotionConfig>;
+  }, [menuOpen]);
+
+  return (
+    <MotionConfig reducedMotion={stopMotion ? 'always' : 'user'}>
+      <div className="min-h-screen bg-slate-50 text-slate-950 selection:bg-blue-600 selection:text-white">
+        <a
+          href="#main"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-lg focus:bg-blue-600 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+        >
+          Skip to content
+        </a>
+
+        {isLoggingIn && (
+          <div
+            role="status"
+            className="fixed inset-0 z-50 flex items-center justify-center gap-3 bg-white/90 backdrop-blur-sm text-sm font-medium text-slate-900"
+          >
+            <Sparkles className="w-5 h-5 text-blue-600 animate-spin" />
+            Completing secure login…
+          </div>
+        )}
+
+        {/* Sticky Navigation */}
+        <header
+          className={`sticky top-0 z-40 transition-all duration-200 ${
+            hasScrolled
+              ? 'border-b border-slate-200/80 bg-white/85 backdrop-blur-md shadow-sm'
+              : 'bg-transparent'
+          }`}
+        >
+          <div className="mx-auto flex max-w-6xl items-center justify-between px-4 sm:px-6 py-3.5">
+            <Link
+              to="/"
+              className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-950"
+              aria-label="DataSpeakAI home"
+            >
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
+                <MessageSquareCode className="w-5 h-5" />
+              </span>
+              <span>
+                DataSpeak<span className="text-blue-600">AI</span>
+              </span>
+            </Link>
+
+            <nav
+              id="landing-navigation"
+              aria-label="Main navigation"
+              className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600"
+            >
+              <a href="#platform" className="hover:text-slate-950 transition-colors">
+                Platform
+              </a>
+              <a href="#security" className="hover:text-slate-950 transition-colors">
+                Security
+              </a>
+              <a href="#widget" className="hover:text-slate-950 transition-colors">
+                Widget
+              </a>
+            </nav>
+
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                aria-pressed={paused}
+                onClick={() => setPaused(!paused)}
+                disabled={!!reduced}
+                aria-label={paused ? 'Resume animations' : 'Pause animations'}
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-950 disabled:opacity-50"
+              >
+                {stopMotion ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                <span>{reduced ? 'Reduced' : paused ? 'Resume' : 'Pause'}</span>
+              </button>
+
+              <Link
+                to="/login"
+                className="hidden sm:inline-flex text-sm font-medium text-slate-700 hover:text-slate-950 px-3 py-2"
+              >
+                Log in
+              </Link>
+              <Link
+                to="/signup"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors"
+              >
+                Sign up
+                <ArrowUpRight className="w-4 h-4" />
+              </Link>
+
+              <button
+                id="landing-menu-toggle"
+                type="button"
+                className="md:hidden rounded-lg border border-slate-200 bg-white p-2 text-slate-700"
+                aria-expanded={menuOpen}
+                aria-controls="mobile-navigation"
+                aria-label={menuOpen ? 'Close navigation' : 'Open navigation'}
+                onClick={() => setMenuOpen(!menuOpen)}
+              >
+                {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile Nav */}
+          {menuOpen && (
+            <div
+              id="mobile-navigation"
+              className="md:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-3"
+            >
+              <a
+                href="#platform"
+                onClick={() => setMenuOpen(false)}
+                className="block text-sm font-medium text-slate-700"
+              >
+                Platform
+              </a>
+              <a
+                href="#security"
+                onClick={() => setMenuOpen(false)}
+                className="block text-sm font-medium text-slate-700"
+              >
+                Security
+              </a>
+              <a
+                href="#widget"
+                onClick={() => setMenuOpen(false)}
+                className="block text-sm font-medium text-slate-700"
+              >
+                Widget
+              </a>
+              <Link
+                to="/login"
+                onClick={() => setMenuOpen(false)}
+                className="block text-sm font-medium text-slate-700"
+              >
+                Log in
+              </Link>
+            </div>
+          )}
+        </header>
+
+        <main id="main">
+          {/* Hero Section */}
+          <section className="relative overflow-hidden pt-14 pb-20 sm:pt-20 sm:pb-28 px-4 sm:px-6">
+            <div className="mx-auto max-w-4xl text-center">
+              <h1 className="text-4xl sm:text-6xl font-bold tracking-tight text-slate-950 leading-[1.08] text-balance">
+                Query your databases and documents in plain English.
+              </h1>
+              <p className="mx-auto mt-5 max-w-2xl text-base sm:text-lg text-slate-600 leading-relaxed">
+                DataSpeakAI connects PostgreSQL, MySQL, SQLite, and PDF knowledge bases into one
+                tenant-isolated workspace—generating verified SQL, schema ERDs, and cited answers
+                in seconds.
+              </p>
+
+              <div className="mt-8 flex flex-wrap items-center justify-center gap-3.5">
+                <Link
+                  to="/signup"
+                  className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-semibold text-white shadow-md shadow-blue-600/20 hover:bg-blue-700 transition-all"
+                >
+                  Start free
+                  <ArrowUpRight className="w-4 h-4" />
+                </Link>
+                <Link
+                  to="/login"
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-6 py-3.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
+                >
+                  Log in to workspace
+                </Link>
+              </div>
+            </div>
+
+            <Hero3DStage stopMotion={stopMotion} />
+          </section>
+
+          {/* 4 Core Pillars */}
+          <section id="platform" className="py-20 px-4 sm:px-6 bg-white border-y border-slate-200/80">
+            <div className="mx-auto max-w-6xl">
+              <div className="max-w-2xl mb-12">
+                <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-950">
+                  Built for analysts, operators, and engineering teams.
+                </h2>
+                <p className="mt-3 text-base text-slate-600">
+                  Every capability is designed for deterministic accuracy and multi-tenant isolation.
+                </p>
+              </div>
+
+              <div className="grid gap-6 md:grid-cols-2">
+                {[
+                  {
+                    icon: <Database className="w-5 h-5 text-blue-600" />,
+                    title: 'Natural Language to SQL',
+                    desc: 'Connect PostgreSQL, MySQL, or SQLite. Automatic schema introspection and catalog-first ERD mapping turn plain-English questions into parameterized, read-only SQL.',
+                  },
+                  {
+                    icon: <FileText className="w-5 h-5 text-indigo-600" />,
+                    title: 'Multi-Modal RAG Knowledge Base',
+                    desc: 'Upload PDFs and documents. LangChain chunking, FAISS vector search, pdfplumber table extraction, and Gemini Vision OCR deliver cited answers.',
+                  },
+                  {
+                    icon: <BarChart3 className="w-5 h-5 text-cyan-600" />,
+                    title: 'Interactive Schema & Insights',
+                    desc: 'Explore table relationships visually with @xyflow/react ERDs, inspect 100-row previews safely, and stream token-level explanations.',
+                  },
+                  {
+                    icon: <MessageSquareCode className="w-5 h-5 text-emerald-600" />,
+                    title: 'Embeddable Chatbot Widget',
+                    desc: 'Deploy a customizable assistant on any website with publishable pk_live_ keys, origin-checked HMAC sessions, and per-IP rate limiting.',
+                  },
+                ].map((pillar) => (
+                  <motion.div
+                    key={pillar.title}
+                    whileHover={stopMotion ? undefined : { y: -4 }}
+                    transition={{ type: 'spring', stiffness: 300, damping: 24 }}
+                    className="rounded-2xl border border-slate-200 bg-slate-50/60 p-7 hover:bg-white hover:shadow-lg hover:shadow-slate-900/5 transition-all"
+                  >
+                    <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-white border border-slate-200 shadow-sm">
+                      {pillar.icon}
+                    </div>
+                    <h3 className="text-lg font-semibold text-slate-950">{pillar.title}</h3>
+                    <p className="mt-2 text-sm leading-relaxed text-slate-600">{pillar.desc}</p>
+                  </motion.div>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Security & Guardrails */}
+          <section id="security" className="py-20 px-4 sm:px-6 bg-slate-50">
+            <div className="mx-auto max-w-6xl">
+              <div className="rounded-3xl bg-slate-950 text-white p-8 sm:p-12 shadow-xl">
+                <div className="max-w-2xl mb-10">
+                  <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                    Enterprise guardrails, enforced at every layer.
+                  </h2>
+                  <p className="mt-3 text-sm sm:text-base text-slate-300">
+                    DataSpeakAI never exposes raw database credentials or runs unparameterized queries.
+                  </p>
+                </div>
+
+                <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+                  {[
+                    {
+                      icon: <Lock className="w-5 h-5 text-blue-400" />,
+                      title: 'Parameterized SQL',
+                      text: 'Strict SELECT-only validation, identifier whitelisting, and 100-row preview caps.',
+                    },
+                    {
+                      icon: <Zap className="w-5 h-5 text-amber-400" />,
+                      title: 'Dual-Layer Timeouts',
+                      text: '10s engine statement timeouts paired with a 12s watchdog ceiling.',
+                    },
+                    {
+                      icon: <ShieldCheck className="w-5 h-5 text-emerald-400" />,
+                      title: 'Tenant Isolation',
+                      text: 'Every query, FAISS index, and API key is strictly scoped to its tenant.',
+                    },
+                    {
+                      icon: <Globe className="w-5 h-5 text-cyan-400" />,
+                      title: 'HMAC Widget Auth',
+                      text: 'Origin-checked publishable keys with 60-minute signed session tokens.',
+                    },
+                  ].map((item) => (
+                    <div key={item.title} className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+                      <div className="mb-3">{item.icon}</div>
+                      <h3 className="text-sm font-semibold text-white">{item.title}</h3>
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-400">{item.text}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Final CTA */}
+          <section id="widget" className="py-20 px-4 sm:px-6 bg-white border-t border-slate-200/80">
+            <div className="mx-auto max-w-3xl text-center">
+              <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-950">
+                Ready to make your data speak?
+              </h2>
+              <p className="mt-4 text-base text-slate-600">
+                Create your workspace, connect a database or upload a PDF, and run your first
+                natural-language query in minutes.
+              </p>
+              <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
+                <Link
+                  to="/signup"
+                  className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-7 py-3.5 text-sm font-semibold text-white shadow-md shadow-blue-600/20 hover:bg-blue-700 transition-colors"
+                >
+                  Sign up free
+                  <ArrowUpRight className="w-4 h-4" />
+                </Link>
+                <Link
+                  to="/login"
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-7 py-3.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
+                >
+                  Log in
+                </Link>
+              </div>
+            </div>
+          </section>
+        </main>
+
+        <footer className="border-t border-slate-200 bg-slate-50 py-8 px-4 sm:px-6">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
+            <div className="flex items-center gap-2 font-semibold text-slate-800">
+              <MessageSquareCode className="w-4 h-4 text-blue-600" />
+              DataSpeakAI
+            </div>
+            <div className="flex items-center gap-6">
+              <Link to="/login" className="hover:text-slate-900">
+                Log in
+              </Link>
+              <Link to="/signup" className="hover:text-slate-900">
+                Sign up
+              </Link>
+            </div>
+          </div>
+        </footer>
+      </div>
+    </MotionConfig>
+  );
 }

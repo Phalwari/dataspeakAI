@@ -17,6 +17,11 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Changed — Marketing Landing Page Redesign & Product Context (2026-12-02)
+
+- **Marketing Page Redesign (`src/app/pages/LandingPage.tsx`)**: Redesigned the public landing page from scratch in a modern, 3D-animated B2B SaaS layout featuring a mouse-reactive 3D perspective hero stage (`Hero3DStage`) with interactive NL-to-SQL, RAG Documents, Schema ERD, and Embeddable Widget tabs, 4 core capability pillars, and an enterprise security guardrails section while preserving GitHub OAuth `?code=` callback and `/login` / `/signup` flows.
+- **Product Context (`PRODUCT.md`)**: Captured durable product truth (platform, users, positioning, operating context, and security/multi-tenant constraints) via Impeccable `init`.
+
 ### Added — Business Glossary & Approved Metrics (NR-4.1-A / Feature F-01) (2026-12-02)
 
 - **Tenant-Scoped Business Glossary (`backend/models.py`, `backend/migrations/versions/012_business_glossary.py`, `backend/routers/glossary.py`)**: Added `GlossaryTerm` model and `/api/glossary` endpoints supporting `draft`, `approved`, and `deprecated` lifecycles. Any tenant member can propose draft terms, while only Tenant Admins (`require_tenant_admin`) can approve, deprecate, delete, or edit non-draft terms.
