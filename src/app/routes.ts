@@ -87,6 +87,13 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: "analyses",
+        async lazy() {
+          const mod = await import("./pages/dashboard/SavedAnalysesPage");
+          return { Component: mod.SavedAnalysesPage };
+        },
+      },
+      {
         path: "upload-documents",
         Component: UploadDocumentsPage,
       },
