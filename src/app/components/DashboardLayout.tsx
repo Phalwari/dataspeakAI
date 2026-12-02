@@ -62,6 +62,7 @@ const navigationGroups: NavSection[] = [
       { name: "Business Glossary", href: "/dashboard/glossary", icon: BookOpen },
       { name: "Evidence Explorer", href: "/dashboard/evidence", icon: ShieldCheck },
   { name: "Saved Analyses", href: "/dashboard/analyses", icon: BookmarkCheck },
+  { name: "Feedback & Eval", href: "/dashboard/feedback", icon: ShieldCheck },
       { name: "DB AI Insights", href: "/dashboard/insights", icon: Sparkles },
       { name: "CSV / File Analytics", href: "/dashboard/csv-analytics", icon: FileSpreadsheet },
       { name: "AI Insights", href: "/dashboard/ai-insights", icon: Lightbulb },

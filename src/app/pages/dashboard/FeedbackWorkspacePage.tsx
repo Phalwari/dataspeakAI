@@ -1,0 +1,532 @@
+import React, { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { API_BASE_URL } from "../../config/api";
+import {
+  MessageSquareWarning,
+  CheckCircle2,
+  Database,
+  GitCompare,
+  ShieldCheck,
+  RotateCcw,
+  Lock,
+  Play,
+  ArrowUpRight,
+} from "lucide-react";
+
+interface FeedbackItem {
+  id: number;
+  message_id: number;
+  category: string;
+  comment?: string;
+  user_correction?: string;
+  provenance_json?: Record<string, any>;
+  status: string;
+  disposition_notes?: string;
+  duplicate_of_feedback_id?: number;
+  created_at?: string;
+}
+
+interface EvalDataset {
+  id: number;
+  scope: string;
+  name: string;
+  version: string;
+  is_frozen: boolean;
+  case_count: number;
+}
+
+interface PromptVersion {
+  id: number;
+  name: string;
+  version_tag: string;
+  template_text: string;
+  model_name: string;
+  status: string;
+  rollback_parent_id?: number;
+}
+
+interface EvalRun {
+  id: number;
+  dataset_id: number;
+  prompt_version_id: number;
+  candidate_model_name: string;
+  status: string;
+  metrics_json?: {
+    total_cases?: number;
+    pass_count?: number;
+    quality_score?: number;
+    abstention_rate?: number;
+    avg_latency_ms?: number;
+    estimated_cost_usd?: number;
+  };
+}
+
+export function FeedbackWorkspacePage() {
+  const [activeTab, setActiveTab] = useState<"queue" | "datasets" | "governance">("queue");
+  const [feedbackList, setFeedbackList] = useState<FeedbackItem[]>([]);
+  const [datasets, setDatasets] = useState<EvalDataset[]>([]);
+  const [prompts, setPrompts] = useState<PromptVersion[]>([]);
+  const [runs, setRuns] = useState<EvalRun[]>([]);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [newDatasetName, setNewDatasetName] = useState("");
+  const [newPromptName, setNewPromptName] = useState("rag_synthesis");
+  const [newPromptTag, setNewPromptTag] = useState("");
+  const [newPromptText, setNewPromptText] = useState("");
+  const [newPromptModel, setNewPromptModel] = useState("gemini-2.5-flash");
+  const [selectedDatasetId, setSelectedDatasetId] = useState<number | "">("");
+  const [selectedPromptId, setSelectedPromptId] = useState<number | "">("");
+  const [baselineRunId, setBaselineRunId] = useState<number | "">("");
+  const [candidateRunId, setCandidateRunId] = useState<number | "">("");
+  const [comparison, setComparison] = useState<any>(null);
+
+  const authHeaders = () => ({
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${localStorage.getItem("token") || ""}`,
+  });
+
+  const loadAll = async () => {
+    try {
+      const [fbRes, dsRes, prRes, runRes] = await Promise.all([
+        fetch(`${API_BASE_URL}/api/feedback${statusFilter ? `?status=${statusFilter}` : ""}`, { headers: authHeaders() }),
+        fetch(`${API_BASE_URL}/api/evaluations/datasets`, { headers: authHeaders() }),
+        fetch(`${API_BASE_URL}/api/evaluations/prompts`, { headers: authHeaders() }),
+        fetch(`${API_BASE_URL}/api/evaluations/runs`, { headers: authHeaders() }),
+      ]);
+      if (fbRes.ok) setFeedbackList(await fbRes.json());
+      if (dsRes.ok) setDatasets(await dsRes.json());
+      if (prRes.ok) setPrompts(await prRes.json());
+      if (runRes.ok) setRuns(await runRes.json());
+    } catch {
+      toast.error("Failed to load feedback & evaluation workspace");
+    }
+  };
+
+  useEffect(() => {
+    loadAll();
+  }, [statusFilter]);
+
+  const handleTriage = async (id: number, status: string) => {
+    const res = await fetch(`${API_BASE_URL}/api/feedback/${id}/triage`, {
+      method: "PATCH",
+      headers: authHeaders(),
+      body: JSON.stringify({ status }),
+    });
+    if (res.ok) {
+      toast.success(`Feedback #${id} marked ${status}`);
+      loadAll();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      toast.error(err.detail || "Triage failed");
+    }
+  };
+
+  const handlePromoteFeedback = async (id: number) => {
+    const targetDs = datasets.find((d) => !d.is_frozen);
+    if (!targetDs) {
+      toast.error("Create an unfrozen evaluation dataset first");
+      return;
+    }
+    const res = await fetch(`${API_BASE_URL}/api/feedback/${id}/promote`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ dataset_id: targetDs.id, redact_pii: true }),
+    });
+    if (res.ok) {
+      toast.success(`Promoted feedback #${id} to ${targetDs.name} (PII redacted)`);
+      loadAll();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      toast.error(err.detail || "Promotion failed");
+    }
+  };
+
+  const handleCreateDataset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newDatasetName.trim()) return;
+    const res = await fetch(`${API_BASE_URL}/api/evaluations/datasets`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({ name: newDatasetName.trim(), version: "v1", scope: "tenant" }),
+    });
+    if (res.ok) {
+      setNewDatasetName("");
+      toast.success("Evaluation dataset created");
+      loadAll();
+    } else {
+      toast.error("Failed to create dataset");
+    }
+  };
+
+  const handleFreezeDataset = async (id: number) => {
+    const res = await fetch(`${API_BASE_URL}/api/evaluations/datasets/${id}/freeze`, {
+      method: "POST",
+      headers: authHeaders(),
+    });
+    if (res.ok) {
+      toast.success("Dataset frozen for reproducible comparisons");
+      loadAll();
+    }
+  };
+
+  const handleCreatePrompt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPromptTag.trim() || !newPromptText.trim()) return;
+    const res = await fetch(`${API_BASE_URL}/api/evaluations/prompts`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        name: newPromptName,
+        version_tag: newPromptTag.trim(),
+        template_text: newPromptText.trim(),
+        model_name: newPromptModel,
+      }),
+    });
+    if (res.ok) {
+      setNewPromptTag("");
+      setNewPromptText("");
+      toast.success("Draft prompt version created");
+      loadAll();
+    } else {
+      toast.error("Failed to create prompt version");
+    }
+  };
+
+  const handleRunEval = async () => {
+    if (!selectedDatasetId || !selectedPromptId) {
+      toast.error("Select both a dataset and a prompt version");
+      return;
+    }
+    const res = await fetch(`${API_BASE_URL}/api/evaluations/runs`, {
+      method: "POST",
+      headers: authHeaders(),
+      body: JSON.stringify({
+        dataset_id: Number(selectedDatasetId),
+        prompt_version_id: Number(selectedPromptId),
+      }),
+    });
+    if (res.ok) {
+      toast.success("Evaluation run completed");
+      loadAll();
+    } else {
+      toast.error("Evaluation run failed");
+    }
+  };
+
+  const handleCompareRuns = async () => {
+    if (!baselineRunId || !candidateRunId) return;
+    const res = await fetch(
+      `${API_BASE_URL}/api/evaluations/runs/compare?baseline_id=${baselineRunId}&candidate_id=${candidateRunId}`,
+      { headers: authHeaders() }
+    );
+    if (res.ok) setComparison(await res.json());
+  };
+
+  const handlePromotePrompt = async (id: number) => {
+    const res = await fetch(`${API_BASE_URL}/api/evaluations/prompts/${id}/promote`, {
+      method: "POST",
+      headers: authHeaders(),
+    });
+    if (res.ok) {
+      toast.success("Prompt version promoted to active");
+      loadAll();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      toast.error(err.detail || "Promotion requires reviewer/admin approval");
+    }
+  };
+
+  const handleRollbackPrompt = async (id: number) => {
+    const res = await fetch(`${API_BASE_URL}/api/evaluations/prompts/${id}/rollback`, {
+      method: "POST",
+      headers: authHeaders(),
+    });
+    if (res.ok) {
+      toast.success("Rolled back to previous prompt version");
+      loadAll();
+    } else {
+      const err = await res.json().catch(() => ({}));
+      toast.error(err.detail || "Rollback failed");
+    }
+  };
+
+  return (
+    <div className="p-6 max-w-7xl mx-auto space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <MessageSquareWarning className="w-6 h-6 text-indigo-600" />
+            Feedback & Evaluation Workspace
+          </h1>
+          <p className="text-sm text-slate-500 mt-1">
+            Triage analyst feedback, curate redacted regression datasets, and govern prompt/model promotions.
+          </p>
+        </div>
+        <div className="flex gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
+          {(["queue", "datasets", "governance"] as const).map((tab) => (
+            <button
+              key={tab}
+              onClick={() => setActiveTab(tab)}
+              className={`px-3 py-1.5 rounded-md text-sm font-medium capitalize transition ${
+                activeTab === tab
+                  ? "bg-white dark:bg-slate-900 text-indigo-600 shadow-sm"
+                  : "text-slate-600 dark:text-slate-300"
+              }`}
+            >
+              {tab === "queue" ? "Reviewer Queue" : tab === "datasets" ? "Eval Datasets" : "Candidate & Governance"}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {activeTab === "queue" && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-3">
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-3 py-2 border rounded-lg text-sm bg-white dark:bg-slate-900"
+            >
+              <option value="">All Statuses</option>
+              <option value="new">New</option>
+              <option value="triaged">Triaged</option>
+              <option value="accepted">Accepted</option>
+              <option value="duplicate">Duplicate</option>
+              <option value="promoted">Promoted</option>
+            </select>
+          </div>
+          <div className="bg-white dark:bg-slate-900 border rounded-xl overflow-hidden">
+            <table className="w-full text-sm text-left">
+              <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                <tr>
+                  <th className="p-3">ID</th>
+                  <th className="p-3">Category</th>
+                  <th className="p-3">Provenance</th>
+                  <th className="p-3">Comment / Correction</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {feedbackList.map((fb) => (
+                  <tr key={fb.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-800/40">
+                    <td className="p-3 font-mono">#{fb.id}</td>
+                    <td className="p-3 font-medium">{fb.category}</td>
+                    <td className="p-3 text-xs text-slate-500">
+                      <div>Model: {fb.provenance_json?.model_name || "—"}</div>
+                      <div>Req: {fb.provenance_json?.request_id || "—"}</div>
+                    </td>
+                    <td className="p-3 max-w-xs truncate">
+                      {fb.user_correction || fb.comment || "—"}
+                    </td>
+                    <td className="p-3">
+                      <span className="px-2 py-0.5 rounded-full text-xs bg-indigo-50 text-indigo-700">
+                        {fb.status}
+                      </span>
+                    </td>
+                    <td className="p-3 flex gap-2">
+                      <button
+                        onClick={() => handleTriage(fb.id, "accepted")}
+                        className="px-2 py-1 text-xs bg-emerald-50 text-emerald-700 rounded hover:bg-emerald-100 flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3 h-3" /> Accept
+                      </button>
+                      <button
+                        onClick={() => handlePromoteFeedback(fb.id)}
+                        className="px-2 py-1 text-xs bg-indigo-50 text-indigo-700 rounded hover:bg-indigo-100 flex items-center gap-1"
+                      >
+                        <ArrowUpRight className="w-3 h-3" /> Promote
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {feedbackList.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="p-6 text-center text-slate-400">
+                      No feedback items found.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {activeTab === "datasets" && (
+        <div className="space-y-4">
+          <form onSubmit={handleCreateDataset} className="flex gap-2">
+            <input
+              value={newDatasetName}
+              onChange={(e) => setNewDatasetName(e.target.value)}
+              placeholder="New evaluation dataset name..."
+              className="px-3 py-2 border rounded-lg text-sm flex-1 bg-white dark:bg-slate-900"
+            />
+            <button type="submit" className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium">
+              Create Dataset
+            </button>
+          </form>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {datasets.map((ds) => (
+              <div key={ds.id} className="p-4 border rounded-xl bg-white dark:bg-slate-900 flex justify-between items-center">
+                <div>
+                  <div className="font-semibold flex items-center gap-2">
+                    <Database className="w-4 h-4 text-indigo-600" />
+                    {ds.name} ({ds.version})
+                  </div>
+                  <div className="text-xs text-slate-500 mt-1">
+                    Scope: {ds.scope} • Cases: {ds.case_count} • {ds.is_frozen ? "Frozen" : "Mutable"}
+                  </div>
+                </div>
+                {!ds.is_frozen && (
+                  <button
+                    onClick={() => handleFreezeDataset(ds.id)}
+                    className="px-3 py-1.5 text-xs border rounded-lg flex items-center gap-1 hover:bg-slate-50"
+                  >
+                    <Lock className="w-3 h-3" /> Freeze
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {activeTab === "governance" && (
+        <div className="space-y-6">
+          <form onSubmit={handleCreatePrompt} className="p-4 border rounded-xl bg-white dark:bg-slate-900 space-y-3">
+            <h3 className="font-semibold text-sm">Create Draft Prompt Version</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                value={newPromptName}
+                onChange={(e) => setNewPromptName(e.target.value)}
+                placeholder="Prompt name"
+                className="px-3 py-2 border rounded-lg text-sm"
+              />
+              <input
+                value={newPromptTag}
+                onChange={(e) => setNewPromptTag(e.target.value)}
+                placeholder="Version tag (e.g. v2.1)"
+                className="px-3 py-2 border rounded-lg text-sm"
+              />
+              <input
+                value={newPromptModel}
+                onChange={(e) => setNewPromptModel(e.target.value)}
+                placeholder="Model name"
+                className="px-3 py-2 border rounded-lg text-sm"
+              />
+            </div>
+            <textarea
+              value={newPromptText}
+              onChange={(e) => setNewPromptText(e.target.value)}
+              placeholder="Prompt template text..."
+              rows={2}
+              className="w-full px-3 py-2 border rounded-lg text-sm"
+            />
+            <button type="submit" className="px-4 py-2 bg-indigo-600 text-white rounded-lg text-sm font-medium">
+              Save Draft
+            </button>
+          </form>
+
+          <div className="p-4 border rounded-xl bg-white dark:bg-slate-900 space-y-3">
+            <h3 className="font-semibold text-sm flex items-center gap-2">
+              <Play className="w-4 h-4 text-indigo-600" /> Run & Compare Candidates
+            </h3>
+            <div className="flex flex-wrap gap-2">
+              <select
+                value={selectedDatasetId}
+                onChange={(e) => setSelectedDatasetId(e.target.value ? Number(e.target.value) : "")}
+                className="px-3 py-2 border rounded-lg text-sm"
+              >
+                <option value="">Select Dataset</option>
+                {datasets.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name} ({d.version})</option>
+                ))}
+              </select>
+              <select
+                value={selectedPromptId}
+                onChange={(e) => setSelectedPromptId(e.target.value ? Number(e.target.value) : "")}
+                className="px-3 py-2 border rounded-lg text-sm"
+              >
+                <option value="">Select Prompt Version</option>
+                {prompts.map((p) => (
+                  <option key={p.id} value={p.id}>{p.name} {p.version_tag} ({p.model_name})</option>
+                ))}
+              </select>
+              <button onClick={handleRunEval} className="px-4 py-2 bg-emerald-600 text-white rounded-lg text-sm">
+                Run Evaluation
+              </button>
+            </div>
+
+            {runs.length >= 2 && (
+              <div className="pt-3 border-t flex flex-wrap items-center gap-2">
+                <GitCompare className="w-4 h-4 text-slate-500" />
+                <select
+                  value={baselineRunId}
+                  onChange={(e) => setBaselineRunId(e.target.value ? Number(e.target.value) : "")}
+                  className="px-2 py-1.5 border rounded text-sm"
+                >
+                  <option value="">Baseline Run</option>
+                  {runs.map((r) => (
+                    <option key={r.id} value={r.id}>Run #{r.id} ({r.candidate_model_name})</option>
+                  ))}
+                </select>
+                <select
+                  value={candidateRunId}
+                  onChange={(e) => setCandidateRunId(e.target.value ? Number(e.target.value) : "")}
+                  className="px-2 py-1.5 border rounded text-sm"
+                >
+                  <option value="">Candidate Run</option>
+                  {runs.map((r) => (
+                    <option key={r.id} value={r.id}>Run #{r.id} ({r.candidate_model_name})</option>
+                  ))}
+                </select>
+                <button onClick={handleCompareRuns} className="px-3 py-1.5 bg-slate-800 text-white rounded text-sm">
+                  Compare
+                </button>
+                {comparison && (
+                  <div className="w-full mt-2 p-3 bg-slate-50 dark:bg-slate-800 rounded-lg text-xs grid grid-cols-4 gap-2">
+                    <div>Quality Δ: <strong>{comparison.deltas.quality_score}</strong></div>
+                    <div>Abstention Δ: <strong>{comparison.deltas.abstention_rate}</strong></div>
+                    <div>Latency Δ: <strong>{comparison.deltas.avg_latency_ms} ms</strong></div>
+                    <div>Cost Δ: <strong>${comparison.deltas.estimated_cost_usd}</strong></div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            {prompts.map((p) => (
+              <div key={p.id} className="p-3 border rounded-xl bg-white dark:bg-slate-900 flex justify-between items-center">
+                <div>
+                  <div className="font-medium text-sm">
+                    {p.name} <span className="font-mono text-xs text-slate-500">{p.version_tag}</span> • {p.model_name}
+                  </div>
+                  <div className="text-xs text-slate-500">Status: {p.status}</div>
+                </div>
+                <div className="flex gap-2">
+                  {p.status !== "active" && (
+                    <button
+                      onClick={() => handlePromotePrompt(p.id)}
+                      className="px-3 py-1 text-xs bg-indigo-600 text-white rounded flex items-center gap-1"
+                    >
+                      <ShieldCheck className="w-3 h-3" /> Promote
+                    </button>
+                  )}
+                  {p.status === "active" && p.rollback_parent_id && (
+                    <button
+                      onClick={() => handleRollbackPrompt(p.id)}
+                      className="px-3 py-1 text-xs bg-amber-600 text-white rounded flex items-center gap-1"
+                    >
+                      <RotateCcw className="w-3 h-3" /> Rollback
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

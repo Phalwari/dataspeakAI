@@ -94,6 +94,13 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: "feedback",
+        async lazy() {
+          const mod = await import("./pages/dashboard/FeedbackWorkspacePage");
+          return { Component: mod.FeedbackWorkspacePage };
+        },
+      },
+      {
         path: "upload-documents",
         Component: UploadDocumentsPage,
       },
