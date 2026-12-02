@@ -875,3 +875,103 @@ class AnalysisRun(Base):
 
 
 
+
+
+class MessageFeedback(Base):
+    """User feedback on an assistant message with sanitized provenance and triage state (NR-4.2-B)."""
+    __tablename__ = "message_feedback"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    message_id = Column(Integer, ForeignKey("messages.id", ondelete="CASCADE"), nullable=False, index=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True)
+    category = Column(String(50), nullable=False, index=True)  # wrong_calculation | wrong_source | missing_answer | unsafe_access | unclear_response
+    comment = Column(Text, nullable=True)
+    user_correction = Column(Text, nullable=True)
+    provenance_json = Column(JSON, nullable=True)
+    status = Column(String(30), default="new", nullable=False, index=True)  # new | triaged | accepted | rejected | duplicate | promoted
+    assigned_to_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    disposition_notes = Column(Text, nullable=True)
+    duplicate_of_feedback_id = Column(Integer, ForeignKey("message_feedback.id", ondelete="SET NULL"), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant")
+    user = relationship("User", foreign_keys=[user_id])
+    assigned_to = relationship("User", foreign_keys=[assigned_to_user_id])
+    message = relationship("Message")
+    conversation = relationship("Conversation")
+
+
+class EvaluationDataset(Base):
+    """Versioned evaluation dataset for regression testing and candidate comparison (NR-4.2-B)."""
+    __tablename__ = "evaluation_datasets"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True, index=True)
+    scope = Column(String(20), default="tenant", nullable=False, index=True)  # tenant | shared
+    name = Column(String(200), nullable=False)
+    version = Column(String(50), default="v1", nullable=False)
+    description = Column(Text, nullable=True)
+    is_frozen = Column(Boolean, default=False, nullable=False)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+    cases = relationship("EvaluationCase", back_populates="dataset", cascade="all, delete-orphan")
+
+
+class EvaluationCase(Base):
+    """Executable regression case promoted from reviewed feedback or authored directly (NR-4.2-B)."""
+    __tablename__ = "evaluation_cases"
+
+    id = Column(Integer, primary_key=True, index=True)
+    dataset_id = Column(Integer, ForeignKey("evaluation_datasets.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_feedback_id = Column(Integer, ForeignKey("message_feedback.id", ondelete="SET NULL"), nullable=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True, index=True)
+    is_redacted = Column(Boolean, default=False, nullable=False)
+    redacted_query = Column(Text, nullable=False)
+    redacted_context = Column(Text, nullable=True)
+    expected_answer = Column(Text, nullable=True)
+    expected_sql = Column(Text, nullable=True)
+    expected_source_ids_json = Column(JSON, nullable=True)
+    assertions_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+    dataset = relationship("EvaluationDataset", back_populates="cases")
+
+
+class PromptVersion(Base):
+    """Versioned prompt & model configuration with review-gated promotion and rollback (NR-4.2-B)."""
+    __tablename__ = "prompt_versions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True, index=True)
+    name = Column(String(100), nullable=False, index=True)
+    version_tag = Column(String(50), nullable=False)
+    template_text = Column(Text, nullable=False)
+    model_name = Column(String(100), default="gemini-3-flash", nullable=False)
+    status = Column(String(30), default="draft", nullable=False, index=True)  # draft | active | archived | rolled_back
+    rollback_parent_id = Column(Integer, ForeignKey("prompt_versions.id", ondelete="SET NULL"), nullable=True)
+    approved_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+
+class EvaluationRun(Base):
+    """Evaluation run comparing a prompt/model candidate against a fixed dataset (NR-4.2-B)."""
+    __tablename__ = "evaluation_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    dataset_id = Column(Integer, ForeignKey("evaluation_datasets.id", ondelete="CASCADE"), nullable=False, index=True)
+    prompt_version_id = Column(Integer, ForeignKey("prompt_versions.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True, index=True)
+    candidate_model_name = Column(String(100), nullable=False)
+    status = Column(String(20), default="completed", nullable=False, index=True)
+    metrics_json = Column(JSON, nullable=True)
+    case_results_json = Column(JSON, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    completed_at = Column(DateTime, default=utc_now)

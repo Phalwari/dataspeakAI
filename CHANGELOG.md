@@ -17,6 +17,13 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Added — Feedback & Evaluation Workspace (NR-4.2-B) (2026-12-02)
+
+- **Database & Schemas (`backend/models.py`, `backend/migrations/versions/015_feedback_evaluation.py`, `backend/schemas.py`)**: Added `MessageFeedback`, `EvaluationDataset`, `EvaluationCase`, `PromptVersion`, and `EvaluationRun` models covering categorized feedback, sanitized provenance, reviewer triage, PII-redacted evaluation cases, and review-gated prompt/model versioning with rollback references.
+- **Evaluation, Redaction & Governance (`backend/services/evaluation_service.py`, `backend/routers/feedback.py`, `backend/routers/evaluations.py`, `backend/main.py`)**: Implemented `/api/feedback` (submission, triage, duplicate linking, redacted promotion to eval cases) and `/api/evaluations` (dataset freeze, candidate comparison runs, and reviewer-gated prompt promotion/rollback).
+- **Frontend Workspace (`src/app/pages/dashboard/FeedbackWorkspacePage.tsx`, `src/app/routes.ts`, `src/app/components/DashboardLayout.tsx`)**: Added `/dashboard/feedback` with Reviewer Queue, Eval Datasets, and Candidate & Governance tabs.
+- **Verification (`tests/test_feedback_evaluation.py`)**: Verified feedback capture, secret/PII redaction, reviewer RBAC, duplicate linking, dataset freezing, candidate comparison deltas, and prompt promotion/rollback.
+
 ### Added — Saved Analyses & Scheduled Reports (NR-4.2-A) (2026-12-02)
 
 - **Database & Schemas (`backend/models.py`, `backend/migrations/versions/014_saved_analyses.py`, `backend/schemas.py`)**: Added `SavedAnalysis`, `AnalysisSchedule`, and `AnalysisRun` models with tenant isolation, auto-versioning, private-by-default visibility, timezone-aware recurrence, and unique `run_key` idempotency.
@@ -778,6 +785,13 @@ To maintain seamless multi-developer and AI agent collaboration:
   - Added dedicated Archived / Completed Tasks tracking section.
 - **AI Agent Protocol & Instruction Standardization ([`AGENTS.md`](file:///d:/dataspeak/AGENTS.md), [`Guidelines.md`](file:///d:/dataspeak/docs/setup/Guidelines.md), [`AI_TASK_TEMPLATE.md`](file:///d:/dataspeak/docs/templates/AI_TASK_TEMPLATE.md))**:
   - Codified Section 5.5 in `AGENTS.md`: Mandatory rules requiring agents to mark tasks as `[x]`, append completion metadata, move completed items to the Archived section in `todo.md`, and log updates under `## [Unreleased]
+
+### Added — Feedback & Evaluation Workspace (NR-4.2-B) (2026-12-02)
+
+- **Database & Schemas (`backend/models.py`, `backend/migrations/versions/015_feedback_evaluation.py`, `backend/schemas.py`)**: Added `MessageFeedback`, `EvaluationDataset`, `EvaluationCase`, `PromptVersion`, and `EvaluationRun` models covering categorized feedback, sanitized provenance, reviewer triage, PII-redacted evaluation cases, and review-gated prompt/model versioning with rollback references.
+- **Evaluation, Redaction & Governance (`backend/services/evaluation_service.py`, `backend/routers/feedback.py`, `backend/routers/evaluations.py`, `backend/main.py`)**: Implemented `/api/feedback` (submission, triage, duplicate linking, redacted promotion to eval cases) and `/api/evaluations` (dataset freeze, candidate comparison runs, and reviewer-gated prompt promotion/rollback).
+- **Frontend Workspace (`src/app/pages/dashboard/FeedbackWorkspacePage.tsx`, `src/app/routes.ts`, `src/app/components/DashboardLayout.tsx`)**: Added `/dashboard/feedback` with Reviewer Queue, Eval Datasets, and Candidate & Governance tabs.
+- **Verification (`tests/test_feedback_evaluation.py`)**: Verified feedback capture, secret/PII redaction, reviewer RBAC, duplicate linking, dataset freezing, candidate comparison deltas, and prompt promotion/rollback.
 
 ### Added — Saved Analyses & Scheduled Reports (NR-4.2-A) (2026-12-02)
 

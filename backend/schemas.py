@@ -1642,3 +1642,160 @@ class AnalysisRunOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# ==========================================
+# NR-4.2-B: Feedback & Evaluation Workspace
+# ==========================================
+
+FEEDBACK_CATEGORIES = (
+    "wrong_calculation",
+    "wrong_source",
+    "missing_answer",
+    "unsafe_access",
+    "unclear_response",
+)
+
+FEEDBACK_STATUSES = ("new", "triaged", "accepted", "rejected", "duplicate", "promoted")
+
+
+class FeedbackCreate(BaseModel):
+    message_id: int
+    category: str = Field(..., description="One of wrong_calculation, wrong_source, missing_answer, unsafe_access, unclear_response")
+    comment: Optional[str] = None
+    user_correction: Optional[str] = None
+
+
+class FeedbackTriageRequest(BaseModel):
+    status: str
+    assigned_to_user_id: Optional[int] = None
+    disposition_notes: Optional[str] = None
+    duplicate_of_feedback_id: Optional[int] = None
+    user_correction: Optional[str] = None
+
+
+class FeedbackPromoteRequest(BaseModel):
+    dataset_id: int
+    redact_pii: bool = True
+    expected_answer: Optional[str] = None
+    expected_sql: Optional[str] = None
+    expected_source_ids: Optional[List[int]] = None
+    assertions: Optional[Dict[str, Any]] = None
+
+
+class FeedbackResponse(BaseModel):
+    id: int
+    tenant_id: int
+    user_id: int
+    message_id: int
+    conversation_id: int
+    category: str
+    comment: Optional[str] = None
+    user_correction: Optional[str] = None
+    provenance_json: Optional[Dict[str, Any]] = None
+    status: str
+    assigned_to_user_id: Optional[int] = None
+    disposition_notes: Optional[str] = None
+    duplicate_of_feedback_id: Optional[int] = None
+    reviewed_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class EvaluationDatasetCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=200)
+    version: str = Field(default="v1", max_length=50)
+    scope: str = Field(default="tenant", description="tenant | shared")
+    description: Optional[str] = None
+
+
+class EvaluationDatasetResponse(BaseModel):
+    id: int
+    tenant_id: Optional[int] = None
+    scope: str
+    name: str
+    version: str
+    description: Optional[str] = None
+    is_frozen: bool
+    case_count: int = 0
+    created_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class EvaluationCaseCreate(BaseModel):
+    redacted_query: str = Field(..., min_length=1)
+    redacted_context: Optional[str] = None
+    expected_answer: Optional[str] = None
+    expected_sql: Optional[str] = None
+    expected_source_ids: Optional[List[int]] = None
+    assertions: Optional[Dict[str, Any]] = None
+    is_redacted: bool = True
+
+
+class EvaluationCaseResponse(BaseModel):
+    id: int
+    dataset_id: int
+    source_feedback_id: Optional[int] = None
+    tenant_id: Optional[int] = None
+    is_redacted: bool
+    redacted_query: str
+    redacted_context: Optional[str] = None
+    expected_answer: Optional[str] = None
+    expected_sql: Optional[str] = None
+    expected_source_ids_json: Optional[List[int]] = None
+    assertions_json: Optional[Dict[str, Any]] = None
+    created_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class PromptVersionCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=100)
+    version_tag: str = Field(..., min_length=1, max_length=50)
+    template_text: str = Field(..., min_length=1)
+    model_name: str = Field(default="gemini-3-flash", max_length=100)
+
+
+class PromptVersionResponse(BaseModel):
+    id: int
+    tenant_id: Optional[int] = None
+    name: str
+    version_tag: str
+    template_text: str
+    model_name: str
+    status: str
+    rollback_parent_id: Optional[int] = None
+    approved_by_user_id: Optional[int] = None
+    approved_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class EvaluationRunCreate(BaseModel):
+    dataset_id: int
+    prompt_version_id: int
+    candidate_model_name: Optional[str] = None
+
+
+class EvaluationRunResponse(BaseModel):
+    id: int
+    dataset_id: int
+    prompt_version_id: int
+    tenant_id: Optional[int] = None
+    candidate_model_name: str
+    status: str
+    metrics_json: Optional[Dict[str, Any]] = None
+    case_results_json: Optional[List[Dict[str, Any]]] = None
+    created_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
