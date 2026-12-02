@@ -38,4 +38,4 @@ groq
 langchain-groq
 pymongo
 sqlglot
-alembic>=1.13.0
+alembic>=1.20.1
