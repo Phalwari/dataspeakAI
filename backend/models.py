@@ -1282,3 +1282,62 @@ class TenantRecoveryToken(Base):
     tenant = relationship("Tenant")
     user = relationship("User", foreign_keys=[user_id])
     created_by = relationship("User", foreign_keys=[created_by_user_id])
+
+
+# --- Reconciled Usage Ledger & Atomic Quota Reservations (NR-3.1-B) ---
+
+
+class UsageReservation(Base):
+    """Atomic pre-execution monthly quota reservation with TTL expiry (NR-3.1-B)."""
+    __tablename__ = "usage_reservations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    request_id = Column(String(128), unique=True, index=True, nullable=False)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    feature = Column(String(64), nullable=False, default="query")
+    billing_period = Column(String(16), nullable=False, index=True)
+    reserved_units = Column(Integer, nullable=False, default=1)
+    status = Column(String(24), nullable=False, default="reserved", index=True)
+    expires_at = Column(DateTime, nullable=False, index=True)
+    settled_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+    __table_args__ = (
+        Index("idx_usage_res_tenant_period_status", "tenant_id", "billing_period", "status"),
+    )
+
+    tenant = relationship("Tenant")
+    user = relationship("User", foreign_keys=[user_id])
+
+
+class UsageLedgerEntry(Base):
+    """Idempotent provider-measured and operational usage ledger (NR-3.1-B)."""
+    __tablename__ = "usage_ledger_entries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    request_id = Column(String(128), nullable=False, index=True)
+    attempt_number = Column(Integer, nullable=False, default=1)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    feature = Column(String(64), nullable=False, default="query")
+    billing_period = Column(String(16), nullable=False, index=True)
+    provider = Column(String(64), nullable=True)
+    model_name = Column(String(128), nullable=True)
+    provider_input_tokens = Column(Integer, nullable=True)
+    provider_output_tokens = Column(Integer, nullable=True)
+    provider_total_tokens = Column(Integer, nullable=True)
+    is_estimated = Column(Boolean, nullable=False, default=False)
+    billable_units = Column(Integer, nullable=False, default=0)
+    operational_cost_usd = Column(Float, nullable=False, default=0.0)
+    outcome = Column(String(24), nullable=False, default="completed", index=True)
+    metadata_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+    __table_args__ = (
+        UniqueConstraint("request_id", "attempt_number", name="uq_usage_ledger_req_attempt"),
+        Index("idx_usage_ledger_tenant_period", "tenant_id", "billing_period"),
+    )
+
+    tenant = relationship("Tenant")
+    user = relationship("User", foreign_keys=[user_id])

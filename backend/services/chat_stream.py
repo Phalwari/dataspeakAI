@@ -35,7 +35,9 @@ async def stream_chat_response(
     query_type: str = "rag",
     on_complete: Optional[Callable[[str], Any]] = None,
     message_id: Optional[int] = None,
-    static_fallback: Optional[str] = None
+    static_fallback: Optional[str] = None,
+    stream_lease_id: Optional[str] = None,
+    on_abort: Optional[Callable[[str], Any]] = None,
 ) -> AsyncGenerator[str, None]:
     """
     Yields real-time Server-Sent Events (SSE) lines from the LLM token stream.
@@ -149,6 +151,7 @@ async def stream_chat_response(
                 final_payload["sql_agent"] = static_sql_agent
             if static_suggestions is not None:
                 final_payload["suggestions"] = static_suggestions
+            completed_normally = True
             yield f"data: {json.dumps(final_payload)}\n\n"
             return
 
@@ -177,7 +180,6 @@ async def stream_chat_response(
         full_answer = "".join(collected_tokens)
         if not full_answer.strip():
             raise RuntimeError("AI provider returned no answer")
-        completed_normally = True
 
         # Notify completion callback (e.g. to persist assistant message & QueryLog)
         returned_msg_id = message_id
@@ -211,6 +213,8 @@ async def stream_chat_response(
                 })
                 yield f"data: {err_payload}\n\n"
                 return
+
+        completed_normally = True
 
         # Construct backward-compatible done payload
         sources_list = []
@@ -255,6 +259,7 @@ async def stream_chat_response(
             yield f"data: {err_payload}\n\n"
         else:
             if static_fallback:
+                fallback_completed = False
                 async for event in stream_chat_response(
                     request=request, conversation_id=conversation_id,
                     user_query=user_query, prompt="", tenant_id=tenant_id,
@@ -262,7 +267,16 @@ async def stream_chat_response(
                     query_type=query_type, on_complete=on_complete,
                     message_id=message_id, static_fallback=static_fallback,
                 ):
+                    if event.startswith("data: "):
+                        try:
+                            ev_data = json.loads(event[6:].strip())
+                            if ev_data.get("done") is True and "error" not in ev_data:
+                                fallback_completed = True
+                        except Exception:
+                            pass
                     yield event
+                if fallback_completed:
+                    completed_normally = True
             else:
                 # Preserve pre-first-token failover for callers without a fallback.
                 raise ex
@@ -275,7 +289,19 @@ async def stream_chat_response(
                 await token_stream.aclose()
         except Exception:
             logger.warning("Upstream stream cleanup failed", exc_info=False)
-        # Guarantee widget concurrent stream slot release
+        # Notify abort callback if stream did not complete normally (e.g. client disconnect/error)
+        if not completed_normally and on_abort is not None:
+            try:
+                if inspect.iscoroutinefunction(on_abort):
+                    await on_abort("cancelled")
+                else:
+                    await asyncio.to_thread(on_abort, "cancelled")
+            except Exception:
+                logger.warning("Stream abort callback failed", exc_info=False)
+        # Guarantee widget concurrent stream slot/lease release
         if public_key and not slot_released:
-            widget_limiter.release_stream(public_key)
+            if stream_lease_id:
+                widget_limiter.release_stream_lease(public_key, stream_lease_id)
+            else:
+                widget_limiter.release_stream(public_key)
             slot_released = True

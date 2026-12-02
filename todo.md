@@ -90,12 +90,12 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | NR3 / Phase NR-5 — Automation and enterprise capabilities |
-| Planning status | **NR-5.2-A (SSO, provisioning, and audit history) COMPLETED & VERIFIED (2026-12-02)**; Next: **NR-5.2-B (Subscriptions, billing, and budgets — requires NR-3.1-B reconciled usage ledger)** |
-| Baseline revision / working directory | `5e6d837` (`origin/main` synced) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\recent_prs_status_overview` |
+| Planning status | **NR-3.1-B (Atomic Limits & Usage Ledger) COMPLETED & VERIFIED (2026-12-02)**; Next: **NR-5.2-B (Subscriptions, billing, and budgets — unblocked)** |
+| Baseline revision / working directory | `1126081` (`recent_prs_status_overview` / PR #29) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\recent_prs_status_overview` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `NR-3.1-B / NR-5.2-B-T01` |
-| Last update | 2026-12-02 — Completed & verified NR-5.2-A (OIDC SSO, SCIM 2.0, session revocation, ownership transfer, and audit history); Next: NR-5.2-B (requires NR-3.1-B). |
+| First ready task | `NR-5.2-B-T01` |
+| Last update | 2026-12-02 — Completed & verified NR-3.1-B (atomic quota reservations, lease-based limits, and reconciled usage ledger); Next: NR-5.2-B (unblocked). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
@@ -663,6 +663,8 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **NR-3.1-B** — Implement Atomic Limits, Reconciled Usage Ledger & Cost Controls (`020_usage_ledger_quotas`): `UsageReservation` & `UsageLedgerEntry` models, fail-closed Redis rate/quota enforcement (`503` in production / `ENFORCE_REDIS_FAIL_CLOSED=true`), bounded-TTL stream leases, serialized atomic `reserve_monthly_quota` & idempotent `settle_usage_reservation` on `(request_id, attempt_number)`, `/api/usage`, `/api/analytics/usage`, `/api/usage/ledger`, `/api/usage/reconcile`, `/api/system/resource-health`, and `UsagePage.tsx` Measured vs Estimated ledger UI. [Completed: 2026-12-02 | Antigravity | `alembic heads`: `020_usage_ledger_quotas (head)`; `backend` `pytest tests`: 8 passed; root `pytest` (`test_usage_ledger_quotas.py`: 9, `test_enterprise_identity.py`: 9, `test_nr1_widget_isolation.py`: 8, `test_phase2_security_qa_followups.py`: 13, `test_phase7_1_2_streaming_backend.py`: 12): 51 passed; `npm.cmd test`: 7 test files passed, 58 passed (`UsagePage.test.tsx`: 3/3, `EnterpriseIdentityPage.test.tsx`: 5/5); `npm.cmd run build` & `npm.cmd run build:widget` passed; `py_compile` on 12 `.py` files passed, zero `backend.` imports.]
 
 - [x] **NR-5.2-A** — Implement Enterprise OIDC SSO (with break-glass recovery), SCIM 2.0 provisioning, session revocation, schedule ownership transfer, sanitized audit history, and `/dashboard/enterprise-identity` + `LoginPage.tsx` SSO flows (`019_enterprise_identity_audit`). [Completed: 2026-12-02 | Antigravity | `alembic heads`: `019_enterprise_identity_audit (head)`; `backend` `pytest tests`: 8 passed; root `pytest` (`test_enterprise_identity.py`: 9, `test_kpi_alerts.py`: 3, `test_governed_joins.py`: 5, `test_schema_quality_monitoring.py`: 2): 19 passed; `npm.cmd test`: 6 test files passed, 55 passed (`EnterpriseIdentityPage.test.tsx`: 5/5); `npm.cmd run build` & `npm.cmd run build:widget` passed; `py_compile` on 11 `.py` files passed, zero `backend.` imports.]
 

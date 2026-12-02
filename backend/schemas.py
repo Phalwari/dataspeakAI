@@ -922,6 +922,15 @@ class TenantUsageResponse(BaseModel):
     databases_count: int
     current_cost: str
     plan: Optional[str] = "Starter"
+    measured_tokens: int = 0
+    estimated_tokens: int = 0
+    billable_units_used: int = 0
+    billable_units_limit: int = 500
+    active_reservations: int = 0
+    quota_source: str = "default"
+    billing_period: str = ""
+    has_estimated_legacy_data: bool = False
+    accounting_cutover_at: Optional[str] = None
     usage_data: List[UsageTimelinePoint]
     database_type_data: List[UsageDatabaseTypeDistribution]
     hourly_data: List[UsageHourlyPoint]
@@ -2255,3 +2264,67 @@ class AuditRetentionPruneOut(BaseModel):
     deleted_count: int
     retention_days: int
     cutoff_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Reconciled Usage Ledger, Quotas & Resource Health (NR-3.1-B)
+# ---------------------------------------------------------------------------
+
+
+class UsageLedgerEntryOut(BaseModel):
+    id: int
+    request_id: str
+    attempt_number: int
+    feature: str
+    billing_period: str
+    provider: Optional[str] = None
+    model_name: Optional[str] = None
+    provider_input_tokens: Optional[int] = None
+    provider_output_tokens: Optional[int] = None
+    provider_total_tokens: Optional[int] = None
+    is_estimated: bool = False
+    billable_units: int = 0
+    operational_cost_usd: float = 0.0
+    outcome: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UsageLedgerSummaryOut(BaseModel):
+    measured_tokens: int = 0
+    estimated_tokens: int = 0
+    billable_units: int = 0
+    operational_cost_usd: float = 0.0
+    active_reservations: int = 0
+    cancelled_attempts: int = 0
+    retry_attempts: int = 0
+
+
+class UsageLedgerResponse(BaseModel):
+    billing_period: str
+    items: List[UsageLedgerEntryOut]
+    total: int
+    summary: UsageLedgerSummaryOut
+
+
+class UsageReconcileResponse(BaseModel):
+    expired_reservations_released: int
+    duplicate_callbacks_ignored: int
+    reconciled_at: str
+
+
+class ResourceHealthRejectionsOut(BaseModel):
+    rate_limited_429: int = 0
+    enforcement_unavailable_503: int = 0
+    quota_exceeded_429: int = 0
+
+
+class ResourceHealthResponse(BaseModel):
+    redis_healthy: bool
+    fail_closed_active: bool
+    rejection_counts: ResourceHealthRejectionsOut
+    quota_races_prevented: int = 0
+    active_stream_leases: int = 0
+    expired_reservations_reconciled: int = 0
+    provider_errors: int = 0
