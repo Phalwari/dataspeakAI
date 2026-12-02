@@ -9,10 +9,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from backend import models
-from backend.database import get_db
-from backend.dependencies import get_current_user
-from backend.services.join_service import (
+import models
+from database import get_db
+from dependencies import get_current_user
+from services.join_service import (
     JoinAmbiguityError,
     JoinGovernanceError,
     resolve_join_paths,
