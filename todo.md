@@ -90,7 +90,7 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | NR3 / Phase NR-5 — Automation and enterprise capabilities |
-| Planning status | **NR-5.1-B (Governed Cross-Table Analysis) COMPLETED & VERIFIED (2026-12-02)**; Next: **NR-5.1-C (Schema and Data-Quality Monitoring)** |
+| Planning status | **NR-5.1-C (Schema and Data-Quality Monitoring) COMPLETED & VERIFIED (2026-12-02)**; Next: **NR-5.2-A (SSO, provisioning, and audit history)** |
 | Baseline revision / working directory | `8283796` (`origin/main` synced) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\merge_main_trail_updates` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |

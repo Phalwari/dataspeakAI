@@ -17,6 +17,12 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Added — Schema & Data-Quality Monitoring (NR-5.1-C) (2026-12-02)
+- **Database Models & Migration (`018_schema_quality_monitoring.py`)**: Added `SourceSchemaSnapshot`, `SchemaDriftEvent`, `SourceDependency`, and `QualityRule` in `backend/models.py`.
+- **Monitoring Service & API (`/api/monitoring`)**: Implemented `backend/services/monitoring_service.py` and `backend/routers/monitoring.py` for immutable schema/profile snapshots, drift & quality breach detection (`column_added`, `column_removed`, `type_changed`, `relationship_changed`, `freshness_gap`, `null_spike`, `quality_rule_breach`), dependency impact marking (`stale`/`invalid`), reviewed column mapping repair preview/apply, and revalidation.
+- **Frontend UI**: Added `src/app/pages/dashboard/MonitoringPage.tsx` and `/dashboard/monitoring` route in `src/app/routes.ts`.
+- **Tests**: Added `tests/test_schema_quality_monitoring.py` (2 passed).
+
 ### Added — Governed Cross-Table Analysis (NR-5.1-B) (2026-12-02)
 - Added `ApprovedJoin` model (`backend/models.py`) and Alembic migration `017_governed_joins.py` for versioned, tenant-scoped join governance with composite key support.
 - Added `backend/services/join_service.py` to sync `TableRelationship` (`foreign_key` -> `approved`, `inferred` -> `pending_review`), resolve multi-hop paths, detect fan-out (`one_to_many` pre-aggregation, `many_to_many` rejection), and raise `JoinAmbiguityError` when multiple valid paths exist.
@@ -799,6 +805,12 @@ To maintain seamless multi-developer and AI agent collaboration:
   - Added dedicated Archived / Completed Tasks tracking section.
 - **AI Agent Protocol & Instruction Standardization ([`AGENTS.md`](file:///d:/dataspeak/AGENTS.md), [`Guidelines.md`](file:///d:/dataspeak/docs/setup/Guidelines.md), [`AI_TASK_TEMPLATE.md`](file:///d:/dataspeak/docs/templates/AI_TASK_TEMPLATE.md))**:
   - Codified Section 5.5 in `AGENTS.md`: Mandatory rules requiring agents to mark tasks as `[x]`, append completion metadata, move completed items to the Archived section in `todo.md`, and log updates under `## [Unreleased]
+
+### Added — Schema & Data-Quality Monitoring (NR-5.1-C) (2026-12-02)
+- **Database Models & Migration (`018_schema_quality_monitoring.py`)**: Added `SourceSchemaSnapshot`, `SchemaDriftEvent`, `SourceDependency`, and `QualityRule` in `backend/models.py`.
+- **Monitoring Service & API (`/api/monitoring`)**: Implemented `backend/services/monitoring_service.py` and `backend/routers/monitoring.py` for immutable schema/profile snapshots, drift & quality breach detection (`column_added`, `column_removed`, `type_changed`, `relationship_changed`, `freshness_gap`, `null_spike`, `quality_rule_breach`), dependency impact marking (`stale`/`invalid`), reviewed column mapping repair preview/apply, and revalidation.
+- **Frontend UI**: Added `src/app/pages/dashboard/MonitoringPage.tsx` and `/dashboard/monitoring` route in `src/app/routes.ts`.
+- **Tests**: Added `tests/test_schema_quality_monitoring.py` (2 passed).
 
 ### Added — Governed Cross-Table Analysis (NR-5.1-B) (2026-12-02)
 - Added `ApprovedJoin` model (`backend/models.py`) and Alembic migration `017_governed_joins.py` for versioned, tenant-scoped join governance with composite key support.

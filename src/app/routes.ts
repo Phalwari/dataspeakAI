@@ -108,6 +108,13 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: "monitoring",
+        async lazy() {
+          const mod = await import("./pages/dashboard/MonitoringPage");
+          return { Component: mod.MonitoringPage };
+        },
+      },
+      {
         path: "upload-documents",
         Component: UploadDocumentsPage,
       },
