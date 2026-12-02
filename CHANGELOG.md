@@ -17,6 +17,13 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Added — Saved Analyses & Scheduled Reports (NR-4.2-A) (2026-12-02)
+
+- **Database & Schemas (`backend/models.py`, `backend/migrations/versions/014_saved_analyses.py`, `backend/schemas.py`)**: Added `SavedAnalysis`, `AnalysisSchedule`, and `AnalysisRun` models with tenant isolation, auto-versioning, private-by-default visibility, timezone-aware recurrence, and unique `run_key` idempotency.
+- **Backend API & Celery Scheduler (`backend/routers/analyses.py`, `backend/services/analysis_scheduler.py`, `backend/main.py`)**: Implemented `/api/analyses` CRUD, manual rerun snapshots, schedule preview, verified-recipient validation, `run_scheduled_analysis` (with auto-pause on invalid source and email delivery), run cancellation, and `cleanup_expired_analysis_runs` retention cleanup.
+- **Frontend UI (`src/app/pages/dashboard/SavedAnalysesPage.tsx`, `src/app/routes.ts`, `src/app/components/DashboardLayout.tsx`)**: Added `/dashboard/analyses` with My/Shared/Archived tabs, create modal, rerun & snapshot viewer, schedule drawer with next-run preview, and run history with cancellation.
+- **Verification (`tests/test_saved_analyses.py`)**: Verified model defaults, unique `run_key`, CRUD versioning, cross-tenant 404 isolation, timezone preview, verified-recipient validation, auto-pause on invalid source, cancellation, and retention cleanup (4/4 passing).
+
 ### Added — Evidence Explorer (NR-4.1-B) (2026-12-02)
 
 - **Backend Persistence & API (`backend/models.py`, `backend/migrations/versions/013_evidence_explorer.py`, `backend/routers/chat.py`, `backend/routers/evidence.py`, `backend/schemas.py`)**: Added `grounding_data` JSON column to `messages`, persisted grounding metadata in streaming and non-streaming chat paths, and exposed tenant-scoped `GET /api/evidence` (with `grounding_status`, `query_type`, and `search` filters) and `GET /api/evidence/{message_id}`.
@@ -771,6 +778,13 @@ To maintain seamless multi-developer and AI agent collaboration:
   - Added dedicated Archived / Completed Tasks tracking section.
 - **AI Agent Protocol & Instruction Standardization ([`AGENTS.md`](file:///d:/dataspeak/AGENTS.md), [`Guidelines.md`](file:///d:/dataspeak/docs/setup/Guidelines.md), [`AI_TASK_TEMPLATE.md`](file:///d:/dataspeak/docs/templates/AI_TASK_TEMPLATE.md))**:
   - Codified Section 5.5 in `AGENTS.md`: Mandatory rules requiring agents to mark tasks as `[x]`, append completion metadata, move completed items to the Archived section in `todo.md`, and log updates under `## [Unreleased]
+
+### Added — Saved Analyses & Scheduled Reports (NR-4.2-A) (2026-12-02)
+
+- **Database & Schemas (`backend/models.py`, `backend/migrations/versions/014_saved_analyses.py`, `backend/schemas.py`)**: Added `SavedAnalysis`, `AnalysisSchedule`, and `AnalysisRun` models with tenant isolation, auto-versioning, private-by-default visibility, timezone-aware recurrence, and unique `run_key` idempotency.
+- **Backend API & Celery Scheduler (`backend/routers/analyses.py`, `backend/services/analysis_scheduler.py`, `backend/main.py`)**: Implemented `/api/analyses` CRUD, manual rerun snapshots, schedule preview, verified-recipient validation, `run_scheduled_analysis` (with auto-pause on invalid source and email delivery), run cancellation, and `cleanup_expired_analysis_runs` retention cleanup.
+- **Frontend UI (`src/app/pages/dashboard/SavedAnalysesPage.tsx`, `src/app/routes.ts`, `src/app/components/DashboardLayout.tsx`)**: Added `/dashboard/analyses` with My/Shared/Archived tabs, create modal, rerun & snapshot viewer, schedule drawer with next-run preview, and run history with cancellation.
+- **Verification (`tests/test_saved_analyses.py`)**: Verified model defaults, unique `run_key`, CRUD versioning, cross-tenant 404 isolation, timezone preview, verified-recipient validation, auto-pause on invalid source, cancellation, and retention cleanup (4/4 passing).
 
 ### Added — Evidence Explorer (NR-4.1-B) (2026-12-02)
 

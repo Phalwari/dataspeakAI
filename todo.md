@@ -90,7 +90,7 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | NR2 / Phase NR-4 — Improve the Analyst Experience |
-| Planning status | **NR-4.1-A (Business Glossary & Approved Metrics)** COMPLETED & VERIFIED (2026-12-02); **NR-4.1-B (Evidence Explorer)** COMPLETED & VERIFIED (2026-12-02); **NR-4.1-C (Conversational Follow-ups)** COMPLETED; Remaining: NR-4.2-A (Saved Analyses), NR-4.2-B (Feedback Workspace) |
+| Planning status | **NR-4.1-A (Business Glossary & Approved Metrics)** COMPLETED & VERIFIED (2026-12-02); **NR-4.1-B (Evidence Explorer)** COMPLETED & VERIFIED (2026-12-02); **NR-4.1-C (Conversational Follow-ups)** COMPLETED; **NR-4.2-A (Saved Analyses & Scheduled Reports)** COMPLETED & VERIFIED (2026-12-02); Remaining: NR-4.2-B (Feedback Workspace) |
 | Baseline revision / working directory | Audited `7ce8d39b20a4b78304c435e7ed6669da29188997` (merged `origin/pull_review_all_changes`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\compare_main_remote_branch` & `d:\dataspeak` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer (planning, remediation, verification) / Swarm Auditors (`db_security_auditor`, `insights_rag_auditor`) |
 | Repository delivery target | `main` (synchronized locally across worktrees at `7ce8d39`; remote publication gated on user authorization) |
