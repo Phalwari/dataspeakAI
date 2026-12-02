@@ -89,5 +89,8 @@ jobs:
     environment: production
     steps:
       - name: Trigger Render Deployment
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
         run: |
-          curl --fail --silent --show-error -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
+          if [ -z "$RENDER_DEPLOY_HOOK_URL" ]; then echo "RENDER_DEPLOY_HOOK_URL secret is not configured; skipping Render deploy hook." && exit 0; fi
+          curl --fail --silent --show-error -X POST "$RENDER_DEPLOY_HOOK_URL"

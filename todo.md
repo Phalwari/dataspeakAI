@@ -90,12 +90,12 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | NR3 / Phase NR-5 — Automation and enterprise capabilities |
-| Planning status | **NR-5.1-C (Schema and Data-Quality Monitoring) COMPLETED & VERIFIED (2026-12-02)**; Next: **NR-5.2-A (SSO, provisioning, and audit history)** |
-| Baseline revision / working directory | `8283796` (`origin/main` synced) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\merge_main_trail_updates` |
+| Planning status | **NR-5.1 (A/B/C + UI) COMPLETED & VERIFIED (2026-12-02)**; Active: **NR-5.2-A (SSO, provisioning, and audit history)** |
+| Baseline revision / working directory | `5e6d837` (`origin/main` synced) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\recent_prs_status_overview` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `NR-5.1-A-T01` (Define alert rules over approved metric versions with threshold/comparison, filters, cadence, and minimum data requirements) |
-| Last update | 2026-12-02 — Synced with `origin/main` (`8283796`), refreshed Trail graph, and initialized Phase NR-5 (`NR-5.1-A`). |
+| First ready task | `NR-5.2-A-T01` |
+| Last update | 2026-12-02 — Synced with origin/main, fixed Render deploy hook guard & PR #28 docs, and started NR-5.2-A. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
