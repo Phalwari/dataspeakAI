@@ -664,6 +664,8 @@ The implementation session must receive the saved plan in the same up-to-date ch
 
 ## 📦 Archived / Completed Tasks
 
+- [x] **NR-5.1-UI** — Add Governed Joins UI (`JoinsPage.tsx`), wire `/dashboard/joins`, `/dashboard/alerts`, and `/dashboard/monitoring` into `DashboardLayout.tsx` sidebar, and verify NR-5.1 backend tests. [Completed: 2026-12-02 | Antigravity | 10/10 NR-5.1 backend tests passed (`test_kpi_alerts.py`, `test_governed_joins.py`, `test_schema_quality_monitoring.py`).]
+
 - [x] **NW-01** — Fix line-derived Insights joins, CamelCase date roles, false categorical period comparisons and bounded AI JSON repair. [Completed: 2026-10-22 | Codex | 70 backend and 50 frontend tests passed; build, FastAPI import and direct Northwind pipeline verified. See docs/sessions/2026-10-22_northwind_insights.md.]
 
 ### NR-2 consolidated historical completion records

@@ -115,6 +115,13 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: "joins",
+        async lazy() {
+          const mod = await import("./pages/dashboard/JoinsPage");
+          return { Component: mod.JoinsPage };
+        },
+      },
+      {
         path: "upload-documents",
         Component: UploadDocumentsPage,
       },
