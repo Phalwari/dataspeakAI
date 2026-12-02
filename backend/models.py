@@ -795,3 +795,83 @@ class GlossaryTerm(Base):
     approver = relationship("User", foreign_keys=[approved_by])
 
 
+class SavedAnalysis(Base):
+    """Versioned, tenant-scoped saved analysis definition (NR-4.2-A)."""
+    __tablename__ = "saved_analyses"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    title = Column(String(200), nullable=False)
+    description = Column(Text, nullable=True)
+    analysis_type = Column(String(50), nullable=False)  # query_template | metric_recipe | dashboard | rag_query
+    source_id = Column(Integer, nullable=True, index=True)
+    parameters_json = Column(JSON, default=dict)
+    version = Column(Integer, default=1, nullable=False)
+    visibility = Column(String(20), default="private", nullable=False, index=True)  # private | shared
+    shared_with_user_ids_json = Column(JSON, default=list)
+    is_archived = Column(Boolean, default=False, nullable=False, index=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    __table_args__ = (
+        Index("idx_saved_analyses_tenant_owner", "tenant_id", "owner_id"),
+        Index("idx_saved_analyses_tenant_vis", "tenant_id", "visibility", "is_archived"),
+    )
+
+    tenant = relationship("Tenant")
+    owner = relationship("User", foreign_keys=[owner_id])
+    schedules = relationship("AnalysisSchedule", back_populates="analysis", cascade="all, delete-orphan")
+    runs = relationship("AnalysisRun", back_populates="analysis", cascade="all, delete-orphan")
+
+
+class AnalysisSchedule(Base):
+    """Timezone-aware schedule for a saved analysis (NR-4.2-A)."""
+    __tablename__ = "analysis_schedules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    analysis_id = Column(Integer, ForeignKey("saved_analyses.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    timezone = Column(String(64), default="UTC", nullable=False)
+    recurrence = Column(String(20), default="weekly", nullable=False)  # daily | weekly | monthly | cron
+    cron_expression = Column(String(100), nullable=True)
+    recipients_json = Column(JSON, default=list)  # list of verified tenant user emails
+    is_paused = Column(Boolean, default=False, nullable=False, index=True)
+    pause_reason = Column(Text, nullable=True)
+    next_run_at = Column(DateTime, nullable=True, index=True)
+    last_run_at = Column(DateTime, nullable=True)
+    retention_days = Column(Integer, default=90, nullable=False)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    analysis = relationship("SavedAnalysis", back_populates="schedules")
+    tenant = relationship("Tenant")
+    owner = relationship("User", foreign_keys=[owner_id])
+
+
+class AnalysisRun(Base):
+    """Execution record and reproducible snapshot for a saved analysis (NR-4.2-A)."""
+    __tablename__ = "analysis_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    analysis_id = Column(Integer, ForeignKey("saved_analyses.id", ondelete="CASCADE"), nullable=False, index=True)
+    schedule_id = Column(Integer, ForeignKey("analysis_schedules.id", ondelete="SET NULL"), nullable=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    run_key = Column(String(200), unique=True, nullable=False, index=True)
+    status = Column(String(20), default="pending", nullable=False, index=True)  # pending | running | completed | failed | cancelled
+    snapshot_json = Column(JSON, nullable=True)
+    failure_reason = Column(Text, nullable=True)
+    retry_count = Column(Integer, default=0, nullable=False)
+    token_usage = Column(Integer, default=0, nullable=False)
+    started_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=True, index=True)
+    created_at = Column(DateTime, default=utc_now)
+
+    analysis = relationship("SavedAnalysis", back_populates="runs")
+    schedule = relationship("AnalysisSchedule")
+    tenant = relationship("Tenant")
+
+
+

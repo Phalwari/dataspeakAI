@@ -1543,3 +1543,102 @@ class EvidenceListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+# --- Saved Analyses & Scheduled Reports (NR-4.2-A) ---
+
+
+class SavedAnalysisCreate(BaseModel):
+    title: str = Field(..., min_length=1, max_length=200)
+    description: Optional[str] = None
+    analysis_type: str = Field(..., pattern="^(query_template|metric_recipe|dashboard|rag_query)$")
+    source_id: Optional[int] = None
+    parameters_json: Dict[str, Any] = Field(default_factory=dict)
+    visibility: str = Field(default="private", pattern="^(private|shared)$")
+    shared_with_user_ids_json: List[int] = Field(default_factory=list)
+
+
+class SavedAnalysisUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    description: Optional[str] = None
+    analysis_type: Optional[str] = Field(default=None, pattern="^(query_template|metric_recipe|dashboard|rag_query)$")
+    source_id: Optional[int] = None
+    parameters_json: Optional[Dict[str, Any]] = None
+    visibility: Optional[str] = Field(default=None, pattern="^(private|shared)$")
+    shared_with_user_ids_json: Optional[List[int]] = None
+
+
+class SavedAnalysisOut(BaseModel):
+    id: int
+    tenant_id: int
+    owner_id: int
+    title: str
+    description: Optional[str] = None
+    analysis_type: str
+    source_id: Optional[int] = None
+    parameters_json: Dict[str, Any] = Field(default_factory=dict)
+    version: int
+    visibility: str
+    shared_with_user_ids_json: List[int] = Field(default_factory=list)
+    is_archived: bool
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class AnalysisScheduleUpsert(BaseModel):
+    timezone: str = Field(default="UTC", min_length=1, max_length=64)
+    recurrence: str = Field(default="weekly", pattern="^(daily|weekly|monthly|cron)$")
+    cron_expression: Optional[str] = Field(default=None, max_length=100)
+    recipients_json: List[str] = Field(default_factory=list)
+    is_paused: bool = False
+    retention_days: int = Field(default=90, ge=1, le=3650)
+
+
+class AnalysisScheduleOut(BaseModel):
+    id: int
+    analysis_id: int
+    tenant_id: int
+    owner_id: int
+    timezone: str
+    recurrence: str
+    cron_expression: Optional[str] = None
+    recipients_json: List[str] = Field(default_factory=list)
+    is_paused: bool
+    pause_reason: Optional[str] = None
+    next_run_at: Optional[datetime] = None
+    last_run_at: Optional[datetime] = None
+    retention_days: int
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class SchedulePreviewOut(BaseModel):
+    timezone: str
+    recurrence: str
+    next_runs: List[datetime]
+
+
+class AnalysisRunOut(BaseModel):
+    id: int
+    analysis_id: int
+    schedule_id: Optional[int] = None
+    tenant_id: int
+    run_key: str
+    status: str
+    snapshot_json: Optional[Dict[str, Any]] = None
+    failure_reason: Optional[str] = None
+    retry_count: int
+    token_usage: int
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
