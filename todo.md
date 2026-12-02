@@ -90,12 +90,12 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | NR3 / Phase NR-5 — Automation and enterprise capabilities |
-| Planning status | **NR-5.1-C (Schema and Data-Quality Monitoring) COMPLETED & VERIFIED (2026-12-02)**; Next: **NR-5.2-A (SSO, provisioning, and audit history)** |
-| Baseline revision / working directory | `8283796` (`origin/main` synced) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\merge_main_trail_updates` |
+| Planning status | **NR-5.2-A (SSO, provisioning, and audit history) COMPLETED & VERIFIED (2026-12-02)**; Next: **NR-5.2-B (Subscriptions, billing, and budgets — requires NR-3.1-B reconciled usage ledger)** |
+| Baseline revision / working directory | `5e6d837` (`origin/main` synced) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\recent_prs_status_overview` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `NR-5.1-A-T01` (Define alert rules over approved metric versions with threshold/comparison, filters, cadence, and minimum data requirements) |
-| Last update | 2026-12-02 — Synced with `origin/main` (`8283796`), refreshed Trail graph, and initialized Phase NR-5 (`NR-5.1-A`). |
+| First ready task | `NR-3.1-B / NR-5.2-B-T01` |
+| Last update | 2026-12-02 — Completed & verified NR-5.2-A (OIDC SSO, SCIM 2.0, session revocation, ownership transfer, and audit history); Next: NR-5.2-B (requires NR-3.1-B). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
@@ -663,6 +663,8 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **NR-5.2-A** — Implement Enterprise OIDC SSO (with break-glass recovery), SCIM 2.0 provisioning, session revocation, schedule ownership transfer, sanitized audit history, and `/dashboard/enterprise-identity` + `LoginPage.tsx` SSO flows (`019_enterprise_identity_audit`). [Completed: 2026-12-02 | Antigravity | `alembic heads`: `019_enterprise_identity_audit (head)`; `backend` `pytest tests`: 8 passed; root `pytest` (`test_enterprise_identity.py`: 9, `test_kpi_alerts.py`: 3, `test_governed_joins.py`: 5, `test_schema_quality_monitoring.py`: 2): 19 passed; `npm.cmd test`: 6 test files passed, 55 passed (`EnterpriseIdentityPage.test.tsx`: 5/5); `npm.cmd run build` & `npm.cmd run build:widget` passed; `py_compile` on 11 `.py` files passed, zero `backend.` imports.]
 
 - [x] **NR-5.1-UI** — Add Governed Joins UI (`JoinsPage.tsx`), wire `/dashboard/joins`, `/dashboard/alerts`, and `/dashboard/monitoring` into `DashboardLayout.tsx` sidebar, and verify NR-5.1 backend tests. [Completed: 2026-12-02 | Antigravity | 10/10 NR-5.1 backend tests passed (`test_kpi_alerts.py`, `test_governed_joins.py`, `test_schema_quality_monitoring.py`).]
 

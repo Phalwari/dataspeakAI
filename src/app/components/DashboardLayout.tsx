@@ -21,6 +21,7 @@ import {
   FileSpreadsheet,
   ShieldAlert,
   GitMerge,
+  KeyRound,
   LogOut,
 } from "lucide-react";
 import { Button } from "./ui/button";
@@ -84,6 +85,7 @@ const navigationGroups: NavSection[] = [
     items: [
       { name: "Usage", href: "/dashboard/usage", icon: Activity },
       { name: "Logs", href: "/dashboard/logs", icon: FileText },
+      { name: "Identity & Audit", href: "/dashboard/enterprise-identity", icon: KeyRound },
       { name: "Settings", href: "/dashboard/settings", icon: Settings },
     ],
   },
