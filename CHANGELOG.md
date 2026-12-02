@@ -17,6 +17,13 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Added — Governed Cross-Table Analysis (NR-5.1-B) (2026-12-02)
+- Added `ApprovedJoin` model (`backend/models.py`) and Alembic migration `017_governed_joins.py` for versioned, tenant-scoped join governance with composite key support.
+- Added `backend/services/join_service.py` to sync `TableRelationship` (`foreign_key` -> `approved`, `inferred` -> `pending_review`), resolve multi-hop paths, detect fan-out (`one_to_many` pre-aggregation, `many_to_many` rejection), and raise `JoinAmbiguityError` when multiple valid paths exist.
+- Extended `MetricRequest`, `MetricResult`, and `MetricExecutor` (`backend/services/metric_executor.py`) with `join_path` validation.
+- Added `/api/joins` router (`backend/routers/joins.py`) for listing, syncing, creating, reviewing, and resolving join paths.
+- Added `tests/test_governed_joins.py` (5/5 passing).
+
 ### Added — KPI Alerts & Anomaly Investigation (NR-5.1-A) (2026-12-02)
 
 - **Database & Schemas (`backend/models.py`, `backend/migrations/versions/016_kpi_alerts.py`, `backend/schemas.py`)**: Added `AlertRule`, `AlertEvaluationRun`, `AlertEvent`, and `AlertFeedback` models supporting threshold and seasonal anomaly rules over approved metric versions, cooldown/mute state, and false-positive feedback.
@@ -792,6 +799,13 @@ To maintain seamless multi-developer and AI agent collaboration:
   - Added dedicated Archived / Completed Tasks tracking section.
 - **AI Agent Protocol & Instruction Standardization ([`AGENTS.md`](file:///d:/dataspeak/AGENTS.md), [`Guidelines.md`](file:///d:/dataspeak/docs/setup/Guidelines.md), [`AI_TASK_TEMPLATE.md`](file:///d:/dataspeak/docs/templates/AI_TASK_TEMPLATE.md))**:
   - Codified Section 5.5 in `AGENTS.md`: Mandatory rules requiring agents to mark tasks as `[x]`, append completion metadata, move completed items to the Archived section in `todo.md`, and log updates under `## [Unreleased]
+
+### Added — Governed Cross-Table Analysis (NR-5.1-B) (2026-12-02)
+- Added `ApprovedJoin` model (`backend/models.py`) and Alembic migration `017_governed_joins.py` for versioned, tenant-scoped join governance with composite key support.
+- Added `backend/services/join_service.py` to sync `TableRelationship` (`foreign_key` -> `approved`, `inferred` -> `pending_review`), resolve multi-hop paths, detect fan-out (`one_to_many` pre-aggregation, `many_to_many` rejection), and raise `JoinAmbiguityError` when multiple valid paths exist.
+- Extended `MetricRequest`, `MetricResult`, and `MetricExecutor` (`backend/services/metric_executor.py`) with `join_path` validation.
+- Added `/api/joins` router (`backend/routers/joins.py`) for listing, syncing, creating, reviewing, and resolving join paths.
+- Added `tests/test_governed_joins.py` (5/5 passing).
 
 ### Added — KPI Alerts & Anomaly Investigation (NR-5.1-A) (2026-12-02)
 

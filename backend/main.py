@@ -19,7 +19,7 @@ from dependencies import get_current_admin_user
 from routers import (
     users, tenants, databases, api_keys, chatbot_config, documents,
     query, chat, analytics, connections, insights, files, file_insights,
-    widget, erd, glossary, evidence, analyses, feedback, evaluations, alerts
+    widget, erd, glossary, evidence, analyses, feedback, evaluations, alerts, joins
 )
 from dotenv import load_dotenv
 
@@ -222,6 +222,7 @@ app.include_router(analyses.router)
 app.include_router(feedback.router)
 app.include_router(evaluations.router)
 app.include_router(alerts.router)
+app.include_router(joins.router)
 
 
 @app.get("/")
