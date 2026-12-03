@@ -89,13 +89,13 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | NR3 / Phase NR-5 — Automation and enterprise capabilities |
-| Planning status | **Phase NR-4 (NR-4.1-A/B/C + NR-4.2-A/B) & Phase NR-5 (NR-5.1 + NR-5.2-A/B) COMPLETED & VERIFIED (2026-12-03)**; Remaining release gates: **NR-3.1-A (Durable S3/Celery storage) & NR-3.2 (CI/Release Readiness)** |
-| Baseline revision / working directory | `201a144` (`update_trail_with_main`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\update_trail_with_main` |
+| Selected release / phase | NR1 / Phase NR-3 — Make the release operable (Track 1 → Track 3 → Track 2) |
+| Planning status | **Track 1 — PR 1 (`T1-01`–`T1-05` / `NR-3.2-A` CI, `tsc`, `SECRET_KEY` fail-close, lazy routes, pinned deps) COMPLETED & VERIFIED (2026-12-03)**; Next: **Track 1 — PR 2 (`T1-06` live DB CI, `T1-07` PR #31/#34 live QA, + 11 quarantined test suites)** |
+| Baseline revision / working directory | `bec891a` (`update_trail_from_main`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\update_trail_from_main` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `NR-3.1-A-T01` |
-| Last update | 2026-12-03 — Completed & verified NR-4.1-C (Structured Conversational Follow-ups / F-03); Remaining release gates: NR-3.1-A & NR-3.2. |
+| First ready task | `T1-06` (Track 1 — PR 2) |
+| Last update | 2026-12-03 — Completed & verified Track 1 — PR 1 (`T1-01`–`T1-05`); see [2026-12-03-next-phases-track-1-3-2-plan.md](docs/plans/2026-12-03-next-phases-track-1-3-2-plan.md). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
