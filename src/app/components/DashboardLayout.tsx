@@ -624,7 +624,7 @@ export function DashboardLayout() {
 
         {/* Page Content */}
         <main
-          className={`flex-1 min-h-0 bg-background ${
+          className={`premium-dashboard premium-page flex-1 min-h-0 bg-background ${
             isChatRoute ? "overflow-hidden p-0" : "overflow-auto p-3 sm:p-6"
           }`}
         >

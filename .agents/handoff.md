@@ -67,3 +67,20 @@ Stage 1 is 100% complete and fully verified. All 12 unit and regression tests in
 3. **Frontend Production Builds**:
    - `cmd.exe /c "npm run build"`: **✓ 2,783 modules transformed, 0 errors in 12.63s**.
    - `cmd.exe /c "npm run build:widget"`: **✓ 1 module transformed, 0 errors in 150ms**.
+
+## Premium dashboard polish — 2026-12-04
+
+### Observation
+The reference screenshots combined concise KPI cards, analytics, source breakdowns, and recent activity in a polished SaaS layout. Several existing dashboard pages also retained legacy light-palette styles in dark mode. Billing's plan catalog returned 404 locally, leaving an empty plans region with no explanation.
+
+### Logic Chain
+Applied `.premium-dashboard.premium-page` at the shared `DashboardLayout` content boundary so dashboard pages receive a dual-theme surface and existing dark compatibility rules. Redesigned Overview with responsive live KPI cards and equal-width violet-accented chart cards: a current-user provider-usage area chart with a live 7/30-day selector, plus a data-inventory donut based on live dataset/database/document counts. Matched the supplied visual with purple card outlines, chart icons, a larger donut, and colored source badges; preserved real data and removed the welcome banner. Source hover/focus highlights the matching slice and updates the donut center; click pins or clears the selection. Removed the floating donut tooltip after local pointer testing exposed a stale overlay. Removed DB Insights' local light-token overrides. Billing now distinguishes loading, failed catalog retrieval (with retry), and a successfully loaded empty catalog.
+
+### Caveats
+The local billing-plan endpoint remains unavailable (404); the frontend reports that explicitly but does not restore backend availability. `npm.cmd run typecheck` reports two readonly-tuple callback errors in unchanged `src/app/components/landing/ProductScenes.tsx` (lines 112 and 114); the Overview has no remaining typecheck errors. The Vite build and test suite pass.
+
+### Conclusion
+The dashboard follows the blended reference direction while retaining live data and existing route behavior. All 22 primary dashboard routes render in both themes, with the Overview visually checked in light and dark mode. Local pointer checks verified source hover/reset and the AI usage point tooltip in dark mode.
+
+### Verification Method
+`npm.cmd run build` passed (existing large-chunk warning); `npm.cmd test` passed (9 files, 65 tests); `git diff --check` passed. Navigated the local browser through all 22 primary dashboard routes in light and dark themes. Verified the Overview in both themes, the 7/30-day selector, live inventory counts, and Billing's retryable plan-catalog alert. Frontend and backend local health endpoints both returned HTTP 200.

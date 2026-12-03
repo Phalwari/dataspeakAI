@@ -186,4 +186,11 @@ describe("BillingPage NR-5.2-B", () => {
     expect(html).not.toContain("Downgrade Provider");
     expect(html).not.toContain("Downgrade Model");
   });
+
+  it("shows a clear empty state when no plan catalog is available", () => {
+    const html = renderToStaticMarkup(<BillingPage skipInitialFetch />);
+
+    expect(html).toContain("No plans are available");
+    expect(html).toContain("Plan options will appear here when the catalog is configured.");
+  });
 });

@@ -29,3 +29,10 @@
 - **Latest verification:** Insights `148 passed, 1 xfailed, 22 warnings in 106.43s`; targeted Planner V2 `38 passed`; frontend unit tests `47 passed`; production build and targeted `py_compile` passed; `git diff --check` passed.
 - **Unverified:** live PostgreSQL, MySQL/MariaDB, MongoDB, browser rerun, signed HTTP auth, production LLM, multi-worker cache, and load.
 - **Next:** complete direct legacy/V2 fixture parity; do not change the default or remove legacy without explicit approval.
+
+## Premium dashboard polish — 2026-12-04
+
+- **Status:** Implemented and browser-checked across both themes.
+- **Changes:** Added shared light/dark dashboard surfaces; redesigned Overview with live KPIs and equal-width violet-accented chart cards, including a current-user AI provider-usage chart with a 7/30-day selector, inventory donut based on live dataset/database/document counts, reference-style icons, purple outlines, larger donut, and source badges. Source hover/focus highlights the matching slice and updates the center; clicking pins or clears the selection. Removed the welcome banner and floating donut tooltip; fixed DB Insights' hard-coded light tokens; added explicit Billing catalog loading, failure/retry, and empty states.
+- **Verification:** `npm.cmd run build` passed; `npm.cmd test` passed (9 files, 65 tests); `git diff --check` passed. All 22 primary dashboard routes rendered in light and dark browser sessions; Overview was visually checked in both themes. Locally verified source hover/reset and area-chart point tooltip behavior in dark mode. After the chart updates, typecheck reports only two readonly-tuple callback errors in unchanged `src/app/components/landing/ProductScenes.tsx` (lines 112 and 114).
+- **Caveats:** The local Billing plan endpoint still returns 404 and the UI surfaces that explicitly. Overview usage attempts are scoped to the signed-in user, while dataset/database/document inventory uses tenant-level API data.

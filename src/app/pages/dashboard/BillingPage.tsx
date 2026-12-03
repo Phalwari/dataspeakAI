@@ -156,6 +156,7 @@ export function BillingPage({
   skipInitialFetch = false,
 }: BillingPageProps) {
   const [plans, setPlans] = useState<PlanEntitlementOut[]>(initialPlans);
+  const [plansLoadError, setPlansLoadError] = useState<string | null>(null);
   const [overview, setOverview] = useState<BillingOverviewResponse | null>(initialOverview);
   const [loading, setLoading] = useState(!skipInitialFetch);
   const [checkoutReturnNotice, setCheckoutReturnNotice] = useState<string | null>(null);
@@ -194,6 +195,7 @@ export function BillingPage({
 
   const fetchBillingData = useCallback(async () => {
     setLoading(true);
+    setPlansLoadError(null);
     try {
       const token = getAuthToken();
       const headers = token ? { Authorization: `Bearer ${token}` } : {};
@@ -205,6 +207,9 @@ export function BillingPage({
       if (plansRes.ok) {
         const plansJson: PlansResponse = await plansRes.json();
         setPlans(Array.isArray(plansJson.plans) ? plansJson.plans : []);
+      } else {
+        setPlans([]);
+        setPlansLoadError("The plan catalog could not be loaded. Refresh to try again.");
       }
 
       if (overviewRes.ok) {
@@ -222,6 +227,7 @@ export function BillingPage({
         toast.error(err.detail || "Failed to load billing overview");
       }
     } catch {
+      setPlansLoadError("The plan catalog could not be loaded. Refresh to try again.");
       toast.error("Failed to load billing and budget details");
     } finally {
       setLoading(false);
@@ -402,8 +408,8 @@ export function BillingPage({
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="premium-page premium-billing-page p-6 space-y-6 max-w-6xl mx-auto">
+      <div className="premium-page-header flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
             <CreditCard className="w-6 h-6 text-primary" />
@@ -579,8 +585,39 @@ export function BillingPage({
                 webhook confirmation, never from browser redirect alone.
               </p>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {plans.map((plan) => {
+            {loading ? (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4" aria-label="Loading plans">
+                {[1, 2, 3].map((plan) => (
+                  <div key={plan} className="h-48 animate-pulse rounded-xl border border-border bg-card" />
+                ))}
+              </div>
+            ) : plansLoadError ? (
+              <div role="alert" className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+                  <div>
+                    <p className="text-sm font-semibold">Plan catalog unavailable</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{plansLoadError}</p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={fetchBillingData}
+                  className="inline-flex items-center justify-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium hover:bg-muted"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Retry
+                </button>
+              </div>
+            ) : plans.length === 0 ? (
+              <div role="status" className="rounded-xl border border-dashed border-border bg-muted/40 p-6 text-center">
+                <CreditCard className="mx-auto h-6 w-6 text-muted-foreground" />
+                <p className="mt-2 text-sm font-semibold">No plans are available</p>
+                <p className="mt-1 text-xs text-muted-foreground">Plan options will appear here when the catalog is configured.</p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {plans.map((plan) => {
                 const isCurrent =
                   (overview?.subscription?.plan_tier || "free").toLowerCase() ===
                   plan.plan_tier.toLowerCase();
@@ -649,8 +686,9 @@ export function BillingPage({
                     )}
                   </div>
                 );
-              })}
-            </div>
+                })}
+              </div>
+            )}
           </div>
 
           {/* Measured Spend & Budget Controls */}

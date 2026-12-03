@@ -863,7 +863,7 @@ export function ChatPage() {
   ];
 
   return (
-    <div className="relative flex min-h-0 h-[calc(100vh-4rem)] bg-card overflow-hidden">
+    <div className="premium-page premium-chat-page relative flex min-h-0 h-[calc(100vh-4rem)] bg-card overflow-hidden">
       {/* 1. Left Conversation Sidebar */}
       {isChatHistoryOpen && (
         <button
