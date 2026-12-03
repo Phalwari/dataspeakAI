@@ -116,6 +116,13 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: "joins",
+        async lazy() {
+          const mod = await import("./pages/dashboard/JoinsPage");
+          return { Component: mod.JoinsPage };
+        },
+      },
+      {
         path: "upload-documents",
         async lazy() {
           const mod = await import("./pages/dashboard/UploadDocumentsPage");
@@ -183,6 +190,20 @@ export const router = createBrowserRouter([
         async lazy() {
           const mod = await import("./pages/dashboard/SettingsPage");
           return { Component: mod.SettingsPage };
+        },
+      },
+      {
+        path: "enterprise-identity",
+        async lazy() {
+          const mod = await import("./pages/dashboard/EnterpriseIdentityPage");
+          return { Component: mod.EnterpriseIdentityPage };
+        },
+      },
+      {
+        path: "billing",
+        async lazy() {
+          const mod = await import("./pages/dashboard/BillingPage");
+          return { Component: mod.BillingPage };
         },
       },
     ],

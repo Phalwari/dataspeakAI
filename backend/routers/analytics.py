@@ -40,6 +40,7 @@ from services.adaptive_chart_recommender import (
     recommend_adaptive_charts,
     AdaptiveChartRecommendation,
 )
+from services import usage_ledger_service
 from datetime import datetime, timedelta, timezone
 from sqlalchemy import text, func
 
@@ -1839,8 +1840,38 @@ def get_tenant_usage(
     )
     total_queries = period_logs_query.count()
     token_sum = period_logs_query.with_entities(func.sum(models.QueryLog.tokens_used)).scalar()
-    tokens_used = int(token_sum) if token_sum else 0
-    token_limit = 500000
+
+    plan_info = usage_ledger_service.get_tenant_plan_limits(db, tenant_id)
+    ledger_summary = usage_ledger_service.get_usage_summary(db, tenant_id, now=now)
+    token_limit = int(plan_info["token_limit"])
+    billable_units_limit = int(plan_info["billable_units_limit"])
+
+    earliest_ledger = (
+        db.query(func.min(models.UsageLedgerEntry.created_at))
+        .filter(models.UsageLedgerEntry.tenant_id == tenant_id)
+        .scalar()
+    )
+    if earliest_ledger is not None:
+        cutover_naive = (
+            earliest_ledger.astimezone(timezone.utc).replace(tzinfo=None)
+            if earliest_ledger.tzinfo is not None
+            else earliest_ledger
+        ) - timedelta(seconds=1)
+        legacy_sum = (
+            period_logs_query.filter(models.QueryLog.created_at < cutover_naive)
+            .with_entities(func.sum(models.QueryLog.tokens_used))
+            .scalar()
+        )
+        legacy_querylog_tokens = int(legacy_sum or 0)
+        accounting_cutover_at = earliest_ledger.isoformat()
+    else:
+        legacy_querylog_tokens = int(token_sum or 0)
+        accounting_cutover_at = None
+
+    measured_tokens = int(ledger_summary["measured_tokens"])
+    estimated_tokens = int(ledger_summary["estimated_tokens"]) + legacy_querylog_tokens
+    tokens_used = measured_tokens + estimated_tokens
+    has_estimated_legacy_data = estimated_tokens > 0
 
     connected_databases = db.query(models.DatabaseConnection).filter(
         models.DatabaseConnection.tenant_id == tenant_id
@@ -1951,8 +1982,17 @@ def get_tenant_usage(
         "available_tokens": max(0, token_limit - tokens_used),
         "avg_tokens_per_query": round(tokens_used / max(1, total_queries), 1),
         "databases_count": connected_databases,
-        "current_cost": "$29",
-        "plan": "Starter",
+        "current_cost": plan_info["current_cost"],
+        "plan": plan_info["plan"],
+        "measured_tokens": measured_tokens,
+        "estimated_tokens": estimated_tokens,
+        "billable_units_used": int(ledger_summary["billable_units"]),
+        "billable_units_limit": billable_units_limit,
+        "active_reservations": int(ledger_summary["active_reservations"]),
+        "quota_source": plan_info["quota_source"],
+        "billing_period": ledger_summary["billing_period"],
+        "has_estimated_legacy_data": has_estimated_legacy_data,
+        "accounting_cutover_at": accounting_cutover_at,
         "usage_data": usage_data,
         "database_type_data": database_type_data,
         "hourly_data": hourly_data
@@ -2113,6 +2153,7 @@ core_router.add_api_route("/overview", get_analytics_overview, methods=["GET"], 
 core_router.add_api_route("/logs", get_query_logs, methods=["GET"], response_model=schemas.QueryLogsResponse)
 core_router.add_api_route("/logs/export", export_query_logs, methods=["GET"])
 core_router.add_api_route("/usage", get_tenant_usage, methods=["GET"], response_model=schemas.TenantUsageResponse)
+core_router.add_api_route("/analytics/usage", get_tenant_usage, methods=["GET"], response_model=schemas.TenantUsageResponse)
 core_router.add_api_route("/admin/system-health", get_system_health, methods=["GET"])
 core_router.add_api_route("/admin/stats", get_admin_stats, methods=["GET"], response_model=schemas.AdminStatsResponse)
 core_router.add_api_route("/admin/tenants", get_admin_tenants, methods=["GET"], response_model=List[schemas.AdminTenantItem])

@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from celery_app import celery_app
 from database import SessionLocal
 import models
+from services import billing_service
+from services.billing_service import BudgetExceededError
 from services.email_service import send_email
 
 logger = logging.getLogger(__name__)
@@ -81,6 +83,29 @@ def execute_scheduled_run(
             return run
 
     now = datetime.now(timezone.utc)
+
+    # Evaluate tenant measured-spend budget before running scheduled analysis (NR-5.2-B)
+    try:
+        budget_eval = billing_service.evaluate_tenant_budget(db, analysis.tenant_id)
+    except BudgetExceededError as b_err:
+        run = models.AnalysisRun(
+            analysis_id=analysis.id,
+            schedule_id=schedule.id,
+            tenant_id=analysis.tenant_id,
+            run_key=run_key,
+            status="failed",
+            failure_reason=f"budget_exceeded: {b_err.detail}",
+            started_at=now,
+            completed_at=now,
+            expires_at=now + timedelta(days=schedule.retention_days),
+        )
+        db.add(run)
+        schedule.is_paused = True
+        schedule.pause_reason = f"budget_exceeded: {b_err.detail}"
+        db.commit()
+        db.refresh(run)
+        return run
+
     snapshot = {
         "analysis_id": analysis.id,
         "analysis_version": analysis.version,
@@ -91,6 +116,10 @@ def execute_scheduled_run(
         "completeness": "complete",
         "evidence_links": [f"/dashboard/evidence?source_id={analysis.source_id}"] if analysis.source_id else [],
     }
+    if budget_eval.get("decision") == "downgrade":
+        snapshot["budget_decision"] = "downgrade"
+        snapshot["downgraded_provider"] = budget_eval.get("downgrade_provider")
+        snapshot["downgraded_model"] = budget_eval.get("downgrade_model")
     run = models.AnalysisRun(
         analysis_id=analysis.id,
         schedule_id=schedule.id,

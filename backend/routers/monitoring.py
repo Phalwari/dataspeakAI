@@ -22,8 +22,8 @@ def _ensure_tenant(user: models.User) -> int:
 
 
 class ScanRequest(BaseModel):
-    tables_json: Dict[str, Any] = Field(default_factory=dict)
-    profile_json: Dict[str, Any] = Field(default_factory=dict)
+    tables_json: Optional[Dict[str, Any]] = None
+    profile_json: Optional[Dict[str, Any]] = None
 
 
 class RepairRequest(BaseModel):
@@ -41,7 +41,7 @@ class QualityRuleCreate(BaseModel):
 @router.post("/databases/{connection_id}/scan")
 def scan_database(
     connection_id: int,
-    payload: ScanRequest,
+    payload: Optional[ScanRequest] = None,
     db: Session = Depends(get_db),
     current_user: models.User = Depends(dependencies.get_current_user),
 ):
@@ -57,8 +57,18 @@ def scan_database(
     if not conn:
         raise HTTPException(status_code=404, detail="Database connection not found")
 
+    tables_json = payload.tables_json if payload else None
+    profile_json = payload.profile_json if payload else None
+    if tables_json is None:
+        try:
+            tables_json, live_profile = monitoring_service.introspect_live_connection(conn)
+            if profile_json is None:
+                profile_json = live_profile
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Live database introspection failed: {exc}")
+
     snap = monitoring_service.record_snapshot(
-        db, tenant_id, connection_id, payload.tables_json, payload.profile_json
+        db, tenant_id, connection_id, tables_json, profile_json or {}
     )
     events = monitoring_service.detect_drift_events(db, tenant_id, connection_id, snap)
     affected = monitoring_service.evaluate_impact(db, tenant_id, connection_id, events)

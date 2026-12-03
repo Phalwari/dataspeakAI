@@ -7,7 +7,8 @@
     "build": "vite build",
     "build:widget": "vite build --config vite.widget.config.ts && node -e \"const fs=require('fs'); if(!fs.existsSync('public')) fs.mkdirSync('public'); fs.copyFileSync('dist/widget.js', 'public/widget.js');\"",
     "dev": "vite",
-    "test": "vitest run"
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.1.1",
@@ -48,6 +49,7 @@
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "4.7.0",
     "tailwindcss": "4.1.12",
+    "typescript": "^7.0.2",
     "vite": "6.3.5",
     "vitest": "^3.0.7"
   },

@@ -19,11 +19,14 @@ from dependencies import get_current_admin_user
 from routers import (
     users, tenants, databases, api_keys, chatbot_config, documents,
     query, chat, analytics, connections, insights, files, file_insights,
-    widget, erd, glossary, evidence, analyses, feedback, evaluations, alerts, joins, monitoring
+    widget, erd, glossary, evidence, analyses, feedback, evaluations, alerts, joins, monitoring,
+    enterprise_identity, usage, billing,
 )
 from dotenv import load_dotenv
 
 load_dotenv()
+
+from auth import DEV_DEFAULT_SECRET_KEY, validate_secret_key
 
 # Production security assertion
 if os.getenv("ENVIRONMENT", "").lower() == "production":
@@ -33,9 +36,12 @@ if os.getenv("ENVIRONMENT", "").lower() == "production":
         )
 
 # Check secret key
-SECRET_KEY = os.getenv("SECRET_KEY", "dataspeakai-default-encryption-secret-key-32b")
-if not SECRET_KEY:
-    print("[WARNING] SECRET_KEY environment variable not set. Using fallback for development.")
+if os.getenv("ENVIRONMENT", "").lower() == "production":
+    SECRET_KEY = validate_secret_key(os.getenv("SECRET_KEY"), os.getenv("ENVIRONMENT"))
+else:
+    SECRET_KEY = os.getenv("SECRET_KEY", DEV_DEFAULT_SECRET_KEY)
+    if not os.getenv("SECRET_KEY"):
+        print("[WARNING] SECRET_KEY environment variable not set. Using fallback for development.")
 
 # Startup database check and lifecycle control
 env_mode = os.getenv("ENVIRONMENT", "development").lower()
@@ -224,6 +230,9 @@ app.include_router(evaluations.router)
 app.include_router(alerts.router)
 app.include_router(joins.router)
 app.include_router(monitoring.router)
+app.include_router(enterprise_identity.router)
+app.include_router(usage.router)
+app.include_router(billing.router)
 
 
 @app.get("/")

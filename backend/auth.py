@@ -4,9 +4,24 @@ from datetime import datetime, timedelta
 import os
 import secrets
 
-SECRET_KEY = os.getenv("SECRET_KEY")
-if not SECRET_KEY:
-    SECRET_KEY = secrets.token_hex(32)
+DEV_DEFAULT_SECRET_KEY = "dataspeakai-default-encryption-secret-key-32b"
+
+
+def validate_secret_key(secret: str | None, env: str | None) -> str:
+    """Validate SECRET_KEY, failing closed in production if missing, blank, or default."""
+    normalized = (secret or "").strip()
+    if (env or "").strip().lower() == "production":
+        if not normalized or normalized == DEV_DEFAULT_SECRET_KEY:
+            raise RuntimeError(
+                "CRITICAL SECURITY CONFIGURATION ERROR: SECRET_KEY must be explicitly set to a strong non-default value when ENVIRONMENT=production."
+            )
+        return normalized
+    if not normalized:
+        return secrets.token_hex(32)
+    return normalized
+
+
+SECRET_KEY = validate_secret_key(os.getenv("SECRET_KEY"), os.getenv("ENVIRONMENT"))
 ALGORITHM = os.getenv("ALGORITHM", "HS256")
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", 60 * 24))
 

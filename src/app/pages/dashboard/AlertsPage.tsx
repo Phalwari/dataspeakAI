@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { API_BASE_URL } from "../../config/api";
 import { toast } from "sonner";
-import { Bell, Plus, Play, Pause, VolumeX, CheckCircle2, AlertTriangle, ThumbsDown } from "lucide-react";
+import { Bell, Plus, Play, Pause, VolumeX, CheckCircle2, AlertTriangle, ThumbsDown, Activity } from "lucide-react";
 
 interface AlertRule {
   id: number;
@@ -24,7 +24,7 @@ interface AlertEvent {
   title: string;
   summary: string;
   status: string;
-  contributors_json?: Array<{ segment: string; delta: number; pct_change?: number }>;
+  contributors_json?: Array<{ segment: string; current_value?: number; baseline_value?: number; delta: number; pct_change?: number }>;
   created_at?: string;
 }
 
@@ -37,6 +37,10 @@ export function AlertsPage() {
   const [comparisonOp, setComparisonOp] = useState("gt");
   const [thresholdValue, setThresholdValue] = useState("100");
   const [cadence, setCadence] = useState("daily");
+  const [evalRule, setEvalRule] = useState<AlertRule | null>(null);
+  const [evalObserved, setEvalObserved] = useState("");
+  const [evalPreview, setEvalPreview] = useState(false);
+  const [evaluating, setEvaluating] = useState(false);
 
   const token = localStorage.getItem("token") || "";
   const headers: Record<string, string> = {
@@ -66,7 +70,10 @@ export function AlertsPage() {
 
   const handleCreateRule = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim()) {
+      toast.error("Could not create alert rule");
+      return;
+    }
     try {
       const res = await fetch(`${API_BASE_URL}/api/alerts/rules`, {
         method: "POST",
@@ -115,6 +122,33 @@ export function AlertsPage() {
       fetchData();
     } catch {
       toast.error("Failed to acknowledge alert");
+    }
+  };
+
+  const handleEvaluateRule = async () => {
+    if (!evalRule) return;
+    setEvaluating(true);
+    try {
+      const body: Record<string, unknown> = {};
+      if (evalObserved.trim() !== "") {
+        body.observed_value = Number(evalObserved);
+      }
+      const res = await fetch(`${API_BASE_URL}/api/alerts/rules/${evalRule.id}/evaluate?preview=${evalPreview}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error();
+      const data = await res.json();
+      const status = data?.run?.status || "evaluated";
+      toast.success(`Evaluation ${evalPreview ? "(preview) " : ""}completed: ${status}`);
+      setEvalRule(null);
+      setEvalObserved("");
+      fetchData();
+    } catch {
+      toast.error("Failed to evaluate alert rule");
+    } finally {
+      setEvaluating(false);
     }
   };
 
@@ -225,6 +259,17 @@ export function AlertsPage() {
                   </div>
                   <div className="flex items-center gap-1.5">
                     <button
+                      onClick={() => {
+                        setEvalRule(r);
+                        setEvalObserved("");
+                        setEvalPreview(r.status === "preview");
+                      }}
+                      title="Evaluate"
+                      className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded-lg border hover:bg-muted"
+                    >
+                      <Activity className="w-3.5 h-3.5 text-indigo-600" /> Evaluate
+                    </button>
+                    <button
                       onClick={() => updateRuleStatus(r.id, "active")}
                       title="Activate"
                       className="p-1.5 rounded-lg border hover:bg-muted"
@@ -266,6 +311,18 @@ export function AlertsPage() {
                     <span className="text-xs px-2 py-0.5 rounded-full border">{ev.status}</span>
                   </div>
                   <p className="text-xs text-muted-foreground">{ev.summary}</p>
+                  {ev.contributors_json && ev.contributors_json.length > 0 && (
+                    <div className="rounded-lg bg-muted/40 p-2 space-y-1">
+                      <div className="text-[11px] font-medium text-muted-foreground">Top Contributing Segments</div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {ev.contributors_json.map((c, idx) => (
+                          <span key={idx} className="text-[11px] px-2 py-0.5 rounded border bg-background">
+                            {c.segment}: {c.current_value ?? "—"} vs {c.baseline_value ?? "—"} ({c.delta >= 0 ? "+" : ""}{c.delta}{c.pct_change !== undefined ? `, ${c.pct_change}%` : ""})
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <div className="flex items-center gap-2 pt-1">
                     {ev.status === "open" && (
                       <button
@@ -285,6 +342,48 @@ export function AlertsPage() {
                 </div>
               ))
             )}
+          </div>
+        </div>
+      )}
+
+      {evalRule && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-background border rounded-xl max-w-md w-full p-5 space-y-4">
+            <h3 className="text-lg font-semibold">Evaluate Rule: {evalRule.name}</h3>
+            <p className="text-xs text-muted-foreground">
+              Leave Observed Value blank to evaluate against the linked live metric, or enter a value to test.
+            </p>
+            <input
+              type="number"
+              step="any"
+              placeholder="Observed value (optional)"
+              value={evalObserved}
+              onChange={(e) => setEvalObserved(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg border bg-background text-sm"
+            />
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={evalPreview}
+                onChange={(e) => setEvalPreview(e.target.checked)}
+              />
+              Preview only (do not emit alert event)
+            </label>
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setEvalRule(null)}
+                className="px-3 py-1.5 text-sm border rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleEvaluateRule}
+                disabled={evaluating}
+                className="px-3 py-1.5 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+              >
+                {evaluating ? "Evaluating..." : "Run Evaluation"}
+              </button>
+            </div>
           </div>
         </div>
       )}

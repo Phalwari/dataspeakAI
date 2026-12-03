@@ -86,10 +86,14 @@ export function TableDetailsDrawer({
               >
                 <div className="flex items-center gap-1.5 overflow-hidden">
                   {c.is_pk && (
-                    <Key className="w-3.5 h-3.5 text-amber-500 shrink-0" title="Primary Key" />
+                    <span title="Primary Key" className="inline-flex">
+                      <Key className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                    </span>
                   )}
                   {c.is_fk && (
-                    <Link2 className="w-3.5 h-3.5 text-indigo-500 shrink-0" title="Foreign Key" />
+                    <span title="Foreign Key" className="inline-flex">
+                      <Link2 className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+                    </span>
                   )}
                   <span
                     className={`font-medium truncate ${

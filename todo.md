@@ -89,13 +89,13 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | NR3 / Phase NR-5 — Automation and enterprise capabilities |
-| Planning status | **NR-5.1-C (Schema and Data-Quality Monitoring) COMPLETED & VERIFIED (2026-12-02)**; Next: **NR-5.2-A (SSO, provisioning, and audit history)** |
-| Baseline revision / working directory | `8283796` (`origin/main` synced) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\merge_main_trail_updates` |
+| Selected release / phase | NR1 / Phase NR-3 — Make the release operable (Track 1 → Track 3 → Track 2) |
+| Planning status | **Track 1 — PR 1 (`T1-01`–`T1-05` / `NR-3.2-A` CI, `tsc`, `SECRET_KEY` fail-close, lazy routes, pinned deps) COMPLETED & VERIFIED (2026-12-03)**; Next: **Track 1 — PR 2 (`T1-06` live DB CI, `T1-07` PR #31/#34 live QA, + 11 quarantined test suites)** |
+| Baseline revision / working directory | `bec891a` (`update_trail_from_main`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\update_trail_from_main` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `NR-5.1-A-T01` (Define alert rules over approved metric versions with threshold/comparison, filters, cadence, and minimum data requirements) |
-| Last update | 2026-12-02 — Synced with `origin/main` (`8283796`), refreshed Trail graph, and initialized Phase NR-5 (`NR-5.1-A`). |
+| First ready task | `T1-06` (Track 1 — PR 2) |
+| Last update | 2026-12-03 — Completed & verified Track 1 — PR 1 (`T1-01`–`T1-05`); see [2026-12-03-next-phases-track-1-3-2-plan.md](docs/plans/2026-12-03-next-phases-track-1-3-2-plan.md). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
@@ -663,6 +663,14 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **NR-5.2-B** — Implement Subscriptions, Stripe Billing, Entitlements & Tenant Budgets (`021_billing_subscriptions_budgets`): integer minor-unit `Subscription`/`Invoice`/`Payment`, `BillingWebhookEvent` & `TenantBudgetPolicy`, HMAC-SHA256 `Stripe-Signature` verification + `httpx` Stripe REST/test-mode fallback (zero `stripe` imports), webhook deduplication & stale-event ordering, past-due grace reconciliation, measured-spend-only budget enforcement (`reject` -> 402/paused run, `downgrade_model` override), `/api/billing/*`, and `/dashboard/billing` (`BillingPage.tsx`). [Completed: 2026-12-02 | Antigravity | `alembic heads`: `021_billing_subscriptions_budgets (head)`; `backend` `pytest tests`: 8 passed; root `pytest` (`test_billing_subscriptions_budgets.py`: 8, `test_usage_ledger_quotas.py`: 9, `test_enterprise_identity.py`: 9, `test_saved_analyses.py`: 4, `test_nr1_widget_isolation.py`: 8): 38 passed; `npm.cmd test`: 8 test files passed, 61 passed (`BillingPage.test.tsx`: 3/3, `UsagePage.test.tsx`: 3/3, `EnterpriseIdentityPage.test.tsx`: 5/5); `npm.cmd run build` & `npm.cmd run build:widget` passed; `py_compile` on 11 `.py` files passed, zero `backend.` or `stripe` imports.]
+
+- [x] **NR-3.1-B** — Implement Atomic Limits, Reconciled Usage Ledger & Cost Controls (`020_usage_ledger_quotas`): `UsageReservation` & `UsageLedgerEntry` models, fail-closed Redis rate/quota enforcement (`503` in production / `ENFORCE_REDIS_FAIL_CLOSED=true`), bounded-TTL stream leases, serialized atomic `reserve_monthly_quota` & idempotent `settle_usage_reservation` on `(request_id, attempt_number)`, `/api/usage`, `/api/analytics/usage`, `/api/usage/ledger`, `/api/usage/reconcile`, `/api/system/resource-health`, and `UsagePage.tsx` Measured vs Estimated ledger UI. [Completed: 2026-12-02 | Antigravity | `alembic heads`: `020_usage_ledger_quotas (head)`; `backend` `pytest tests`: 8 passed; root `pytest` (`test_usage_ledger_quotas.py`: 9, `test_enterprise_identity.py`: 9, `test_nr1_widget_isolation.py`: 8, `test_phase2_security_qa_followups.py`: 13, `test_phase7_1_2_streaming_backend.py`: 12): 51 passed; `npm.cmd test`: 7 test files passed, 58 passed (`UsagePage.test.tsx`: 3/3, `EnterpriseIdentityPage.test.tsx`: 5/5); `npm.cmd run build` & `npm.cmd run build:widget` passed; `py_compile` on 12 `.py` files passed, zero `backend.` imports.]
+
+- [x] **NR-5.2-A** — Implement Enterprise OIDC SSO (with break-glass recovery), SCIM 2.0 provisioning, session revocation, schedule ownership transfer, sanitized audit history, and `/dashboard/enterprise-identity` + `LoginPage.tsx` SSO flows (`019_enterprise_identity_audit`). [Completed: 2026-12-02 | Antigravity | `alembic heads`: `019_enterprise_identity_audit (head)`; `backend` `pytest tests`: 8 passed; root `pytest` (`test_enterprise_identity.py`: 9, `test_kpi_alerts.py`: 3, `test_governed_joins.py`: 5, `test_schema_quality_monitoring.py`: 2): 19 passed; `npm.cmd test`: 6 test files passed, 55 passed (`EnterpriseIdentityPage.test.tsx`: 5/5); `npm.cmd run build` & `npm.cmd run build:widget` passed; `py_compile` on 11 `.py` files passed, zero `backend.` imports.]
+
+- [x] **NR-5.1-UI** — Add Governed Joins UI (`JoinsPage.tsx`), wire `/dashboard/joins`, `/dashboard/alerts`, and `/dashboard/monitoring` into `DashboardLayout.tsx` sidebar, and verify NR-5.1 backend tests. [Completed: 2026-12-02 | Antigravity | 10/10 NR-5.1 backend tests passed (`test_kpi_alerts.py`, `test_governed_joins.py`, `test_schema_quality_monitoring.py`).]
 
 - [x] **NW-01** — Fix line-derived Insights joins, CamelCase date roles, false categorical period comparisons and bounded AI JSON repair. [Completed: 2026-10-22 | Codex | 70 backend and 50 frontend tests passed; build, FastAPI import and direct Northwind pipeline verified. See docs/sessions/2026-10-22_northwind_insights.md.]
 

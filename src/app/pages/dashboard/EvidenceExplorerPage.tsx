@@ -241,6 +241,24 @@ export function EvidenceExplorerPage() {
                   <div className="text-sm font-medium text-foreground">{detail.query}</div>
                 </div>
               )}
+              {detail.answer && (
+                <div className="rounded-lg bg-muted/20 p-3 border border-border/60">
+                  <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1">
+                    Answer
+                  </div>
+                  <div className="text-sm text-foreground whitespace-pre-wrap">{detail.answer}</div>
+                </div>
+              )}
+              {(detail.sql_data?.sql || detail.sql_data?.sql_query || detail.grounding_data && (detail.grounding_data as any).sql_query) && (
+                <div className="rounded-lg bg-slate-950 p-3 border border-border/60">
+                  <div className="text-[11px] uppercase tracking-wider text-slate-400 mb-1">
+                    Executed SQL
+                  </div>
+                  <pre className="text-xs text-emerald-300 overflow-x-auto font-mono">
+                    {detail.sql_data?.sql || detail.sql_data?.sql_query || (detail.grounding_data as any)?.sql_query}
+                  </pre>
+                </div>
+              )}
               <div className="flex-1 min-h-0">
                 <EvidenceInspector data={detail} />
               </div>

@@ -27,6 +27,8 @@ import {
   Users,
   Lock,
   Menu,
+  Flag,
+  ShieldCheck,
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -75,16 +77,156 @@ interface SqlData {
   error_detail?: string;
 }
 
+export interface StructuredContextState {
+  source_mode?: string;
+  database_id?: number;
+  database_name?: string;
+  metric?: { id?: number; name: string; version?: number; status?: string };
+  entities?: string[];
+  dimensions?: string[];
+  filters?: Array<{ field: string; op?: string; value: any }>;
+  date_range?: { start?: string; end?: string; label?: string };
+  timezone?: string;
+  comparison?: { type: string; label: string };
+}
+
+export function ActiveContextBar({
+  activeContext,
+  isSharedReadOnly,
+  onRemoveChip,
+  onReset,
+}: {
+  activeContext: StructuredContextState | null;
+  isSharedReadOnly?: boolean;
+  onRemoveChip: (removeField: string, removeKey?: string) => void;
+  onReset: () => void;
+}) {
+  if (
+    !activeContext ||
+    !(
+      activeContext.database_name ||
+      activeContext.metric?.name ||
+      activeContext.date_range?.label ||
+      activeContext.comparison?.label ||
+      (activeContext.filters && activeContext.filters.length > 0) ||
+      (activeContext.entities && activeContext.entities.length > 0)
+    )
+  ) {
+    return null;
+  }
+  return (
+    <div
+      className="max-w-4xl mx-auto mb-2 flex flex-wrap items-center gap-1.5 text-[11px]"
+      data-testid="active-context-bar"
+    >
+      <span className="text-gray-500 font-medium mr-1">Active context:</span>
+      {activeContext.database_name && (
+        <span className="inline-flex items-center gap-1 bg-blue-50 text-blue-800 border border-blue-200 rounded-full px-2.5 py-0.5">
+          <span>DB: {activeContext.database_name}</span>
+          {!isSharedReadOnly && (
+            <button
+              type="button"
+              aria-label="Remove database context"
+              onClick={() => onRemoveChip("database")}
+              className="hover:text-blue-950 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </span>
+      )}
+      {activeContext.metric?.name && (
+        <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-full px-2.5 py-0.5">
+          <span>Metric: {activeContext.metric.name}</span>
+          {!isSharedReadOnly && (
+            <button
+              type="button"
+              aria-label="Remove metric context"
+              onClick={() => onRemoveChip("metric")}
+              className="hover:text-indigo-950 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </span>
+      )}
+      {activeContext.filters?.map((f, fIdx) => (
+        <span
+          key={`${f.field}-${f.value}-${fIdx}`}
+          className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-full px-2.5 py-0.5"
+        >
+          <span>
+            {f.field} {f.op || "="} {String(f.value)}
+          </span>
+          {!isSharedReadOnly && (
+            <button
+              type="button"
+              aria-label={`Remove filter ${f.field}`}
+              onClick={() => onRemoveChip("filter", `${f.field}${f.op || "="}${f.value}`)}
+              className="hover:text-emerald-950 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </span>
+      ))}
+      {activeContext.date_range?.label && (
+        <span className="inline-flex items-center gap-1 bg-purple-50 text-purple-800 border border-purple-200 rounded-full px-2.5 py-0.5">
+          <span>Period: {activeContext.date_range.label}</span>
+          {!isSharedReadOnly && (
+            <button
+              type="button"
+              aria-label="Remove period context"
+              onClick={() => onRemoveChip("date_range")}
+              className="hover:text-purple-950 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </span>
+      )}
+      {activeContext.comparison?.label && (
+        <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-800 border border-amber-200 rounded-full px-2.5 py-0.5">
+          <span>vs {activeContext.comparison.label}</span>
+          {!isSharedReadOnly && (
+            <button
+              type="button"
+              aria-label="Remove comparison context"
+              onClick={() => onRemoveChip("comparison")}
+              className="hover:text-amber-950 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </span>
+      )}
+      {!isSharedReadOnly && (
+        <button
+          type="button"
+          onClick={onReset}
+          className="ml-auto text-[11px] text-gray-500 hover:text-gray-800 underline cursor-pointer"
+        >
+          Reset context
+        </button>
+      )}
+    </div>
+  );
+}
+
 interface ChatMessage {
   id: number;
   sender_role: "user" | "assistant" | "system";
   content: string;
-  query_type?: "rag" | "sql" | "hybrid" | "conversational" | "user";
+  query_type?: "rag" | "sql" | "hybrid" | "conversational" | "clarification" | "user";
   metadata_json?: {
     sources?: SourceCitation[];
     sql_data?: SqlData;
     suggestions?: string[];
     suggested_questions?: string[];
+    clarification_needed?: boolean;
+    clarification_options?: string[];
+    interpreted_context?: StructuredContextState;
+    revalidation_notices?: string[];
     sql_agent?: {
       attempts?: number;
       corrections_made?: boolean;
@@ -140,6 +282,8 @@ export function ChatPage() {
   const [sourcePreference, setSourcePreference] = useState<"auto" | "documents" | "database">("auto");
   const [searchFilter, setSearchFilter] = useState("");
   const [isChatHistoryOpen, setIsChatHistoryOpen] = useState(false);
+  const [activeContext, setActiveContext] = useState<StructuredContextState | null>(null);
+  const [contextVersion, setContextVersion] = useState<number>(0);
 
   const activeConv = conversations.find((c) => c.id === activeConvId);
   const isSharedReadOnly = Boolean(activeConv && activeConv.is_shared && !activeConv.is_owner);
@@ -152,6 +296,42 @@ export function ChatPage() {
   const [selectedCitation, setSelectedCitation] = useState<SourceCitation | null>(null);
   const [expandedSources, setExpandedSources] = useState<Record<number, boolean>>({});
   const [evidenceDrawerData, setEvidenceDrawerData] = useState<EvidenceInspectorData | null>(null);
+  const [reportMessageId, setReportMessageId] = useState<number | null>(null);
+  const [reportCategory, setReportCategory] = useState("wrong_calculation");
+  const [reportComment, setReportComment] = useState("");
+  const [reportCorrection, setReportCorrection] = useState("");
+  const [submittingReport, setSubmittingReport] = useState(false);
+
+  const handleReportSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportMessageId) return;
+    setSubmittingReport(true);
+    try {
+      const token = localStorage.getItem("token");
+      const res = await fetch(`${API_BASE_URL}/api/feedback`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          message_id: reportMessageId,
+          category: reportCategory,
+          comment: reportComment.trim() || undefined,
+          user_correction: reportCorrection.trim() || undefined,
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to submit feedback");
+      toast.success("Issue reported to Feedback & Eval queue");
+      setReportMessageId(null);
+      setReportComment("");
+      setReportCorrection("");
+    } catch {
+      toast.error("Failed to submit feedback");
+    } finally {
+      setSubmittingReport(false);
+    }
+  };
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -277,6 +457,8 @@ export function ChatPage() {
   useEffect(() => {
     if (!activeConvId) {
       setMessages([]);
+      setActiveContext(null);
+      setContextVersion(0);
       return;
     }
 
@@ -288,6 +470,8 @@ export function ChatPage() {
         if (res.ok) {
           const data = await res.json();
           setMessages(data.messages || []);
+          setActiveContext(data.context_state || null);
+          setContextVersion(typeof data.context_version === "number" ? data.context_version : 0);
         }
       } catch (err) {
         console.error("Failed to load messages:", err);
@@ -307,7 +491,54 @@ export function ChatPage() {
     setIsLoading(false);
     setActiveConvId(null);
     setMessages([]);
+    setActiveContext(null);
+    setContextVersion(0);
     setInputText("");
+  };
+
+  const handleRemoveContextChip = async (removeField: string, removeKey?: string) => {
+    if (!activeConvId || isSharedReadOnly) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/conversations/${activeConvId}/context`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          expected_context_version: contextVersion,
+          remove_field: removeField,
+          remove_key: removeKey,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setActiveContext(data.context_state || null);
+        setContextVersion(typeof data.context_version === "number" ? data.context_version : 0);
+      } else if (res.status === 409) {
+        toast.info("Context was updated by another turn; refreshing...");
+      }
+    } catch {
+      toast.error("Failed to update conversation context");
+    }
+  };
+
+  const handleResetContext = async () => {
+    if (!activeConvId || isSharedReadOnly) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/conversations/${activeConvId}/context`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setActiveContext(null);
+        setContextVersion(typeof data.context_version === "number" ? data.context_version : 0);
+        toast.success("Analysis context reset");
+      }
+    } catch {
+      toast.error("Failed to reset context");
+    }
   };
 
   // Handle Send Message with True Token Streaming
@@ -367,7 +598,8 @@ export function ChatPage() {
           conversation_id: activeConvId,
           query: userMessageContent,
           source_preference: sourcePreference,
-          stream: true
+          stream: true,
+          expected_context_version: activeConvId ? contextVersion : undefined,
         })
       });
 
@@ -460,12 +692,29 @@ export function ChatPage() {
                           sql_data: parsed.sql_data,
                           grounding: parsed.grounding,
                           sql_agent: parsed.sql_agent,
-                          suggestions: parsed.suggestions || parsed.suggested_questions || []
+                          suggestions: parsed.suggestions || parsed.suggested_questions || [],
+                          clarification_needed: parsed.clarification_needed,
+                          clarification_options: parsed.clarification_options,
+                          interpreted_context: parsed.interpreted_context,
+                          revalidation_notices: parsed.revalidation_notices,
                         }
                       }
                     : m
                 )
               );
+
+              if (parsed.context_state !== undefined) {
+                setActiveContext(parsed.context_state || null);
+              }
+              if (typeof parsed.context_version === "number") {
+                setContextVersion(parsed.context_version);
+              }
+              if (Array.isArray(parsed.revalidation_notices) && parsed.revalidation_notices.length > 0) {
+                toast.info(parsed.revalidation_notices[0]);
+              }
+              if (parsed.context_conflict) {
+                toast.info("Another message updated the conversation context concurrently.");
+              }
 
               if (
                 parsed.conversation_id &&
@@ -965,13 +1214,47 @@ export function ChatPage() {
                               </Badge>
                             )}
                           </div>
-                          <button
-                            onClick={() => copyToClipboard(msg.content)}
-                            className="text-muted-foreground hover:text-muted-foreground p-1 rounded transition-colors"
-                            title="Copy response"
-                          >
-                            <Copy className="w-3 h-3" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              aria-label="Inspect evidence"
+                              onClick={() =>
+                                setEvidenceDrawerData({
+                                  message_id: msg.id,
+                                  answer: msg.content,
+                                  query_type: msg.query_type,
+                                  sources: msg.metadata_json?.sources || [],
+                                  grounding_data: msg.metadata_json?.grounding || (msg as any).grounding_data || null,
+                                  sql_data: msg.metadata_json?.sql_data || null,
+                                  sql_agent: msg.metadata_json?.sql_agent || null,
+                                })
+                              }
+                              className="text-muted-foreground hover:text-primary px-1.5 py-0.5 rounded text-xs inline-flex items-center gap-1 transition-colors"
+                              title="Inspect Evidence"
+                            >
+                              <ShieldCheck className="w-3 h-3" />
+                              Inspect Evidence
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Report issue on response"
+                              onClick={() => setReportMessageId(msg.id)}
+                              className="text-muted-foreground hover:text-destructive px-1.5 py-0.5 rounded text-xs inline-flex items-center gap-1 transition-colors"
+                              title="Report issue"
+                            >
+                              <Flag className="w-3 h-3" />
+                              Report issue
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="Copy response"
+                              onClick={() => copyToClipboard(msg.content)}
+                              className="text-muted-foreground hover:text-foreground p-1 rounded transition-colors"
+                              title="Copy response"
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
+                          </div>
                         </div>
                       )}
 
@@ -1196,6 +1479,27 @@ export function ChatPage() {
                       </div>
                     )}
 
+                    {/* Clarification Option Pills (NR-4.1-C) */}
+                    {!isUser &&
+                      msg.query_type === "clarification" &&
+                      Array.isArray(msg.metadata_json?.clarification_options) &&
+                      msg.metadata_json.clarification_options.length > 0 && (
+                        <div className="pt-1 flex flex-wrap items-center gap-1.5" data-testid="clarification-options">
+                          <span className="text-[11px] font-medium text-amber-700 mr-1">Choose an option:</span>
+                          {msg.metadata_json.clarification_options.map((opt, oIdx) => (
+                            <button
+                              key={oIdx}
+                              type="button"
+                              disabled={isLoading || isSharedReadOnly}
+                              onClick={() => handleSendMessage(opt)}
+                              className="text-[11px] bg-amber-50 text-amber-900 border border-amber-300 rounded-full px-3 py-1 hover:bg-amber-100 transition-colors cursor-pointer"
+                            >
+                              {opt}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
                     {/* Suggested Follow-up Questions Chips */}
                     {!isUser && suggestions.length > 0 && (
                       <div className="pt-1 flex flex-wrap items-center gap-1.5">
@@ -1249,6 +1553,12 @@ export function ChatPage() {
 
         {/* 3. Bottom Chat Input Box */}
         <div className="p-3 sm:p-4 border-t border-border bg-card flex-shrink-0">
+          <ActiveContextBar
+            activeContext={activeContext}
+            isSharedReadOnly={isSharedReadOnly}
+            onRemoveChip={handleRemoveContextChip}
+            onReset={handleResetContext}
+          />
           {isSharedReadOnly ? (
             <div className="max-w-4xl mx-auto p-3 rounded-xl bg-amber-50/90 border border-amber-200 text-center flex items-center justify-center gap-2.5 text-xs text-amber-900 shadow-xs">
               <Lock className="w-4 h-4 text-amber-700 flex-shrink-0" />
@@ -1389,6 +1699,61 @@ export function ChatPage() {
         loading={isDeletingConv}
         onConfirm={handleConfirmDeleteConversation}
       />
+
+      {/* Report Issue Modal (NR-4.2-B) */}
+      {reportMessageId !== null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Report issue on response">
+          <form
+            onSubmit={handleReportSubmit}
+            className="w-full max-w-md rounded-xl bg-card border border-border p-5 space-y-4 shadow-xl"
+          >
+            <h3 className="text-base font-semibold text-foreground">Report Issue on Response</h3>
+            <select
+              aria-label="Issue category"
+              value={reportCategory}
+              onChange={(e) => setReportCategory(e.target.value)}
+              className="w-full rounded-lg border border-border px-3 py-2 text-sm bg-background text-foreground"
+            >
+              <option value="wrong_calculation">Wrong calculation</option>
+              <option value="wrong_source">Wrong source</option>
+              <option value="missing_answer">Missing answer</option>
+              <option value="unsafe_access">Unsafe access</option>
+              <option value="unclear_response">Unclear response</option>
+            </select>
+            <textarea
+              aria-label="Describe what went wrong"
+              value={reportComment}
+              onChange={(e) => setReportComment(e.target.value)}
+              placeholder="Describe what went wrong..."
+              className="w-full rounded-lg border border-border px-3 py-2 text-sm bg-background text-foreground"
+              rows={3}
+            />
+            <input
+              aria-label="Expected answer or correction"
+              value={reportCorrection}
+              onChange={(e) => setReportCorrection(e.target.value)}
+              placeholder="Expected answer / correction (optional)"
+              className="w-full rounded-lg border border-border px-3 py-2 text-sm bg-background text-foreground"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReportMessageId(null)}
+                className="px-3 py-1.5 text-sm rounded-lg border border-border hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submittingReport}
+                className="px-3 py-1.5 text-sm rounded-lg bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50"
+              >
+                {submittingReport ? "Submitting..." : "Submit Report"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

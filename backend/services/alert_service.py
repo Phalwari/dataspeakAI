@@ -177,6 +177,47 @@ def evaluate_alert_rule(
     values = list(series or [])
     if observed_value is not None and not values:
         values = [float(observed_value)]
+    elif not values and rule.connection_id and (rule.glossary_term_id or rule.kpi_id):
+        # Attempt live metric evaluation from linked glossary term or KPI SQL
+        try:
+            conn = (
+                db.query(models.DatabaseConnection)
+                .filter(
+                    models.DatabaseConnection.id == rule.connection_id,
+                    models.DatabaseConnection.tenant_id == rule.tenant_id,
+                )
+                .first()
+            )
+            sql_expr = None
+            if rule.glossary_term_id:
+                term = db.query(models.GlossaryTerm).filter(models.GlossaryTerm.id == rule.glossary_term_id).first()
+                sql_expr = getattr(term, "sql_expression", None) if term else None
+            elif rule.kpi_id:
+                kpi = db.query(models.KpiDefinition).filter(models.KpiDefinition.id == rule.kpi_id).first()
+                sql_expr = getattr(kpi, "sql_query", None) if kpi else None
+            if conn and sql_expr:
+                from services.sql_engine import execute_safe_sql
+                res = execute_safe_sql(conn, sql_expr)
+                rows = res.get("rows") or []
+                if rows:
+                    first_val = next(iter(rows[0].values()), None) if isinstance(rows[0], dict) else rows[0][0]
+                    if first_val is not None:
+                        values = [float(first_val)]
+        except Exception as exc:
+            run = models.AlertEvaluationRun(
+                rule_id=rule.id,
+                tenant_id=rule.tenant_id,
+                status="source_unhealthy",
+                sample_count=0,
+                error_message=f"Live metric query failed: {exc}",
+                evaluated_at=now,
+            )
+            if not preview_only:
+                db.add(run)
+                rule.last_evaluated_at = now
+                db.commit()
+                db.refresh(run)
+            return {"run": run, "event": None}
 
     if rule.rule_type == "anomaly":
         eval_res = evaluate_seasonal_anomaly(

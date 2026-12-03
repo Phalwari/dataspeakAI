@@ -4,13 +4,14 @@ from html import escape
 from datetime import datetime, timedelta, timezone
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 import models
 import schemas
 from database import get_db
 from dependencies import get_current_user, require_tenant_admin
+from services import audit_service, scim_service
 from services.email_service import send_email
 
 router = APIRouter(prefix="/api/tenant", tags=["tenant"])
@@ -71,7 +72,8 @@ def get_tenant_members(
 @router.post("/invite", response_model=schemas.InviteResponse)
 def invite_member(
     invite: schemas.InviteCreate,
-    current_user: models.User = Depends(require_tenant_admin), 
+    request: Request,
+    current_user: models.User = Depends(require_tenant_admin),
     db: Session = Depends(get_db)
 ):
     if not current_user.tenant_id:
@@ -124,6 +126,18 @@ def invite_member(
         )
         db.add(new_invite)
 
+    audit_service.record_audit_event(
+        db=db,
+        tenant_id=current_user.tenant_id,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        action="tenant.member_invited",
+        target_type="tenant_invite",
+        target_id=invite.email.lower(),
+        ip_address=request.client.host if request.client else None,
+        details={"email": invite.email.lower(), "role": invite.role, "database_ids": invite.database_ids},
+        commit=False,
+    )
     db.commit()
 
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
@@ -149,6 +163,7 @@ def invite_member(
 def update_tenant_member(
     user_id: int,
     member_update: schemas.TenantMemberUpdate,
+    request: Request,
     current_user: models.User = Depends(require_tenant_admin),
     db: Session = Depends(get_db)
 ):
@@ -162,6 +177,8 @@ def update_tenant_member(
 
     if not member:
         raise HTTPException(status_code=404, detail="Member not found in this organization")
+
+    client_ip = request.client.host if request.client else None
 
     # If updating role
     if member_update.role is not None:
@@ -184,24 +201,8 @@ def update_tenant_member(
         if membership and matched_role:
             membership.role_id = matched_role.id
 
-    # If updating active status (Task NR-1.1-A-T05)
-    if member_update.is_active is not None:
-        if member.role == "Admin" and member_update.is_active is False:
-            admin_count = db.query(models.User).filter(
-                models.User.tenant_id == current_user.tenant_id,
-                models.User.role == "Admin",
-                models.User.is_active == True
-            ).count()
-            if admin_count <= 1:
-                raise HTTPException(status_code=400, detail="Cannot deactivate the last remaining tenant administrator")
-        
-        member.is_active = member_update.is_active
-        if not member.is_active:
-            # Revoke all active sessions immediately upon account deactivation
-            member.token_version = getattr(member, "token_version", 1) + 1
-
-    # If updating database_ids
-    if member_update.database_ids is not None:
+    # If updating database_ids (skip re-granting if deactivating in same payload)
+    if member_update.database_ids is not None and member_update.is_active is not False:
         if member_update.database_ids:
             tenant_db_ids = set(
                 row[0] for row in db.query(models.DatabaseConnection.id).filter(
@@ -222,6 +223,50 @@ def update_tenant_member(
         for db_id in set(member_update.database_ids):
             db.add(models.UserDatabaseAccess(user_id=member.id, database_id=db_id))
 
+    # If updating active status (Task NR-1.1-A-T05 & NR-5.2-A deprovisioning)
+    deactivated = False
+    if member_update.is_active is not None:
+        if member.role == "Admin" and member_update.is_active is False:
+            admin_count = db.query(models.User).filter(
+                models.User.tenant_id == current_user.tenant_id,
+                models.User.role == "Admin",
+                models.User.is_active == True
+            ).count()
+            if admin_count <= 1:
+                raise HTTPException(status_code=400, detail="Cannot deactivate the last remaining tenant administrator")
+
+        if member_update.is_active is False:
+            scim_service.deprovision_or_deactivate_user(
+                db,
+                member,
+                actor_user_id=current_user.id,
+                actor_email=current_user.email,
+                ip_address=client_ip,
+                reason="admin_deactivated",
+                commit=False,
+            )
+            deactivated = True
+        else:
+            member.is_active = True
+
+    if not deactivated:
+        audit_service.record_audit_event(
+            db=db,
+            tenant_id=current_user.tenant_id,
+            actor_user_id=current_user.id,
+            actor_email=current_user.email,
+            action="tenant.member_updated",
+            target_type="user",
+            target_id=str(member.id),
+            ip_address=client_ip,
+            details={
+                "target_email": member.email,
+                "role": member.role,
+                "is_active": member.is_active,
+                "database_ids": member_update.database_ids,
+            },
+            commit=False,
+        )
     db.commit()
     db.refresh(member)
     return member
@@ -230,7 +275,8 @@ def update_tenant_member(
 @router.delete("/members/{user_id}")
 def remove_tenant_member(
     user_id: int,
-    current_user: models.User = Depends(require_tenant_admin), 
+    request: Request,
+    current_user: models.User = Depends(require_tenant_admin),
     db: Session = Depends(get_db)
 ):
     if not current_user.tenant_id:
@@ -257,9 +303,22 @@ def remove_tenant_member(
         if admin_count <= 1:
             raise HTTPException(status_code=400, detail="Cannot remove the last remaining tenant administrator")
         
+    removed_email = member_to_remove.email
     db.query(models.UserDatabaseAccess).filter(models.UserDatabaseAccess.user_id == member_to_remove.id).delete()
     db.query(models.Membership).filter(models.Membership.user_id == member_to_remove.id).delete()
     db.delete(member_to_remove)
+    audit_service.record_audit_event(
+        db=db,
+        tenant_id=current_user.tenant_id,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        action="tenant.member_removed",
+        target_type="user",
+        target_id=str(user_id),
+        ip_address=request.client.host if request.client else None,
+        details={"removed_email": removed_email},
+        commit=False,
+    )
     db.commit()
     
     return {"message": "Member removed successfully"}

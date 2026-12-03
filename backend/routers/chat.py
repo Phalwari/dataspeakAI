@@ -28,6 +28,7 @@ from services.conversation_title import (
     generate_and_set_conversation_title_in_background
 )
 from services.llm_generation_service import llm_gateway
+from services import conversation_context_service
 
 router = APIRouter(prefix="/api", tags=["chat"])
 
@@ -788,7 +789,61 @@ def get_conversation(
         is_owner=is_owner,
         is_shared=is_shared,
         shares=shares_data,
-        messages=[schemas.MessageResponse.model_validate(m) for m in messages]
+        messages=[schemas.MessageResponse.model_validate(m) for m in messages],
+        is_custom_title=bool(getattr(conv, "is_custom_title", False)),
+        context_state=getattr(conv, "context_state", None),
+        context_version=int(getattr(conv, "context_version", 0) or 0),
+    )
+
+
+@router.patch("/conversations/{conversation_id}/context", response_model=schemas.ConversationContextResponse)
+def patch_conversation_context(
+    conversation_id: int,
+    payload: schemas.ConversationContextPatchRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not current_user.tenant_id:
+        raise HTTPException(status_code=404, detail="User has no associated tenant")
+    conv, _, _ = get_accessible_conversation(
+        conversation_id, current_user, db, require_write=True
+    )
+    try:
+        new_state, new_version = conversation_context_service.apply_context_patch(
+            db=db,
+            conv=conv,
+            tenant_id=int(current_user.tenant_id),
+            patch=payload,
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=409, detail=str(err))
+    return schemas.ConversationContextResponse(
+        conversation_id=int(conv.id),
+        context_state=new_state,
+        context_version=new_version,
+    )
+
+
+@router.delete("/conversations/{conversation_id}/context", response_model=schemas.ConversationContextResponse)
+def delete_conversation_context(
+    conversation_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not current_user.tenant_id:
+        raise HTTPException(status_code=404, detail="User has no associated tenant")
+    conv, _, _ = get_accessible_conversation(
+        conversation_id, current_user, db, require_write=True
+    )
+    new_version = conversation_context_service.reset_conversation_context(
+        db=db,
+        conv=conv,
+        tenant_id=int(current_user.tenant_id),
+    )
+    return schemas.ConversationContextResponse(
+        conversation_id=int(conv.id),
+        context_state=None,
+        context_version=new_version,
     )
 
 
@@ -849,7 +904,10 @@ def update_conversation(
         is_owner=is_owner,
         is_shared=is_shared,
         shares=shares_data,
-        messages=[schemas.MessageResponse.model_validate(m) for m in messages]
+        messages=[schemas.MessageResponse.model_validate(m) for m in messages],
+        is_custom_title=bool(getattr(conv, "is_custom_title", False)),
+        context_state=getattr(conv, "context_state", None),
+        context_version=int(getattr(conv, "context_version", 0) or 0),
     )
 
 
@@ -1065,13 +1123,137 @@ def chat_endpoint(
         if not check_conn:
             raise HTTPException(status_code=404, detail="Database connection not found")
 
+    # 3.5 Structured Follow-Up Context Resolution & Pre-Execution Revalidation (NR-4.1-C)
+    base_context_version = (
+        int(req.expected_context_version)
+        if req.expected_context_version is not None
+        else int(getattr(conv, "context_version", 0) or 0)
+    )
+    persisted_context = getattr(conv, "context_state", None) or {}
+    context_resolution = conversation_context_service.resolve_followup_context(
+        query=user_query,
+        prior_context=persisted_context,
+        db=db,
+        tenant_id=tenant_id,
+        current_user=current_user,
+        explicit_database_id=req.database_id,
+        source_preference=req.source_preference,
+    )
+    revalidated_context, revalidation_notices = conversation_context_service.revalidate_context(
+        context=context_resolution.candidate_context,
+        db=db,
+        tenant_id=tenant_id,
+        current_user=current_user,
+    )
+
+    if context_resolution.needs_clarification:
+        clarification_text = (
+            context_resolution.clarification_question
+            or "Could you clarify which database, period, or item you'd like to analyze?"
+        )
+        clar_metadata: Dict[str, Any] = {
+            "clarification_needed": True,
+            "clarification_options": context_resolution.clarification_options,
+            "interpreted_context": revalidated_context,
+            "context_version": int(getattr(conv, "context_version", 0) or 0),
+            "revalidation_notices": revalidation_notices,
+            "suggestions": context_resolution.clarification_options,
+            "sources": [],
+        }
+        if is_stream:
+            from services.chat_stream import stream_chat_response
+
+            def on_clarify_complete(full_answer: str) -> Dict[str, Any]:
+                clar_msg = models.Message(
+                    conversation_id=conv_id,
+                    sender_role="assistant",
+                    content=full_answer,
+                    sanitized_content=full_answer,
+                    query_type="clarification",
+                    metadata_json=clar_metadata,
+                )
+                db.add(clar_msg)
+                conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
+                db.commit()
+                db.refresh(clar_msg)
+                return {
+                    "message_id": int(clar_msg.id),
+                    "sources": [],
+                    "suggestions": context_resolution.clarification_options,
+                    "context_state": persisted_context or None,
+                    "context_version": int(getattr(conv, "context_version", 0) or 0),
+                    "interpreted_context": revalidated_context,
+                    "context_conflict": False,
+                    "clarification_needed": True,
+                    "clarification_options": context_resolution.clarification_options,
+                    "revalidation_notices": revalidation_notices,
+                }
+
+            return StreamingResponse(
+                stream_chat_response(
+                    request=request,
+                    conversation_id=conv_id,
+                    user_query=user_query,
+                    prompt="",
+                    tenant_id=tenant_id,
+                    citations=[],
+                    sql_data=None,
+                    query_type="clarification",
+                    on_complete=on_clarify_complete,
+                    static_fallback=clarification_text,
+                ),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache"},
+            )
+
+        clar_msg = models.Message(
+            conversation_id=conv_id,
+            sender_role="assistant",
+            content=clarification_text,
+            sanitized_content=clarification_text,
+            query_type="clarification",
+            metadata_json=clar_metadata,
+        )
+        db.add(clar_msg)
+        conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
+        db.commit()
+        db.refresh(clar_msg)
+        return schemas.ChatResponse(
+            conversation_id=conv_id,
+            message_id=int(clar_msg.id),
+            user_message_id=int(user_msg.id),
+            query=user_query,
+            answer=clarification_text,
+            query_type="clarification",
+            sources=[],
+            suggestions=context_resolution.clarification_options,
+            suggested_questions=context_resolution.clarification_options,
+            context_state=persisted_context or None,
+            context_version=int(getattr(conv, "context_version", 0) or 0),
+            interpreted_context=revalidated_context,
+            context_conflict=False,
+            clarification_needed=True,
+            clarification_options=context_resolution.clarification_options,
+            revalidation_notices=revalidation_notices,
+            created_at=clar_msg.created_at,
+        )
+
+    structured_ctx_text = conversation_context_service.format_context_for_prompt(revalidated_context)
+
+    effective_prior_db_id = prior_database_id
+    if context_resolution.was_reset or revalidated_context.get("source_mode") == "rag":
+        effective_prior_db_id = None
+    elif revalidated_context.get("database_id") is not None:
+        effective_prior_db_id = int(revalidated_context["database_id"])
+
     route_decision = classify_query_route(
         query=user_query,
         tenant_id=tenant_id,
         db=db,
         source_preference=req.source_preference,
         explicit_database_id=req.database_id,
-        prior_database_id=prior_database_id
+        prior_database_id=effective_prior_db_id,
+        structured_context=revalidated_context,
     )
 
     route_type = route_decision.route_type
@@ -1120,7 +1302,13 @@ def chat_endpoint(
                 msg_metadata["route_decision"]["database_id"] = db_conn.id
 
             # Generate and execute SQL via Self-Correcting SQLAgent
-            nl_res = generate_sql_from_nl(db_conn, user_query, db_session=db, conversation_history=history_text)
+            nl_res = generate_sql_from_nl(
+                db_conn,
+                user_query,
+                db_session=db,
+                conversation_history=history_text,
+                structured_context_text=structured_ctx_text,
+            )
             msg_metadata["sql_agent"] = {
                 "attempts": nl_res.get("attempts", 1),
                 "corrections_made": nl_res.get("corrections_made", False),
@@ -1156,6 +1344,7 @@ def chat_endpoint(
                     rows_preview = json.dumps(exec_res["rows"][:15], indent=2)
                     synthesis_prompt = (
                         "You are DataSpeakAI, an elite enterprise Conversational AI and Business Intelligence assistant.\n"
+                        f"{structured_ctx_text}\n"
                         f"{history_text}\n"
                         f"User Question: {user_query}\n"
                         f"Executed SQL: {gen_sql}\n"
@@ -1535,6 +1724,87 @@ def chat_endpoint(
             msg_metadata["sql_data"]["database_id"] = db_conn.id
             msg_metadata["sql_data"]["database_name"] = db_conn.name
 
+    def _finalize_context_on_success() -> Tuple[Optional[Dict[str, Any]], int, bool]:
+        execution_ok = sql_response_obj is None or sql_response_obj.status == "success"
+        final_ctx = dict(revalidated_context)
+        if execution_ok:
+            if route_type in ("sql", "rag", "hybrid"):
+                final_ctx["source_mode"] = route_type
+            if route_type == "sql" and db_conn is not None:
+                final_ctx["database_id"] = int(db_conn.id)
+                final_ctx["database_name"] = db_conn.name
+            elif route_type == "rag":
+                final_ctx.pop("database_id", None)
+                final_ctx.pop("database_name", None)
+            if (
+                sql_response_obj is not None
+                and sql_response_obj.status == "success"
+                and sql_response_obj.rows
+                and not final_ctx.get("entities")
+            ):
+                extracted_entities: List[str] = []
+                for row in sql_response_obj.rows[:5]:
+                    if isinstance(row, dict):
+                        for v in row.values():
+                            if isinstance(v, str) and v.strip() and len(v.strip()) <= 50:
+                                val_s = v.strip()
+                                if val_s not in extracted_entities:
+                                    extracted_entities.append(val_s)
+                                break
+                if extracted_entities:
+                    final_ctx["entities"] = extracted_entities[:3]
+
+        final_ctx = conversation_context_service._clean_context_dict(final_ctx)
+        if not execution_ok:
+            if revalidation_notices:
+                committed, new_ver, conflict = conversation_context_service.commit_conversation_context(
+                    db=db,
+                    conversation_id=conv_id,
+                    tenant_id=tenant_id,
+                    new_state=final_ctx or None,
+                    expected_version=base_context_version,
+                )
+                msg_metadata["interpreted_context"] = final_ctx or None
+                msg_metadata["context_version"] = new_ver
+                msg_metadata["context_conflict"] = conflict
+                msg_metadata["revalidation_notices"] = revalidation_notices
+                return (final_ctx or None if committed else getattr(conv, "context_state", None)), new_ver, conflict
+            cur_ver = int(getattr(conv, "context_version", 0) or 0)
+            msg_metadata["interpreted_context"] = final_ctx or None
+            msg_metadata["context_version"] = cur_ver
+            msg_metadata["context_conflict"] = False
+            msg_metadata["revalidation_notices"] = revalidation_notices
+            return (persisted_context or None), cur_ver, False
+
+        should_commit = bool(
+            context_resolution.was_reset
+            or revalidation_notices
+            or final_ctx != conversation_context_service._clean_context_dict(persisted_context)
+        )
+        if should_commit:
+            committed, new_ver, conflict = conversation_context_service.commit_conversation_context(
+                db=db,
+                conversation_id=conv_id,
+                tenant_id=tenant_id,
+                new_state=final_ctx or None,
+                expected_version=base_context_version,
+            )
+            if committed:
+                committed_state = final_ctx or None
+            else:
+                db.refresh(conv)
+                committed_state = getattr(conv, "context_state", None)
+        else:
+            new_ver = int(getattr(conv, "context_version", 0) or 0)
+            conflict = False
+            committed_state = persisted_context or None
+
+        msg_metadata["interpreted_context"] = final_ctx or None
+        msg_metadata["context_version"] = new_ver
+        msg_metadata["context_conflict"] = conflict
+        msg_metadata["revalidation_notices"] = revalidation_notices
+        return committed_state, new_ver, conflict
+
     if is_stream:
         from services.chat_stream import stream_chat_response
 
@@ -1575,6 +1845,8 @@ def chat_endpoint(
                 )
             msg_metadata["suggestions"] = extracted_stream_suggestions
 
+            committed_state, new_ver, conflict = _finalize_context_on_success()
+
             assistant_msg = models.Message(
                 conversation_id=conv_id,
                 sender_role="assistant",
@@ -1610,7 +1882,14 @@ def chat_endpoint(
                 "sources": msg_metadata.get("sources"),
                 "grounding": msg_metadata.get("grounding"),
                 "sql_agent": msg_metadata.get("sql_agent"),
-                "suggestions": extracted_stream_suggestions
+                "suggestions": extracted_stream_suggestions,
+                "context_state": committed_state,
+                "context_version": new_ver,
+                "interpreted_context": msg_metadata.get("interpreted_context"),
+                "context_conflict": conflict,
+                "clarification_needed": False,
+                "clarification_options": [],
+                "revalidation_notices": revalidation_notices,
             }
 
         return StreamingResponse(
@@ -1640,6 +1919,8 @@ def chat_endpoint(
                 query=user_query
             )
         msg_metadata["suggestions"] = extracted_suggestions
+
+    committed_state, new_ver, conflict = _finalize_context_on_success()
 
     assistant_msg = models.Message(
         conversation_id=conv_id,
@@ -1701,6 +1982,13 @@ def chat_endpoint(
         sql_agent=msg_metadata.get("sql_agent"),
         suggestions=msg_metadata.get("suggestions", []),
         suggested_questions=msg_metadata.get("suggestions", []),
+        context_state=committed_state,
+        context_version=new_ver,
+        interpreted_context=msg_metadata.get("interpreted_context"),
+        context_conflict=conflict,
+        clarification_needed=False,
+        clarification_options=[],
+        revalidation_notices=revalidation_notices,
         created_at=assistant_msg.created_at
     )
 

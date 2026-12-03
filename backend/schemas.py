@@ -142,6 +142,7 @@ class UserResponse(UserBase):
     is_active: bool
     is_verified: bool
     tenant_id: Optional[int] = None
+    scim_external_id: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -666,6 +667,56 @@ class ConversationShareResponse(BaseModel):
     class Config:
         from_attributes = True
 
+class ContextFilter(BaseModel):
+    field: str
+    op: str = "="
+    value: Any
+
+
+class ContextDateRange(BaseModel):
+    start: Optional[str] = None
+    end: Optional[str] = None
+    label: Optional[str] = None
+
+
+class ContextMetricRef(BaseModel):
+    id: Optional[int] = None
+    name: str
+    version: int = 1
+    status: str = "approved"
+
+
+class ContextComparison(BaseModel):
+    type: str
+    label: str
+
+
+class StructuredConversationContext(BaseModel):
+    source_mode: Optional[str] = None
+    database_id: Optional[int] = None
+    database_name: Optional[str] = None
+    metric: Optional[ContextMetricRef] = None
+    entities: List[str] = []
+    dimensions: List[str] = []
+    filters: List[ContextFilter] = []
+    date_range: Optional[ContextDateRange] = None
+    timezone: str = "UTC"
+    comparison: Optional[ContextComparison] = None
+
+
+class ConversationContextPatchRequest(BaseModel):
+    expected_context_version: Optional[int] = None
+    remove_field: Optional[str] = None
+    remove_key: Optional[str] = None
+    context_state: Optional[StructuredConversationContext] = None
+
+
+class ConversationContextResponse(BaseModel):
+    conversation_id: int
+    context_state: Optional[Dict[str, Any]] = None
+    context_version: int = 0
+
+
 class ConversationResponse(BaseModel):
     id: int
     tenant_id: int
@@ -679,6 +730,8 @@ class ConversationResponse(BaseModel):
     shares: Optional[List[ConversationShareResponse]] = []
     messages: Optional[List[MessageResponse]] = []
     is_custom_title: Optional[bool] = False
+    context_state: Optional[Dict[str, Any]] = None
+    context_version: int = 0
 
     class Config:
         from_attributes = True
@@ -716,6 +769,7 @@ class ChatRequest(BaseModel):
     source_preference: Optional[str] = "auto"
     database_id: Optional[int] = None
     stream: Optional[bool] = False
+    expected_context_version: Optional[int] = None
 
 class SourceCitation(BaseModel):
     document_name: str
@@ -752,6 +806,13 @@ class ChatResponse(BaseModel):
     sql_agent: Optional[Dict[str, Any]] = None
     suggestions: Optional[List[str]] = []
     suggested_questions: Optional[List[str]] = []
+    context_state: Optional[Dict[str, Any]] = None
+    context_version: int = 0
+    interpreted_context: Optional[Dict[str, Any]] = None
+    context_conflict: bool = False
+    clarification_needed: bool = False
+    clarification_options: List[str] = []
+    revalidation_notices: List[str] = []
     created_at: datetime
 
 class WidgetChatRequest(BaseModel):
@@ -921,6 +982,15 @@ class TenantUsageResponse(BaseModel):
     databases_count: int
     current_cost: str
     plan: Optional[str] = "Starter"
+    measured_tokens: int = 0
+    estimated_tokens: int = 0
+    billable_units_used: int = 0
+    billable_units_limit: int = 500
+    active_reservations: int = 0
+    quota_source: str = "default"
+    billing_period: str = ""
+    has_estimated_legacy_data: bool = False
+    accounting_cutover_at: Optional[str] = None
     usage_data: List[UsageTimelinePoint]
     database_type_data: List[UsageDatabaseTypeDistribution]
     hourly_data: List[UsageHourlyPoint]
@@ -1940,3 +2010,518 @@ class AlertFeedbackResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+# ---------------------------------------------------------------------------
+# Enterprise Identity, SCIM 2.0 Provisioning & Audit History (NR-5.2-A)
+# ---------------------------------------------------------------------------
+
+ALLOWED_SSO_ROLES = {"Admin", "Developer", "Business Owner", "Analyst", "Viewer"}
+
+
+def _validate_sso_role(role: str) -> str:
+    if role not in ALLOWED_SSO_ROLES:
+        raise ValueError(f"Invalid role '{role}'. Allowed roles: {sorted(ALLOWED_SSO_ROLES)}")
+    return role
+
+
+def _normalize_domains(domains: Optional[List[str]]) -> List[str]:
+    if not domains:
+        return []
+    cleaned = []
+    for item in domains:
+        if not isinstance(item, str):
+            continue
+        val = item.strip().lower().lstrip("@")
+        if val and val not in cleaned:
+            cleaned.append(val)
+    return cleaned
+
+
+def _normalize_group_mapping(mapping: Optional[Dict[str, str]]) -> Dict[str, str]:
+    if not mapping:
+        return {}
+    out: Dict[str, str] = {}
+    for group_name, role_name in mapping.items():
+        g = str(group_name).strip()
+        if not g:
+            continue
+        r = _validate_sso_role(str(role_name).strip())
+        out[g] = r
+    return out
+
+
+class OIDCProviderCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=150)
+    slug: Optional[str] = Field(default=None, max_length=100)
+    issuer_url: str = Field(..., min_length=1, max_length=500)
+    client_id: str = Field(..., min_length=1, max_length=255)
+    client_secret: Optional[str] = Field(default=None, max_length=1000)
+    authorization_endpoint: Optional[str] = Field(default=None, max_length=500)
+    token_endpoint: Optional[str] = Field(default=None, max_length=500)
+    jwks_uri: Optional[str] = Field(default=None, max_length=500)
+    jwks_static_json: Optional[Dict[str, Any]] = None
+    scopes: str = Field(default="openid email profile", max_length=255)
+    allowed_domains: List[str] = Field(default_factory=list)
+    group_role_mapping: Dict[str, str] = Field(default_factory=dict)
+    default_role: str = Field(default="Viewer")
+    enforce_sso: bool = False
+    is_enabled: bool = True
+
+    @field_validator("slug", mode="before")
+    @classmethod
+    def validate_slug(cls, v):
+        if v is None or str(v).strip() == "":
+            return None
+        s = str(v).strip().lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,98}[a-z0-9]?", s):
+            raise ValueError("Slug must contain only lowercase letters, numbers, and hyphens")
+        return s
+
+    @field_validator("allowed_domains", mode="before")
+    @classmethod
+    def validate_domains(cls, v):
+        return _normalize_domains(v)
+
+    @field_validator("group_role_mapping", mode="before")
+    @classmethod
+    def validate_group_mapping(cls, v):
+        return _normalize_group_mapping(v)
+
+    @field_validator("default_role")
+    @classmethod
+    def validate_default_role(cls, v):
+        return _validate_sso_role(v)
+
+
+class OIDCProviderUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=150)
+    slug: Optional[str] = Field(default=None, max_length=100)
+    issuer_url: Optional[str] = Field(default=None, min_length=1, max_length=500)
+    client_id: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    client_secret: Optional[str] = Field(default=None, max_length=1000)
+    authorization_endpoint: Optional[str] = Field(default=None, max_length=500)
+    token_endpoint: Optional[str] = Field(default=None, max_length=500)
+    jwks_uri: Optional[str] = Field(default=None, max_length=500)
+    jwks_static_json: Optional[Dict[str, Any]] = None
+    scopes: Optional[str] = Field(default=None, max_length=255)
+    allowed_domains: Optional[List[str]] = None
+    group_role_mapping: Optional[Dict[str, str]] = None
+    default_role: Optional[str] = None
+    enforce_sso: Optional[bool] = None
+    is_enabled: Optional[bool] = None
+
+    @field_validator("slug", mode="before")
+    @classmethod
+    def validate_slug(cls, v):
+        if v is None or str(v).strip() == "":
+            return None
+        s = str(v).strip().lower()
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,98}[a-z0-9]?", s):
+            raise ValueError("Slug must contain only lowercase letters, numbers, and hyphens")
+        return s
+
+    @field_validator("allowed_domains", mode="before")
+    @classmethod
+    def validate_domains(cls, v):
+        if v is None:
+            return None
+        return _normalize_domains(v)
+
+    @field_validator("group_role_mapping", mode="before")
+    @classmethod
+    def validate_group_mapping(cls, v):
+        if v is None:
+            return None
+        return _normalize_group_mapping(v)
+
+    @field_validator("default_role")
+    @classmethod
+    def validate_default_role(cls, v):
+        if v is None:
+            return None
+        return _validate_sso_role(v)
+
+
+class OIDCProviderOut(BaseModel):
+    id: int
+    tenant_id: int
+    name: str
+    slug: str
+    issuer_url: str
+    client_id: str
+    has_client_secret: bool = False
+    authorization_endpoint: Optional[str] = None
+    token_endpoint: Optional[str] = None
+    jwks_uri: Optional[str] = None
+    scopes: str
+    allowed_domains: List[str] = Field(default_factory=list)
+    group_role_mapping: Dict[str, str] = Field(default_factory=dict)
+    default_role: str
+    enforce_sso: bool
+    is_enabled: bool
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class OIDCDiscoverOut(BaseModel):
+    provider_id: int
+    tenant_id: int
+    name: str
+    slug: str
+    issuer_url: str
+    authorization_endpoint: Optional[str] = None
+    enforce_sso: bool
+
+
+class OIDCAuthorizeRequest(BaseModel):
+    provider_id: int
+    redirect_uri: str = Field(..., min_length=1, max_length=1000)
+
+
+class OIDCAuthorizeOut(BaseModel):
+    authorization_url: str
+    state: str
+    nonce: str
+
+
+class OIDCCallbackRequest(BaseModel):
+    provider_id: int
+    state: str
+    id_token: Optional[str] = None
+    code: Optional[str] = None
+    nonce: Optional[str] = None
+    redirect_uri: Optional[str] = None
+
+
+class OIDCLinkRequest(BaseModel):
+    link_token: str = Field(..., min_length=1)
+
+
+class OIDCRecoveryGenerateOut(BaseModel):
+    recovery_code: str
+    expires_at: datetime
+
+
+class OIDCRecoveryRedeemRequest(BaseModel):
+    email: EmailStr
+    recovery_code: str = Field(..., min_length=1)
+
+
+class ScimTokenCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=150)
+    expires_in_days: Optional[int] = Field(default=None, ge=1, le=3650)
+
+
+class ScimTokenOut(BaseModel):
+    id: int
+    name: str
+    token_prefix: str
+    is_active: bool = True
+    last_used_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ScimTokenCreatedOut(ScimTokenOut):
+    token: str
+
+
+class ScimEmail(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    value: str
+    primary: Optional[bool] = True
+    type: Optional[str] = None
+
+
+class ScimName(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    formatted: Optional[str] = None
+    givenName: Optional[str] = None
+    familyName: Optional[str] = None
+
+
+class ScimUserPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    schemas: Optional[List[str]] = None
+    externalId: Optional[str] = None
+    userName: Optional[str] = None
+    displayName: Optional[str] = None
+    name: Optional[ScimName] = None
+    emails: Optional[List[ScimEmail]] = None
+    active: Optional[bool] = True
+    groups: Optional[List[Dict[str, Any]]] = None
+    roles: Optional[List[Any]] = None
+
+
+class ScimPatchOp(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    op: str
+    path: Optional[str] = None
+    value: Optional[Any] = None
+
+
+class ScimPatchRequest(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    schemas: Optional[List[str]] = None
+    Operations: List[ScimPatchOp] = Field(default_factory=list)
+
+
+class ScimGroupMember(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    value: str
+    display: Optional[str] = None
+
+
+class ScimGroupPayload(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    schemas: Optional[List[str]] = None
+    externalId: Optional[str] = None
+    displayName: str = Field(..., min_length=1, max_length=255)
+    members: Optional[List[ScimGroupMember]] = None
+
+
+class SessionRevokeOut(BaseModel):
+    user_id: int
+    token_version: int
+    revoked_at: datetime
+
+
+class ScheduleTransferOwnerRequest(BaseModel):
+    new_owner_id: int
+    resume: bool = False
+
+
+class AuditLogOut(BaseModel):
+    id: int
+    tenant_id: int
+    user_id: Optional[int] = None
+    actor_email: Optional[str] = None
+    action: str
+    target_type: Optional[str] = None
+    target_id: Optional[str] = None
+    ip_address: Optional[str] = None
+    details: Optional[Any] = None
+    timestamp: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AuditLogSearchOut(BaseModel):
+    items: List[AuditLogOut]
+    total: int
+    retention_days: int
+
+
+class AuditRetentionPruneRequest(BaseModel):
+    retention_days: int = Field(..., ge=7, le=3650)
+
+
+class AuditRetentionPruneOut(BaseModel):
+    deleted_count: int
+    retention_days: int
+    cutoff_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Reconciled Usage Ledger, Quotas & Resource Health (NR-3.1-B)
+# ---------------------------------------------------------------------------
+
+
+class UsageLedgerEntryOut(BaseModel):
+    id: int
+    request_id: str
+    attempt_number: int
+    feature: str
+    billing_period: str
+    provider: Optional[str] = None
+    model_name: Optional[str] = None
+    provider_input_tokens: Optional[int] = None
+    provider_output_tokens: Optional[int] = None
+    provider_total_tokens: Optional[int] = None
+    is_estimated: bool = False
+    billable_units: int = 0
+    operational_cost_usd: float = 0.0
+    outcome: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UsageLedgerSummaryOut(BaseModel):
+    measured_tokens: int = 0
+    estimated_tokens: int = 0
+    billable_units: int = 0
+    operational_cost_usd: float = 0.0
+    active_reservations: int = 0
+    cancelled_attempts: int = 0
+    retry_attempts: int = 0
+
+
+class UsageLedgerResponse(BaseModel):
+    billing_period: str
+    items: List[UsageLedgerEntryOut]
+    total: int
+    summary: UsageLedgerSummaryOut
+
+
+class UsageReconcileResponse(BaseModel):
+    expired_reservations_released: int
+    duplicate_callbacks_ignored: int
+    reconciled_at: str
+
+
+class ResourceHealthRejectionsOut(BaseModel):
+    rate_limited_429: int = 0
+    enforcement_unavailable_503: int = 0
+    quota_exceeded_429: int = 0
+
+
+class ResourceHealthResponse(BaseModel):
+    redis_healthy: bool
+    fail_closed_active: bool
+    rejection_counts: ResourceHealthRejectionsOut
+    quota_races_prevented: int = 0
+    active_stream_leases: int = 0
+    expired_reservations_reconciled: int = 0
+    provider_errors: int = 0
+
+
+# ---------------------------------------------------------------------------
+# Subscriptions, Stripe Billing, Entitlements & Budgets (NR-5.2-B)
+# ---------------------------------------------------------------------------
+
+
+class PlanFeaturesOut(BaseModel):
+    sso_oidc: bool
+    scim: bool
+    scheduled_reports: bool
+    custom_budgets: bool
+
+
+class PlanEntitlementOut(BaseModel):
+    plan_tier: str
+    display_name: str
+    unit_amount_minor: int
+    currency: str = "usd"
+    monthly_tokens: int
+    monthly_billable_units: int
+    max_databases: int
+    features: PlanFeaturesOut
+
+
+class PlansCatalogResponse(BaseModel):
+    plan_version: int
+    currency: str = "usd"
+    plans: List[PlanEntitlementOut]
+
+
+class SubscriptionOut(BaseModel):
+    id: int
+    tenant_id: int
+    stripe_id: Optional[str] = None
+    stripe_customer_id: Optional[str] = None
+    stripe_price_id: Optional[str] = None
+    plan_tier: str
+    plan_version: int = 1
+    status: str
+    currency: str = "usd"
+    unit_amount_minor: int = 0
+    cancel_at_period_end: bool = False
+    current_period_end: Optional[datetime] = None
+    grace_period_ends_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CheckoutSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plan_tier: Literal["pro", "enterprise"]
+    success_url: str = Field(..., min_length=1, max_length=1000)
+    cancel_url: str = Field(..., min_length=1, max_length=1000)
+    idempotency_key: Optional[str] = Field(default=None, max_length=255)
+
+
+class CheckoutSessionOut(BaseModel):
+    checkout_session_id: str
+    checkout_url: str
+    plan_tier: str
+    unit_amount_minor: int
+    currency: str = "usd"
+    mode: Literal["test", "live"]
+
+
+class PortalSessionRequest(BaseModel):
+    return_url: str = Field(..., min_length=1, max_length=1000)
+
+
+class PortalSessionOut(BaseModel):
+    portal_url: str
+    mode: Literal["test", "live"]
+
+
+class SubscriptionReconcileOut(BaseModel):
+    plan_tier: str
+    status: str
+    downgraded_for_grace_expiry: bool
+    reconciled_at: str
+
+
+class TenantBudgetPolicyUpdate(BaseModel):
+    monthly_budget_minor: Optional[int] = Field(default=None, ge=0)
+    currency: str = Field(default="usd", min_length=3, max_length=10)
+    hard_limit_action: Literal["reject", "downgrade_model", "alert_only"] = "alert_only"
+    downgrade_provider: Optional[str] = Field(default=None, max_length=64)
+    downgrade_model: Optional[str] = Field(default=None, max_length=128)
+    warning_threshold_pct: int = Field(default=80, ge=1, le=100)
+
+
+class TenantBudgetPolicyOut(BaseModel):
+    tenant_id: int
+    monthly_budget_minor: Optional[int] = None
+    currency: str = "usd"
+    hard_limit_action: Literal["reject", "downgrade_model", "alert_only"] = "alert_only"
+    downgrade_provider: Optional[str] = None
+    downgrade_model: Optional[str] = None
+    warning_threshold_pct: int = 80
+    measured_spend_minor: int = 0
+    utilization_pct: float = 0.0
+    budget_status: Literal["ok", "warning", "exceeded"] = "ok"
+
+
+class InvoiceOut(BaseModel):
+    id: int
+    stripe_invoice_id: Optional[str] = None
+    amount_due_minor: int = 0
+    amount_paid_minor: int = 0
+    currency: str = "usd"
+    status: str
+    billing_period_start: Optional[datetime] = None
+    billing_period_end: Optional[datetime] = None
+    hosted_invoice_url: Optional[str] = None
+    failure_reason: Optional[str] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class BillingOverviewResponse(BaseModel):
+    subscription: SubscriptionOut
+    entitlements: PlanEntitlementOut
+    measured_spend_minor: int
+    measured_tokens: int
+    estimated_legacy_tokens: int
+    billable_units_used: int
+    billable_units_limit: int
+    currency: str = "usd"
+    payment_problem: Optional[str] = None
+    cancellation_notice: Optional[str] = None
+    budget_policy: TenantBudgetPolicyOut
+    invoices: List[InvoiceOut]
+    billing_mode: Literal["test", "live"]

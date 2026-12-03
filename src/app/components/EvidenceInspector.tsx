@@ -14,7 +14,7 @@ export interface EvidenceSource {
   document_id?: number;
   document_name?: string;
   page_number?: number;
-  chunk_id?: string;
+  chunk_id?: string | number;
   score?: number;
   content?: string;
   snippet?: string;

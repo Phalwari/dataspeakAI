@@ -25,6 +25,9 @@ import {
   Sparkles,
   FileSpreadsheet,
   ShieldAlert,
+  GitMerge,
+  KeyRound,
+  CreditCard,
   LogOut,
   Menu,
   X,
@@ -79,6 +82,7 @@ const navigationGroups: NavSection[] = [
       { name: "Databases", href: "/dashboard/databases", icon: Database },
       { name: "Knowledge Base", href: "/dashboard/knowledge-base", icon: BookOpen },
       { name: "Business Glossary", href: "/dashboard/glossary", icon: BookMarked },
+      { name: "Governed Joins", href: "/dashboard/joins", icon: GitMerge },
     ],
   },
   {
@@ -106,6 +110,8 @@ const navigationGroups: NavSection[] = [
       { name: "API Keys", href: "/dashboard/api-keys", icon: Key },
       { name: "Usage", href: "/dashboard/usage", icon: Activity },
       { name: "Logs", href: "/dashboard/logs", icon: FileText },
+      { name: "Identity & Audit", href: "/dashboard/enterprise-identity", icon: KeyRound },
+      { name: "Billing & Budgets", href: "/dashboard/billing", icon: CreditCard },
       { name: "Settings", href: "/dashboard/settings", icon: Settings },
     ],
   },
@@ -180,6 +186,16 @@ export function DashboardLayout() {
       return next;
     });
   };
+
+  useEffect(() => {
+    const onResize = () => {
+      if (window.innerWidth < 768) {
+        setIsCollapsed(true);
+      }
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   useEffect(() => {
     const fetchProfile = async () => {
