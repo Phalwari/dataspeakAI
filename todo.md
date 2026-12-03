@@ -90,12 +90,12 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | NR3 / Phase NR-5 — Automation and enterprise capabilities |
-| Planning status | **Phase NR-5 (NR-5.1 + NR-5.2-A/B) COMPLETED & VERIFIED (2026-12-02)**; Remaining release gates: **NR-3.1-A (Durable S3/Celery storage) & NR-3.2 (CI/Release Readiness)** |
-| Baseline revision / working directory | `48379c8` (`nr31b_usage_ledger_quotas`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\recent_prs_status_overview` |
+| Planning status | **Phase NR-4 (NR-4.1-A/B/C + NR-4.2-A/B) & Phase NR-5 (NR-5.1 + NR-5.2-A/B) COMPLETED & VERIFIED (2026-12-03)**; Remaining release gates: **NR-3.1-A (Durable S3/Celery storage) & NR-3.2 (CI/Release Readiness)** |
+| Baseline revision / working directory | `201a144` (`update_trail_with_main`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\update_trail_with_main` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
 | First ready task | `NR-3.1-A-T01` |
-| Last update | 2026-12-02 — Completed & verified NR-5.2-B (Stripe subscriptions, webhooks, entitlements, and tenant budgets); Remaining release gates: NR-3.1-A & NR-3.2. |
+| Last update | 2026-12-03 — Completed & verified NR-4.1-C (Structured Conversational Follow-ups / F-03); Remaining release gates: NR-3.1-A & NR-3.2. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 

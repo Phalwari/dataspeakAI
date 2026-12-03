@@ -76,16 +76,156 @@ interface SqlData {
   error_detail?: string;
 }
 
+export interface StructuredContextState {
+  source_mode?: string;
+  database_id?: number;
+  database_name?: string;
+  metric?: { id?: number; name: string; version?: number; status?: string };
+  entities?: string[];
+  dimensions?: string[];
+  filters?: Array<{ field: string; op?: string; value: any }>;
+  date_range?: { start?: string; end?: string; label?: string };
+  timezone?: string;
+  comparison?: { type: string; label: string };
+}
+
+export function ActiveContextBar({
+  activeContext,
+  isSharedReadOnly,
+  onRemoveChip,
+  onReset,
+}: {
+  activeContext: StructuredContextState | null;
+  isSharedReadOnly?: boolean;
+  onRemoveChip: (removeField: string, removeKey?: string) => void;
+  onReset: () => void;
+}) {
+  if (
+    !activeContext ||
+    !(
+      activeContext.database_name ||
+      activeContext.metric?.name ||
+      activeContext.date_range?.label ||
+      activeContext.comparison?.label ||
+      (activeContext.filters && activeContext.filters.length > 0) ||
+      (activeContext.entities && activeContext.entities.length > 0)
+    )
+  ) {
+    return null;
+  }
+  return (
+    <div
+      className="max-w-4xl mx-auto mb-2 flex flex-wrap items-center gap-1.5 text-[11px]"
+      data-testid="active-context-bar"
+    >
+      <span className="text-gray-500 font-medium mr-1">Active context:</span>
+      {activeContext.database_name && (
+        <span className="inline-flex items-center gap-1 bg-blue-50 text-blue-800 border border-blue-200 rounded-full px-2.5 py-0.5">
+          <span>DB: {activeContext.database_name}</span>
+          {!isSharedReadOnly && (
+            <button
+              type="button"
+              aria-label="Remove database context"
+              onClick={() => onRemoveChip("database")}
+              className="hover:text-blue-950 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </span>
+      )}
+      {activeContext.metric?.name && (
+        <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-full px-2.5 py-0.5">
+          <span>Metric: {activeContext.metric.name}</span>
+          {!isSharedReadOnly && (
+            <button
+              type="button"
+              aria-label="Remove metric context"
+              onClick={() => onRemoveChip("metric")}
+              className="hover:text-indigo-950 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </span>
+      )}
+      {activeContext.filters?.map((f, fIdx) => (
+        <span
+          key={`${f.field}-${f.value}-${fIdx}`}
+          className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-full px-2.5 py-0.5"
+        >
+          <span>
+            {f.field} {f.op || "="} {String(f.value)}
+          </span>
+          {!isSharedReadOnly && (
+            <button
+              type="button"
+              aria-label={`Remove filter ${f.field}`}
+              onClick={() => onRemoveChip("filter", `${f.field}${f.op || "="}${f.value}`)}
+              className="hover:text-emerald-950 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </span>
+      ))}
+      {activeContext.date_range?.label && (
+        <span className="inline-flex items-center gap-1 bg-purple-50 text-purple-800 border border-purple-200 rounded-full px-2.5 py-0.5">
+          <span>Period: {activeContext.date_range.label}</span>
+          {!isSharedReadOnly && (
+            <button
+              type="button"
+              aria-label="Remove period context"
+              onClick={() => onRemoveChip("date_range")}
+              className="hover:text-purple-950 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </span>
+      )}
+      {activeContext.comparison?.label && (
+        <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-800 border border-amber-200 rounded-full px-2.5 py-0.5">
+          <span>vs {activeContext.comparison.label}</span>
+          {!isSharedReadOnly && (
+            <button
+              type="button"
+              aria-label="Remove comparison context"
+              onClick={() => onRemoveChip("comparison")}
+              className="hover:text-amber-950 cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
+        </span>
+      )}
+      {!isSharedReadOnly && (
+        <button
+          type="button"
+          onClick={onReset}
+          className="ml-auto text-[11px] text-gray-500 hover:text-gray-800 underline cursor-pointer"
+        >
+          Reset context
+        </button>
+      )}
+    </div>
+  );
+}
+
 interface ChatMessage {
   id: number;
   sender_role: "user" | "assistant" | "system";
   content: string;
-  query_type?: "rag" | "sql" | "hybrid" | "conversational" | "user";
+  query_type?: "rag" | "sql" | "hybrid" | "conversational" | "clarification" | "user";
   metadata_json?: {
     sources?: SourceCitation[];
     sql_data?: SqlData;
     suggestions?: string[];
     suggested_questions?: string[];
+    clarification_needed?: boolean;
+    clarification_options?: string[];
+    interpreted_context?: StructuredContextState;
+    revalidation_notices?: string[];
     sql_agent?: {
       attempts?: number;
       corrections_made?: boolean;
@@ -141,6 +281,8 @@ export function ChatPage() {
   const [sourcePreference, setSourcePreference] = useState<"auto" | "documents" | "database">("auto");
   const [searchFilter, setSearchFilter] = useState("");
   const [isChatHistoryOpen, setIsChatHistoryOpen] = useState(false);
+  const [activeContext, setActiveContext] = useState<StructuredContextState | null>(null);
+  const [contextVersion, setContextVersion] = useState<number>(0);
 
   const activeConv = conversations.find((c) => c.id === activeConvId);
   const isSharedReadOnly = Boolean(activeConv && activeConv.is_shared && !activeConv.is_owner);
@@ -314,6 +456,8 @@ export function ChatPage() {
   useEffect(() => {
     if (!activeConvId) {
       setMessages([]);
+      setActiveContext(null);
+      setContextVersion(0);
       return;
     }
 
@@ -325,6 +469,8 @@ export function ChatPage() {
         if (res.ok) {
           const data = await res.json();
           setMessages(data.messages || []);
+          setActiveContext(data.context_state || null);
+          setContextVersion(typeof data.context_version === "number" ? data.context_version : 0);
         }
       } catch (err) {
         console.error("Failed to load messages:", err);
@@ -344,7 +490,54 @@ export function ChatPage() {
     setIsLoading(false);
     setActiveConvId(null);
     setMessages([]);
+    setActiveContext(null);
+    setContextVersion(0);
     setInputText("");
+  };
+
+  const handleRemoveContextChip = async (removeField: string, removeKey?: string) => {
+    if (!activeConvId || isSharedReadOnly) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/conversations/${activeConvId}/context`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          expected_context_version: contextVersion,
+          remove_field: removeField,
+          remove_key: removeKey,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setActiveContext(data.context_state || null);
+        setContextVersion(typeof data.context_version === "number" ? data.context_version : 0);
+      } else if (res.status === 409) {
+        toast.info("Context was updated by another turn; refreshing...");
+      }
+    } catch {
+      toast.error("Failed to update conversation context");
+    }
+  };
+
+  const handleResetContext = async () => {
+    if (!activeConvId || isSharedReadOnly) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/conversations/${activeConvId}/context`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setActiveContext(null);
+        setContextVersion(typeof data.context_version === "number" ? data.context_version : 0);
+        toast.success("Analysis context reset");
+      }
+    } catch {
+      toast.error("Failed to reset context");
+    }
   };
 
   // Handle Send Message with True Token Streaming
@@ -404,7 +597,8 @@ export function ChatPage() {
           conversation_id: activeConvId,
           query: userMessageContent,
           source_preference: sourcePreference,
-          stream: true
+          stream: true,
+          expected_context_version: activeConvId ? contextVersion : undefined,
         })
       });
 
@@ -497,12 +691,29 @@ export function ChatPage() {
                           sql_data: parsed.sql_data,
                           grounding: parsed.grounding,
                           sql_agent: parsed.sql_agent,
-                          suggestions: parsed.suggestions || parsed.suggested_questions || []
+                          suggestions: parsed.suggestions || parsed.suggested_questions || [],
+                          clarification_needed: parsed.clarification_needed,
+                          clarification_options: parsed.clarification_options,
+                          interpreted_context: parsed.interpreted_context,
+                          revalidation_notices: parsed.revalidation_notices,
                         }
                       }
                     : m
                 )
               );
+
+              if (parsed.context_state !== undefined) {
+                setActiveContext(parsed.context_state || null);
+              }
+              if (typeof parsed.context_version === "number") {
+                setContextVersion(parsed.context_version);
+              }
+              if (Array.isArray(parsed.revalidation_notices) && parsed.revalidation_notices.length > 0) {
+                toast.info(parsed.revalidation_notices[0]);
+              }
+              if (parsed.context_conflict) {
+                toast.info("Another message updated the conversation context concurrently.");
+              }
 
               if (
                 parsed.conversation_id &&
@@ -1228,6 +1439,27 @@ export function ChatPage() {
                       </div>
                     )}
 
+                    {/* Clarification Option Pills (NR-4.1-C) */}
+                    {!isUser &&
+                      msg.query_type === "clarification" &&
+                      Array.isArray(msg.metadata_json?.clarification_options) &&
+                      msg.metadata_json.clarification_options.length > 0 && (
+                        <div className="pt-1 flex flex-wrap items-center gap-1.5" data-testid="clarification-options">
+                          <span className="text-[11px] font-medium text-amber-700 mr-1">Choose an option:</span>
+                          {msg.metadata_json.clarification_options.map((opt, oIdx) => (
+                            <button
+                              key={oIdx}
+                              type="button"
+                              disabled={isLoading || isSharedReadOnly}
+                              onClick={() => handleSendMessage(opt)}
+                              className="text-[11px] bg-amber-50 text-amber-900 border border-amber-300 rounded-full px-3 py-1 hover:bg-amber-100 transition-colors cursor-pointer"
+                            >
+                              {opt}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
                     {/* Suggested Follow-up Questions Chips */}
                     {!isUser && suggestions.length > 0 && (
                       <div className="pt-1 flex flex-wrap items-center gap-1.5">
@@ -1281,6 +1513,12 @@ export function ChatPage() {
 
         {/* 3. Bottom Chat Input Box */}
         <div className="p-3 sm:p-4 border-t border-gray-200 bg-white flex-shrink-0">
+          <ActiveContextBar
+            activeContext={activeContext}
+            isSharedReadOnly={isSharedReadOnly}
+            onRemoveChip={handleRemoveContextChip}
+            onReset={handleResetContext}
+          />
           {isSharedReadOnly ? (
             <div className="max-w-4xl mx-auto p-3 rounded-xl bg-amber-50/90 border border-amber-200 text-center flex items-center justify-center gap-2.5 text-xs text-amber-900 shadow-xs">
               <Lock className="w-4 h-4 text-amber-700 flex-shrink-0" />

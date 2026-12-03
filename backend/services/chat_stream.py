@@ -93,6 +93,15 @@ async def stream_chat_response(
             return
 
         # Handle pre-synthesized or non-LLM static answers
+        _EXTRA_CONTEXT_KEYS = (
+            "context_state",
+            "context_version",
+            "interpreted_context",
+            "context_conflict",
+            "clarification_needed",
+            "clarification_options",
+            "revalidation_notices",
+        )
         if not prompt and static_fallback:
             chunk_payload = json.dumps({"chunk": static_fallback, "done": False})
             yield f"data: {chunk_payload}\n\n"
@@ -101,6 +110,7 @@ async def stream_chat_response(
             static_grounding = None
             static_sql_agent = None
             static_suggestions = None
+            static_extra_fields: Dict[str, Any] = {}
             if on_complete:
                 try:
                     if inspect.iscoroutinefunction(on_complete):
@@ -116,6 +126,9 @@ async def stream_chat_response(
                         static_grounding = res.get("grounding")
                         static_sql_agent = res.get("sql_agent")
                         static_suggestions = res.get("suggestions")
+                        for k in _EXTRA_CONTEXT_KEYS:
+                            if k in res and res[k] is not None:
+                                static_extra_fields[k] = res[k]
                 except Exception as cb_err:
                     logger.error(f"[ChatStream Callback Error in static fallback] {cb_err}")
                     err_payload = json.dumps({
@@ -153,6 +166,7 @@ async def stream_chat_response(
                 final_payload["sql_agent"] = static_sql_agent
             if static_suggestions is not None:
                 final_payload["suggestions"] = static_suggestions
+            final_payload.update(static_extra_fields)
             completed_normally = True
             yield f"data: {json.dumps(final_payload)}\n\n"
             return
@@ -191,6 +205,7 @@ async def stream_chat_response(
         callback_grounding = None
         callback_sql_agent = None
         callback_suggestions = None
+        callback_extra_fields: Dict[str, Any] = {}
 
         if on_complete:
             try:
@@ -206,6 +221,9 @@ async def stream_chat_response(
                     callback_grounding = res.get("grounding")
                     callback_sql_agent = res.get("sql_agent")
                     callback_suggestions = res.get("suggestions")
+                    for k in _EXTRA_CONTEXT_KEYS:
+                        if k in res and res[k] is not None:
+                            callback_extra_fields[k] = res[k]
             except Exception as cb_err:
                 logger.error(f"[ChatStream Callback Error] {cb_err}")
                 err_payload = json.dumps({
@@ -246,6 +264,7 @@ async def stream_chat_response(
             final_payload["sql_agent"] = callback_sql_agent
         if callback_suggestions is not None:
             final_payload["suggestions"] = callback_suggestions
+        final_payload.update(callback_extra_fields)
 
         yield f"data: {json.dumps(final_payload)}\n\n"
 
