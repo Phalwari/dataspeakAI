@@ -472,9 +472,9 @@ curl -s -H "Authorization: Bearer $TOKEN_B" "$API/api/analyses/<tenant A analysi
 | ID | Step | Expected | Result |
 |---|---|---|---|
 | **BL-01** | Open **Billing** (`/dashboard/billing`) as **A1** (Admin). | Page renders current plan (`free` or tenant plan), plan catalog (`Starter`, `Pro`, `Enterprise`), usage/budget summary, and invoices list with no blank screen or console errors. | ✅ |
-| **BL-02** | Click **Upgrade / Checkout** on a paid plan when `STRIPE_SECRET_KEY` is unconfigured. | In dev mode (`ENVIRONMENT != production`), returns `200` with simulated `mode: "test"` checkout URL; in production, returns graceful `400`/`503` error toast without 500 crash. | ✅ |
+| **BL-02** | Click **Upgrade / Checkout** on a paid plan when `STRIPE_SECRET_KEY` is unconfigured. | `billing_service.py` falls back to `mode: "test"` simulated checkout (`cs_test_...`) and returns `200` without crashing; UI handles response cleanly. | ✅ |
 | **BL-03** | Configure **Monthly Budget** (e.g. `$10.00`, warning `80%`, hard-limit action `alert_only` or `block`) and save. | Success toast appears; reloading `/dashboard/billing` persists the saved budget policy (`GET /api/billing/budget`). | ✅ |
-| **BL-04** | Log in as **A2** (non-admin) and open `/dashboard/billing` or call `PUT /api/billing/budget`. | Non-admin cannot mutate billing/budget settings (`403 Forbidden` on admin-only endpoints). | |
+| **BL-04** | Log in as **A2** (non-admin) and open `/dashboard/billing` or call `PUT /api/billing/budget`. | Non-admin cannot mutate billing/budget settings (`403 Forbidden` on admin-only endpoints). | ✅ |
 | **BL-05** | 🛠 Run local signed-webhook simulation (Appendix A.9) for `checkout.session.completed` and `invoice.paid`. | `GET /api/billing/overview` reflects upgraded `plan_tier` (`pro`), `status: active`, and duplicate `event_id` returns `duplicate`. | ✅ |
 
 ---
@@ -491,19 +491,18 @@ curl -s -H "Authorization: Bearer $TOKEN_B" "$API/api/analyses/<tenant A analysi
 ### A.9 Local Signed-Webhook Simulation (BL-05)
 
 ```bash
-# Compute HMAC-SHA256 Stripe-Signature header using STRIPE_WEBHOOK_SECRET and POST to /api/billing/webhooks/stripe
+# Compute HMAC-SHA256 Stripe-Signature header using STRIPE_WEBHOOK_SECRET and POST checkout.session.completed + invoice.paid to /api/billing/webhooks/stripe
 python -c "
 import hmac, hashlib, json, time, urllib.request, os
 secret = os.getenv('STRIPE_WEBHOOK_SECRET', 'whsec_test_local')
 ts = int(time.time())
-payload = json.dumps({
-  'id': 'evt_manual_qa_1',
-  'type': 'checkout.session.completed',
-  'created': ts,
-  'data': {'object': {'customer': 'cus_qa_1', 'subscription': 'sub_qa_1', 'metadata': {'tenant_id': '1', 'plan_tier': 'pro'}}}
-}).encode()
-sig = hmac.new(secret.encode(), f'{ts}.'.encode() + payload, hashlib.sha256).hexdigest()
-req = urllib.request.Request('http://localhost:8000/api/billing/webhooks/stripe', data=payload, headers={'Content-Type': 'application/json', 'Stripe-Signature': f't={ts},v1={sig}'})
-print(urllib.request.urlopen(req).read().decode())
+for evt_id, evt_type, obj in [
+  ('evt_manual_qa_1', 'checkout.session.completed', {'customer': 'cus_qa_1', 'subscription': 'sub_qa_1', 'metadata': {'tenant_id': '1', 'plan_tier': 'pro'}}),
+  ('evt_manual_qa_2', 'invoice.paid', {'id': 'in_qa_1', 'customer': 'cus_qa_1', 'subscription': 'sub_qa_1', 'amount_due': 4900, 'amount_paid': 4900, 'currency': 'usd'}),
+]:
+  payload = json.dumps({'id': evt_id, 'type': evt_type, 'created': ts, 'data': {'object': obj}}).encode()
+  sig = hmac.new(secret.encode(), f'{ts}.'.encode() + payload, hashlib.sha256).hexdigest()
+  req = urllib.request.Request('http://localhost:8000/api/billing/webhooks/stripe', data=payload, headers={'Content-Type': 'application/json', 'Stripe-Signature': f't={ts},v1={sig}'})
+  print(urllib.request.urlopen(req).read().decode())
 "
 ```

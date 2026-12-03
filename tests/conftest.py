@@ -32,8 +32,9 @@ os.environ["SECRET_KEY"] = "test-isolated-secret-key-32b-minimum-length-ok"
 os.environ["WIDGET_HMAC_SECRET"] = "test-isolated-widget-hmac-secret-64b-minimum-length-ok"
 os.environ["CELERY_BROKER_URL"] = ""
 os.environ["CELERY_RESULT_BACKEND"] = ""
-os.environ["REDIS_URL"] = ""
-os.environ["ALLOW_PRIVATE_DB_HOSTS"] = "false"
+if os.getenv("RUN_LIVE_DATABASE_TESTS") != "1":
+    os.environ["REDIS_URL"] = ""
+    os.environ["ALLOW_PRIVATE_DB_HOSTS"] = "false"
 os.environ["DEFAULT_ADMIN_EMAIL"] = "admin@dataspeak.ai"
 os.environ["DEFAULT_ADMIN_PASSWORD"] = "AdminPassword123!"
 

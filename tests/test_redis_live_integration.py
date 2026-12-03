@@ -1,7 +1,35 @@
 import os
+import subprocess
 import sys
 import uuid
 import pytest
+
+
+def test_conftest_preserves_live_env_when_enabled():
+    """Verify tests/conftest.py preserves ALLOW_PRIVATE_DB_HOSTS and REDIS_URL when RUN_LIVE_DATABASE_TESTS=1."""
+    env_live = os.environ.copy()
+    env_live["RUN_LIVE_DATABASE_TESTS"] = "1"
+    env_live["ALLOW_PRIVATE_DB_HOSTS"] = "true"
+    env_live["REDIS_URL"] = "redis://localhost:6379/0"
+    res = subprocess.run(
+        [sys.executable, "-c", "import os, sys; sys.path.insert(0, 'tests'); import conftest; assert os.environ['ALLOW_PRIVATE_DB_HOSTS'] == 'true'; assert os.environ['REDIS_URL'] == 'redis://localhost:6379/0'"],
+        env=env_live,
+        capture_output=True,
+        text=True,
+    )
+    assert res.returncode == 0, res.stderr
+
+    env_default = os.environ.copy()
+    env_default["RUN_LIVE_DATABASE_TESTS"] = "0"
+    env_default["ALLOW_PRIVATE_DB_HOSTS"] = "true"
+    env_default["REDIS_URL"] = "redis://localhost:6379/0"
+    res_def = subprocess.run(
+        [sys.executable, "-c", "import os, sys; sys.path.insert(0, 'tests'); import conftest; assert os.environ['ALLOW_PRIVATE_DB_HOSTS'] == 'false'; assert os.environ['REDIS_URL'] == ''"],
+        env=env_default,
+        capture_output=True,
+        text=True,
+    )
+    assert res_def.returncode == 0, res_def.stderr
 
 backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend"))
 if backend_dir not in sys.path:
