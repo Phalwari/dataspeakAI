@@ -64,9 +64,9 @@ All AI agents must strictly adhere to the guidelines, architectural patterns, se
   * Google Gemini API (`gemini-2.5-flash` REST endpoint for OCR and visual chart/diagram comprehension)
 
 ### 2.4 Database Architecture & Model Coverage
-* **Enterprise SQL Schema:** Defined in `docs/database/Full_Project_Schemas.sql` (35 production tables spanning tenants, users, database connections, query logs, documents, vector records, subscriptions, audit logs, and security policies).
-* **Backend ORM Implementation:** Implemented in `backend/models.py` (10 MVP models: `Tenant`, `User`, `UserDatabaseAccess`, `TenantInvite`, `DatabaseConnection`, `ApiKey`, `ChatbotConfig`, `Document`, `DocumentChunk`, `PasswordResetOTP`).
-* **Architectural Note:** AI agents must be aware that 25 tables defined in `Full_Project_Schemas.sql` are not yet created in `backend/models.py`. When extending backend features, refer to `Full_Project_Schemas.sql` as the canonical database specification.
+* **Enterprise SQL Schema & Migrations:** Defined in `docs/database/Full_Project_Schemas.sql` and evolved through the linear Alembic migration chain `001`–`022` (head: `022_structured_conversation_context`) in `backend/migrations/versions/`.
+* **Backend ORM Implementation:** Implemented in `backend/models.py` (74 SQLAlchemy ORM models spanning multi-tenant auth/RBAC, OIDC/SCIM identity, database connections & ERD metadata, documents & chunks, conversations & structured context, glossary, evidence, saved analyses, evaluations, KPI alerts, governed joins, schema drift/quality monitoring, usage ledger/quotas, and Stripe billing/budgets).
+* **Architectural Note:** `backend/models.py` and the Alembic `001`–`022` migration chain are the runtime source of truth; additive schema changes must be authored as new Alembic revisions.
 
 ---
 
@@ -130,7 +130,7 @@ src/
 │   └── fonts.css                      # Font definitions
 └── app/
     ├── App.tsx                        # Root component (<RouterProvider>, Sonner <Toaster>)
-    ├── routes.ts                      # React Router v7 configuration (17 routes)
+    ├── routes.ts                      # React Router v7 configuration (lazy-loaded dashboard/admin routes)
     ├── config/
     │   └── api.ts                     # Central API URL exporter (VITE_API_BASE_URL)
     ├── components/
@@ -139,50 +139,65 @@ src/
     │   └── figma/                     # Image fallback components
     └── pages/
         ├── LandingPage.tsx            # Public landing & GitHub OAuth callback
-        ├── LoginPage.tsx              # Email/password & OAuth sign-in
+        ├── LoginPage.tsx              # Email/password, OAuth & Enterprise SSO sign-in
         ├── SignupPage.tsx             # Tenant registration & token invite signup
         ├── ForgotPasswordPage.tsx     # 3-step OTP password recovery
         ├── EmailVerificationPage.tsx  # 6-digit email OTP verification
         ├── admin/
-        │   └── AdminPanel.tsx         # Platform management [MOCKED]
+        │   └── AdminPanel.tsx         # Platform management [LIVE API]
         └── dashboard/
-            ├── DashboardOverview.tsx  # Executive stats & charts [MOCKED]
+            ├── DashboardOverview.tsx  # Executive stats & charts [LIVE API]
+            ├── ChatPage.tsx           # Conversational AI assistant & structured follow-ups [LIVE API]
             ├── DatabasesPage.tsx      # DB connection management [LIVE API]
+            ├── DatabaseErdPage.tsx    # Interactive schema ERD (@xyflow/react) [LIVE API]
             ├── KnowledgeBasePage.tsx  # RAG document search [LIVE API]
             ├── UploadDocumentsPage.tsx# Document upload & FAISS indexing [LIVE API]
-            ├── AnalyticsPage.tsx      # Visual analytics [MOCKED]
-            ├── AIInsightsPage.tsx     # AI-generated insights [MOCKED]
-            ├── ApiKeysPage.tsx        # API key management [LIVE API]
+            ├── BusinessInsightsPage.tsx # Schema-derived Insights V2 dashboard [LIVE API]
+            ├── CsvAnalyticsPage.tsx   # AutoML & CSV/Excel file analytics [LIVE API]
+            ├── AIInsightsPage.tsx     # AI-generated insights feed [LIVE API]
+            ├── GlossaryPage.tsx       # Business glossary terms [LIVE API]
+            ├── EvidenceExplorerPage.tsx # Citation & SQL evidence explorer [LIVE API]
+            ├── SavedAnalysesPage.tsx  # Saved analyses & scheduled runs [LIVE API]
+            ├── FeedbackWorkspacePage.tsx # Feedback & prompt evaluation workspace [LIVE API]
+            ├── AlertsPage.tsx         # KPI alert rules & events [LIVE API]
+            ├── MonitoringPage.tsx     # Schema drift & data-quality monitoring [LIVE API]
+            ├── JoinsPage.tsx          # Governed cross-table join policies [LIVE API]
+            ├── ApiKeysPage.tsx        # API key & widget key management [LIVE API]
             ├── ChatbotWidgetPage.tsx  # Chatbot customization [LIVE API]
-            ├── UsagePage.tsx          # Resource meter & usage stats [MOCKED]
-            ├── LogsPage.tsx           # Execution audit logs [MOCKED]
-            └── SettingsPage.tsx       # Tenant profile settings [LIVE/PARTIAL]
+            ├── UsagePage.tsx          # Reconciled usage ledger & quotas [LIVE API]
+            ├── LogsPage.tsx           # Execution audit logs [LIVE API]
+            ├── EnterpriseIdentityPage.tsx # OIDC SSO, SCIM 2.0 & audit logs [LIVE API]
+            ├── BillingPage.tsx        # Stripe subscriptions & tenant budgets [LIVE API]
+            └── SettingsPage.tsx       # Tenant/profile settings (local browser notification prefs)
 ```
 
 ### 3.3 Backend Layout (`backend/`)
 
 ```
 backend/
-├── main.py                            # FastAPI app, CORS configuration, router bindings
+├── main.py                            # FastAPI app, CORS configuration, router bindings, SECRET_KEY fail-close
 ├── database.py                        # SQLAlchemy engine, SessionLocal, get_db dependency
-├── models.py                          # 10 SQLAlchemy ORM models
+├── models.py                          # 74 SQLAlchemy ORM models
 ├── schemas.py                         # Pydantic validation schemas
-├── auth.py                            # Passlib bcrypt hashing & PyJWT token utilities
+├── auth.py                            # Passlib bcrypt hashing, PyJWT tokens & centralized RBAC capabilities
 ├── dependencies.py                    # get_current_user & get_current_admin_user dependencies
-├── requirements.txt                   # Backend Python dependencies
-├── routers/
-│   ├── users.py                       # /api/auth (Register, Login, OAuth, OTP, Password Reset)
-│   ├── tenants.py                     # /api/tenant (Profile, Members, Invites)
-│   ├── databases.py                   # /api/databases (CRUD, Introspection, 100-row preview)
-│   ├── api_keys.py                    # /api/keys (Key Creation, Listing, Revocation, Deletion, Widget Keys)
-│   ├── chatbot_config.py              # /api/chatbot-config (Get & Update Widget Settings)
-│   ├── documents.py                   # /api/documents (Upload, FAISS Vector Search, Delete)
-│   ├── chat.py                        # /api/chat (Conversations, Messages, Widget Chat)
-│   └── widget.py                      # /api/widget (Session, Config, Chat SSE, Embed Page)
+├── requirements.txt                   # Backend Python dependencies (+ requirements.lock)
+├── migrations/                        # Alembic migrations (001..022, head: 022_structured_conversation_context)
+├── routers/                           # 26 API routers (alerts, analyses, analytics, api_keys, billing,
+│                                      # chat, chatbot_config, connections, databases, documents,
+│                                      # enterprise_identity, erd, evaluations, evidence, feedback,
+│                                      # file_insights, files, glossary, insights, joins, monitoring,
+│                                      # query, tenants, usage, users, widget)
 └── services/
+    ├── insights/                      # Deterministic Insights Planner V2 (catalog, profiler, roles, compiler, runner)
     ├── llm_generation_service.py      # LLMGateway, multi-key rotation & cooldown fallback
     ├── llm_metrics.py                 # LLMMetrics datastore, percentiles & token telemetry
-    └── sql_engine.py                  # execute_safe_sql with dialect & watchdog timeouts
+    ├── sql_engine.py                  # execute_safe_sql with dialect & watchdog timeouts
+    ├── billing_service.py             # Stripe subscriptions, webhooks, entitlements & budgets
+    ├── usage_ledger_service.py        # Atomic quota reservations & reconciled usage ledger
+    ├── oidc_service.py                # Enterprise OIDC SSO & session revocation
+    ├── scim_service.py                # SCIM 2.0 user/group provisioning
+    └── conversation_context_service.py# Structured conversational follow-ups & context carry-over
 ```
 
 ---
@@ -234,10 +249,14 @@ backend/
 * *Note:* Avoid legacy `VITE_API_URL` variable names; standardize on `VITE_API_BASE_URL`.
 
 #### Backend Environment Variables (`backend/.env` or system env)
-* `SECRET_KEY` — Cryptographic secret key for signing JWT access tokens.
+* `ENVIRONMENT` — Runtime mode (`development` or `production`). In `production`, missing `SECRET_KEY` or `WIDGET_HMAC_SECRET` fails closed with `RuntimeError`.
+* `SECRET_KEY` — Cryptographic secret key for signing JWT access tokens (required in production).
+* `WIDGET_HMAC_SECRET` — Dedicated HMAC secret for standalone widget visitor session tokens (required in production).
 * `ALGORITHM` — JWT algorithm (e.g., `HS256`).
 * `ACCESS_TOKEN_EXPIRE_MINUTES` — Expiration duration for access tokens (e.g., `1440`).
 * `DATABASE_URL` — Database connection string (`sqlite:///./app.db` default, or `postgresql://user:pass@host:5432/dbname`).
+* `REDIS_URL` — Redis URL for shared caching, rate limiting, and SSE stream leases.
+* `INSIGHTS_PLANNER` — Insights planner mode (`v2` default; `legacy` explicit rollback flag).
 * `RESEND_API_KEY` — API key for Resend email notification service.
 * `GEMINI_API_KEY` — Google Gemini API key for visual chart and PDF analysis.
 * `GITHUB_CLIENT_ID` — GitHub OAuth Application Client ID.

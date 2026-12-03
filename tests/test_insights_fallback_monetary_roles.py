@@ -11,6 +11,11 @@ from services import db_pipeline_service as pipeline
 from services import db_pool, db_utils, llm_generation_service as llm
 
 
+@pytest.fixture(autouse=True)
+def _pin_legacy_planner(monkeypatch):
+    monkeypatch.setenv("INSIGHTS_PLANNER", "legacy")
+
+
 @pytest.mark.parametrize(
     ("column", "expected"),
     [

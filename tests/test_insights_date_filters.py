@@ -19,6 +19,11 @@ from services import db_pool, db_utils
 from routers.insights import _validated_dates, router as insights_router
 
 
+@pytest.fixture(autouse=True)
+def _pin_legacy_planner(monkeypatch):
+    monkeypatch.setenv("INSIGHTS_PLANNER", "legacy")
+
+
 @pytest.fixture
 def orders_case(isolated_db, tmp_path, monkeypatch):
     sqlite_path = tmp_path / "generic_orders.sqlite"

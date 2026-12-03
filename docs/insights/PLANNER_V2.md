@@ -2,7 +2,7 @@
 
 ## Status and rollout
 
-The deterministic, schema-derived planner is implemented behind `INSIGHTS_PLANNER=v2`. The default remains `legacy`; V2 is opt-in until the fixture parity gate has a full review and the product owner approves cutover. This is not a claim of arbitrary-schema support or production readiness.
+The deterministic, schema-derived planner is implemented in `backend/services/insights/` and is now the **default** (`INSIGHTS_PLANNER=v2`, Track 3 `T3-01` cutover on 2026-12-03). `INSIGHTS_PLANNER=legacy` is retained as an explicit rollback flag. This cutover is supported by the 10-family offline parity suite (SQLite + fake MongoDB), and is not a claim of arbitrary-schema support or live multi-dialect production verification.
 
 The product owner reported the Phase E browser check complete on 2026-10-21. It was not independently repeated during Phase F. No live database, live LLM, or browser request was made for this implementation.
 
@@ -48,8 +48,8 @@ Offline tests use temporary SQLite databases and fake Mongo collections for: ord
 | SQLite catalog, profiling, roles, compiler and generated-query execution | Verified by execution with temporary in-memory SQLite fixtures |
 | PostgreSQL/MySQL/MariaDB SQL generation | Offline SQL-fragment tests only; live execution **not verified by execution** |
 | Mongo planner and aggregation pipeline | Offline fake-client tests only; live MongoDB **not verified by execution** |
-| Ten-family legacy/V2 parity | Partial: direct paired SQLite execution covers orders/status, misleading names, quantity without price, HR salary, and empty table. FK/no-FK and Mongo families still lack direct legacy/V2 comparison. |
-| Feature-flag default and F9 legacy removal | Pending parity review and owner cutover approval; default remains `legacy` |
+| Ten-family legacy/V2 parity | Complete (offline): direct paired SQLite and fake-Mongo runs in `tests/test_insights_generic_fixtures.py` cover all 10 families (orders/status, misleading names, quantity without price, HR salary, empty table, inventory cost/quantity, declared FK, inferred no-FK with orphans, nested Mongo arrays/objects, and Mongo mixed types/status-aware revenue). |
+| Feature-flag default and F9 legacy removal | `INSIGHTS_PLANNER` defaults to `v2` (`INSIGHTS_PLANNER=legacy` retained as rollback flag). |
 | Signed HTTP authentication, multi-worker cache, browser, live LLM, and 100-user load | **Not verified by execution** |
 
 ## Safe product claims

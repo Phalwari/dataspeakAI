@@ -16,6 +16,11 @@ from services.mongo_query import bind_date_filters
 from services import db_pipeline_service as pipeline, db_pool, db_utils
 
 
+@pytest.fixture(autouse=True)
+def _pin_legacy_planner(monkeypatch):
+    monkeypatch.setenv("INSIGHTS_PLANNER", "legacy")
+
+
 def test_rrf_keeps_distinct_passages_without_chunk_index():
     passages = [{"content":text,"metadata":{"document_id":5,"chunk_id":idx}}
                 for idx,text in [(100,"Return policy: 30 days"),(101,"Revenue definitions")]]

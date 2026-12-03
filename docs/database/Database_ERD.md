@@ -1,6 +1,8 @@
 # 🗄️ DataSpeakAI Database Entity-Relationship Diagram (ERD)
 
-This document provides a 100% comprehensive, thesis-ready specification of the **DataSpeakAI Relational Database Schema**. It details the entity relationships, fields, data types, constraints, and multi-tenant partitioning design.
+> **Schema Sync Note (2026-12-03):** The Mermaid diagram below illustrates the core baseline entities. The canonical runtime schema is governed by [`backend/models.py`](../../backend/models.py) (**74 ORM models**) and the linear Alembic migration chain `001`–`022` (head: `022_structured_conversation_context`) in `backend/migrations/versions/`, which adds ERD catalog metadata (`table_metadata`, `column_metadata`, `table_relationships`), `conversation_shares`, `widget_keys` / `widget_key_documents`, `glossary_terms`, `saved_analyses` / `analysis_schedules` / `analysis_runs`, `message_feedback` / `evaluation_*` / `prompt_versions`, `alert_*`, `approved_joins`, `source_schema_snapshots` / `schema_drift_events` / `quality_rules`, `tenant_identity_providers` / `external_identity_links` / `scim_tokens` / `tenant_recovery_tokens`, `usage_reservations` / `usage_ledger_entries`, and `billing_webhook_events` / `tenant_budget_policies`.
+
+This document provides a specification of the **DataSpeakAI Relational Database Schema**. It details the entity relationships, fields, data types, constraints, and multi-tenant partitioning design.
 
 ---
 

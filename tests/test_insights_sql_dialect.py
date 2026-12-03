@@ -85,6 +85,7 @@ def test_mariadb_schema_discovery_uses_mysql_family_without_network(isolated_db,
     isolated_db.add(connection)
     isolated_db.flush()
     schema_calls = []
+    monkeypatch.setenv("INSIGHTS_PLANNER", "legacy")
     monkeypatch.setattr(db_utils, "get_connection_url", lambda _connection: None)
     monkeypatch.setattr(
         pipeline.db_connection_service, "get_mysql_schema",

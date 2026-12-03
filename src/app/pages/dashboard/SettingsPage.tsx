@@ -119,6 +119,8 @@ export function SettingsPage() {
             email: userEmail,
             phone: userPhone
           });
+        } else {
+          toast.error("Failed to load user profile");
         }
 
         // Fetch Tenant Info
@@ -158,6 +160,7 @@ export function SettingsPage() {
         }
       } catch (error) {
         console.error("Failed to fetch initial settings data:", error);
+        toast.error("Failed to load workspace settings");
       }
     };
     fetchInitialData();
@@ -466,16 +469,20 @@ export function SettingsPage() {
 
       if (response.ok) {
         setPasswordMessage({ type: "success", text: "Password updated successfully!" });
+        toast.success("Password updated successfully!");
         setCurrentPassword("");
         setNewPassword("");
         setConfirmPassword("");
       } else {
         const errorData = await response.json();
-        setPasswordMessage({ type: "error", text: errorData.detail || "Failed to update password" });
+        const detail = errorData.detail || "Failed to update password";
+        setPasswordMessage({ type: "error", text: detail });
+        toast.error(detail);
       }
     } catch (error) {
       console.error("Password update error:", error);
       setPasswordMessage({ type: "error", text: "An unexpected error occurred" });
+      toast.error("An unexpected error occurred while updating password");
     } finally {
       setPasswordLoading(false);
     }
@@ -887,6 +894,9 @@ export function SettingsPage() {
           <Card>
             <CardHeader>
               <CardTitle>Notification Preferences</CardTitle>
+              <p className="text-sm text-muted-foreground">
+                Saved locally in this browser for your current device.
+              </p>
             </CardHeader>
             <CardContent className="space-y-6">
               <div className="flex items-center justify-between">

@@ -5,9 +5,16 @@ import json
 import sys
 from types import ModuleType
 
+import pytest
+
 import models
 from services import db_pipeline_service as pipeline
 from services import db_utils
+
+
+@pytest.fixture(autouse=True)
+def _pin_legacy_planner(monkeypatch):
+    monkeypatch.setenv("INSIGHTS_PLANNER", "legacy")
 
 
 class FakeCollection:
