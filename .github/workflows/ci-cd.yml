@@ -125,9 +125,82 @@ jobs:
         run: npm audit --audit-level=high
         continue-on-error: true
 
+  integration-ci:
+    name: Integration CI (Postgres / MySQL / Redis)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: dataspeak_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: mysql
+          MYSQL_DATABASE: dataspeak_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -pmysql"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      RUN_LIVE_DATABASE_TESTS: "1"
+      ALLOW_PRIVATE_DB_HOSTS: "true"
+      REDIS_URL: "redis://localhost:6379/0"
+      TEST_PG_HOST: "127.0.0.1"
+      TEST_PG_PORT: "5432"
+      TEST_PG_DB: "dataspeak_test"
+      TEST_PG_USER: "postgres"
+      TEST_PG_PASSWORD: "postgres"
+      TEST_MYSQL_HOST: "127.0.0.1"
+      TEST_MYSQL_PORT: "3306"
+      TEST_MYSQL_DB: "dataspeak_test"
+      TEST_MYSQL_USER: "root"
+      TEST_MYSQL_PASSWORD: "mysql"
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+          pip install pytest httpx
+
+      - name: Run live Postgres, MySQL, and Redis integration tests
+        run: |
+          python -m pytest tests/test_databases_api_e2e.py tests/test_databases_connection_and_preview.py tests/test_redis_live_integration.py -v
+
   deploy-backend:
     name: Deploy Backend
-    needs: [backend-ci, frontend-ci]
+    needs: [backend-ci, frontend-ci, integration-ci]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
