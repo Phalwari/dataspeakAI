@@ -488,7 +488,7 @@ def test_reject_cross_table_metrics_without_relationship_path(metric_fixture):
             conn,
             db,
         )
-    assert "Cross-table metric requires a validated relationship path" in str(ex.value)
+    assert "No approved join path found between 'orders' and 'customers'." in str(ex.value)
 
 
 def test_reject_unauthorized_cross_tenant_execution(metric_fixture):

@@ -388,7 +388,7 @@ def test_failover_before_first_token():
             def __init__(self):
                 self.calls = 0
 
-            def generate_stream(self, prompt, tenant_id, purpose):
+            def generate_stream(self, prompt, tenant_id, purpose, provider=None, **kwargs):
                 self.calls += 1
                 # Primary provider raises immediately on first token attempt
                 if self.calls == 1:
