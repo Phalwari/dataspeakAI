@@ -44,6 +44,7 @@ import {
   getConversationAccessBadge,
 } from "../../utils/permissions";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
+import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 
 interface SourceCitation {
   document_name: string;
@@ -507,14 +508,23 @@ export function ChatPage() {
     }
   };
 
+  const [convToDelete, setConvToDelete] = useState<ConversationItem | null>(null);
+  const [isDeletingConv, setIsDeletingConv] = useState(false);
+
   // Delete Conversation
-  const handleDeleteConversation = async (e: React.MouseEvent, id: number) => {
+  const requestDeleteConversation = (e: React.MouseEvent, conv: ConversationItem) => {
     e.stopPropagation();
-    const targetConv = conversations.find((c) => c.id === id);
-    if (targetConv && !canModifyConversation(targetConv)) {
+    if (!canModifyConversation(conv)) {
       toast.error("Permission denied: You cannot delete a shared conversation.");
       return;
     }
+    setConvToDelete(conv);
+  };
+
+  const handleConfirmDeleteConversation = async () => {
+    if (!convToDelete) return;
+    const id = convToDelete.id;
+    setIsDeletingConv(true);
 
     try {
       const res = await fetch(`${API_BASE_URL}/api/conversations/${id}`, {
@@ -523,6 +533,7 @@ export function ChatPage() {
       });
       if (res.ok) {
         toast.success("Conversation deleted");
+        setConvToDelete(null);
         setConversations((prev) => prev.filter((c) => c.id !== id));
         if (activeConvId === id) {
           const remaining = conversations.filter((c) => c.id !== id);
@@ -538,6 +549,8 @@ export function ChatPage() {
       }
     } catch (err) {
       toast.error("Failed to delete conversation");
+    } finally {
+      setIsDeletingConv(false);
     }
   };
 
@@ -601,7 +614,7 @@ export function ChatPage() {
   ];
 
   return (
-    <div className="relative flex min-h-0 h-[calc(100vh-4rem)] bg-white overflow-hidden">
+    <div className="relative flex min-h-0 h-[calc(100vh-4rem)] bg-card overflow-hidden">
       {/* 1. Left Conversation Sidebar */}
       {isChatHistoryOpen && (
         <button
@@ -612,11 +625,11 @@ export function ChatPage() {
         />
       )}
       <aside
-        className={`absolute inset-y-0 left-0 z-30 flex w-[min(20rem,calc(100vw-1rem))] flex-col border-r border-gray-200 bg-gray-50 shadow-xl transition-transform duration-200 lg:static lg:z-auto lg:w-80 lg:translate-x-0 lg:shadow-none ${
+        className={`absolute inset-y-0 left-0 z-30 flex w-[min(20rem,calc(100vw-1rem))] flex-col border-r border-border bg-gray-50 shadow-xl transition-transform duration-200 lg:static lg:z-auto lg:w-80 lg:translate-x-0 lg:shadow-none ${
           isChatHistoryOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="p-4 border-b border-gray-200 space-y-3">
+        <div className="p-4 border-b border-border space-y-3">
           <Button
             onClick={handleNewChat}
             className="w-full justify-start gap-2 bg-blue-600 hover:bg-blue-700 text-white shadow-sm font-medium"
@@ -626,12 +639,12 @@ export function ChatPage() {
           </Button>
 
           <div className="relative">
-            <Search className="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
+            <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-2.5" />
             <Input
               value={searchFilter}
               onChange={(e) => setSearchFilter(e.target.value)}
               placeholder="Search chat history..."
-              className="pl-9 h-9 bg-white text-xs"
+              className="pl-9 h-9 bg-card text-xs"
             />
           </div>
         </div>
@@ -639,7 +652,7 @@ export function ChatPage() {
         {/* Conversation List */}
         <div className="flex-1 overflow-y-auto p-2 space-y-1">
           {filteredConversations.length === 0 ? (
-            <div className="text-center py-10 px-4 text-gray-400 text-xs">
+            <div className="text-center py-10 px-4 text-muted-foreground text-xs">
               <MessageSquare className="w-8 h-8 mx-auto mb-2 opacity-40" />
               No conversations found. Start a new chat!
             </div>
@@ -651,16 +664,25 @@ export function ChatPage() {
               return (
                 <div
                   key={conv.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => {
                     if (!isEditing) {
                       handleSelectConversation(conv.id);
                       setIsChatHistoryOpen(false);
                     }
                   }}
-                  className={`group relative flex flex-col gap-1 p-3 rounded-lg cursor-pointer transition-all border text-left ${
+                  onKeyDown={(e) => {
+                    if ((e.key === "Enter" || e.key === " ") && !isEditing && e.target === e.currentTarget) {
+                      e.preventDefault();
+                      handleSelectConversation(conv.id);
+                      setIsChatHistoryOpen(false);
+                    }
+                  }}
+                  className={`group relative flex flex-col gap-1 p-3 rounded-lg cursor-pointer transition-all border text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     isActive
-                      ? "bg-white border-blue-200 shadow-sm ring-1 ring-blue-500/20"
-                      : "border-transparent hover:bg-gray-100/80 hover:border-gray-200"
+                      ? "bg-card border-blue-200 shadow-sm ring-1 ring-blue-500/20"
+                      : "border-transparent hover:bg-gray-100/80 hover:border-border"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -680,7 +702,7 @@ export function ChatPage() {
                         </button>
                         <button
                           onClick={() => setEditingConvId(null)}
-                          className="p-1 hover:bg-gray-200 text-gray-500 rounded"
+                          className="p-1 hover:bg-gray-200 text-muted-foreground rounded"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -688,26 +710,30 @@ export function ChatPage() {
                     ) : (
                       <>
                         <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <MessageSquare className={`w-3.5 h-3.5 flex-shrink-0 ${isActive ? "text-blue-600" : "text-gray-400"}`} />
+                          <MessageSquare className={`w-3.5 h-3.5 flex-shrink-0 ${isActive ? "text-blue-600" : "text-muted-foreground"}`} />
                           <span className="text-xs font-semibold text-gray-800 truncate">
                             {conv.title}
                           </span>
                         </div>
                         {canModifyConversation(conv) ? (
-                          <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 transition-opacity">
+                          <div className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 flex items-center gap-0.5 transition-opacity">
                             <button
+                              type="button"
+                              aria-label={`Rename ${conv.title}`}
                               onClick={(e) => {
                                 e.stopPropagation();
                                 setEditingConvId(conv.id);
                                 setEditTitleText(conv.title);
                               }}
-                              className="p-1 hover:bg-gray-200 text-gray-500 rounded"
+                              className="p-1 hover:bg-gray-200 text-muted-foreground rounded"
                               title="Rename"
                             >
                               <Edit2 className="w-3 h-3" />
                             </button>
                             <button
-                              onClick={(e) => handleDeleteConversation(e, conv.id)}
+                              type="button"
+                              aria-label={`Delete ${conv.title}`}
+                              onClick={(e) => requestDeleteConversation(e, conv)}
                               className="p-1 hover:bg-red-100 text-red-500 rounded"
                               title="Delete"
                             >
@@ -725,12 +751,12 @@ export function ChatPage() {
                   </div>
 
                   {conv.last_message && !isEditing && (
-                    <p className="text-[11px] text-gray-500 truncate pl-5">
+                    <p className="text-[11px] text-muted-foreground truncate pl-5">
                       {conv.last_message}
                     </p>
                   )}
 
-                  <div className="flex items-center gap-2 pl-5 pt-0.5 text-[10px] text-gray-400">
+                  <div className="flex items-center gap-2 pl-5 pt-0.5 text-[10px] text-muted-foreground">
                     <Clock className="w-2.5 h-2.5" />
                     <span>{new Date(conv.updated_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
                     <span>•</span>
@@ -744,9 +770,9 @@ export function ChatPage() {
       </aside>
 
       {/* 2. Main Chat Thread Panel */}
-      <main className="min-w-0 flex-1 flex flex-col bg-white overflow-hidden">
+      <section aria-label="Conversation" className="min-w-0 flex-1 flex flex-col bg-card overflow-hidden">
         {/* Chat Header */}
-        <header className="min-h-14 h-auto border-b border-gray-200 px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 bg-white flex-shrink-0">
+        <header className="min-h-14 h-auto border-b border-border px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 bg-card flex-shrink-0">
           <div className="min-w-0 flex flex-1 items-center gap-2 sm:gap-3">
             <Button
               type="button"
@@ -762,7 +788,7 @@ export function ChatPage() {
               <Bot className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-sm font-bold text-gray-900 flex items-center gap-2 flex-wrap">
+              <h1 className="text-sm font-bold text-foreground flex items-center gap-2 flex-wrap">
                 <span className="truncate max-w-[min(46vw,28rem)]">{activeConv?.title || "Unified Conversational Assistant"}</span>
                 {isSharedReadOnly && (
                   <Badge variant="outline" className="text-[11px] bg-amber-50 text-amber-800 border-amber-200 gap-1 font-medium">
@@ -777,12 +803,12 @@ export function ChatPage() {
                   </Badge>
                 )}
                 {activeConv && !activeConv.is_shared && (
-                  <Badge variant="outline" className="text-[10px] text-gray-500 border-gray-200 font-normal">
+                  <Badge variant="outline" className="text-[10px] text-muted-foreground border-border font-normal">
                     Private
                   </Badge>
                 )}
-              </h2>
-              <p className="text-[11px] text-gray-500">
+              </h1>
+              <p className="text-[11px] text-muted-foreground">
                 Grounded Multi-Modal RAG &amp; NL-to-SQL Query Engine
               </p>
             </div>
@@ -791,15 +817,15 @@ export function ChatPage() {
           {/* Source Preference Selector */}
           <div className="w-full overflow-x-auto lg:w-auto lg:max-w-[52%]">
             <div className="flex w-max items-center gap-2 sm:ml-auto">
-            <span className="text-xs text-gray-500 font-medium hidden sm:inline">Source Engine:</span>
-            <div className="inline-flex rounded-lg border border-gray-200 p-0.5 bg-gray-50 text-xs">
+            <span className="text-xs text-muted-foreground font-medium hidden sm:inline">Source Engine:</span>
+            <div className="inline-flex rounded-lg border border-border p-0.5 bg-gray-50 text-xs">
               <button
                 type="button"
                 onClick={() => setSourcePreference("auto")}
                 className={`px-2.5 py-1 rounded-md font-medium transition-colors flex items-center gap-1.5 ${
                   sourcePreference === "auto"
-                    ? "bg-white text-blue-700 shadow-xs border border-gray-200"
-                    : "text-gray-600 hover:text-gray-900"
+                    ? "bg-card text-blue-700 shadow-xs border border-border"
+                    : "text-muted-foreground hover:text-foreground"
                 }`}
               >
                 <Sparkles className="w-3 h-3 text-blue-600" />
@@ -810,8 +836,8 @@ export function ChatPage() {
                 onClick={() => setSourcePreference("documents")}
                 className={`px-2.5 py-1 rounded-md font-medium transition-colors flex items-center gap-1.5 ${
                   sourcePreference === "documents"
-                    ? "bg-white text-blue-700 shadow-xs border border-gray-200"
-                    : "text-gray-600 hover:text-gray-900"
+                    ? "bg-card text-blue-700 shadow-xs border border-border"
+                    : "text-muted-foreground hover:text-foreground"
                 }`}
               >
                 <FileText className="w-3 h-3 text-emerald-600" />
@@ -822,8 +848,8 @@ export function ChatPage() {
                 onClick={() => setSourcePreference("database")}
                 className={`px-2.5 py-1 rounded-md font-medium transition-colors flex items-center gap-1.5 ${
                   sourcePreference === "database"
-                    ? "bg-white text-blue-700 shadow-xs border border-gray-200"
-                    : "text-gray-600 hover:text-gray-900"
+                    ? "bg-card text-blue-700 shadow-xs border border-border"
+                    : "text-muted-foreground hover:text-foreground"
                 }`}
               >
                 <Database className="w-3 h-3 text-purple-600" />
@@ -842,8 +868,8 @@ export function ChatPage() {
                 <Sparkles className="w-7 h-7" />
               </div>
               <div className="space-y-2">
-                <h3 className="text-xl font-bold text-gray-900">How can I assist with your data today?</h3>
-                <p className="text-xs text-gray-500 max-w-md mx-auto">
+                <h3 className="text-xl font-bold text-foreground">How can I assist with your data today?</h3>
+                <p className="text-xs text-muted-foreground max-w-md mx-auto">
                   Ask natural language questions across your uploaded PDF documents, knowledge base manuals, or connected SQL databases.
                 </p>
               </div>
@@ -858,13 +884,13 @@ export function ChatPage() {
                         setSourcePreference(p.pref as any);
                         handleSendMessage(p.text);
                       }}
-                      className="p-3.5 rounded-xl border border-gray-200 hover:border-blue-300 hover:bg-blue-50/40 transition-all text-left group bg-white shadow-xs"
+                      className="p-3.5 rounded-xl border border-border hover:border-blue-300 hover:bg-blue-50/40 transition-all text-left group bg-card shadow-xs"
                     >
                       <div className="flex items-center gap-2 mb-1.5 text-xs font-semibold text-gray-700 group-hover:text-blue-600">
                         <Icon className="w-3.5 h-3.5 text-blue-500" />
                         <span>Prompt Suggestion</span>
                       </div>
-                      <p className="text-xs text-gray-600 leading-relaxed">{p.text}</p>
+                      <p className="text-xs text-muted-foreground leading-relaxed">{p.text}</p>
                     </button>
                   );
                 })}
@@ -901,12 +927,12 @@ export function ChatPage() {
                       className={`p-4 rounded-2xl text-xs leading-relaxed ${
                         isUser
                           ? "bg-blue-600 text-white rounded-tr-xs"
-                          : "bg-gray-50 border border-gray-200 text-gray-800 rounded-tl-xs shadow-xs"
+                          : "bg-gray-50 border border-border text-gray-800 rounded-tl-xs shadow-xs"
                       }`}
                     >
                       {/* Engine Tag for Assistant */}
                       {!isUser && (
-                        <div className="flex items-center justify-between gap-2 mb-2 pb-2 border-b border-gray-200">
+                        <div className="flex items-center justify-between gap-2 mb-2 pb-2 border-b border-border">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             {routeType === "rag" && (
                               <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]">
@@ -941,7 +967,7 @@ export function ChatPage() {
                           </div>
                           <button
                             onClick={() => copyToClipboard(msg.content)}
-                            className="text-gray-400 hover:text-gray-600 p-1 rounded transition-colors"
+                            className="text-muted-foreground hover:text-muted-foreground p-1 rounded transition-colors"
                             title="Copy response"
                           >
                             <Copy className="w-3 h-3" />
@@ -965,11 +991,11 @@ export function ChatPage() {
                               }}
                             />
                           ) : isLoading ? (
-                            <span className="inline-flex items-center gap-1.5 text-gray-400 py-1">
+                            <span className="inline-flex items-center gap-1.5 text-muted-foreground py-1">
                               <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
                               <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse [animation-delay:150ms]" />
                               <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse [animation-delay:300ms]" />
-                              <span className="text-[11px] ml-1 text-gray-400">Thinking & streaming...</span>
+                              <span className="text-[11px] ml-1 text-muted-foreground">Thinking & streaming...</span>
                             </span>
                           ) : null}
                         </div>
@@ -986,8 +1012,8 @@ export function ChatPage() {
 
                     {/* SQL Execution Card (if present) */}
                     {sqlData && sqlData.status === "success" && (
-                      <div className="bg-white border border-purple-200 rounded-xl p-3 shadow-xs space-y-2 text-xs">
-                        <div className="flex items-center justify-between border-b border-gray-100 pb-2">
+                      <div className="bg-card border border-purple-200 rounded-xl p-3 shadow-xs space-y-2 text-xs">
+                        <div className="flex items-center justify-between border-b border-border pb-2">
                           <div className="flex items-center gap-1.5 font-semibold text-purple-900">
                             <TableIcon className="w-3.5 h-3.5 text-purple-600" />
                             <span>Executed SQL ({sqlData.row_count} rows • {sqlData.execution_time_ms}ms)</span>
@@ -1007,12 +1033,12 @@ export function ChatPage() {
 
                         {/* Interactive Data Table Preview */}
                         {sqlData.rows.length > 0 && (
-                          <div className="overflow-x-auto max-h-56 border border-gray-200 rounded-lg">
+                          <div className="overflow-x-auto max-h-56 border border-border rounded-lg">
                             <table className="w-full text-left text-[11px] border-collapse">
-                              <thead className="bg-gray-50 border-b border-gray-200 text-gray-700 font-semibold sticky top-0">
+                              <thead className="bg-gray-50 border-b border-border text-gray-700 font-semibold sticky top-0">
                                 <tr>
                                   {sqlData.columns.map((col, cIdx) => (
-                                    <th key={cIdx} className="p-2 border-r border-gray-200 last:border-r-0 whitespace-nowrap">
+                                    <th key={cIdx} className="p-2 border-r border-border last:border-r-0 whitespace-nowrap">
                                       {col}
                                     </th>
                                   ))}
@@ -1022,7 +1048,7 @@ export function ChatPage() {
                                 {sqlData.rows.slice(0, 15).map((row, rIdx) => (
                                   <tr key={rIdx} className="hover:bg-gray-50/80">
                                     {sqlData.columns.map((col, cIdx) => (
-                                      <td key={cIdx} className="p-2 border-r border-gray-100 last:border-r-0 text-gray-600 whitespace-nowrap">
+                                      <td key={cIdx} className="p-2 border-r border-border last:border-r-0 text-muted-foreground whitespace-nowrap">
                                         {row[col] !== null ? String(row[col]) : <span className="text-gray-300">NULL</span>}
                                       </td>
                                     ))}
@@ -1037,10 +1063,12 @@ export function ChatPage() {
 
                     {/* Source Citations Section (if RAG chunks exist) */}
                     {sources.length > 0 && (
-                      <div className="bg-white border border-gray-200 rounded-xl p-3 shadow-xs space-y-2">
-                        <div
+                      <div className="bg-card border border-border rounded-xl p-3 shadow-xs space-y-2">
+                        <button
+                          type="button"
                           onClick={() => toggleSourceExpand(msg.id)}
-                          className="flex items-center justify-between cursor-pointer text-xs font-semibold text-gray-700 hover:text-blue-600 transition-colors select-none"
+                          aria-expanded={isSourcesExpanded}
+                          className="w-full flex items-center justify-between cursor-pointer text-xs font-semibold text-gray-700 hover:text-blue-600 transition-colors select-none text-left"
                         >
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <FileText className="w-3.5 h-3.5 text-blue-600" />
@@ -1056,7 +1084,7 @@ export function ChatPage() {
                                     : msg.metadata_json.grounding.status === "unverified"
                                     ? "bg-yellow-50 text-yellow-800 border-yellow-300"
                                     : msg.metadata_json.grounding.status === "no_claims"
-                                    ? "bg-gray-100 text-gray-600 border-gray-200"
+                                    ? "bg-gray-100 text-muted-foreground border-border"
                                     : msg.metadata_json.grounding.status === "unsupported"
                                     ? "bg-red-50 text-red-700 border-red-200"
                                     : (msg.metadata_json.grounding.confidence ?? 0) >= 0.65
@@ -1082,20 +1110,28 @@ export function ChatPage() {
                             )}
                           </div>
                           {isSourcesExpanded ? (
-                            <ChevronUp className="w-3.5 h-3.5 text-gray-400" />
+                            <ChevronUp className="w-3.5 h-3.5 text-muted-foreground" />
                           ) : (
-                            <ChevronDown className="w-3.5 h-3.5 text-gray-400" />
+                            <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
                           )}
-                        </div>
+                        </button>
 
                         {/* Collapsible Citation Cards */}
                         {isSourcesExpanded && (
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-gray-100">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-border">
                             {sources.map((src, sIdx) => (
                               <div
+                                role="button"
+                                tabIndex={0}
                                 key={sIdx}
                                 onClick={() => setSelectedCitation(src)}
-                                className="p-2.5 rounded-lg border border-gray-200 hover:border-blue-400 bg-gray-50/50 hover:bg-blue-50/30 cursor-pointer transition-all space-y-1 text-left"
+                                onKeyDown={(e) => {
+                                  if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
+                                    e.preventDefault();
+                                    setSelectedCitation(src);
+                                  }
+                                }}
+                                className="w-full p-2.5 rounded-lg border border-border hover:border-blue-400 bg-gray-50/50 hover:bg-blue-50/30 cursor-pointer transition-all space-y-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               >
                                 <div className="flex items-center justify-between text-[11px] font-semibold text-gray-800">
                                   <span className="truncate max-w-[140px]">{src.document_name}</span>
@@ -1118,7 +1154,7 @@ export function ChatPage() {
                                             ? "bg-yellow-50 text-yellow-800 border-yellow-300"
                                             : (src.claim_support_score ?? src.score ?? 0) >= 0.65
                                             ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                            : "bg-gray-100 text-gray-600 border-gray-200"
+                                            : "bg-gray-100 text-muted-foreground border-border"
                                         }`}
                                       >
                                         {src.grounding_status === "unverified"
@@ -1128,7 +1164,7 @@ export function ChatPage() {
                                     )}
                                   </div>
                                 </div>
-                                <p className="text-[10px] text-gray-600 line-clamp-2 leading-relaxed">
+                                <p className="text-[10px] text-muted-foreground line-clamp-2 leading-relaxed">
                                   "{src.snippet}"
                                 </p>
                                 <div className="flex items-center justify-between text-[9px] text-blue-600 font-medium pt-1">
@@ -1163,7 +1199,7 @@ export function ChatPage() {
                     {/* Suggested Follow-up Questions Chips */}
                     {!isUser && suggestions.length > 0 && (
                       <div className="pt-1 flex flex-wrap items-center gap-1.5">
-                        <div className="flex items-center gap-1 text-[11px] text-gray-500 font-medium mr-0.5">
+                        <div className="flex items-center gap-1 text-[11px] text-muted-foreground font-medium mr-0.5">
                           <Sparkles className="w-3 h-3 text-blue-500" />
                           <span>Suggested:</span>
                         </div>
@@ -1176,7 +1212,7 @@ export function ChatPage() {
                               setInputText(sugg);
                               inputRef.current?.focus();
                             }}
-                            className={`text-[11px] bg-white text-gray-700 border border-gray-200 rounded-full px-2.5 py-1 transition-all shadow-xs flex items-center gap-1 group text-left ${
+                            className={`text-[11px] bg-card text-gray-700 border border-border rounded-full px-2.5 py-1 transition-all shadow-xs flex items-center gap-1 group text-left ${
                               isLoading
                                 ? "opacity-50 cursor-not-allowed"
                                 : "hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 cursor-pointer"
@@ -1201,9 +1237,9 @@ export function ChatPage() {
               <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-blue-500 to-indigo-600 text-white flex items-center justify-center shadow-xs">
                 <Bot className="w-4 h-4 animate-spin" />
               </div>
-              <div className="p-3.5 rounded-2xl bg-gray-50 border border-gray-200 rounded-tl-xs shadow-xs flex items-center gap-2">
+              <div className="p-3.5 rounded-2xl bg-gray-50 border border-border rounded-tl-xs shadow-xs flex items-center gap-2">
                 <RefreshCw className="w-3.5 h-3.5 text-blue-600 animate-spin" />
-                <span className="text-xs text-gray-600 font-medium">Synthesizing retrieval answer...</span>
+                <span className="text-xs text-muted-foreground font-medium">Synthesizing retrieval answer...</span>
               </div>
             </div>
           )}
@@ -1212,7 +1248,7 @@ export function ChatPage() {
         </div>
 
         {/* 3. Bottom Chat Input Box */}
-        <div className="p-3 sm:p-4 border-t border-gray-200 bg-white flex-shrink-0">
+        <div className="p-3 sm:p-4 border-t border-border bg-card flex-shrink-0">
           {isSharedReadOnly ? (
             <div className="max-w-4xl mx-auto p-3 rounded-xl bg-amber-50/90 border border-amber-200 text-center flex items-center justify-center gap-2.5 text-xs text-amber-900 shadow-xs">
               <Lock className="w-4 h-4 text-amber-700 flex-shrink-0" />
@@ -1234,7 +1270,7 @@ export function ChatPage() {
                 onChange={(e) => setInputText(e.target.value)}
                 placeholder="Ask about your documents or databases..."
                 disabled={isLoading}
-                className="pr-12 py-3 h-12 rounded-xl text-xs bg-gray-50 border-gray-200 focus:bg-white shadow-xs"
+                className="pr-12 py-3 h-12 rounded-xl text-xs bg-gray-50 border-border focus:bg-card shadow-xs"
               />
               {isLoading ? (
                 <Button
@@ -1244,13 +1280,14 @@ export function ChatPage() {
                   title="Stop generation"
                   className="absolute right-1.5 top-1.5 bottom-1.5 px-3 h-9 rounded-lg bg-red-600 hover:bg-red-700 text-white shadow-xs flex items-center gap-1.5 text-xs font-medium transition-all"
                 >
-                  <div className="w-2.5 h-2.5 bg-white rounded-xs" />
+                  <div className="w-2.5 h-2.5 bg-card rounded-xs" />
                   <span>Stop</span>
                 </Button>
               ) : (
                 <Button
                   type="submit"
                   size="sm"
+                  aria-label="Send message"
                   disabled={!inputText.trim()}
                   className="absolute right-1.5 top-1.5 bottom-1.5 h-9 w-9 p-0 rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-xs"
                 >
@@ -1260,51 +1297,51 @@ export function ChatPage() {
             </form>
           )}
           <div className="text-center mt-2">
-            <span className="text-[10px] text-gray-400">
+            <span className="text-[10px] text-muted-foreground">
               Answers are generated with Google Gemini 2.5 Flash grounded on your tenant's indexed data.
             </span>
           </div>
         </div>
-      </main>
+      </section>
 
       {/* Citation Chunk Details Modal */}
       <Dialog open={!!selectedCitation} onOpenChange={() => setSelectedCitation(null)}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-sm font-bold text-gray-900">
+            <DialogTitle className="flex items-center gap-2 text-sm font-bold text-foreground">
               <FileText className="w-4 h-4 text-blue-600" />
               <span>Source Citation Details</span>
             </DialogTitle>
-            <DialogDescription className="text-xs text-gray-500">
+            <DialogDescription className="text-xs text-muted-foreground">
               Grounded document chunk retrieved from tenant knowledge base.
             </DialogDescription>
           </DialogHeader>
 
           {selectedCitation && (
             <div className="space-y-3 pt-2 text-xs">
-              <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-gray-50 border border-gray-200 text-[11px]">
+              <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-gray-50 border border-border text-[11px]">
                 <div>
-                  <span className="text-gray-500">Document:</span>
+                  <span className="text-muted-foreground">Document:</span>
                   <p className="font-semibold text-gray-800">{selectedCitation.document_name}</p>
                 </div>
                 <div>
-                  <span className="text-gray-500">Page Number:</span>
+                  <span className="text-muted-foreground">Page Number:</span>
                   <p className="font-semibold text-gray-800">
                     {selectedCitation.page_number ? `Page ${selectedCitation.page_number}` : "N/A"}
                   </p>
                 </div>
                 <div>
-                  <span className="text-gray-500">Content Type:</span>
+                  <span className="text-muted-foreground">Content Type:</span>
                   <p className="font-semibold text-gray-800 capitalize">{selectedCitation.content_type}</p>
                 </div>
                 <div>
-                  <span className="text-gray-500">Relevance Score:</span>
+                  <span className="text-muted-foreground">Relevance Score:</span>
                   <p className="font-semibold text-gray-800">{selectedCitation.score || "N/A"}</p>
                 </div>
               </div>
 
               <div>
-                <span className="text-gray-500 block mb-1 font-medium">Extracted Text Content:</span>
+                <span className="text-muted-foreground block mb-1 font-medium">Extracted Text Content:</span>
                 <div className="p-3 bg-gray-900 text-gray-100 rounded-lg max-h-60 overflow-y-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
                   {selectedCitation.snippet}
                 </div>
@@ -1343,6 +1380,15 @@ export function ChatPage() {
           </div>
         </div>
       )}
+      <ConfirmActionDialog
+        open={Boolean(convToDelete)}
+        onOpenChange={(open) => !open && setConvToDelete(null)}
+        title={`Delete conversation "${convToDelete?.title || ""}"?`}
+        description="This permanently deletes this conversation and its message history. This action cannot be undone."
+        confirmLabel="Delete Conversation"
+        loading={isDeletingConv}
+        onConfirm={handleConfirmDeleteConversation}
+      />
     </div>
   );
 }

@@ -1,5 +1,7 @@
 import { useState, useEffect, useRef } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
+import { toast } from "sonner";
+import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 import { LogOut, Camera, Trash2, CheckCircle2, AlertCircle, Loader2, Pencil } from "lucide-react";
 import { API_BASE_URL } from "../../config/api";
 import { Button } from "../../components/ui/button";
@@ -13,7 +15,29 @@ import { Avatar, AvatarFallback, AvatarImage } from "../../components/ui/avatar"
 
 export function SettingsPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const validTabs = ["profile", "company", "team", "billing", "notifications", "security"];
+  const tabParam = searchParams.get("tab") || "profile";
+  const activeTab = validTabs.includes(tabParam) ? tabParam : "profile";
+
+  const [memberToRemove, setMemberToRemove] = useState<any>(null);
+  const [isRemovingMember, setIsRemovingMember] = useState(false);
+
+  const [notifPrefs, setNotifPrefs] = useState(() => {
+    try {
+      const saved = localStorage.getItem("dataspeak_notification_prefs");
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return {
+      emailNotifications: true,
+      queryAlerts: true,
+      usageAlerts: true,
+      weeklyReports: false,
+      productUpdates: true,
+    };
+  });
 
   // User Profile State
   const [firstName, setFirstName] = useState("");
@@ -368,14 +392,14 @@ export function SettingsPage() {
     }
   };
 
-  const handleRemoveMember = async (memberId: number) => {
-    if (!confirm("Are you sure you want to remove this member?")) return;
-    
+  const handleRemoveMember = async () => {
+    if (!memberToRemove) return;
     const token = localStorage.getItem("token");
     if (!token) return;
 
+    setIsRemovingMember(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/tenant/members/${memberId}`, {
+      const response = await fetch(`${API_BASE_URL}/api/tenant/members/${memberToRemove.id}`, {
         method: "DELETE",
         headers: {
           "Authorization": `Bearer ${token}`
@@ -383,14 +407,27 @@ export function SettingsPage() {
       });
 
       if (response.ok) {
-        setMembers(members.filter(m => m.id !== memberId));
+        toast.success(`Removed ${memberToRemove.full_name || memberToRemove.email} from team`);
+        setMembers(members.filter(m => m.id !== memberToRemove.id));
+        setMemberToRemove(null);
       } else {
-        const errorData = await response.json();
-        alert(errorData.detail || "Failed to remove member");
+        const errorData = await response.json().catch(() => ({}));
+        toast.error(errorData.detail || "Failed to remove member");
       }
     } catch (error) {
       console.error("Failed to remove member:", error);
-      alert("An error occurred while removing the member");
+      toast.error("An error occurred while removing the member");
+    } finally {
+      setIsRemovingMember(false);
+    }
+  };
+
+  const handleSaveNotifications = () => {
+    try {
+      localStorage.setItem("dataspeak_notification_prefs", JSON.stringify(notifPrefs));
+      toast.success("Notification preferences saved");
+    } catch {
+      toast.error("Could not save preferences locally");
     }
   };
 
@@ -448,13 +485,17 @@ export function SettingsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-semibold mb-2">Settings</h1>
-        <p className="text-gray-600">
+        <p className="text-muted-foreground">
           Manage your account and platform preferences
         </p>
       </div>
 
-      <Tabs defaultValue="profile" className="space-y-6">
-        <TabsList>
+      <Tabs
+        value={activeTab}
+        onValueChange={(val) => setSearchParams({ tab: val }, { replace: true })}
+        className="space-y-6"
+      >
+        <TabsList className="flex flex-wrap h-auto gap-1">
           <TabsTrigger value="profile">Profile</TabsTrigger>
           <TabsTrigger value="company">Company</TabsTrigger>
           <TabsTrigger value="team">Team</TabsTrigger>
@@ -470,7 +511,7 @@ export function SettingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <CardTitle>Profile Information</CardTitle>
-                  <p className="text-sm text-gray-500 mt-1">
+                  <p className="text-sm text-muted-foreground mt-1">
                     Manage your personal account details and profile picture.
                   </p>
                 </div>
@@ -566,7 +607,7 @@ export function SettingsPage() {
                       </Button>
                     )}
                   </div>
-                  <p className="text-xs text-gray-500">
+                  <p className="text-xs text-muted-foreground">
                     JPG, PNG, WEBP or GIF. Max 5MB standard limit.
                   </p>
                 </div>
@@ -610,7 +651,7 @@ export function SettingsPage() {
                   placeholder="e.g. user@example.com"
                   className={!isEditingProfile ? "bg-gray-50 text-gray-700 cursor-default" : ""}
                 />
-                <p className="text-xs text-gray-400">
+                <p className="text-xs text-muted-foreground">
                   Your primary login and account notification email address.
                 </p>
               </div>
@@ -626,7 +667,7 @@ export function SettingsPage() {
                   placeholder="e.g. +1 (555) 123-4567"
                   className={!isEditingProfile ? "bg-gray-50 text-gray-700 cursor-default" : ""}
                 />
-                <p className="text-xs text-gray-400">
+                <p className="text-xs text-muted-foreground">
                   Optional contact number for alerts and account recovery.
                 </p>
               </div>
@@ -656,8 +697,8 @@ export function SettingsPage() {
 
               <div className="flex items-center justify-between">
                 <div>
-                  <p className="font-medium text-gray-900">Account Session</p>
-                  <p className="text-sm text-gray-500">
+                  <p className="font-medium text-foreground">Account Session</p>
+                  <p className="text-sm text-muted-foreground">
                     Sign out of your account from this device.
                   </p>
                 </div>
@@ -682,7 +723,7 @@ export function SettingsPage() {
               <div className="space-y-2">
                 <Label htmlFor="companyName">Company Name</Label>
                 <Input id="companyName" value={tenantName} disabled className="bg-gray-50" />
-                <p className="text-xs text-gray-500">Company name cannot be changed.</p>
+                <p className="text-xs text-muted-foreground">Company name cannot be changed.</p>
               </div>
 
               <div className="space-y-2">
@@ -717,21 +758,21 @@ export function SettingsPage() {
               <CardContent>
                 <div className="space-y-4">
                   {members.map((member) => (
-                    <div key={member.id} className="flex items-center justify-between p-4 border border-gray-200 rounded-lg">
+                    <div key={member.id} className="flex items-center justify-between p-4 border border-border rounded-lg">
                       <div className="flex items-center gap-3">
                         <Avatar>
                           <AvatarFallback>{member.full_name?.charAt(0) || "U"}</AvatarFallback>
                         </Avatar>
                         <div>
                           <p className="font-medium">{member.full_name || "Unknown User"}</p>
-                          <p className="text-sm text-gray-500">{member.email}</p>
+                          <p className="text-sm text-muted-foreground">{member.email}</p>
                         </div>
                       </div>
                       <div className="flex items-center gap-4">
                         <span className="text-sm font-medium bg-gray-100 px-3 py-1 rounded-full text-gray-700">
                           {member.role}
                         </span>
-                        <Button variant="ghost" size="sm" onClick={() => handleRemoveMember(member.id)}>Remove</Button>
+                        <Button variant="ghost" size="sm" onClick={() => setMemberToRemove(member)}>Remove</Button>
                       </div>
                     </div>
                   ))}
@@ -761,7 +802,7 @@ export function SettingsPage() {
                       id="inviteRole"
                       value={inviteRole}
                       onChange={(e) => setInviteRole(e.target.value)}
-                      className="w-full h-10 px-3 py-2 border rounded-md text-sm border-gray-300 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      className="w-full h-10 px-3 py-2 border rounded-md text-sm border-gray-300 bg-card focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
                       <option value="Viewer">Viewer</option>
                       <option value="Business Owner">Business Owner</option>
@@ -776,9 +817,9 @@ export function SettingsPage() {
 
                 <div className="space-y-3">
                   <Label>Database Permissions</Label>
-                  <p className="text-xs text-gray-500 mb-2">Select which databases this member can access. If none selected, they won't see any databases.</p>
+                  <p className="text-xs text-muted-foreground mb-2">Select which databases this member can access. If none selected, they won't see any databases.</p>
                   <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2 border rounded-md">
-                    {databases.length === 0 && <p className="text-sm text-gray-400 italic col-span-2">No databases connected yet.</p>}
+                    {databases.length === 0 && <p className="text-sm text-muted-foreground italic col-span-2">No databases connected yet.</p>}
                     {databases.map((db) => (
                       <div key={db.id} className="flex items-center space-x-2">
                         <input 
@@ -809,7 +850,7 @@ export function SettingsPage() {
                         ? "Invitation email sent successfully. You can also share this link:"
                         : "Invitation generated, but email delivery is not configured. Share this link:"}
                     </p>
-                    <code className="block p-2 bg-white rounded border border-blue-100 break-all text-sm">
+                    <code className="block p-2 bg-card rounded border border-blue-100 break-all text-sm">
                       {inviteLink}
                     </code>
                   </div>
@@ -821,100 +862,24 @@ export function SettingsPage() {
 
         {/* Billing Settings */}
         <TabsContent value="billing">
-          <div className="space-y-6">
-            <Card>
-              <CardHeader>
-                <CardTitle>Current Plan</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="text-xl font-semibold mb-1">Starter Plan</h3>
-                    <p className="text-gray-600">$29/month</p>
-                    <p className="text-sm text-gray-500 mt-2">
-                      Next billing date: March 6, 2026
-                    </p>
-                  </div>
-                  <Button>Upgrade Plan</Button>
-                </div>
-
-                <Separator className="my-6" />
-
-                <div className="space-y-3">
-                  <h4 className="font-medium">Plan Includes:</h4>
-                  <ul className="space-y-2 text-sm text-gray-600">
-                    <li>• 10,000 queries/month</li>
-                    <li>• 5 database connections</li>
-                    <li>• Customizable widget</li>
-                    <li>• Email support</li>
-                    <li>• 30-day query history</li>
-                  </ul>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Payment Method</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex items-center justify-between p-4 border border-gray-200 rounded-lg">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-8 bg-gradient-to-r from-blue-600 to-purple-600 rounded flex items-center justify-center text-white text-xs font-bold">
-                      VISA
-                    </div>
-                    <div>
-                      <p className="font-medium">•••• •••• •••• 4242</p>
-                      <p className="text-sm text-gray-600">Expires 12/2027</p>
-                    </div>
-                  </div>
-                  <Button variant="outline" size="sm">
-                    Update
-                  </Button>
-                </div>
-
-                <Button variant="outline" className="w-full">
-                  Add Payment Method
-                </Button>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle>Billing History</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-3">
-                  {[
-                    { date: "Feb 6, 2026", amount: "$29.00", status: "Paid" },
-                    { date: "Jan 6, 2026", amount: "$29.00", status: "Paid" },
-                    { date: "Dec 6, 2025", amount: "$29.00", status: "Paid" },
-                  ].map((invoice, i) => (
-                    <div
-                      key={i}
-                      className="flex items-center justify-between p-3 border border-gray-200 rounded-lg"
-                    >
-                      <div>
-                        <p className="font-medium">{invoice.date}</p>
-                        <p className="text-sm text-gray-600">
-                          Starter Plan - Monthly
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-4">
-                        <span className="font-medium">{invoice.amount}</span>
-                        <span className="text-xs text-green-600 bg-green-100 px-2 py-1 rounded">
-                          {invoice.status}
-                        </span>
-                        <Button variant="ghost" size="sm">
-                          Download
-                        </Button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          </div>
+          <Card>
+            <CardHeader>
+              <CardTitle>Subscription &amp; Billing</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="rounded-lg border border-border bg-muted/40 p-4 space-y-2">
+                <p className="text-sm font-medium text-foreground">
+                  Managed by Workspace Administration
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  Self-serve plan upgrades, payment methods, and downloadable invoices are not connected in this deployment. View your live token and query consumption on the Usage page, or contact your workspace administrator for plan changes.
+                </p>
+              </div>
+              <Button variant="outline" onClick={() => navigate("/dashboard/usage")}>
+                View Live Usage &amp; Quotas
+              </Button>
+            </CardContent>
+          </Card>
         </TabsContent>
 
         {/* Notifications Settings */}
@@ -927,11 +892,17 @@ export function SettingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="font-medium">Email Notifications</p>
-                  <p className="text-sm text-gray-600">
+                  <p className="text-sm text-muted-foreground">
                     Receive updates about your account via email
                   </p>
                 </div>
-                <Switch defaultChecked />
+                <Switch
+                  aria-label="Email Notifications"
+                  checked={notifPrefs.emailNotifications}
+                  onCheckedChange={(checked) =>
+                    setNotifPrefs((p: any) => ({ ...p, emailNotifications: checked }))
+                  }
+                />
               </div>
 
               <Separator />
@@ -939,11 +910,17 @@ export function SettingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="font-medium">Query Alerts</p>
-                  <p className="text-sm text-gray-600">
+                  <p className="text-sm text-muted-foreground">
                     Get notified when queries fail
                   </p>
                 </div>
-                <Switch defaultChecked />
+                <Switch
+                  aria-label="Query Alerts"
+                  checked={notifPrefs.queryAlerts}
+                  onCheckedChange={(checked) =>
+                    setNotifPrefs((p: any) => ({ ...p, queryAlerts: checked }))
+                  }
+                />
               </div>
 
               <Separator />
@@ -951,11 +928,17 @@ export function SettingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="font-medium">Usage Alerts</p>
-                  <p className="text-sm text-gray-600">
+                  <p className="text-sm text-muted-foreground">
                     Alert when approaching usage limits
                   </p>
                 </div>
-                <Switch defaultChecked />
+                <Switch
+                  aria-label="Usage Alerts"
+                  checked={notifPrefs.usageAlerts}
+                  onCheckedChange={(checked) =>
+                    setNotifPrefs((p: any) => ({ ...p, usageAlerts: checked }))
+                  }
+                />
               </div>
 
               <Separator />
@@ -963,11 +946,17 @@ export function SettingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="font-medium">Weekly Reports</p>
-                  <p className="text-sm text-gray-600">
+                  <p className="text-sm text-muted-foreground">
                     Receive weekly summary of your platform activity
                   </p>
                 </div>
-                <Switch />
+                <Switch
+                  aria-label="Weekly Reports"
+                  checked={notifPrefs.weeklyReports}
+                  onCheckedChange={(checked) =>
+                    setNotifPrefs((p: any) => ({ ...p, weeklyReports: checked }))
+                  }
+                />
               </div>
 
               <Separator />
@@ -975,14 +964,20 @@ export function SettingsPage() {
               <div className="flex items-center justify-between">
                 <div>
                   <p className="font-medium">Product Updates</p>
-                  <p className="text-sm text-gray-600">
+                  <p className="text-sm text-muted-foreground">
                     News about new features and improvements
                   </p>
                 </div>
-                <Switch defaultChecked />
+                <Switch
+                  aria-label="Product Updates"
+                  checked={notifPrefs.productUpdates}
+                  onCheckedChange={(checked) =>
+                    setNotifPrefs((p: any) => ({ ...p, productUpdates: checked }))
+                  }
+                />
               </div>
 
-              <Button>Save Preferences</Button>
+              <Button onClick={handleSaveNotifications}>Save Preferences</Button>
             </CardContent>
           </Card>
         </TabsContent>
@@ -1040,6 +1035,16 @@ export function SettingsPage() {
           </div>
         </TabsContent>
       </Tabs>
+
+      <ConfirmActionDialog
+        open={Boolean(memberToRemove)}
+        onOpenChange={(open) => !open && setMemberToRemove(null)}
+        title={`Remove ${memberToRemove?.full_name || memberToRemove?.email || "team member"}?`}
+        description="They will immediately lose access to this tenant's databases, documents, and analytics."
+        confirmLabel="Remove Member"
+        loading={isRemovingMember}
+        onConfirm={handleRemoveMember}
+      />
     </div>
   );
 }

@@ -57,7 +57,8 @@ export function formatInlineText(
     if (/^\[source:\s*[^\]]+\]$/i.test(part)) {
       const citeContent = part.slice(1, -1).trim();
       return (
-        <span
+        <button
+          type="button"
           key={idx}
           onClick={() => onCitationClick && onCitationClick(citeContent)}
           className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 mx-0.5 text-[10px] font-medium rounded bg-emerald-50 text-emerald-800 border border-emerald-200/80 ${
@@ -66,7 +67,7 @@ export function formatInlineText(
           title="Grounded document reference"
         >
           {citeContent}
-        </span>
+        </button>
       );
     }
 

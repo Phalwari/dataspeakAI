@@ -150,7 +150,7 @@ export function DashboardOverview() {
     return (
       <div className="p-8 text-center bg-red-50 rounded-xl border border-red-200 space-y-4">
         <div className="text-red-600 font-semibold text-lg">{error}</div>
-        <p className="text-gray-600 text-sm">
+        <p className="text-muted-foreground text-sm">
           Unable to connect to the analytics service. Please verify your connection or try again.
         </p>
         <Button onClick={fetchOverview} variant="outline" className="gap-2">
@@ -206,8 +206,8 @@ export function DashboardOverview() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold mb-1 text-gray-900">Dashboard Overview</h1>
-          <p className="text-gray-600 text-sm">
+          <h1 className="text-2xl font-semibold mb-1 text-foreground">Dashboard Overview</h1>
+          <p className="text-muted-foreground text-sm">
             Real-time telemetry and conversational activity for your tenant
           </p>
         </div>
@@ -238,11 +238,11 @@ export function DashboardOverview() {
                   </div>
                 )}
                 {stat.trend === "neutral" && (
-                  <div className="text-gray-500 text-xs font-medium">{stat.change}</div>
+                  <div className="text-muted-foreground text-xs font-medium">{stat.change}</div>
                 )}
               </div>
-              <h3 className="text-2xl font-bold mb-1 text-gray-900">{stat.value}</h3>
-              <p className="text-sm text-gray-600">{stat.title}</p>
+              <h3 className="text-2xl font-bold mb-1 text-foreground">{stat.value}</h3>
+              <p className="text-sm text-muted-foreground">{stat.title}</p>
             </CardContent>
           </Card>
         ))}
@@ -272,8 +272,8 @@ export function DashboardOverview() {
                   </Button>
                 )}
                 {!hasDocuments && (
-                  <Button asChild size="sm" variant="outline" className="gap-2 bg-white">
-                    <Link to="/dashboard/upload">
+                  <Button asChild size="sm" variant="outline" className="gap-2 bg-card">
+                    <Link to="/dashboard/upload-documents">
                       <Upload className="w-4 h-4" /> Upload Document
                     </Link>
                   </Button>
@@ -322,10 +322,10 @@ export function DashboardOverview() {
                 </AreaChart>
               </ResponsiveContainer>
             ) : (
-              <div className="h-[300px] flex flex-col items-center justify-center text-center text-gray-500 p-6">
+              <div className="h-[300px] flex flex-col items-center justify-center text-center text-muted-foreground p-6">
                 <Clock className="w-10 h-10 text-gray-300 mb-2" />
                 <p className="font-medium">No Query History Yet</p>
-                <p className="text-xs text-gray-400 mt-1">
+                <p className="text-xs text-muted-foreground mt-1">
                   Queries executed through the chat or API will appear here over time.
                 </p>
               </div>
@@ -349,10 +349,10 @@ export function DashboardOverview() {
                 </BarChart>
               </ResponsiveContainer>
             ) : (
-              <div className="h-[300px] flex flex-col items-center justify-center text-center text-gray-500 p-6">
+              <div className="h-[300px] flex flex-col items-center justify-center text-center text-muted-foreground p-6">
                 <Database className="w-10 h-10 text-gray-300 mb-2" />
                 <p className="font-medium">No Database Activity</p>
-                <p className="text-xs text-gray-400 mt-1">
+                <p className="text-xs text-muted-foreground mt-1">
                   Connect a database and execute queries to visualize activity distribution.
                 </p>
               </div>
@@ -377,11 +377,11 @@ export function DashboardOverview() {
               {data.recent_queries.map((query) => (
                 <div
                   key={query.id}
-                  className="flex items-center justify-between p-4 rounded-lg border border-gray-100 hover:bg-gray-50/80 transition-colors"
+                  className="flex items-center justify-between p-4 rounded-lg border border-border hover:bg-gray-50/80 transition-colors"
                 >
                   <div className="flex-1 min-w-0 pr-4">
-                    <p className="font-medium text-sm text-gray-900 truncate mb-1">{query.question}</p>
-                    <p className="text-xs text-gray-500 flex items-center gap-2">
+                    <p className="font-medium text-sm text-foreground truncate mb-1">{query.question}</p>
+                    <p className="text-xs text-muted-foreground flex items-center gap-2">
                       <span className="font-medium text-gray-700">{query.database}</span>
                       <span>&bull;</span>
                       <span>{query.time || "Recently"}</span>
@@ -402,10 +402,10 @@ export function DashboardOverview() {
               ))}
             </div>
           ) : (
-            <div className="py-12 flex flex-col items-center justify-center text-center text-gray-500">
+            <div className="py-12 flex flex-col items-center justify-center text-center text-muted-foreground">
               <MessageSquare className="w-10 h-10 text-gray-300 mb-2" />
               <p className="font-medium">No Recent Queries</p>
-              <p className="text-xs text-gray-400 mt-1 max-w-sm mb-4">
+              <p className="text-xs text-muted-foreground mt-1 max-w-sm mb-4">
                 You haven't run any natural language queries yet. Head over to Chat to ask questions against your connected databases.
               </p>
               <Button asChild size="sm" className="gap-2">

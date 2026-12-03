@@ -86,8 +86,8 @@ export function UsagePage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold mb-1 text-gray-900">Usage & Metering</h1>
-          <p className="text-gray-600 text-sm">
+          <h1 className="text-2xl font-semibold mb-1 text-foreground">Usage & Metering</h1>
+          <p className="text-muted-foreground text-sm">
             Monitor API token consumption, query volume, and database distribution
           </p>
         </div>
@@ -156,11 +156,11 @@ export function UsagePage() {
                   </div>
                   <span className="text-xs text-blue-600 font-medium">Period: {period}</span>
                 </div>
-                <p className="text-sm text-gray-600 mb-1">Total Queries</p>
-                <p className="text-2xl font-bold text-gray-900">
+                <p className="text-sm text-muted-foreground mb-1">Total Queries</p>
+                <p className="text-2xl font-bold text-foreground">
                   {(data?.total_queries ?? 0).toLocaleString()}
                 </p>
-                <p className="text-xs text-gray-500 mt-1">Processed in selected timeframe</p>
+                <p className="text-xs text-muted-foreground mt-1">Processed in selected timeframe</p>
               </CardContent>
             </Card>
 
@@ -174,11 +174,11 @@ export function UsagePage() {
                     {tokenUsagePercent}% Used
                   </span>
                 </div>
-                <p className="text-sm text-gray-600 mb-1">Tokens Used</p>
-                <p className="text-2xl font-bold text-gray-900">
+                <p className="text-sm text-muted-foreground mb-1">Tokens Used</p>
+                <p className="text-2xl font-bold text-foreground">
                   {((data?.tokens_used ?? 0) / 1000).toFixed(1)}K
                 </p>
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-xs text-muted-foreground mt-1">
                   Out of {((data?.token_limit ?? 500000) / 1000).toFixed(0)}K monthly limit
                 </p>
               </CardContent>
@@ -194,11 +194,11 @@ export function UsagePage() {
                     {data?.databases_count ?? 0} active
                   </span>
                 </div>
-                <p className="text-sm text-gray-600 mb-1">Databases</p>
-                <p className="text-2xl font-bold text-gray-900">
+                <p className="text-sm text-muted-foreground mb-1">Databases</p>
+                <p className="text-2xl font-bold text-foreground">
                   {data?.databases_count ?? 0}
                 </p>
-                <p className="text-xs text-gray-500 mt-1">Connected data sources</p>
+                <p className="text-xs text-muted-foreground mt-1">Connected data sources</p>
               </CardContent>
             </Card>
 
@@ -210,9 +210,9 @@ export function UsagePage() {
                   </div>
                   <span className="text-xs text-orange-600 font-medium">{data?.plan || "Starter"}</span>
                 </div>
-                <p className="text-sm text-gray-600 mb-1">Estimated Cost</p>
-                <p className="text-2xl font-bold text-gray-900">{data?.current_cost || "$29"}</p>
-                <p className="text-xs text-gray-500 mt-1">Fixed monthly base tier</p>
+                <p className="text-sm text-muted-foreground mb-1">Estimated Cost</p>
+                <p className="text-2xl font-bold text-foreground">{data?.current_cost || "$29"}</p>
+                <p className="text-xs text-muted-foreground mt-1">Fixed monthly base tier</p>
               </CardContent>
             </Card>
           </div>
@@ -248,10 +248,10 @@ export function UsagePage() {
                     </AreaChart>
                   </ResponsiveContainer>
                 ) : (
-                  <div className="h-[300px] flex flex-col items-center justify-center text-center text-gray-500 p-6">
+                  <div className="h-[300px] flex flex-col items-center justify-center text-center text-muted-foreground p-6">
                     <TrendingUp className="w-10 h-10 text-gray-300 mb-2" />
                     <p className="font-medium">No Query Activity in Selected Period</p>
-                    <p className="text-xs text-gray-400 mt-1">
+                    <p className="text-xs text-muted-foreground mt-1">
                       Execute queries to monitor timeline distributions.
                     </p>
                   </div>
@@ -288,10 +288,10 @@ export function UsagePage() {
                     </PieChart>
                   </ResponsiveContainer>
                 ) : (
-                  <div className="h-[300px] flex flex-col items-center justify-center text-center text-gray-500 p-6">
+                  <div className="h-[300px] flex flex-col items-center justify-center text-center text-muted-foreground p-6">
                     <Database className="w-10 h-10 text-gray-300 mb-2" />
                     <p className="font-medium">No Database Distribution Data</p>
-                    <p className="text-xs text-gray-400 mt-1">
+                    <p className="text-xs text-muted-foreground mt-1">
                       Queries will be categorized by database type once executed.
                     </p>
                   </div>
@@ -325,10 +325,10 @@ export function UsagePage() {
                   </LineChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="h-[300px] flex flex-col items-center justify-center text-center text-gray-500 p-6">
+                <div className="h-[300px] flex flex-col items-center justify-center text-center text-muted-foreground p-6">
                   <Zap className="w-10 h-10 text-gray-300 mb-2" />
                   <p className="font-medium">No Token Consumption Recorded</p>
-                  <p className="text-xs text-gray-400 mt-1">
+                  <p className="text-xs text-muted-foreground mt-1">
                     AI generation tokens will be tracked chronologically here.
                   </p>
                 </div>
