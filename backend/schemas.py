@@ -922,6 +922,15 @@ class TenantUsageResponse(BaseModel):
     databases_count: int
     current_cost: str
     plan: Optional[str] = "Starter"
+    measured_tokens: int = 0
+    estimated_tokens: int = 0
+    billable_units_used: int = 0
+    billable_units_limit: int = 500
+    active_reservations: int = 0
+    quota_source: str = "default"
+    billing_period: str = ""
+    has_estimated_legacy_data: bool = False
+    accounting_cutover_at: Optional[str] = None
     usage_data: List[UsageTimelinePoint]
     database_type_data: List[UsageDatabaseTypeDistribution]
     hourly_data: List[UsageHourlyPoint]
@@ -2255,3 +2264,204 @@ class AuditRetentionPruneOut(BaseModel):
     deleted_count: int
     retention_days: int
     cutoff_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Reconciled Usage Ledger, Quotas & Resource Health (NR-3.1-B)
+# ---------------------------------------------------------------------------
+
+
+class UsageLedgerEntryOut(BaseModel):
+    id: int
+    request_id: str
+    attempt_number: int
+    feature: str
+    billing_period: str
+    provider: Optional[str] = None
+    model_name: Optional[str] = None
+    provider_input_tokens: Optional[int] = None
+    provider_output_tokens: Optional[int] = None
+    provider_total_tokens: Optional[int] = None
+    is_estimated: bool = False
+    billable_units: int = 0
+    operational_cost_usd: float = 0.0
+    outcome: str
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class UsageLedgerSummaryOut(BaseModel):
+    measured_tokens: int = 0
+    estimated_tokens: int = 0
+    billable_units: int = 0
+    operational_cost_usd: float = 0.0
+    active_reservations: int = 0
+    cancelled_attempts: int = 0
+    retry_attempts: int = 0
+
+
+class UsageLedgerResponse(BaseModel):
+    billing_period: str
+    items: List[UsageLedgerEntryOut]
+    total: int
+    summary: UsageLedgerSummaryOut
+
+
+class UsageReconcileResponse(BaseModel):
+    expired_reservations_released: int
+    duplicate_callbacks_ignored: int
+    reconciled_at: str
+
+
+class ResourceHealthRejectionsOut(BaseModel):
+    rate_limited_429: int = 0
+    enforcement_unavailable_503: int = 0
+    quota_exceeded_429: int = 0
+
+
+class ResourceHealthResponse(BaseModel):
+    redis_healthy: bool
+    fail_closed_active: bool
+    rejection_counts: ResourceHealthRejectionsOut
+    quota_races_prevented: int = 0
+    active_stream_leases: int = 0
+    expired_reservations_reconciled: int = 0
+    provider_errors: int = 0
+
+
+# ---------------------------------------------------------------------------
+# Subscriptions, Stripe Billing, Entitlements & Budgets (NR-5.2-B)
+# ---------------------------------------------------------------------------
+
+
+class PlanFeaturesOut(BaseModel):
+    sso_oidc: bool
+    scim: bool
+    scheduled_reports: bool
+    custom_budgets: bool
+
+
+class PlanEntitlementOut(BaseModel):
+    plan_tier: str
+    display_name: str
+    unit_amount_minor: int
+    currency: str = "usd"
+    monthly_tokens: int
+    monthly_billable_units: int
+    max_databases: int
+    features: PlanFeaturesOut
+
+
+class PlansCatalogResponse(BaseModel):
+    plan_version: int
+    currency: str = "usd"
+    plans: List[PlanEntitlementOut]
+
+
+class SubscriptionOut(BaseModel):
+    id: int
+    tenant_id: int
+    stripe_id: Optional[str] = None
+    stripe_customer_id: Optional[str] = None
+    stripe_price_id: Optional[str] = None
+    plan_tier: str
+    plan_version: int = 1
+    status: str
+    currency: str = "usd"
+    unit_amount_minor: int = 0
+    cancel_at_period_end: bool = False
+    current_period_end: Optional[datetime] = None
+    grace_period_ends_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CheckoutSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    plan_tier: Literal["pro", "enterprise"]
+    success_url: str = Field(..., min_length=1, max_length=1000)
+    cancel_url: str = Field(..., min_length=1, max_length=1000)
+    idempotency_key: Optional[str] = Field(default=None, max_length=255)
+
+
+class CheckoutSessionOut(BaseModel):
+    checkout_session_id: str
+    checkout_url: str
+    plan_tier: str
+    unit_amount_minor: int
+    currency: str = "usd"
+    mode: Literal["test", "live"]
+
+
+class PortalSessionRequest(BaseModel):
+    return_url: str = Field(..., min_length=1, max_length=1000)
+
+
+class PortalSessionOut(BaseModel):
+    portal_url: str
+    mode: Literal["test", "live"]
+
+
+class SubscriptionReconcileOut(BaseModel):
+    plan_tier: str
+    status: str
+    downgraded_for_grace_expiry: bool
+    reconciled_at: str
+
+
+class TenantBudgetPolicyUpdate(BaseModel):
+    monthly_budget_minor: Optional[int] = Field(default=None, ge=0)
+    currency: str = Field(default="usd", min_length=3, max_length=10)
+    hard_limit_action: Literal["reject", "downgrade_model", "alert_only"] = "alert_only"
+    downgrade_provider: Optional[str] = Field(default=None, max_length=64)
+    downgrade_model: Optional[str] = Field(default=None, max_length=128)
+    warning_threshold_pct: int = Field(default=80, ge=1, le=100)
+
+
+class TenantBudgetPolicyOut(BaseModel):
+    tenant_id: int
+    monthly_budget_minor: Optional[int] = None
+    currency: str = "usd"
+    hard_limit_action: Literal["reject", "downgrade_model", "alert_only"] = "alert_only"
+    downgrade_provider: Optional[str] = None
+    downgrade_model: Optional[str] = None
+    warning_threshold_pct: int = 80
+    measured_spend_minor: int = 0
+    utilization_pct: float = 0.0
+    budget_status: Literal["ok", "warning", "exceeded"] = "ok"
+
+
+class InvoiceOut(BaseModel):
+    id: int
+    stripe_invoice_id: Optional[str] = None
+    amount_due_minor: int = 0
+    amount_paid_minor: int = 0
+    currency: str = "usd"
+    status: str
+    billing_period_start: Optional[datetime] = None
+    billing_period_end: Optional[datetime] = None
+    hosted_invoice_url: Optional[str] = None
+    failure_reason: Optional[str] = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class BillingOverviewResponse(BaseModel):
+    subscription: SubscriptionOut
+    entitlements: PlanEntitlementOut
+    measured_spend_minor: int
+    measured_tokens: int
+    estimated_legacy_tokens: int
+    billable_units_used: int
+    billable_units_limit: int
+    currency: str = "usd"
+    payment_problem: Optional[str] = None
+    cancellation_notice: Optional[str] = None
+    budget_policy: TenantBudgetPolicyOut
+    invoices: List[InvoiceOut]
+    billing_mode: Literal["test", "live"]

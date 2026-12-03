@@ -168,6 +168,13 @@ export const router = createBrowserRouter([
           return { Component: mod.EnterpriseIdentityPage };
         },
       },
+      {
+        path: "billing",
+        async lazy() {
+          const mod = await import("./pages/dashboard/BillingPage");
+          return { Component: mod.BillingPage };
+        },
+      },
     ],
   },
   {

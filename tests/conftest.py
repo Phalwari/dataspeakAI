@@ -106,6 +106,12 @@ def isolated_app(isolated_db: Session) -> Generator[TestClient, None, None]:
         yield client
     finally:
         app.dependency_overrides.pop(get_db, None)
+        from services.widget_rate_limiter import widget_limiter
+        widget_limiter._key_buckets.clear()
+        widget_limiter._ip_buckets.clear()
+        widget_limiter._session_buckets.clear()
+        widget_limiter._stream_leases.clear()
+        widget_limiter._active_streams.clear()
 
 
 @pytest.fixture(scope="function")
