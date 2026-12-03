@@ -54,15 +54,15 @@ def auth_headers(api_client):
 
 @pytest.mark.skipif(os.getenv("RUN_LIVE_DATABASE_TESTS") != "1", reason="External database integration: set RUN_LIVE_DATABASE_TESTS=1 in an authorized network environment")
 def test_api_test_postgresql_connection(api_client, auth_headers):
-    """E2E Test: POST /api/databases/test with live free PostgreSQL."""
+    """E2E Test: POST /api/databases/test with live PostgreSQL."""
     payload = {
         "name": "Live EBI Postgres",
         "db_type": "postgresql",
-        "host": "hh-pgsql-public.ebi.ac.uk",
-        "port": 5432,
-        "database": "pfmegrnargs",
-        "username": "reader",
-        "password": "NWDMCE5xdipIjRrp"
+        "host": os.getenv("TEST_PG_HOST", "hh-pgsql-public.ebi.ac.uk"),
+        "port": int(os.getenv("TEST_PG_PORT", "5432")),
+        "database": os.getenv("TEST_PG_DB", "pfmegrnargs"),
+        "username": os.getenv("TEST_PG_USER", "reader"),
+        "password": os.getenv("TEST_PG_PASSWORD", "NWDMCE5xdipIjRrp"),
     }
     resp = api_client.post("/api/databases/test", json=payload, headers=auth_headers)
     assert resp.status_code == 200, resp.text
@@ -72,15 +72,15 @@ def test_api_test_postgresql_connection(api_client, auth_headers):
 
 @pytest.mark.skipif(os.getenv("RUN_LIVE_DATABASE_TESTS") != "1", reason="External database integration: set RUN_LIVE_DATABASE_TESTS=1 in an authorized network environment")
 def test_api_test_mysql_connection(api_client, auth_headers):
-    """E2E Test: POST /api/databases/test with live free MySQL."""
+    """E2E Test: POST /api/databases/test with live MySQL."""
     payload = {
         "name": "Live Ensembl MySQL",
         "db_type": "mysql",
-        "host": "ensembldb.ensembl.org",
-        "port": 3306,
-        "database": "homo_sapiens_core_110_38",
-        "username": "anonymous",
-        "password": ""
+        "host": os.getenv("TEST_MYSQL_HOST", "ensembldb.ensembl.org"),
+        "port": int(os.getenv("TEST_MYSQL_PORT", "3306")),
+        "database": os.getenv("TEST_MYSQL_DB", "homo_sapiens_core_110_38"),
+        "username": os.getenv("TEST_MYSQL_USER", "anonymous"),
+        "password": os.getenv("TEST_MYSQL_PASSWORD", ""),
     }
     resp = api_client.post("/api/databases/test", json=payload, headers=auth_headers)
     assert resp.status_code == 200, resp.text
