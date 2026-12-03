@@ -167,7 +167,18 @@ def reconcile_indexes(dry_run: bool = True, db: Optional[Session] = None):
         for tenant_id, model_name in sorted(groups):
             generation_reports.append(_reconcile_generation(db, tenant_id, model_name, dry_run))
 
-        # 4. Check stale staging directories without racing an active publisher.
+        # 4. Check orphan index prefixes in S3 (when configured) and stale local staging directories.
+        if os.getenv("STORAGE_BACKEND", "local").strip().lower() == "s3":
+            from search.generation_manager import IndexGenerationManager
+            from services.storage import get_storage_service
+            storage = get_storage_service()
+            known_s3_prefixes = {
+                f"{IndexGenerationManager(t, m).s3_prefix}/" for t, m in groups
+            }
+            for prefix in storage.list_prefixes("indexes/"):
+                if prefix not in known_s3_prefixes and storage.get_bytes(f"{prefix}active_generation.json") is not None:
+                    orphan_index_dirs.append(prefix)
+
         if os.path.exists("vector_store"):
             from search.generation_manager import IndexGenerationManager, ProcessTenantLock
             known_dirs = {Path(IndexGenerationManager(t, m).tenant_dir).resolve() for t, m in groups}
