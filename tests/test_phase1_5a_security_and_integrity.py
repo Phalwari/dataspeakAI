@@ -2,6 +2,7 @@ import os
 import sys
 import pytest
 from typing import cast
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -12,7 +13,9 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
 
 import models
 from database import Base, get_db
-from main import app
+from routers.analytics import router as analytics_router
+app = FastAPI()
+app.include_router(analytics_router)
 from auth import create_access_token
 from services.schema_profiler import profile_database_schema, TableProfile, ColumnProfile
 from services.query_builder import parse_column_ref, quote_ident

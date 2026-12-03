@@ -57,37 +57,7 @@ jobs:
 
       - name: Run root regression & security suites (blocking)
         working-directory: .
-        run: |
-          python -m pytest tests -q --ignore=tests/manual \
-            --ignore=tests/test_phase1_5a_security_and_integrity.py \
-            --ignore=tests/test_phase1_5b_metric_engine.py \
-            --ignore=tests/test_phase1_5c1_correctness_hardening.py \
-            --ignore=tests/test_phase1_5c_dashboard_executor_integration.py \
-            --ignore=tests/test_phase1_5d_readiness_gate.py \
-            --ignore=tests/test_nr0_migrations.py \
-            --ignore=tests/test_insights_llm_resilience.py \
-            --ignore=tests/test_insights_mysql_resilience.py \
-            --ignore=tests/test_nr2_workflow_evidence.py \
-            --ignore=tests/test_phase7_1_2_streaming_backend.py \
-            --ignore=tests/test_stage_c2_verification.py
-
-      - name: Run quarantined pre-existing failing suites (advisory)
-        working-directory: .
-        continue-on-error: true
-        run: |
-          python -m pytest \
-            tests/test_phase1_5a_security_and_integrity.py \
-            tests/test_phase1_5b_metric_engine.py \
-            tests/test_phase1_5c1_correctness_hardening.py \
-            tests/test_phase1_5c_dashboard_executor_integration.py \
-            tests/test_phase1_5d_readiness_gate.py \
-            tests/test_nr0_migrations.py \
-            tests/test_insights_llm_resilience.py \
-            tests/test_insights_mysql_resilience.py \
-            tests/test_nr2_workflow_evidence.py \
-            tests/test_phase7_1_2_streaming_backend.py \
-            tests/test_stage_c2_verification.py \
-            -q
+        run: python -m pytest tests -q --ignore=tests/manual
 
       - name: Security audit (advisory)
         run: pip-audit -r requirements.txt
