@@ -11,6 +11,11 @@ depends_on = None
 
 
 def upgrade() -> None:
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if inspector.has_table("approved_joins"):
+        return
+
     op.create_table(
         "approved_joins",
         sa.Column("id", sa.Integer(), primary_key=True, index=True),
@@ -36,5 +41,10 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("idx_approved_joins_conn_status", table_name="approved_joins")
-    op.drop_table("approved_joins")
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if inspector.has_table("approved_joins"):
+        existing_indexes = {idx["name"] for idx in inspector.get_indexes("approved_joins")}
+        if "idx_approved_joins_conn_status" in existing_indexes:
+            op.drop_index("idx_approved_joins_conn_status", table_name="approved_joins")
+        op.drop_table("approved_joins")

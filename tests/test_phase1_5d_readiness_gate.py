@@ -12,11 +12,14 @@ import pytest
 from unittest.mock import patch, MagicMock
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import models
 from database import Base, get_db
-from main import app
+from routers.analytics import router as analytics_router
+app = FastAPI()
+app.include_router(analytics_router)
 from dependencies import get_current_user
 from services.metric_executor import MetricExecutor, MetricRequest, MetricFilter
 from services.metric_adapter import (

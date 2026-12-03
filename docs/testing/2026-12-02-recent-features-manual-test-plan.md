@@ -1,10 +1,10 @@
-# Manual Test Plan — Recently Merged Features (PRs #22–#29)
+# Manual Test Plan — Recently Merged Features (PRs #22–#34)
 
 | | |
 |---|---|
-| **Date** | 2026-12-02 |
-| **Build under test** | `main` @ `581df0d` (includes PRs #22–#30) |
-| **Out of scope** | PR #31 (Billing & Usage Ledger — still open), PR #30 (agent config only) |
+| **Date** | 2026-12-03 |
+| **Build under test** | `main` @ `5001383` (includes PRs #22–#35; Alembic head `022_structured_conversation_context`) |
+| **Out of scope** | Live Stripe hosted Checkout/Portal redirects when sandbox keys are unconfigured (verified via local signed-webhook simulation) |
 | **Audience** | Non-technical tester (UI steps) + technical helper (🛠 steps, Appendix A) |
 
 ---
@@ -463,4 +463,46 @@ for p in alerts/rules analyses feedback "joins?connection_id=$CONN_ID" monitorin
   echo "$p: $(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TOKEN_B" "$API/api/$p")"
 done
 curl -s -H "Authorization: Bearer $TOKEN_B" "$API/api/analyses/<tenant A analysis id>" -o /dev/null -w '%{http_code}\n'  # expect 404
+```
+
+---
+
+## 11. PR #31 — Stripe Billing, Plan Catalog & Tenant Budgets (`/dashboard/billing`)
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| **BL-01** | Open **Billing** (`/dashboard/billing`) as **A1** (Admin). | Page renders current plan (`free` or tenant plan), plan catalog (`Starter`, `Pro`, `Enterprise`), usage/budget summary, and invoices list with no blank screen or console errors. | ✅ |
+| **BL-02** | Click **Upgrade / Checkout** on a paid plan when `STRIPE_SECRET_KEY` is unconfigured. | `billing_service.py` falls back to `mode: "test"` simulated checkout (`cs_test_...`) and returns `200` without crashing; UI handles response cleanly. | ✅ |
+| **BL-03** | Configure **Monthly Budget** (e.g. `$10.00`, warning `80%`, hard-limit action `alert_only` or `block`) and save. | Success toast appears; reloading `/dashboard/billing` persists the saved budget policy (`GET /api/billing/budget`). | ✅ |
+| **BL-04** | Log in as **A2** (non-admin) and open `/dashboard/billing` or call `PUT /api/billing/budget`. | Non-admin cannot mutate billing/budget settings (`403 Forbidden` on admin-only endpoints). | ✅ |
+| **BL-05** | 🛠 Run local signed-webhook simulation (Appendix A.9) for `checkout.session.completed` and `invoice.paid`. | `GET /api/billing/overview` reflects upgraded `plan_tier` (`pro`), `status: active`, and duplicate `event_id` returns `duplicate`. | ✅ |
+
+---
+
+## 12. PR #34 — Structured Conversational Follow-ups (`/dashboard/chat`)
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| **CF-01** | Open **AI Assistant** (`/dashboard/chat`) as **A1**, select a connected database, and ask an initial analytical question (e.g. `"Show total revenue by status"`). | Assistant responds; conversation is created and structured context state can be initialized (`POST /api/chat`). | ✅ |
+| **CF-02** | Update or apply structured follow-up context (`PATCH /api/conversations/{id}/context` or follow-up turn). | Assistant/API preserves prior dataset/metric/dimension context across turns. | ✅ |
+| **CF-03** | Reload the browser page and reopen the same conversation. | Prior messages and structured context state remain intact (`GET /api/conversations/{id}` returns `context_state`). | ✅ |
+| **CF-04** | Clear/reset structured context (`DELETE /api/conversations/{id}/context`) and ask an unrelated question. | Context resets cleanly (`context_state: null`); subsequent query does not carry stale filters from the previous topic. | ✅ |
+
+### A.9 Local Signed-Webhook Simulation (BL-05)
+
+```bash
+# Compute HMAC-SHA256 Stripe-Signature header using STRIPE_WEBHOOK_SECRET and POST checkout.session.completed + invoice.paid to /api/billing/webhooks/stripe
+python -c "
+import hmac, hashlib, json, time, urllib.request, os
+secret = os.getenv('STRIPE_WEBHOOK_SECRET', 'whsec_test_local')
+ts = int(time.time())
+for evt_id, evt_type, obj in [
+  ('evt_manual_qa_1', 'checkout.session.completed', {'customer': 'cus_qa_1', 'subscription': 'sub_qa_1', 'metadata': {'tenant_id': '1', 'plan_tier': 'pro'}}),
+  ('evt_manual_qa_2', 'invoice.paid', {'id': 'in_qa_1', 'customer': 'cus_qa_1', 'subscription': 'sub_qa_1', 'amount_due': 4900, 'amount_paid': 4900, 'currency': 'usd'}),
+]:
+  payload = json.dumps({'id': evt_id, 'type': evt_type, 'created': ts, 'data': {'object': obj}}).encode()
+  sig = hmac.new(secret.encode(), f'{ts}.'.encode() + payload, hashlib.sha256).hexdigest()
+  req = urllib.request.Request('http://localhost:8000/api/billing/webhooks/stripe', data=payload, headers={'Content-Type': 'application/json', 'Stripe-Signature': f't={ts},v1={sig}'})
+  print(urllib.request.urlopen(req).read().decode())
+"
 ```

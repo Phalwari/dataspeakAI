@@ -11,6 +11,11 @@ depends_on = None
 
 
 def upgrade() -> None:
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if inspector.has_table("source_schema_snapshots"):
+        return
+
     op.create_table(
         "source_schema_snapshots",
         sa.Column("id", sa.Integer(), primary_key=True, index=True),
@@ -79,9 +84,17 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("quality_rules")
-    op.drop_index("idx_source_deps_conn_table", table_name="source_dependencies")
-    op.drop_table("source_dependencies")
-    op.drop_table("schema_drift_events")
-    op.drop_index("idx_snapshots_conn_version", table_name="source_schema_snapshots")
-    op.drop_table("source_schema_snapshots")
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if inspector.has_table("quality_rules"):
+        op.drop_table("quality_rules")
+    if inspector.has_table("source_dependencies"):
+        if "idx_source_deps_conn_table" in {i["name"] for i in inspector.get_indexes("source_dependencies")}:
+            op.drop_index("idx_source_deps_conn_table", table_name="source_dependencies")
+        op.drop_table("source_dependencies")
+    if inspector.has_table("schema_drift_events"):
+        op.drop_table("schema_drift_events")
+    if inspector.has_table("source_schema_snapshots"):
+        if "idx_snapshots_conn_version" in {i["name"] for i in inspector.get_indexes("source_schema_snapshots")}:
+            op.drop_index("idx_snapshots_conn_version", table_name="source_schema_snapshots")
+        op.drop_table("source_schema_snapshots")

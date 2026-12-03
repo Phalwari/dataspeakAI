@@ -16,16 +16,49 @@ from routers import connections as connections_router
 from routers import databases
 
 
+def _ensure_pg_fixture_table(host: str, port: int, database: str, username: str, password: str) -> None:
+    import psycopg2
+    conn = psycopg2.connect(host=host, port=port, dbname=database, user=username, password=password)
+    try:
+        with conn:
+            with conn.cursor() as cur:
+                cur.execute('CREATE TABLE IF NOT EXISTS "rna" (id SERIAL PRIMARY KEY, upi VARCHAR(64) NOT NULL)')
+                cur.execute('INSERT INTO "rna" (upi) SELECT \'URS0000000001\' WHERE NOT EXISTS (SELECT 1 FROM "rna")')
+    finally:
+        conn.close()
+
+
+def _ensure_mysql_fixture_table(host: str, port: int, database: str, username: str, password: str) -> None:
+    import pymysql
+    conn = pymysql.connect(host=host, port=port, database=database, user=username, password=password)
+    try:
+        with conn.cursor() as cur:
+            cur.execute('CREATE TABLE IF NOT EXISTS analysis (analysis_id INT AUTO_INCREMENT PRIMARY KEY, logic_name VARCHAR(64) NOT NULL)')
+            cur.execute("INSERT INTO analysis (logic_name) SELECT 'ci_test' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM analysis)")
+        conn.commit()
+    finally:
+        conn.close()
+
+
 @pytest.mark.skipif(os.getenv("RUN_LIVE_DATABASE_TESTS") != "1", reason="External database integration: set RUN_LIVE_DATABASE_TESTS=1 in an authorized network environment")
 def test_postgresql_live_connection_and_preview():
-    """Verify live public PostgreSQL connects, introspects tables, and returns preview data."""
+    """Verify live PostgreSQL connects, introspects tables, and returns preview data."""
+    pg_host = os.getenv("TEST_PG_HOST", "hh-pgsql-public.ebi.ac.uk")
+    pg_port = int(os.getenv("TEST_PG_PORT", "5432"))
+    pg_db = os.getenv("TEST_PG_DB", "pfmegrnargs")
+    pg_user = os.getenv("TEST_PG_USER", "reader")
+    pg_password = os.getenv("TEST_PG_PASSWORD", "NWDMCE5xdipIjRrp")
+
+    if os.getenv("TEST_PG_HOST"):
+        _ensure_pg_fixture_table(pg_host, pg_port, pg_db, pg_user, pg_password)
+
     ok, err = DatabaseConnectionFactory.test_connection(
         db_type="postgresql",
-        host="hh-pgsql-public.ebi.ac.uk",
-        port=5432,
-        database="pfmegrnargs",
-        username="reader",
-        password="NWDMCE5xdipIjRrp",
+        host=pg_host,
+        port=pg_port,
+        database=pg_db,
+        username=pg_user,
+        password=pg_password,
         statement_timeout_ms=5000
     )
     assert ok is True
@@ -34,13 +67,13 @@ def test_postgresql_live_connection_and_preview():
     fake_conn = models.DatabaseConnection(
         id=1,
         tenant_id=1,
-        name="RNAcentral Live PG",
+        name="Live PG",
         db_type="postgresql",
-        host="hh-pgsql-public.ebi.ac.uk",
-        port=5432,
-        database="pfmegrnargs",
-        username="reader",
-        password="NWDMCE5xdipIjRrp",
+        host=pg_host,
+        port=pg_port,
+        database=pg_db,
+        username=pg_user,
+        password=pg_password,
         status="connected"
     )
     result = execute_safe_sql(fake_conn, 'SELECT * FROM "rna" LIMIT 5', max_rows=5)
@@ -50,14 +83,23 @@ def test_postgresql_live_connection_and_preview():
 
 @pytest.mark.skipif(os.getenv("RUN_LIVE_DATABASE_TESTS") != "1", reason="External database integration: set RUN_LIVE_DATABASE_TESTS=1 in an authorized network environment")
 def test_mysql_live_connection_and_preview_with_ansi_quotes():
-    """Verify live public MySQL connects, and executes data preview with double quotes without OperationalError 1193."""
+    """Verify live MySQL connects, and executes data preview with double quotes without OperationalError 1193."""
+    mysql_host = os.getenv("TEST_MYSQL_HOST", "ensembldb.ensembl.org")
+    mysql_port = int(os.getenv("TEST_MYSQL_PORT", "3306"))
+    mysql_db = os.getenv("TEST_MYSQL_DB", "homo_sapiens_core_110_38")
+    mysql_user = os.getenv("TEST_MYSQL_USER", "anonymous")
+    mysql_password = os.getenv("TEST_MYSQL_PASSWORD", "")
+
+    if os.getenv("TEST_MYSQL_HOST"):
+        _ensure_mysql_fixture_table(mysql_host, mysql_port, mysql_db, mysql_user, mysql_password)
+
     ok, err = DatabaseConnectionFactory.test_connection(
         db_type="mysql",
-        host="ensembldb.ensembl.org",
-        port=3306,
-        database="homo_sapiens_core_110_38",
-        username="anonymous",
-        password="",
+        host=mysql_host,
+        port=mysql_port,
+        database=mysql_db,
+        username=mysql_user,
+        password=mysql_password,
         statement_timeout_ms=5000
     )
     assert ok is True
@@ -66,13 +108,13 @@ def test_mysql_live_connection_and_preview_with_ansi_quotes():
     fake_conn = models.DatabaseConnection(
         id=2,
         tenant_id=1,
-        name="Ensembl Live MySQL",
+        name="Live MySQL",
         db_type="mysql",
-        host="ensembldb.ensembl.org",
-        port=3306,
-        database="homo_sapiens_core_110_38",
-        username="anonymous",
-        password="",
+        host=mysql_host,
+        port=mysql_port,
+        database=mysql_db,
+        username=mysql_user,
+        password=mysql_password,
         status="connected"
     )
     result = execute_safe_sql(fake_conn, 'SELECT * FROM "analysis" LIMIT 3', max_rows=3)

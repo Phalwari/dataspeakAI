@@ -90,12 +90,12 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | NR1 / Phase NR-3 — Make the release operable (Track 1 → Track 3 → Track 2) |
-| Planning status | **Track 1 — PR 1 (`T1-01`–`T1-05` / `NR-3.2-A` CI, `tsc`, `SECRET_KEY` fail-close, lazy routes, pinned deps) COMPLETED & VERIFIED (2026-12-03)**; Next: **Track 1 — PR 2 (`T1-06` live DB CI, `T1-07` PR #31/#34 live QA, + 11 quarantined test suites)** |
-| Baseline revision / working directory | `bec891a` (`update_trail_from_main`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\update_trail_from_main` |
+| Planning status | **Track 1 (`T1-01`–`T1-07` / `NR-3.2-A` CI, `tsc`, `SECRET_KEY` fail-close, lazy routes, pinned deps, Postgres/MySQL/Redis CI containers, quarantine remediation, PR #31/#34 live QA) COMPLETED & VERIFIED (2026-12-03)**; Next: **Track 3 (`T3-01`–`T3-05`: Insights V2 cutover, live UI audit, docs reconciliation)** |
+| Baseline revision / working directory | `5001383` (`pull_main_into_trail`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\pull_main_into_trail` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `T1-06` (Track 1 — PR 2) |
-| Last update | 2026-12-03 — Completed & verified Track 1 — PR 1 (`T1-01`–`T1-05`); see [2026-12-03-next-phases-track-1-3-2-plan.md](docs/plans/2026-12-03-next-phases-track-1-3-2-plan.md). |
+| First ready task | `T3-01` (Track 3) |
+| Last update | 2026-12-03 — Completed & verified Track 1 — PR 2 (`T1-06`, `T1-07`, + 11 quarantined suites remediated); see [2026-12-03-next-phases-track-1-3-2-plan.md](docs/plans/2026-12-03-next-phases-track-1-3-2-plan.md). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
@@ -1995,3 +1995,9 @@ Historical completion claims are retained. The [current verification record](doc
   - **Targets:** `backend/services/sql_engine.py`, `tests/test_nr1_query_safety.py`.
   - **Summary:** Differentiated MariaDB syntax from MySQL in `backend/services/sql_engine.py`. For MariaDB (`mariadb`), configures `SET SESSION max_statement_time = {timeout_seconds};` (in seconds), whereas for MySQL (`mysql`), configures `SET SESSION max_execution_time = {int(timeout_seconds * 1000)};` (in milliseconds). Applied across both `connect_args["init_command"]` during engine creation and `_apply_dialect_guardrails` before query execution. Verified via `pytest tests/test_nr1_query_safety.py -k test_mariadb_timeout_syntax_differentiation`.
 
+
+- [x] **Track 1 — PR 2 (`T1-06`, `T1-07`, & 11-Suite Quarantine Remediation / `NR-3.2-A`)**
+  - **Completed:** 2026-12-03 | Antigravity AI Engineer
+  - **Plan & Spec:** [docs/superpowers/specs/2026-12-03-track1-pr2-containers-qa-quarantine-design.md](docs/superpowers/specs/2026-12-03-track1-pr2-containers-qa-quarantine-design.md), [docs/superpowers/plans/2026-12-03-track1-pr2-containers-qa-quarantine.md](docs/superpowers/plans/2026-12-03-track1-pr2-containers-qa-quarantine.md)
+  - **Targets:** `.github/workflows/ci-cd.yml`, `tests/conftest.py`, `tests/test_databases_api_e2e.py`, `tests/test_databases_connection_and_preview.py`, `tests/test_redis_live_integration.py`, `backend/migrations/env.py`, `backend/migrations/versions/014_saved_analyses.py`–`018_schema_quality_monitoring.py`, `tests/test_phase1_5*.py`, `tests/test_nr2_workflow_evidence.py`, `tests/test_phase7_1_2_streaming_backend.py`, `tests/test_stage_c2_verification.py`, `docs/testing/2026-12-02-recent-features-manual-test-plan.md`
+  - **Summary:** Added blocking `integration-ci` job with `postgres:16`, `mysql:8.0`, and `redis:7` service containers (`T1-06`) and updated `tests/conftest.py` to preserve `ALLOW_PRIVATE_DB_HOSTS` and `REDIS_URL` when `RUN_LIVE_DATABASE_TESTS=1`; remediated all 40 failures across the 11 quarantined test files (idempotent `014`–`018` migration guards, `fileConfig(..., disable_existing_loggers=False)` in `env.py`, test-local `analytics.router` mounting for `phase1_5*`, streaming gateway kwargs, and `JoinGovernanceError`/prompt updates) and removed the `continue-on-error: true` quarantine step; extended and verified PR #31 (Billing & Budgets + signed-webhook simulation) and PR #34 (Structured Follow-ups) live QA (`T1-07`). Verified via `npm run typecheck` (`0` errors), `npm test` (`64 passed`), `npm run build` (`0` errors), `npm run build:widget` (`0` errors), `pytest backend/tests -q` (`8 passed`), and `pytest tests -q --ignore=tests/manual` (`915 passed, 5 skipped`).

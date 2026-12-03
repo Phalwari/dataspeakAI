@@ -11,6 +11,11 @@ depends_on = None
 
 
 def upgrade() -> None:
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if inspector.has_table("alert_rules"):
+        return
+
     op.create_table(
         "alert_rules",
         sa.Column("id", sa.Integer(), primary_key=True, index=True),
@@ -91,7 +96,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("alert_feedback")
-    op.drop_table("alert_events")
-    op.drop_table("alert_evaluation_runs")
-    op.drop_table("alert_rules")
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    for table_name in ("alert_feedback", "alert_events", "alert_evaluation_runs", "alert_rules"):
+        if inspector.has_table(table_name):
+            op.drop_table(table_name)
