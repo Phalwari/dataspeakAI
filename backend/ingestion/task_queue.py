@@ -28,10 +28,32 @@ def process_document_task(self, document_id: int, file_path: str, tenant_id: int
     """
     Celery background task wrapper for processing document uploads.
     """
+    import os
+    import models
+    from services.storage import storage_service
+
     db = SessionLocal()
     try:
+        resolved_path = file_path
+        if not resolved_path or not os.path.exists(resolved_path):
+            doc = db.query(models.Document).filter(
+                models.Document.id == document_id,
+                models.Document.tenant_id == tenant_id,
+                models.Document.is_deleted == False,
+            ).first()
+            if doc:
+                materialized = storage_service.materialize_file(
+                    tenant_id,
+                    doc.id,
+                    doc.content_sha256 or "",
+                    filename=doc.name,
+                    storage_key=file_path or doc.storage_key,
+                )
+                if materialized:
+                    resolved_path = materialized
+
         from routers.documents import process_document
-        process_document(document_id, file_path, tenant_id, chunk_size, chunk_overlap, strategy, db)
+        process_document(document_id, resolved_path, tenant_id, chunk_size, chunk_overlap, strategy, db)
     except Exception as exc:
         logger.error("Document %s ingestion failed (%s)", document_id, type(exc).__name__)
         _retry_transient(self, exc, db, document_id)

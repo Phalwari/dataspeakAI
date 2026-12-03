@@ -5,6 +5,7 @@ Handles dataset uploads, metadata profiling, row querying, and dataset listing.
 import os
 import shutil
 import math
+import tempfile
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, status
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -16,11 +17,22 @@ import models
 import schemas
 from database import get_db
 from dependencies import get_current_user
+from services.storage import storage_service
 
 router = APIRouter(prefix="/api/files", tags=["CSV Files"])
 
 UPLOAD_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+
+def _materialize_dataset_or_404(dataset: Optional[models.Dataset], detail: str = "Dataset not found.") -> str:
+    """Resolve a dataset's storage key or legacy path to a readable local file, or raise 404."""
+    if not dataset:
+        raise HTTPException(status_code=404, detail=detail)
+    local_path = storage_service.materialize_dataset_file(dataset.file_path)
+    if not local_path or not os.path.exists(local_path):
+        raise HTTPException(status_code=404, detail=detail)
+    return local_path
 
 
 def _clean_json_val(val: Any) -> Any:
@@ -51,28 +63,38 @@ async def upload_dataset(
 
     file_type = "csv" if ext == ".csv" else "excel"
     safe_filename = f"{current_user.tenant_id}_{int(os.times().elapsed * 1000)}_{filename}"
-    file_path = os.path.join(UPLOAD_DIR, safe_filename)
 
-    with open(file_path, "wb") as buffer:
-        shutil.copyfileobj(file.file, buffer)
-
-    file_size_bytes = os.path.getsize(file_path)
-    file_size_str = (
-        f"{file_size_bytes / (1024 * 1024):.1f} MB"
-        if file_size_bytes >= 1024 * 1024
-        else f"{max(1, file_size_bytes // 1024)} KB"
-    )
-
-    # Read dataset with pandas
+    tmp_fd, tmp_path = tempfile.mkstemp(suffix=ext)
+    os.close(tmp_fd)
     try:
-        if file_type == "csv":
-            df = pd.read_csv(file_path)
-        else:
-            df = pd.read_excel(file_path)
-    except Exception as e:
-        if os.path.exists(file_path):
-            os.remove(file_path)
-        raise HTTPException(status_code=400, detail=f"Failed to parse file: {str(e)}")
+        with open(tmp_path, "wb") as buffer:
+            shutil.copyfileobj(file.file, buffer)
+
+        file_size_bytes = os.path.getsize(tmp_path)
+        file_size_str = (
+            f"{file_size_bytes / (1024 * 1024):.1f} MB"
+            if file_size_bytes >= 1024 * 1024
+            else f"{max(1, file_size_bytes // 1024)} KB"
+        )
+
+        # Read dataset with pandas
+        try:
+            if file_type == "csv":
+                df = pd.read_csv(tmp_path)
+            else:
+                df = pd.read_excel(tmp_path)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Failed to parse file: {str(e)}")
+
+        storage_key = storage_service.store_dataset_file(
+            current_user.tenant_id, safe_filename, tmp_path
+        )
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
 
     row_count = len(df)
     columns = list(df.columns)
@@ -82,7 +104,7 @@ async def upload_dataset(
         user_id=current_user.id,
         name=filename,
         file_type=file_type,
-        file_path=file_path,
+        file_path=storage_key,
         file_size=file_size_str,
         columns=columns,
         row_count=row_count,
@@ -151,14 +173,13 @@ def get_dataset_rows(
         )
         .first()
     )
-    if not dataset or not os.path.exists(dataset.file_path):
-        raise HTTPException(status_code=404, detail="Dataset not found.")
+    local_path = _materialize_dataset_or_404(dataset, "Dataset not found.")
 
     try:
         if dataset.file_type == "csv":
-            df = pd.read_csv(dataset.file_path, nrows=limit)
+            df = pd.read_csv(local_path, nrows=limit)
         else:
-            df = pd.read_excel(dataset.file_path, nrows=limit)
+            df = pd.read_excel(local_path, nrows=limit)
         
         records = df.to_dict(orient="records")
         clean_records = []
@@ -224,11 +245,10 @@ def delete_dataset(
     if not dataset:
         raise HTTPException(status_code=404, detail="Dataset not found.")
 
-    if os.path.exists(dataset.file_path):
-        try:
-            os.remove(dataset.file_path)
-        except Exception:
-            pass
+    try:
+        storage_service.delete_dataset_file(dataset.file_path)
+    except Exception:
+        pass
 
     db.delete(dataset)
     db.commit()
@@ -306,17 +326,16 @@ def analyze_for_template(
         )
         .first()
     )
-    if not dataset or not os.path.exists(dataset.file_path):
-        raise HTTPException(status_code=404, detail="Dataset not found")
+    local_path = _materialize_dataset_or_404(dataset, "Dataset not found")
 
     try:
         if dataset.file_type == "csv":
             try:
-                df = pd.read_csv(dataset.file_path, encoding='utf-8', encoding_errors='replace')
+                df = pd.read_csv(local_path, encoding='utf-8', encoding_errors='replace')
             except Exception:
-                df = pd.read_csv(dataset.file_path, encoding='latin-1')
+                df = pd.read_csv(local_path, encoding='latin-1')
         else:
-            df = pd.read_excel(dataset.file_path)
+            df = pd.read_excel(local_path)
 
         columns_list = [str(col).strip() for col in df.columns.tolist()]
         column_info = []
@@ -397,11 +416,10 @@ def download_dataset(
         )
         .first()
     )
-    if not dataset or not os.path.exists(dataset.file_path):
-        raise HTTPException(status_code=404, detail="Dataset not found on disk")
+    local_path = _materialize_dataset_or_404(dataset, "Dataset not found on disk")
 
     return FileResponse(
-        path=dataset.file_path,
+        path=local_path,
         filename=dataset.name,
         media_type="application/octet-stream"
     )
