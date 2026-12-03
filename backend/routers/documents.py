@@ -910,6 +910,7 @@ def search_documents(
                     raw = llm_gateway.generate_sync(
                         prompt=prompt,
                         tenant_id=current_user.tenant_id,
+                        user_id=current_user.id,
                         purpose="document_search"
                     )
                     if raw and not raw.startswith("Sorry, all AI providers"):

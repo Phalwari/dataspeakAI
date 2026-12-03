@@ -19,6 +19,7 @@ import random
 import asyncio
 import threading
 import logging
+import uuid
 from typing import List, Optional, Any, Dict, AsyncGenerator
 from dotenv import load_dotenv
 
@@ -182,6 +183,104 @@ def _mask_key(key: str) -> str:
     return f"...{key[-4:]}" if len(key) >= 4 else "key"
 
 
+# Maps a resolved plaintext key -> (credential_id, key_source) for usage metering.
+_key_meta: Dict[str, Any] = {}
+
+
+def _resolve_key_entries(
+    provider: str,
+    api_key: Optional[str],
+    user: Optional[Any],
+    user_id: Optional[int],
+) -> List[str]:
+    """Resolve routing keys, preferring user BYOK credentials over platform keys."""
+    provider = (provider or "").lower()
+    entries: List[tuple] = []
+    sources = set()
+
+    if api_key:
+        for secret in _extract_keys(api_key):
+            entries.append((None, "explicit", secret))
+            sources.add("explicit")
+    elif user_id is not None:
+        try:
+            from services.byok_service import routing_credentials
+            for credential_id, key_source, secret in routing_credentials(user_id, provider):
+                if secret:
+                    entries.append((credential_id, key_source, secret))
+                    sources.add(key_source)
+        except Exception:
+            entries = []
+
+    if not entries and user is not None:
+        attr = "gemini_api_key" if provider == "gemini" else "groq_api_key"
+        raw = getattr(user, attr, None)
+        if raw:
+            for secret in _extract_keys(raw):
+                entries.append((None, "explicit", secret))
+                sources.add("explicit")
+
+    if not entries:
+        harvested = _get_all_gemini_keys() if provider == "gemini" else _get_all_groq_keys()
+        for secret in list(dict.fromkeys(harvested)):
+            entries.append((None, "system", secret))
+            sources.add("system")
+
+    for credential_id, key_source, secret in entries:
+        _key_meta[secret] = (credential_id, key_source)
+    if len(_key_meta) > 5000:
+        _key_meta.clear()
+
+    keys = [secret for _, _, secret in entries]
+    if sources and sources <= {"system"}:
+        return _get_active_ordered_keys(keys, provider)
+    if sources == {"explicit"}:
+        return _get_active_ordered_keys(keys, "explicit")
+    # BYOK credentials are already ordered by default/priority; keep that order.
+    return list(dict.fromkeys(keys))
+
+
+def _record_key_attempt(
+    key: str,
+    *,
+    user_id: Optional[int],
+    request_id: str,
+    purpose: str,
+    provider: str,
+    requested_model: Optional[str],
+    actual_model: Optional[str],
+    status: str,
+    http_status: Optional[int] = None,
+    error_message: Optional[str] = None,
+    latency_ms: float = 0,
+    input_tokens: int = 0,
+    output_tokens: int = 0,
+) -> None:
+    meta = _key_meta.get(key)
+    credential_id, key_source = meta if meta else (None, "system")
+    try:
+        from services.byok_service import record_usage
+        record_usage(
+            request_id=request_id,
+            user_id=user_id,
+            credential_id=credential_id,
+            key_source=key_source,
+            provider=provider,
+            feature=purpose,
+            requested_model=requested_model,
+            actual_model=actual_model or requested_model,
+            status=status,
+            http_status=http_status,
+            error_message=error_message,
+            latency_ms=int(latency_ms or 0),
+            input_tokens=int(input_tokens or 0),
+            output_tokens=int(output_tokens or 0),
+            total_tokens=int((input_tokens or 0) + (output_tokens or 0)),
+        )
+    except Exception:
+        return
+
+
 # ── Active Model Configurations ──────────────────────────────────────────────
 
 GEMINI_MODELS = [
@@ -217,19 +316,10 @@ class LLMGateway:
         self,
         model: Optional[str] = None,
         api_key: Optional[str] = None,
-        user: Optional[Any] = None
+        user: Optional[Any] = None,
+        user_id: Optional[int] = None,
     ) -> tuple[List[str], List[str]]:
-        explicit_keys = []
-        if api_key:
-            explicit_keys.extend(_extract_keys(api_key))
-        if user and getattr(user, "gemini_api_key", None):
-            explicit_keys.extend(_extract_keys(user.gemini_api_key))
-
-        if explicit_keys:
-            ordered_keys = _get_active_ordered_keys(list(dict.fromkeys(explicit_keys)), "explicit")
-        else:
-            harvested = list(dict.fromkeys(_get_all_gemini_keys()))
-            ordered_keys = _get_active_ordered_keys(harvested, "gemini")
+        ordered_keys = _resolve_key_entries("gemini", api_key, user, user_id)
 
         env_model = os.getenv("GEMINI_MODEL")
         base_models = list(GEMINI_MODELS)
@@ -245,19 +335,10 @@ class LLMGateway:
         self,
         model: Optional[str] = None,
         api_key: Optional[str] = None,
-        user: Optional[Any] = None
+        user: Optional[Any] = None,
+        user_id: Optional[int] = None,
     ) -> tuple[List[str], List[str]]:
-        explicit_keys = []
-        if api_key:
-            explicit_keys.extend(_extract_keys(api_key))
-        if user and getattr(user, "groq_api_key", None):
-            explicit_keys.extend(_extract_keys(user.groq_api_key))
-
-        if explicit_keys:
-            ordered_keys = _get_active_ordered_keys(list(dict.fromkeys(explicit_keys)), "explicit")
-        else:
-            harvested = list(dict.fromkeys(_get_all_groq_keys()))
-            ordered_keys = _get_active_ordered_keys(harvested, "groq")
+        ordered_keys = _resolve_key_entries("groq", api_key, user, user_id)
 
         env_model = os.getenv("GROQ_MODEL")
         base_models = list(GROQ_MODELS)
@@ -280,11 +361,15 @@ class LLMGateway:
         tenant_id: Optional[int] = None,
         purpose: str = "general",
         deadline: Optional[float] = None,
+        user_id: Optional[int] = None,
     ) -> str:
         """
         Non-blocking async text generation with multi-key rotation and Groq failover.
         """
         start_time = time.time()
+        request_id = str(uuid.uuid4())
+        if user_id is None and user is not None:
+            user_id = getattr(user, "id", None)
         prompt_tokens_est = max(1, len(prompt) // 4)
         last_err: Optional[LLMFailure] = None
 
@@ -293,7 +378,7 @@ class LLMGateway:
 
         # ── Step 1: Attempt Gemini Candidates ─────────────────────────────────
         if try_gemini_first:
-            gemini_keys, gemini_models = self._get_gemini_candidates(model, api_key, user)
+            gemini_keys, gemini_models = self._get_gemini_candidates(model, api_key, user, user_id)
             has_active_gemini = any(_key_cooldowns.get(k, 0) <= time.time() for k in gemini_keys)
             async with httpx.AsyncClient(timeout=self.request_timeout) as client:
                 for key in gemini_keys:
@@ -329,6 +414,12 @@ class LLMGateway:
                                     status_code=200,
                                     masked_key=masked
                                 )
+                                _record_key_attempt(
+                                    key, user_id=user_id, request_id=request_id, purpose=purpose,
+                                    provider="gemini", requested_model=model, actual_model=m,
+                                    status="success", http_status=200, latency_ms=latency_ms,
+                                    input_tokens=prompt_tokens_est, output_tokens=comp_tokens_est,
+                                )
                                 return text_out
 
                             elif resp.status_code in {429, 403}:
@@ -342,6 +433,13 @@ class LLMGateway:
                                     status_code=resp.status_code,
                                     error="Quota / Rate limit exhausted",
                                     masked_key=masked
+                                )
+                                _record_key_attempt(
+                                    key, user_id=user_id, request_id=request_id, purpose=purpose,
+                                    provider="gemini", requested_model=model, actual_model=m,
+                                    status="failed", http_status=resp.status_code,
+                                    error_message="Quota / Rate limit exhausted", latency_ms=latency_ms,
+                                    input_tokens=prompt_tokens_est,
                                 )
                                 logger.warning("provider=gemini category=Quota duration_ms=%d", int(latency_ms))
                                 last_err = LLMFailure("Quota")
@@ -373,7 +471,7 @@ class LLMGateway:
                             continue
 
         # ── Step 2: Attempt Groq Candidates (Failover) ────────────────────────
-        groq_keys, groq_models = self._get_groq_candidates(model, api_key, user)
+        groq_keys, groq_models = self._get_groq_candidates(model, api_key, user, user_id)
         if groq_keys:
             has_active_groq = any(_key_cooldowns.get(k, 0) <= time.time() for k in groq_keys)
             async with httpx.AsyncClient(timeout=self.request_timeout) as client:
@@ -415,6 +513,12 @@ class LLMGateway:
                                     status_code=200,
                                     masked_key=masked
                                 )
+                                _record_key_attempt(
+                                    key, user_id=user_id, request_id=request_id, purpose=purpose,
+                                    provider="groq", requested_model=model, actual_model=m,
+                                    status="success", http_status=200, latency_ms=latency_ms,
+                                    input_tokens=prompt_tokens_est, output_tokens=comp_tokens_est,
+                                )
                                 return text_out
 
                             elif resp.status_code in {429, 403}:
@@ -428,6 +532,13 @@ class LLMGateway:
                                     status_code=resp.status_code,
                                     error="Groq Rate limit exhausted",
                                     masked_key=masked
+                                )
+                                _record_key_attempt(
+                                    key, user_id=user_id, request_id=request_id, purpose=purpose,
+                                    provider="groq", requested_model=model, actual_model=m,
+                                    status="failed", http_status=resp.status_code,
+                                    error_message="Groq Rate limit exhausted", latency_ms=latency_ms,
+                                    input_tokens=prompt_tokens_est,
                                 )
                                 logger.warning("provider=groq category=Quota duration_ms=%d", int(latency_ms))
                                 last_err = LLMFailure("Quota")
@@ -470,13 +581,17 @@ class LLMGateway:
         api_key: Optional[str] = None,
         user: Optional[Any] = None,
         tenant_id: Optional[int] = None,
-        purpose: str = "chat"
+        purpose: str = "chat",
+        user_id: Optional[int] = None,
     ) -> AsyncGenerator[str, None]:
         """
         True token-level Server-Sent Events (SSE) streaming generator.
         Consumes provider HTTP streaming lines and yields text token chunks in real-time.
         """
         start_time = time.time()
+        request_id = str(uuid.uuid4())
+        if user_id is None and user is not None:
+            user_id = getattr(user, "id", None)
         ttft_recorded = False
         prompt_tokens_est = max(1, len(prompt) // 4)
         total_text_yielded = []
@@ -494,7 +609,7 @@ class LLMGateway:
 
         # ── Step 1: Gemini SSE Streaming ──────────────────────────────────────
         if try_gemini_first:
-            gemini_keys, gemini_models = self._get_gemini_candidates(model, api_key, user)
+            gemini_keys, gemini_models = self._get_gemini_candidates(model, api_key, user, user_id)
             has_active_gemini = any(_key_cooldowns.get(k, 0) <= time.time() for k in gemini_keys)
             async with httpx.AsyncClient(timeout=self.request_timeout) as client:
                 for key in gemini_keys:
@@ -568,11 +683,26 @@ class LLMGateway:
                                         status_code=200,
                                         masked_key=masked
                                     )
+                                    _record_key_attempt(
+                                        key, user_id=user_id, request_id=request_id, purpose=purpose,
+                                        provider="gemini", requested_model=model, actual_model=m,
+                                        status="success", http_status=200, latency_ms=total_latency,
+                                        input_tokens=prompt_tokens_est,
+                                        output_tokens=max(1, len(full_text) // 4),
+                                    )
                                     return
 
                                 elif resp.status_code in {429, 403}:
                                     _key_cooldowns[key] = time.time() + 60.0
                                     llm_metrics.record_key_cooldown(masked, "gemini", 60.0)
+                                    _record_key_attempt(
+                                        key, user_id=user_id, request_id=request_id, purpose=purpose,
+                                        provider="gemini", requested_model=model, actual_model=m,
+                                        status="failed", http_status=resp.status_code,
+                                        error_message="Quota / Rate limit exhausted",
+                                        latency_ms=(time.time() - start_time) * 1000,
+                                        input_tokens=prompt_tokens_est,
+                                    )
                                     logger.warning("provider=gemini category=Quota duration_ms=%d", int((time.time() - start_time) * 1000))
                                     last_err = RuntimeError(f"Gemini key {masked} throttled ({resp.status_code})")
                                     break
@@ -591,7 +721,7 @@ class LLMGateway:
                             continue
 
         # ── Step 2: Groq SSE Streaming (Failover) ──────────────────────────────
-        groq_keys, groq_models = self._get_groq_candidates(model, api_key, user)
+        groq_keys, groq_models = self._get_groq_candidates(model, api_key, user, user_id)
         if groq_keys:
             has_active_groq = any(_key_cooldowns.get(k, 0) <= time.time() for k in groq_keys)
             async with httpx.AsyncClient(timeout=self.request_timeout) as client:
@@ -670,11 +800,26 @@ class LLMGateway:
                                         status_code=200,
                                         masked_key=masked
                                     )
+                                    _record_key_attempt(
+                                        key, user_id=user_id, request_id=request_id, purpose=purpose,
+                                        provider="groq", requested_model=model, actual_model=m,
+                                        status="success", http_status=200, latency_ms=total_latency,
+                                        input_tokens=prompt_tokens_est,
+                                        output_tokens=max(1, len(full_text) // 4),
+                                    )
                                     return
 
                                 elif resp.status_code in {429, 403}:
                                     _key_cooldowns[key] = time.time() + 60.0
                                     llm_metrics.record_key_cooldown(masked, "groq", 60.0)
+                                    _record_key_attempt(
+                                        key, user_id=user_id, request_id=request_id, purpose=purpose,
+                                        provider="groq", requested_model=model, actual_model=m,
+                                        status="failed", http_status=resp.status_code,
+                                        error_message="Groq Rate limit exhausted",
+                                        latency_ms=(time.time() - start_time) * 1000,
+                                        input_tokens=prompt_tokens_est,
+                                    )
                                     logger.warning("provider=groq category=Quota duration_ms=%d", int((time.time() - start_time) * 1000))
                                     last_err = RuntimeError(f"Groq key {masked} throttled ({resp.status_code})")
                                     break
@@ -707,6 +852,7 @@ class LLMGateway:
         tenant_id: Optional[int] = None,
         purpose: str = "general",
         deadline: Optional[float] = None,
+        user_id: Optional[int] = None,
     ) -> str:
         """
         Synchronous bridge for existing synchronous services.
@@ -733,6 +879,7 @@ class LLMGateway:
                         tenant_id=tenant_id,
                         purpose=purpose,
                         deadline=deadline,
+                        user_id=user_id,
                     )
                 )
                 return future.result(timeout=_remaining(deadline, self.request_timeout))
@@ -750,6 +897,7 @@ class LLMGateway:
                     tenant_id=tenant_id,
                     purpose=purpose,
                     deadline=deadline,
+                    user_id=user_id,
                 )
             )
 

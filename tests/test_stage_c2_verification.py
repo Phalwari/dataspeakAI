@@ -263,7 +263,7 @@ def test_mid_stream_failover_simulated():
         from services.chat_stream import stream_chat_response
 
         class FailingGateway:
-            async def generate_stream(self, prompt, tenant_id, purpose="chat"):
+            async def generate_stream(self, prompt, tenant_id, purpose="chat", user_id=None):
                 yield "Token1 "
                 yield "Token2 "
                 yield "Token3 "

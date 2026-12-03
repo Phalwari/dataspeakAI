@@ -195,7 +195,8 @@ def classify_query_route(
     db: Session,
     source_preference: Optional[str] = "auto",
     explicit_database_id: Optional[int] = None,
-    prior_database_id: Optional[int] = None
+    prior_database_id: Optional[int] = None,
+    user_id: Optional[int] = None
 ) -> QueryRouteDecision:
     """
     Classifies whether the user query should route to Conversational (platform help/greetings),
@@ -392,6 +393,7 @@ def classify_query_route(
                 raw = llm_gateway.generate_sync(
                     prompt=prompt,
                     tenant_id=tenant_id,
+                    user_id=user_id,
                     purpose="intent_classification"
                 )
                 if raw and not raw.startswith("Sorry, all AI providers"):

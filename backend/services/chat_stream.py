@@ -28,6 +28,7 @@ async def stream_chat_response(
     user_query: str,
     prompt: str,
     tenant_id: int,
+    user_id: Optional[int] = None,
     gateway: Any = None,
     public_key: Optional[str] = None,
     citations: Optional[List[Any]] = None,
@@ -155,6 +156,7 @@ async def stream_chat_response(
         token_stream = gateway.generate_stream(
             prompt=prompt,
             tenant_id=tenant_id,
+            user_id=user_id,
             purpose="chat" if query_type != "sql" else "sql_summary"
         )
 
@@ -258,6 +260,7 @@ async def stream_chat_response(
                 async for event in stream_chat_response(
                     request=request, conversation_id=conversation_id,
                     user_query=user_query, prompt="", tenant_id=tenant_id,
+                    user_id=user_id,
                     gateway=gateway, citations=citations, sql_data=sql_data,
                     query_type=query_type, on_complete=on_complete,
                     message_id=message_id, static_fallback=static_fallback,

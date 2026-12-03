@@ -121,6 +121,10 @@ export const router = createBrowserRouter([
         Component: ApiKeysPage,
       },
       {
+        path: "ai-credentials",
+        Component: ApiKeysPage,
+      },
+      {
         path: "chatbot",
         Component: ChatbotWidgetPage,
       },

@@ -499,7 +499,8 @@ def generate_sql_from_nl(
     db_session=None,
     tenant_id: Optional[int] = None,
     allowed_tables: Optional[List[str]] = None,
-    conversation_history: Optional[str] = None
+    conversation_history: Optional[str] = None,
+    user_id: Optional[int] = None
 ) -> Dict[str, Any]:
     """
     Uses SQLAgent (with AST schema validation, SAVEPOINT rollback dry-runs,
@@ -509,7 +510,8 @@ def generate_sql_from_nl(
     if str(db_conn.db_type).lower() == "mongodb":
         from services.mongo_query import generate_mongo_query
         return generate_mongo_query(db_conn, user_question, allowed_tables=allowed_tables,
-                                    conversation_history=conversation_history, tenant_id=tenant_id)
+                                    conversation_history=conversation_history, tenant_id=tenant_id,
+                                    user_id=user_id)
     try:
         from services.sql_agent import sql_agent
         return sql_agent.run(
@@ -518,7 +520,8 @@ def generate_sql_from_nl(
             db_session=db_session,
             tenant_id=tenant_id,
             allowed_tables=allowed_tables,
-            conversation_history=conversation_history
+            conversation_history=conversation_history,
+            user_id=user_id
         )
     except Exception as agent_err:
         logger.error("SQLAgent failed; using standard fallback (%s)", type(agent_err).__name__)

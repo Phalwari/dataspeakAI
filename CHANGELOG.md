@@ -17,6 +17,39 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Fixed — Business Glossary Admin Controls Visibility (NR-4.1-A) (2026-12-03)
+
+- **Frontend Role Resolution (`src/app/pages/dashboard/GlossaryPage.tsx`)**: Fixed Approve/Deprecate/Delete controls never rendering for any user because `isTenantAdmin` was derived from a `localStorage "user"` key that is never written (only `token` is persisted at login). The page now resolves identity from `GET /api/auth/me` and mirrors the backend tenant-admin gate (`is_platform_admin` or role `admin`/`owner`), so tenant admins can govern glossary terms. Found via headed browser E2E.
+
+### Fixed — Missing Favicon (2026-12-03)
+
+- **Static Asset (`public/favicon.svg`, `index.html`)**: Added a brand SVG favicon and linked it in the document head, eliminating the `GET /favicon.ico 404` console error observed during headed browser E2E.
+
+### Changed — Usage Trend Chart Redesign (2026-12-03)
+
+- **Frontend (`src/app/pages/dashboard/ApiKeysPage.tsx`)**: Replaced the plain `AreaChart` in the Usage & Audit tab with a polished analytics card — Requests/Tokens/Errors metric switcher, dynamic gradient + brand color per metric, short date labels, compact Y-axis ticks, custom tooltip with per-day request/token/error detail, dashed average reference line, Total/Daily avg/Peak day summary, and a styled empty state. Build passes.
+
+### Changed — Real Provider Logos (2026-12-03)
+
+- **Frontend (`src/app/components/ProviderLogo.tsx`, `public/assets/logos/groq.svg`, `public/assets/logos/gemini.svg`)**: Replaced hand-drawn placeholder provider marks with real downloaded SVGs — Groq official-style mark (orange `#f55036`) and Google Gemini gradient star (`#8e75b2`) — served locally from `public/` so no third-party hotlinking is required. `providerColor()` updated to real brand colors. `npm run build` passes; both assets return HTTP 200 `image/svg+xml` from the dev server.
+
+### Fixed — Widget & Server Chat LLM Calls Not Billing BYOK (2026-12-03)
+
+- **Backend (`backend/services/byok_service.py`, `backend/services/query_router.py`, `backend/services/sql_engine.py`, `backend/services/sql_agent.py`, `backend/services/mongo_query.py`, `backend/services/conversation_memory.py`, `backend/services/conversation_title.py`, `backend/routers/widget.py`, `backend/routers/chat.py`)**: Threaded `user_id` (and tenant-billing user for anonymous widget traffic) through routing, NL→SQL/agent prompts, Mongo intent, conversation memory summarization, title generation, and widget `call_gemini_api` so `llm_request_usage.user_id`/`credential_id` are set. Added `resolve_tenant_billing_user()` to attribute widget requests to an active BYOK owner (or tenant owner/admin fallback). Fixed the “first few requests logged, later chatbot requests invisible” case caused by missing `user_id` in non-dashboard paths. Added `tests/test_byok_credentials.py` coverage for billing-user resolution and widget forwarding; full BYOK suite 11/11 passing.
+
+### Verified — BYOK Active vs Paused Routing (2026-12-03)
+
+- **Backend (`backend/services/llm_generation_service.py`, `backend/services/byok_service.py`, `tests/test_byok_credentials.py`)**: Confirmed and regression-tested the intended routing semantics: an **active** BYOK credential is resolved before platform keys (`routing_credentials` → `byok`, `_key_meta` source `byok`), while **pausing** it reverts to platform-managed keys. New test `test_active_byok_key_serves_and_paused_key_falls_back_to_system` covers both branches. Live check on the saved Gemini credential: an active query wrote `llm_request_usage.key_source='byok'` (`credential_id=2`, model `gemini-flash-lite-latest`); after `PATCH /api/ai-credentials/byok/2 {"status":"paused"}` the next query succeeded with `key_source='system'` (`credential_id=null`); the credential was restored to active. Headed E2E against the redesigned AI Credentials page passed 20/20 checks.
+
+### Fixed — BYOK Credentials Page Runtime Errors (2026-12-03)
+
+- **Frontend (`src/app/pages/dashboard/ApiKeysPage.tsx`)**: Fixed three runtime crashes found via headed browser E2E against the live dev server. (1) `credentials.filter is not a function` — `GET /api/ai-credentials/byok` returns `{ providers, credentials }` but the page assigned the whole object to state; it now extracts the `credentials` array (tolerating a bare array too). (2) `onValue` is not a `Tabs`/`Select` prop — these are Radix wrappers using `onValueChange`, so tab and provider/period selectors were inert; all four call sites corrected. (3) `A <Select.Item /> must have a value prop that is not an empty string` — the "All" provider option used `value=""`; switched to an `"all"` sentinel mapped back to the empty filter. Also added an effect so the Usage & Audit tab fetches usage on open and when its filters change (previously it never loaded, showing only the empty state).
+
+### Added — BYOK (Bring Your Own Key) LLM credentials (2026-12-03)
+
+- **Backend (`backend/services/byok_service.py`, `backend/routers/ai_credentials.py`, `backend/migrations/versions/016_llm_byok_credentials.py`, `backend/models.py`, `backend/main.py`)**: Encrypted BYOK vault for Groq and Gemini API keys (`LlmCredential`, `LlmRequestUsage` tables, migration `016_llm_byok_credentials`). New `/api/ai-credentials` routes: config, list/validate/create/patch/revalidate/delete credentials, usage reporting, and managed-allowance summary. Keys encrypted at rest via Fernet (`v1:` envelope), never returned plaintext; only last-4 suffix shown. `LLMGateway` resolves user BYOK credentials before platform-managed keys (env-gated system fallback) and meters every attempt (key source, credential, tokens, latency, status) to `llm_request_usage`. `user_id` threaded through `chat.py`, `documents.py`, and `chat_stream.py`; widget and SQL-agent paths remain on system keys.
+- **Frontend (`src/app/pages/dashboard/ApiKeysPage.tsx`, `src/app/components/ProviderLogo.tsx`, `src/app/routes.ts`, `src/app/components/DashboardLayout.tsx`)**: Replaced the platform API Keys page with a BYOK page (tabs: Credentials | Usage & Audit). Per-provider credential cards with add/validate/pause/revalidate/delete, encrypted-key dialog showing only last-4 suffix, sonner toasts, and a Usage & Audit tab with stat cards, a recharts daily AreaChart, per-key breakdown, and recent events table. Route `/dashboard/ai-credentials` added (`/dashboard/api-keys` kept as alias); navigation renamed to "AI Credentials".
+
 ### Added — Feedback & Evaluation Workspace (NR-4.2-B) (2026-12-02)
 
 - **Database & Schemas (`backend/models.py`, `backend/migrations/versions/015_feedback_evaluation.py`, `backend/schemas.py`)**: Added `MessageFeedback`, `EvaluationDataset`, `EvaluationCase`, `PromptVersion`, and `EvaluationRun` models covering categorized feedback, sanitized provenance, reviewer triage, PII-redacted evaluation cases, and review-gated prompt/model versioning with rollback references.

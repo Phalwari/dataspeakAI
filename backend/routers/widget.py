@@ -104,12 +104,12 @@ def mask_pii_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sanitized
 
 
-def call_gemini_api(prompt: str, api_key: str = "", timeout: int = 25, tenant_id: Optional[int] = None) -> Optional[str]:
+def call_gemini_api(prompt: str, api_key: str = "", timeout: int = 25, tenant_id: Optional[int] = None, user_id: Optional[int] = None) -> Optional[str]:
     if os.getenv("PYTEST_CURRENT_TEST"):
         return "Simulated assistant response."
     try:
         from services.llm_generation_service import llm_gateway
-        raw = llm_gateway.generate_sync(prompt=prompt, tenant_id=tenant_id, purpose="widget_chat")
+        raw = llm_gateway.generate_sync(prompt=prompt, tenant_id=tenant_id, user_id=user_id, purpose="widget_chat")
         if raw and not raw.startswith("Sorry, all AI providers"):
             return raw.strip()
     except Exception as e:
@@ -395,6 +395,9 @@ def process_widget_chat(
             detail="Origin is not in allowed origins for this widget key"
         )
 
+    from services.byok_service import resolve_tenant_billing_user
+    billing_user_id = resolve_tenant_billing_user(db, tenant_id)
+
     now = datetime.now(timezone.utc)
     month_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
     current_month_usage = db.query(models.QueryLog).filter(
@@ -501,7 +504,8 @@ def process_widget_chat(
                     db_session=db,
                     tenant_id=tenant_id,
                     allowed_tables=widget_key.allowed_tables,
-                    conversation_history=history_text
+                    conversation_history=history_text,
+                    user_id=billing_user_id
                 )
                 gen_sql = nl_res.get("sql", "")
                 is_valid, validation_err = validate_widget_sql(gen_sql, allowed_tables=widget_key.allowed_tables)
@@ -679,6 +683,7 @@ def process_widget_chat(
                 user_query=user_query,
                 prompt=prompt,
                 tenant_id=tenant_id,
+                user_id=billing_user_id,
                 public_key=public_key,
                 citations=citations,
                 sql_data=None,
@@ -692,7 +697,7 @@ def process_widget_chat(
 
     # Non-streaming synchronous path: single generation
     if prompt and not assistant_answer:
-        ans = call_gemini_api(prompt, gemini_api_key or "", tenant_id=tenant_id)
+        ans = call_gemini_api(prompt, gemini_api_key or "", tenant_id=tenant_id, user_id=billing_user_id)
         if ans:
             assistant_answer = ans
 

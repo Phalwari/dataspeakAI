@@ -1024,7 +1024,8 @@ def chat_endpoint(
             background_tasks.add_task(
                 ConversationMemoryManager.summarize_in_background,
                 conversation_id=conv_id,
-                tenant_id=tenant_id
+                tenant_id=tenant_id,
+                user_id=current_user.id
             )
         else:
             try:
@@ -1032,7 +1033,8 @@ def chat_endpoint(
                 loop.create_task(
                     ConversationMemoryManager.summarize_in_background(
                         conversation_id=conv_id,
-                        tenant_id=tenant_id
+                        tenant_id=tenant_id,
+                        user_id=current_user.id
                     )
                 )
             except RuntimeError:
@@ -1071,7 +1073,8 @@ def chat_endpoint(
         db=db,
         source_preference=req.source_preference,
         explicit_database_id=req.database_id,
-        prior_database_id=prior_database_id
+        prior_database_id=prior_database_id,
+        user_id=current_user.id
     )
 
     route_type = route_decision.route_type
@@ -1120,7 +1123,7 @@ def chat_endpoint(
                 msg_metadata["route_decision"]["database_id"] = db_conn.id
 
             # Generate and execute SQL via Self-Correcting SQLAgent
-            nl_res = generate_sql_from_nl(db_conn, user_query, db_session=db, conversation_history=history_text)
+            nl_res = generate_sql_from_nl(db_conn, user_query, db_session=db, conversation_history=history_text, user_id=current_user.id)
             msg_metadata["sql_agent"] = {
                 "attempts": nl_res.get("attempts", 1),
                 "corrections_made": nl_res.get("corrections_made", False),
@@ -1177,6 +1180,7 @@ def chat_endpoint(
                             raw_answer = llm_gateway.generate_sync(
                                 prompt=synthesis_prompt,
                                 tenant_id=tenant_id,
+                                user_id=current_user.id,
                                 purpose="sql_synthesis"
                             )
                             if raw_answer and not raw_answer.startswith("Sorry, all AI providers"):
@@ -1284,6 +1288,7 @@ def chat_endpoint(
                     raw_answer = llm_gateway.generate_sync(
                         prompt=synthesis_prompt,
                         tenant_id=tenant_id,
+                        user_id=current_user.id,
                         purpose="rag_synthesis"
                     )
                     if raw_answer and not raw_answer.startswith("Sorry, all AI providers"):
@@ -1348,7 +1353,7 @@ def chat_endpoint(
         if db_conn:
             msg_metadata["database_id"] = db_conn.id
             msg_metadata["database_name"] = db_conn.name
-            nl_res = generate_sql_from_nl(db_conn, user_query, db_session=db, conversation_history=history_text)
+            nl_res = generate_sql_from_nl(db_conn, user_query, db_session=db, conversation_history=history_text, user_id=current_user.id)
             msg_metadata["sql_agent"] = {
                 "attempts": nl_res.get("attempts", 1),
                 "corrections_made": nl_res.get("corrections_made", False),
@@ -1397,6 +1402,7 @@ def chat_endpoint(
                 raw_answer = llm_gateway.generate_sync(
                     prompt=synthesis_prompt,
                     tenant_id=tenant_id,
+                    user_id=current_user.id,
                     purpose="hybrid_chat"
                 )
                 if raw_answer and not raw_answer.startswith("Sorry, all AI providers"):
@@ -1510,6 +1516,7 @@ def chat_endpoint(
                 raw_answer = llm_gateway.generate_sync(
                     prompt=synthesis_prompt,
                     tenant_id=tenant_id,
+                    user_id=current_user.id,
                     purpose="chat"
                 )
                 if raw_answer and not raw_answer.startswith("Sorry, all AI providers"):
@@ -1599,7 +1606,8 @@ def chat_endpoint(
                             tenant_id=tenant_id,
                             user_query=user_query,
                             assistant_answer=full_answer,
-                            initial_heuristic_title=initial_title
+                            initial_heuristic_title=initial_title,
+                            user_id=current_user.id
                         )
                     )
                 except RuntimeError:
@@ -1620,6 +1628,7 @@ def chat_endpoint(
                 user_query=user_query,
                 prompt=synthesis_prompt,
                 tenant_id=tenant_id,
+                user_id=current_user.id,
                 citations=citations,
                 sql_data=sql_response_obj,
                 query_type=route_type,
@@ -1664,7 +1673,8 @@ def chat_endpoint(
                 tenant_id=tenant_id,
                 user_query=user_query,
                 assistant_answer=assistant_answer,
-                initial_heuristic_title=initial_title
+                initial_heuristic_title=initial_title,
+                user_id=current_user.id
             )
         else:
             try:
@@ -1675,7 +1685,8 @@ def chat_endpoint(
                         tenant_id=tenant_id,
                         user_query=user_query,
                         assistant_answer=assistant_answer,
-                        initial_heuristic_title=initial_title
+                        initial_heuristic_title=initial_title,
+                        user_id=current_user.id
                     )
                 )
             except RuntimeError:

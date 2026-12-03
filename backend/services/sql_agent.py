@@ -273,7 +273,8 @@ class SQLAgent:
         db_session: Optional[Session] = None,
         tenant_id: Optional[int] = None,
         allowed_tables: Optional[List[str]] = None,
-        conversation_history: Optional[str] = None
+        conversation_history: Optional[str] = None,
+        user_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """
         Runs the self-correcting agent execution loop.
@@ -341,6 +342,7 @@ class SQLAgent:
                 raw_text = llm_gateway.generate_sync(
                     prompt=correction_prompt,
                     tenant_id=t_id,
+                    user_id=user_id,
                     purpose="nl_to_sql",
                     temperature=0.1 if attempt == 1 else 0.2
                 )

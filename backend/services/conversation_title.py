@@ -79,7 +79,7 @@ def sanitize_title(title: Optional[str], fallback_query: str) -> str:
     return result
 
 
-async def generate_llm_title(user_query: str, assistant_answer: str, gateway: Optional[Any] = None) -> str:
+async def generate_llm_title(user_query: str, assistant_answer: str, gateway: Optional[Any] = None, user_id: Optional[int] = None) -> str:
     """
     Calls LLM Gateway to generate a concise 3-6 word title.
     """
@@ -96,7 +96,7 @@ async def generate_llm_title(user_query: str, assistant_answer: str, gateway: Op
         "Title:"
     )
 
-    raw_response = await gateway.generate(prompt=prompt, purpose="conversation_title")
+    raw_response = await gateway.generate(prompt=prompt, user_id=user_id, purpose="conversation_title")
     return sanitize_title(raw_response, fallback_query=user_query)
 
 
@@ -107,7 +107,8 @@ async def generate_and_set_conversation_title_in_background(
     assistant_answer: str,
     initial_heuristic_title: str,
     gateway: Optional[Any] = None,
-    db: Optional[Session] = None
+    db: Optional[Session] = None,
+    user_id: Optional[int] = None
 ) -> Optional[str]:
     """
     Background worker:
@@ -141,7 +142,7 @@ async def generate_and_set_conversation_title_in_background(
             return conv.title
 
         try:
-            new_title = await generate_llm_title(user_query, assistant_answer, gateway=gateway)
+            new_title = await generate_llm_title(user_query, assistant_answer, gateway=gateway, user_id=user_id)
 
             # Re-verify before commit
             db.refresh(conv)
