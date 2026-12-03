@@ -153,7 +153,8 @@ class ConversationMemoryManager:
         older_messages: List[models.Message],
         target_turn_count: int,
         db: Optional[Session] = None,
-        gateway: Optional[Any] = None
+        gateway: Optional[Any] = None,
+        user_id: Optional[int] = None
     ) -> Optional[str]:
         """
         Generates an LLM summary of older conversation turns.
@@ -213,6 +214,7 @@ class ConversationMemoryManager:
                 try:
                     summary = await gateway.generate(
                         prompt=prompt,
+                        user_id=user_id,
                         purpose="conversation_summary"
                     )
                     summary = (summary or "").strip()
@@ -259,7 +261,8 @@ class ConversationMemoryManager:
         cls,
         conversation_id: int,
         tenant_id: int,
-        gateway: Optional[Any] = None
+        gateway: Optional[Any] = None,
+        user_id: Optional[int] = None
     ) -> None:
         """
         Background worker entrypoint (safe for FastAPI BackgroundTasks).
@@ -292,7 +295,8 @@ class ConversationMemoryManager:
                 older_messages=older_messages,
                 target_turn_count=target_turn_count,
                 db=db,
-                gateway=gateway
+                gateway=gateway,
+                user_id=user_id
             )
         except Exception as e:
             logger.warning(f"[CONV_MEMORY] Background summary task error for conv {conversation_id}: {type(e).__name__}")

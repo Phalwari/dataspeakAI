@@ -107,7 +107,12 @@ const navigationGroups: NavSection[] = [
     title: "Platform",
     items: [
       { name: "Chatbot Widget", href: "/dashboard/chatbot", icon: MessageSquareCode },
-      { name: "API Keys", href: "/dashboard/api-keys", icon: Key },
+      { name: "AI Credentials", href: "/dashboard/ai-credentials", icon: Key },
+    ],
+  },
+  {
+    title: "SYSTEM",
+    items: [
       { name: "Usage", href: "/dashboard/usage", icon: Activity },
       { name: "Logs", href: "/dashboard/logs", icon: FileText },
       { name: "Identity & Audit", href: "/dashboard/enterprise-identity", icon: KeyRound },

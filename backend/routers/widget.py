@@ -115,6 +115,7 @@ def call_gemini_api(
     tenant_id: Optional[int] = None,
     provider: str = "auto",
     model: Optional[str] = None,
+    user_id: Optional[int] = None,
 ) -> Optional[str]:
     if os.getenv("PYTEST_CURRENT_TEST"):
         return "Simulated assistant response."
@@ -125,6 +126,7 @@ def call_gemini_api(
             provider=provider,
             model=model,
             tenant_id=tenant_id,
+            user_id=user_id,
             purpose="widget_chat",
         )
         if raw and not raw.startswith("Sorry, all AI providers"):
@@ -426,6 +428,9 @@ def process_widget_chat(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Origin is not in allowed origins for this widget key"
         )
+
+    from services.byok_service import resolve_tenant_billing_user
+    billing_user_id = resolve_tenant_billing_user(db, tenant_id)
 
     now = datetime.now(timezone.utc)
     month_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc)

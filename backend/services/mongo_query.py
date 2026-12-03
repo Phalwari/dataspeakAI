@@ -197,7 +197,7 @@ def bind_date_filters(pipeline, columns):
     return [{'$match':match_fields(stage['$match'])} if '$match' in stage else stage for stage in pipeline]
 
 
-def generate_mongo_query(connection, question, *, allowed_tables=None, conversation_history=None, tenant_id=None, db_session=None):
+def generate_mongo_query(connection, question, *, allowed_tables=None, conversation_history=None, tenant_id=None, db_session=None, user_id=None):
     from services.llm_generation_service import llm_gateway
     from services.glossary_service import get_approved_glossary_context
     client = None
@@ -222,7 +222,7 @@ def generate_mongo_query(connection, question, *, allowed_tables=None, conversat
             f"{glossary_ctx}"
             f"Conversation: {conversation_history or ''}\nQuestion: {question}"
         )
-        raw = llm_gateway.generate_sync(prompt=prompt, tenant_id=tenant_id or getattr(connection,"tenant_id",None), purpose="mongo_query")
+        raw = llm_gateway.generate_sync(prompt=prompt, tenant_id=tenant_id or getattr(connection,"tenant_id",None), user_id=user_id, purpose="mongo_query")
         raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw or "").strip())
         plan = validate_plan(raw, catalog, allowed_tables)
         return {"sql":plan.model_dump_json(), "explanation":"Read-only MongoDB aggregation for the requested collection and filters.","attempts":1,"corrections_made":False}

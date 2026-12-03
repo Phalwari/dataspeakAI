@@ -1401,3 +1401,77 @@ class TenantBudgetPolicy(Base):
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     tenant = relationship("Tenant")
+
+
+class LlmCredential(Base):
+    """Encrypted customer-owned Groq/Gemini credential (BYOK).
+
+    Secrets are envelope-encrypted before storage. Only the fingerprint and
+    last four characters (suffix) may ever be returned to a client or logged.
+    """
+
+    __tablename__ = "llm_credentials"
+    __table_args__ = (
+        UniqueConstraint("user_id", "provider", "fingerprint", name="uq_llm_credential_user_provider_fingerprint"),
+        Index("ix_llm_credentials_user_provider_status", "user_id", "provider", "status"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(20), nullable=False, index=True)  # groq | gemini
+    label = Column(String(100), nullable=False)
+    encrypted_secret = Column(Text, nullable=False)
+    fingerprint = Column(String(64), nullable=False, index=True)
+    suffix = Column(String(8), nullable=False)
+    status = Column(String(20), nullable=False, default="active")  # active | paused | invalid | rate_limited
+    priority = Column(Integer, nullable=False, default=100)
+    is_default = Column(Boolean, nullable=False, default=False)
+    last_validated_at = Column(DateTime, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+    cooldown_until = Column(DateTime, nullable=True)
+    last_error = Column(Text, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = Column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    user = relationship("User")
+
+
+class LlmRequestUsage(Base):
+    """Append-only usage event for one provider attempt (success or failure)."""
+
+    __tablename__ = "llm_request_usage"
+    __table_args__ = (
+        Index("ix_llm_usage_user_created", "user_id", "created_at"),
+        Index("ix_llm_usage_credential_created", "credential_id", "created_at"),
+        Index("ix_llm_usage_request_attempt", "request_id", "attempt_number"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    request_id = Column(String(64), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    credential_id = Column(Integer, ForeignKey("llm_credentials.id", ondelete="SET NULL"), nullable=True, index=True)
+    credential_label = Column(String(100), nullable=True)
+    credential_suffix = Column(String(8), nullable=True)
+    key_source = Column(String(20), nullable=False, default="system")  # byok | system | explicit
+    provider = Column(String(20), nullable=False, index=True)
+    feature = Column(String(100), nullable=False, default="unknown", index=True)
+    requested_model = Column(String(150), nullable=True)
+    actual_model = Column(String(150), nullable=True)
+    attempt_number = Column(Integer, nullable=False, default=1)
+    status = Column(String(20), nullable=False, default="success")  # success | failed
+    http_status = Column(Integer, nullable=True)
+    error_code = Column(String(100), nullable=True)
+    error_message = Column(Text, nullable=True)
+    provider_request_id = Column(String(200), nullable=True)
+    input_tokens = Column(Integer, nullable=False, default=0)
+    output_tokens = Column(Integer, nullable=False, default=0)
+    cached_tokens = Column(Integer, nullable=False, default=0)
+    reasoning_tokens = Column(Integer, nullable=False, default=0)
+    total_tokens = Column(Integer, nullable=False, default=0)
+    latency_ms = Column(Integer, nullable=False, default=0)
+    estimated_cost_microusd = Column(Integer, nullable=False, default=0)
+    rate_limit = Column(JSON, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+    user = relationship("User")
+    credential = relationship("LlmCredential")
