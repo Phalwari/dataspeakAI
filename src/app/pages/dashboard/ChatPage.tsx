@@ -29,6 +29,8 @@ import {
   Menu,
   Flag,
   ShieldCheck,
+  PanelLeftClose,
+  PanelLeftOpen,
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -282,6 +284,24 @@ export function ChatPage() {
   const [sourcePreference, setSourcePreference] = useState<"auto" | "documents" | "database">("auto");
   const [searchFilter, setSearchFilter] = useState("");
   const [isChatHistoryOpen, setIsChatHistoryOpen] = useState(false);
+  const [isDesktopRailOpen, setIsDesktopRailOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("dataspeak_chat_history_open") !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const toggleDesktopRail = (next?: boolean) => {
+    setIsDesktopRailOpen((prev) => {
+      const value = typeof next === "boolean" ? next : !prev;
+      try {
+        localStorage.setItem("dataspeak_chat_history_open", String(value));
+      } catch {
+        /* ignore */
+      }
+      return value;
+    });
+  };
   const [activeContext, setActiveContext] = useState<StructuredContextState | null>(null);
   const [contextVersion, setContextVersion] = useState<number>(0);
 
@@ -863,47 +883,70 @@ export function ChatPage() {
   ];
 
   return (
-    <div className="premium-page premium-chat-page relative flex min-h-0 h-[calc(100vh-4rem)] bg-card overflow-hidden">
+    <div className="premium-page premium-chat-page relative flex min-h-0 h-[calc(100vh-4rem)] overflow-hidden">
       {/* 1. Left Conversation Sidebar */}
       {isChatHistoryOpen && (
         <button
           type="button"
           aria-label="Close chat history"
-          className="fixed inset-0 z-20 bg-slate-900/30 lg:hidden"
+          className="fixed inset-0 z-20 bg-slate-950/50 backdrop-blur-xs lg:hidden"
           onClick={() => setIsChatHistoryOpen(false)}
         />
       )}
       <aside
-        className={`absolute inset-y-0 left-0 z-30 flex w-[min(20rem,calc(100vw-1rem))] flex-col border-r border-border bg-gray-50 shadow-xl transition-transform duration-200 lg:static lg:z-auto lg:w-80 lg:translate-x-0 lg:shadow-none ${
+        className={`chat-rail absolute inset-y-0 left-0 z-30 flex w-[min(19.5rem,calc(100vw-1rem))] flex-col border-r border-border/80 shadow-2xl transition-all duration-250 ease-in-out lg:static lg:z-auto lg:translate-x-0 lg:shadow-none ${
           isChatHistoryOpen ? "translate-x-0" : "-translate-x-full"
+        } ${
+          isDesktopRailOpen
+            ? "lg:w-[19rem] lg:opacity-100"
+            : "lg:w-0 lg:min-w-0 lg:border-r-0 lg:overflow-hidden lg:opacity-0 lg:pointer-events-none"
         }`}
       >
-        <div className="p-4 border-b border-border space-y-3">
-          <Button
-            onClick={handleNewChat}
-            className="w-full justify-start gap-2 bg-blue-600 hover:bg-blue-700 text-white shadow-sm font-medium"
-          >
-            <Plus className="w-4 h-4" />
-            New Conversation
-          </Button>
+        <div className="p-4 border-b border-border/70 space-y-3 min-w-[17rem]">
+          <div className="flex items-center gap-2">
+            <Button
+              onClick={handleNewChat}
+              className="flex-1 h-10 justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-blue-600 hover:brightness-110 text-white shadow-md shadow-indigo-600/25 font-semibold transition-all cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              New Conversation
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Hide chat history"
+              title="Hide chat history"
+              onClick={() => {
+                setIsChatHistoryOpen(false);
+                toggleDesktopRail(false);
+              }}
+              className="h-10 w-10 shrink-0 rounded-xl border border-border/80 bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+            >
+              <PanelLeftClose className="w-4 h-4" />
+            </Button>
+          </div>
 
           <div className="relative">
-            <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-2.5" />
+            <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <Input
               value={searchFilter}
               onChange={(e) => setSearchFilter(e.target.value)}
               placeholder="Search chat history..."
-              className="pl-9 h-9 bg-card text-xs"
+              className="pl-9 h-9 rounded-xl bg-muted/50 dark:bg-white/[0.04] border-border/80 text-xs focus-visible:ring-indigo-500/40"
             />
           </div>
         </div>
 
         {/* Conversation List */}
-        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+        <div className="custom-sidebar-scroll flex-1 overflow-y-auto p-2.5 space-y-1.5">
           {filteredConversations.length === 0 ? (
-            <div className="text-center py-10 px-4 text-muted-foreground text-xs">
-              <MessageSquare className="w-8 h-8 mx-auto mb-2 opacity-40" />
-              No conversations found. Start a new chat!
+            <div className="text-center py-12 px-4 text-muted-foreground text-xs">
+              <div className="w-10 h-10 rounded-2xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center mx-auto mb-2.5">
+                <MessageSquare className="w-5 h-5" />
+              </div>
+              <p className="font-medium text-foreground">No conversations yet</p>
+              <p className="mt-1 text-[11px] text-muted-foreground">Start a new chat to explore your data.</p>
             </div>
           ) : (
             filteredConversations.map((conv) => {
@@ -928,12 +971,18 @@ export function ChatPage() {
                       setIsChatHistoryOpen(false);
                     }
                   }}
-                  className={`group relative flex flex-col gap-1 p-3 rounded-lg cursor-pointer transition-all border text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  className={`group relative flex flex-col gap-1 p-3 rounded-xl cursor-pointer transition-all border text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     isActive
-                      ? "bg-card border-blue-200 shadow-sm ring-1 ring-blue-500/20"
-                      : "border-transparent hover:bg-gray-100/80 hover:border-border"
+                      ? "bg-indigo-50/90 dark:bg-indigo-500/14 border-indigo-300/80 dark:border-indigo-400/40 shadow-xs"
+                      : "border-transparent hover:bg-muted/60 dark:hover:bg-white/[0.04] hover:border-border/70"
                   }`}
                 >
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full bg-gradient-to-b from-indigo-500 to-violet-500"
+                    />
+                  )}
                   <div className="flex items-center justify-between gap-1">
                     {isEditing ? (
                       <div className="flex items-center gap-1 w-full" onClick={(e) => e.stopPropagation()}>
@@ -945,13 +994,13 @@ export function ChatPage() {
                         />
                         <button
                           onClick={(e) => handleSaveRename(e, conv.id)}
-                          className="p-1 hover:bg-blue-100 text-blue-600 rounded"
+                          className="p-1 hover:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 rounded-md"
                         >
                           <Check className="w-3.5 h-3.5" />
                         </button>
                         <button
                           onClick={() => setEditingConvId(null)}
-                          className="p-1 hover:bg-gray-200 text-muted-foreground rounded"
+                          className="p-1 hover:bg-muted text-muted-foreground rounded-md"
                         >
                           <X className="w-3.5 h-3.5" />
                         </button>
@@ -959,8 +1008,20 @@ export function ChatPage() {
                     ) : (
                       <>
                         <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <MessageSquare className={`w-3.5 h-3.5 flex-shrink-0 ${isActive ? "text-blue-600" : "text-muted-foreground"}`} />
-                          <span className="text-xs font-semibold text-gray-800 truncate">
+                          <MessageSquare
+                            className={`w-3.5 h-3.5 flex-shrink-0 ${
+                              isActive
+                                ? "text-indigo-600 dark:text-indigo-400"
+                                : "text-muted-foreground group-hover:text-foreground"
+                            }`}
+                          />
+                          <span
+                            className={`text-xs font-semibold truncate ${
+                              isActive
+                                ? "text-indigo-950 dark:text-white"
+                                : "text-foreground"
+                            }`}
+                          >
                             {conv.title}
                           </span>
                         </div>
@@ -974,7 +1035,7 @@ export function ChatPage() {
                                 setEditingConvId(conv.id);
                                 setEditTitleText(conv.title);
                               }}
-                              className="p-1 hover:bg-gray-200 text-muted-foreground rounded"
+                              className="p-1 hover:bg-muted text-muted-foreground hover:text-foreground rounded-md"
                               title="Rename"
                             >
                               <Edit2 className="w-3 h-3" />
@@ -983,15 +1044,15 @@ export function ChatPage() {
                               type="button"
                               aria-label={`Delete ${conv.title}`}
                               onClick={(e) => requestDeleteConversation(e, conv)}
-                              className="p-1 hover:bg-red-100 text-red-500 rounded"
+                              className="p-1 hover:bg-rose-500/15 text-rose-500 rounded-md"
                               title="Delete"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
                           </div>
                         ) : (
-                          <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 text-[10px] text-amber-700 font-medium transition-opacity">
-                            <Lock className="w-2.5 h-2.5 text-amber-600" />
+                          <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 text-[10px] text-amber-600 dark:text-amber-400 font-medium transition-opacity">
+                            <Lock className="w-2.5 h-2.5" />
                             <span>Read-only</span>
                           </div>
                         )}
@@ -1001,11 +1062,11 @@ export function ChatPage() {
 
                   {conv.last_message && !isEditing && (
                     <p className="text-[11px] text-muted-foreground truncate pl-5">
-                      {conv.last_message}
+                      {conv.last_message.replace(/[#*`_>~]/g, "").replace(/\s+/g, " ").trim()}
                     </p>
                   )}
 
-                  <div className="flex items-center gap-2 pl-5 pt-0.5 text-[10px] text-muted-foreground">
+                  <div className="flex items-center gap-2 pl-5 pt-0.5 text-[10px] text-muted-foreground/85 tabular-nums">
                     <Clock className="w-2.5 h-2.5" />
                     <span>{new Date(conv.updated_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
                     <span>•</span>
@@ -1019,111 +1080,128 @@ export function ChatPage() {
       </aside>
 
       {/* 2. Main Chat Thread Panel */}
-      <section aria-label="Conversation" className="min-w-0 flex-1 flex flex-col bg-card overflow-hidden">
-        {/* Chat Header */}
-        <header className="min-h-14 h-auto border-b border-border px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 bg-card flex-shrink-0">
-          <div className="min-w-0 flex flex-1 items-center gap-2 sm:gap-3">
+      <section aria-label="Conversation" className="min-w-0 flex-1 flex flex-col bg-transparent overflow-hidden">
+        {/* Frosted Glass Chat Header */}
+        <header className="chat-header-glass min-h-16 border-b border-border/80 px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 flex-shrink-0 z-10">
+          <div className="min-w-0 flex flex-1 items-center gap-3">
             <Button
               type="button"
               variant="ghost"
               size="icon"
               aria-label="Open chat history"
-              className="h-8 w-8 flex-shrink-0 lg:hidden"
+              title="Open chat history"
+              className="h-8 w-8 flex-shrink-0 rounded-lg border border-border/70 bg-muted/40 hover:bg-muted lg:hidden"
               onClick={() => setIsChatHistoryOpen(true)}
             >
               <Menu className="w-4 h-4" />
             </Button>
-            <div className="w-8 h-8 rounded-full bg-blue-50 border border-blue-200 flex items-center justify-center text-blue-600">
-              <Bot className="w-4 h-4" />
+            {!isDesktopRailOpen && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Show chat history"
+                title="Show chat history"
+                className="hidden lg:inline-flex h-9 w-9 flex-shrink-0 rounded-xl border border-border/80 bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground cursor-pointer"
+                onClick={() => toggleDesktopRail(true)}
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+              </Button>
+            )}
+            <div className="relative w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 via-violet-600 to-blue-500 flex items-center justify-center text-white shadow-md shadow-indigo-500/25 shrink-0">
+              <Bot className="w-4.5 h-4.5" />
+              <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-card" />
             </div>
             <div className="min-w-0">
               <h1 className="text-sm font-bold text-foreground flex items-center gap-2 flex-wrap">
-                <span className="truncate max-w-[min(46vw,28rem)]">{activeConv?.title || "Unified Conversational Assistant"}</span>
+                <span className="truncate max-w-[min(42vw,24rem)]">{activeConv?.title || "Unified Conversational Assistant"}</span>
                 {isSharedReadOnly && (
-                  <Badge variant="outline" className="text-[11px] bg-amber-50 text-amber-800 border-amber-200 gap-1 font-medium">
-                    <Users className="w-3 h-3 text-amber-600" />
+                  <Badge variant="outline" className="text-[11px] bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30 gap-1 font-medium">
+                    <Users className="w-3 h-3" />
                     Shared (Read-Only)
                   </Badge>
                 )}
                 {activeConv?.is_shared && activeConv?.is_owner && (
-                  <Badge variant="outline" className="text-[11px] bg-blue-50 text-blue-700 border-blue-200 gap-1 font-medium">
-                    <Users className="w-3 h-3 text-blue-600" />
+                  <Badge variant="outline" className="text-[11px] bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/30 gap-1 font-medium">
+                    <Users className="w-3 h-3" />
                     Shared with Team
                   </Badge>
                 )}
                 {activeConv && !activeConv.is_shared && (
-                  <Badge variant="outline" className="text-[10px] text-muted-foreground border-border font-normal">
+                  <Badge variant="outline" className="text-[10px] text-muted-foreground border-border/80 bg-muted/40 font-medium px-2 py-0">
                     Private
                   </Badge>
                 )}
               </h1>
-              <p className="text-[11px] text-muted-foreground">
-                Grounded Multi-Modal RAG &amp; NL-to-SQL Query Engine
+              <p className="text-[11px] text-muted-foreground truncate">
+                Grounded Multi-Modal RAG &amp; NL-to-SQL Intelligence
               </p>
             </div>
           </div>
 
-          {/* Source Preference Selector */}
-          <div className="w-full overflow-x-auto lg:w-auto lg:max-w-[52%]">
+          {/* Sleek Compact Source Engine Pill Switcher (No Scrollbar!) */}
+          <div className="no-scrollbar w-full overflow-x-auto sm:w-auto">
             <div className="flex w-max items-center gap-2 sm:ml-auto">
-            <span className="text-xs text-muted-foreground font-medium hidden sm:inline">Source Engine:</span>
-            <div className="inline-flex rounded-lg border border-border p-0.5 bg-gray-50 text-xs">
-              <button
-                type="button"
-                onClick={() => setSourcePreference("auto")}
-                className={`px-2.5 py-1 rounded-md font-medium transition-colors flex items-center gap-1.5 ${
-                  sourcePreference === "auto"
-                    ? "bg-card text-blue-700 shadow-xs border border-border"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <Sparkles className="w-3 h-3 text-blue-600" />
-                Auto
-              </button>
-              <button
-                type="button"
-                onClick={() => setSourcePreference("documents")}
-                className={`px-2.5 py-1 rounded-md font-medium transition-colors flex items-center gap-1.5 ${
-                  sourcePreference === "documents"
-                    ? "bg-card text-blue-700 shadow-xs border border-border"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <FileText className="w-3 h-3 text-emerald-600" />
-                Knowledge Base (RAG)
-              </button>
-              <button
-                type="button"
-                onClick={() => setSourcePreference("database")}
-                className={`px-2.5 py-1 rounded-md font-medium transition-colors flex items-center gap-1.5 ${
-                  sourcePreference === "database"
-                    ? "bg-card text-blue-700 shadow-xs border border-border"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <Database className="w-3 h-3 text-purple-600" />
-                Database (SQL)
-              </button>
-            </div>
+              <span className="text-[11px] text-muted-foreground font-medium hidden xl:inline">Engine:</span>
+              <div className="inline-flex items-center rounded-xl border border-border/80 p-1 bg-muted/60 dark:bg-white/[0.04] text-xs gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setSourcePreference("auto")}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                    sourcePreference === "auto"
+                      ? "bg-white dark:bg-indigo-500/22 text-indigo-700 dark:text-indigo-200 shadow-xs ring-1 ring-indigo-500/25"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/70 dark:hover:bg-white/[0.05]"
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
+                  <span>Auto</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSourcePreference("documents")}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                    sourcePreference === "documents"
+                      ? "bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 shadow-xs ring-1 ring-emerald-500/25"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/70 dark:hover:bg-white/[0.05]"
+                  }`}
+                >
+                  <FileText className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
+                  <span>Docs (RAG)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSourcePreference("database")}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
+                    sourcePreference === "database"
+                      ? "bg-white dark:bg-violet-500/22 text-violet-700 dark:text-violet-200 shadow-xs ring-1 ring-violet-500/25"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/70 dark:hover:bg-white/[0.05]"
+                  }`}
+                >
+                  <Database className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
+                  <span>Database (SQL)</span>
+                </button>
+              </div>
             </div>
           </div>
         </header>
 
         {/* Message Thread Scroll Area */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-6 space-y-6">
+        <div className="custom-sidebar-scroll min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8 space-y-6">
           {messages.length === 0 ? (
-            <div className="max-w-2xl mx-auto py-12 text-center space-y-6">
-              <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center mx-auto text-white shadow-md">
-                <Sparkles className="w-7 h-7" />
+            <div className="max-w-2xl mx-auto py-14 text-center space-y-7">
+              <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-tr from-indigo-600 via-violet-600 to-fuchsia-500 flex items-center justify-center mx-auto text-white shadow-xl shadow-indigo-600/30">
+                <Sparkles className="w-8 h-8" />
               </div>
               <div className="space-y-2">
-                <h3 className="text-xl font-bold text-foreground">How can I assist with your data today?</h3>
-                <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                  Ask natural language questions across your uploaded PDF documents, knowledge base manuals, or connected SQL databases.
+                <h3 className="text-2xl font-bold tracking-tight text-foreground">
+                  How can I assist with your data today?
+                </h3>
+                <p className="text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
+                  Ask natural language questions across your uploaded PDFs, knowledge base manuals, or connected SQL &amp; NoSQL databases.
                 </p>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-4 text-left">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2 text-left">
                 {samplePrompts.map((p, idx) => {
                   const Icon = p.icon;
                   return (
@@ -1133,10 +1211,12 @@ export function ChatPage() {
                         setSourcePreference(p.pref as any);
                         handleSendMessage(p.text);
                       }}
-                      className="p-3.5 rounded-xl border border-border hover:border-blue-300 hover:bg-blue-50/40 transition-all text-left group bg-card shadow-xs"
+                      className="p-4 rounded-2xl border border-border/80 hover:border-indigo-400/60 bg-card/90 dark:bg-[#111728]/90 hover:bg-indigo-50/50 dark:hover:bg-indigo-500/[0.09] hover:-translate-y-0.5 transition-all text-left group shadow-xs hover:shadow-md cursor-pointer"
                     >
-                      <div className="flex items-center gap-2 mb-1.5 text-xs font-semibold text-gray-700 group-hover:text-blue-600">
-                        <Icon className="w-3.5 h-3.5 text-blue-500" />
+                      <div className="flex items-center gap-2 mb-2 text-xs font-semibold text-foreground group-hover:text-indigo-600 dark:group-hover:text-indigo-300">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-indigo-500/12 text-indigo-600 dark:text-indigo-400">
+                          <Icon className="w-3.5 h-3.5" />
+                        </span>
                         <span>Prompt Suggestion</span>
                       </div>
                       <p className="text-xs text-muted-foreground leading-relaxed">{p.text}</p>
@@ -1161,10 +1241,10 @@ export function ChatPage() {
                 >
                   {/* Avatar */}
                   <div
-                    className={`w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0 text-xs ${
+                    className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 text-xs ${
                       isUser
-                        ? "bg-blue-600 text-white font-semibold"
-                        : "bg-gradient-to-tr from-blue-500 to-indigo-600 text-white shadow-xs"
+                        ? "bg-gradient-to-tr from-indigo-600 to-violet-600 text-white font-semibold shadow-sm shadow-indigo-500/25"
+                        : "bg-gradient-to-tr from-blue-600 via-indigo-600 to-violet-600 text-white shadow-sm shadow-indigo-500/25"
                     }`}
                   >
                     {isUser ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
@@ -1173,10 +1253,10 @@ export function ChatPage() {
                   {/* Bubble Content */}
                   <div className={`min-w-0 space-y-3 max-w-[calc(100%-2.5rem)] sm:max-w-[85%] ${isUser ? "items-end" : "items-start"}`}>
                     <div
-                      className={`p-4 rounded-2xl text-xs leading-relaxed ${
+                      className={`p-4 sm:p-5 rounded-2xl text-[13px] leading-relaxed ${
                         isUser
-                          ? "bg-blue-600 text-white rounded-tr-xs"
-                          : "bg-gray-50 border border-border text-gray-800 rounded-tl-xs shadow-xs"
+                          ? "bg-gradient-to-br from-indigo-600 via-violet-600 to-blue-600 text-white rounded-tr-xs shadow-md shadow-indigo-600/20"
+                          : "chat-assistant-bubble text-foreground rounded-tl-xs"
                       }`}
                     >
                       {/* Engine Tag for Assistant */}
@@ -1414,7 +1494,7 @@ export function ChatPage() {
                                     setSelectedCitation(src);
                                   }
                                 }}
-                                className="w-full p-2.5 rounded-lg border border-border hover:border-blue-400 bg-gray-50/50 hover:bg-blue-50/30 cursor-pointer transition-all space-y-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="w-full p-2.5 rounded-xl border border-border/80 hover:border-indigo-400/60 bg-muted/40 dark:bg-white/[0.03] hover:bg-indigo-50/50 dark:hover:bg-indigo-500/12 cursor-pointer transition-all space-y-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               >
                                 <div className="flex items-center justify-between text-[11px] font-semibold text-gray-800">
                                   <span className="truncate max-w-[140px]">{src.document_name}</span>
@@ -1502,9 +1582,9 @@ export function ChatPage() {
 
                     {/* Suggested Follow-up Questions Chips */}
                     {!isUser && suggestions.length > 0 && (
-                      <div className="pt-1 flex flex-wrap items-center gap-1.5">
-                        <div className="flex items-center gap-1 text-[11px] text-muted-foreground font-medium mr-0.5">
-                          <Sparkles className="w-3 h-3 text-blue-500" />
+                      <div className="pt-1.5 flex flex-wrap items-center gap-2">
+                        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground font-semibold mr-0.5">
+                          <Sparkles className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
                           <span>Suggested:</span>
                         </div>
                         {suggestions.map((sugg, sIdx) => (
@@ -1516,15 +1596,13 @@ export function ChatPage() {
                               setInputText(sugg);
                               inputRef.current?.focus();
                             }}
-                            className={`text-[11px] bg-card text-gray-700 border border-border rounded-full px-2.5 py-1 transition-all shadow-xs flex items-center gap-1 group text-left ${
-                              isLoading
-                                ? "opacity-50 cursor-not-allowed"
-                                : "hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 cursor-pointer"
+                            className={`chat-suggestion-chip text-xs font-medium rounded-full px-3.5 py-1.5 shadow-2xs flex items-center gap-1.5 group text-left ${
+                              isLoading ? "opacity-50 cursor-not-allowed" : "cursor-pointer"
                             }`}
                             title={isLoading ? "Please wait for response" : "Click to populate chat input"}
                           >
                             <span>{sugg}</span>
-                            <ArrowRight className="w-2.5 h-2.5 opacity-0 group-hover:opacity-100 transition-opacity text-blue-600" />
+                            <ArrowRight className="w-3 h-3 shrink-0 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
                           </button>
                         ))}
                       </div>
@@ -1538,12 +1616,12 @@ export function ChatPage() {
           {/* Loading Typing Indicator */}
           {isLoading && (
             <div className="flex gap-3 max-w-2xl mr-auto items-center">
-              <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-blue-500 to-indigo-600 text-white flex items-center justify-center shadow-xs">
-                <Bot className="w-4 h-4 animate-spin" />
+              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/25">
+                <Bot className="w-4 h-4 animate-pulse" />
               </div>
-              <div className="p-3.5 rounded-2xl bg-gray-50 border border-border rounded-tl-xs shadow-xs flex items-center gap-2">
-                <RefreshCw className="w-3.5 h-3.5 text-blue-600 animate-spin" />
-                <span className="text-xs text-muted-foreground font-medium">Synthesizing retrieval answer...</span>
+              <div className="chat-assistant-bubble px-4 py-3 rounded-2xl rounded-tl-xs flex items-center gap-2.5">
+                <RefreshCw className="w-3.5 h-3.5 text-violet-500 animate-spin" />
+                <span className="text-xs text-muted-foreground font-medium">Synthesizing grounded answer...</span>
               </div>
             </div>
           )}
@@ -1551,8 +1629,8 @@ export function ChatPage() {
           <div ref={messagesEndRef} />
         </div>
 
-        {/* 3. Bottom Chat Input Box */}
-        <div className="p-3 sm:p-4 border-t border-border bg-card flex-shrink-0">
+        {/* 3. Lavish Floating Glass Chat Composer Dock */}
+        <div className="px-4 sm:px-6 pb-4 pt-2 flex-shrink-0">
           <ActiveContextBar
             activeContext={activeContext}
             isSharedReadOnly={isSharedReadOnly}
@@ -1560,8 +1638,8 @@ export function ChatPage() {
             onReset={handleResetContext}
           />
           {isSharedReadOnly ? (
-            <div className="max-w-4xl mx-auto p-3 rounded-xl bg-amber-50/90 border border-amber-200 text-center flex items-center justify-center gap-2.5 text-xs text-amber-900 shadow-xs">
-              <Lock className="w-4 h-4 text-amber-700 flex-shrink-0" />
+            <div className="max-w-4xl mx-auto p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-center flex items-center justify-center gap-2.5 text-xs text-amber-800 dark:text-amber-200 shadow-xs">
+              <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0" />
               <span>
                 <strong>Read-Only Conversation:</strong> This thread was shared with you. You can review all answers, source citations, and query results, but only the creator can submit new messages.
               </span>
@@ -1572,7 +1650,7 @@ export function ChatPage() {
                 e.preventDefault();
                 handleSendMessage();
               }}
-              className="relative flex items-center w-full max-w-4xl mx-auto"
+              className="chat-composer-dock relative flex items-center w-full max-w-4xl mx-auto rounded-2xl p-1.5 transition-all"
             >
               <Input
                 ref={inputRef}
@@ -1580,7 +1658,7 @@ export function ChatPage() {
                 onChange={(e) => setInputText(e.target.value)}
                 placeholder="Ask about your documents or databases..."
                 disabled={isLoading}
-                className="pr-12 py-3 h-12 rounded-xl text-xs bg-gray-50 border-border focus:bg-card shadow-xs"
+                className="flex-1 h-11 border-0 bg-transparent dark:bg-transparent shadow-none focus-visible:ring-0 focus-visible:border-0 px-3.5 text-sm text-foreground placeholder:text-muted-foreground"
               />
               {isLoading ? (
                 <Button
@@ -1588,9 +1666,9 @@ export function ChatPage() {
                   size="sm"
                   onClick={handleStopGeneration}
                   title="Stop generation"
-                  className="absolute right-1.5 top-1.5 bottom-1.5 px-3 h-9 rounded-lg bg-red-600 hover:bg-red-700 text-white shadow-xs flex items-center gap-1.5 text-xs font-medium transition-all"
+                  className="h-9 px-3.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white shadow-sm flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer shrink-0"
                 >
-                  <div className="w-2.5 h-2.5 bg-card rounded-xs" />
+                  <div className="w-2.5 h-2.5 bg-white rounded-xs" />
                   <span>Stop</span>
                 </Button>
               ) : (
@@ -1599,16 +1677,17 @@ export function ChatPage() {
                   size="sm"
                   aria-label="Send message"
                   disabled={!inputText.trim()}
-                  className="absolute right-1.5 top-1.5 bottom-1.5 h-9 w-9 p-0 rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-xs"
+                  className="h-9 w-10 p-0 rounded-xl bg-gradient-to-tr from-indigo-600 via-violet-600 to-blue-600 hover:brightness-110 disabled:opacity-40 text-white shadow-md shadow-indigo-600/25 transition-all cursor-pointer shrink-0"
                 >
                   <Send className="w-4 h-4" />
                 </Button>
               )}
             </form>
           )}
-          <div className="text-center mt-2">
-            <span className="text-[10px] text-muted-foreground">
-              Answers are generated with Google Gemini 2.5 Flash grounded on your tenant's indexed data.
+          <div className="text-center mt-2.5">
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground/85">
+              <Sparkles className="w-3 h-3 text-violet-500/80" />
+              Grounded AI responses powered by your tenant&apos;s connected databases &amp; knowledge base.
             </span>
           </div>
         </div>
