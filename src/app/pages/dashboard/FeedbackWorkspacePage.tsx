@@ -78,6 +78,7 @@ export function FeedbackWorkspacePage() {
   const [baselineRunId, setBaselineRunId] = useState<number | "">("");
   const [candidateRunId, setCandidateRunId] = useState<number | "">("");
   const [comparison, setComparison] = useState<any>(null);
+  const [selectedFeedback, setSelectedFeedback] = useState<FeedbackItem | null>(null);
 
   const authHeaders = () => ({
     "Content-Type": "application/json",
@@ -105,11 +106,11 @@ export function FeedbackWorkspacePage() {
     loadAll();
   }, [statusFilter]);
 
-  const handleTriage = async (id: number, status: string) => {
+  const handleTriage = async (id: number, status: string, duplicateOfId?: number) => {
     const res = await fetch(`${API_BASE_URL}/api/feedback/${id}/triage`, {
       method: "PATCH",
       headers: authHeaders(),
-      body: JSON.stringify({ status }),
+      body: JSON.stringify(duplicateOfId ? { status, duplicate_of_id: duplicateOfId } : { status }),
     });
     if (res.ok) {
       toast.success(`Feedback #${id} marked ${status}`);
@@ -323,12 +324,35 @@ export function FeedbackWorkspacePage() {
                         {fb.status}
                       </span>
                     </td>
-                    <td className="p-3 flex gap-2">
+                    <td className="p-3 flex flex-wrap gap-1.5">
+                      <button
+                        onClick={() => setSelectedFeedback(fb)}
+                        className="px-2 py-1 text-xs border rounded hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        Details
+                      </button>
+                      <button
+                        onClick={() => handleTriage(fb.id, "triaged")}
+                        className="px-2 py-1 text-xs bg-amber-50 text-amber-700 rounded hover:bg-amber-100"
+                      >
+                        Triage
+                      </button>
                       <button
                         onClick={() => handleTriage(fb.id, "accepted")}
                         className="px-2 py-1 text-xs bg-emerald-50 text-emerald-700 rounded hover:bg-emerald-100 flex items-center gap-1"
                       >
                         <CheckCircle2 className="w-3 h-3" /> Accept
+                      </button>
+                      <button
+                        onClick={() => {
+                          const orig = window.prompt("Enter original feedback ID to link as duplicate:");
+                          if (orig && !Number.isNaN(Number(orig))) {
+                            handleTriage(fb.id, "duplicate", Number(orig));
+                          }
+                        }}
+                        className="px-2 py-1 text-xs bg-slate-100 text-slate-700 rounded hover:bg-slate-200"
+                      >
+                        Duplicate
                       </button>
                       <button
                         onClick={() => handlePromoteFeedback(fb.id)}
@@ -524,6 +548,36 @@ export function FeedbackWorkspacePage() {
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {selectedFeedback && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-lg rounded-xl bg-white dark:bg-slate-900 border p-6 space-y-4 shadow-xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-semibold">Feedback #{selectedFeedback.id} ({selectedFeedback.category})</h3>
+              <button
+                onClick={() => setSelectedFeedback(null)}
+                className="px-2.5 py-1 text-xs border rounded-md"
+              >
+                Close
+              </button>
+            </div>
+            <div className="text-xs space-y-2">
+              <div><span className="font-semibold">Status:</span> {selectedFeedback.status}</div>
+              <div><span className="font-semibold">Model:</span> {selectedFeedback.provenance_json?.model_name || "—"}</div>
+              <div><span className="font-semibold">Prompt Version:</span> {selectedFeedback.provenance_json?.prompt_version || "default"}</div>
+              <div><span className="font-semibold">Sources:</span> {JSON.stringify(selectedFeedback.provenance_json?.sources || [])}</div>
+              <div className="p-3 rounded bg-slate-50 dark:bg-slate-800 whitespace-pre-wrap">
+                {selectedFeedback.comment || "No comment"}
+              </div>
+              {selectedFeedback.user_correction && (
+                <div className="p-3 rounded bg-emerald-50 dark:bg-emerald-950/30 whitespace-pre-wrap">
+                  <span className="font-semibold">Correction:</span> {selectedFeedback.user_correction}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

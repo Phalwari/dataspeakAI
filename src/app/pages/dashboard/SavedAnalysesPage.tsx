@@ -63,6 +63,10 @@ export function SavedAnalysesPage() {
   const [visibility, setVisibility] = useState<"private" | "shared">("private");
 
   const [selectedAnalysis, setSelectedAnalysis] = useState<SavedAnalysis | null>(null);
+  const [editTarget, setEditTarget] = useState<SavedAnalysis | null>(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editVisibility, setEditVisibility] = useState<"private" | "shared">("private");
   const [runs, setRuns] = useState<AnalysisRun[]>([]);
   const [snapshotModal, setSnapshotModal] = useState<Record<string, unknown> | null>(null);
 
@@ -121,6 +125,31 @@ export function SavedAnalysesPage() {
       setTitle("");
       setDescription("");
       setSourceId("");
+      loadAnalyses();
+    } catch (err: any) {
+      toast.error(err.message);
+    }
+  };
+
+  const handleUpdate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTarget) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/analyses/${editTarget.id}`, {
+        method: "PUT",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          title: editTitle,
+          description: editDescription || null,
+          visibility: editVisibility,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || "Failed to update analysis");
+      }
+      toast.success("Saved analysis updated");
+      setEditTarget(null);
       loadAnalyses();
     } catch (err: any) {
       toast.error(err.message);
@@ -352,6 +381,17 @@ export function SavedAnalysesPage() {
                   <CalendarClock className="h-3.5 w-3.5" /> Schedule
                 </button>
                 <button
+                  onClick={() => {
+                    setEditTarget(item);
+                    setEditTitle(item.title);
+                    setEditDescription(item.description || "");
+                    setEditVisibility((item.visibility as "private" | "shared") || "private");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200"
+                >
+                  Edit
+                </button>
+                <button
                   onClick={() => handleArchive(item)}
                   className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200"
                 >
@@ -444,6 +484,7 @@ export function SavedAnalysesPage() {
                 <option value="metric_recipe">Metric Recipe</option>
                 <option value="dashboard">Dashboard</option>
                 <option value="rag_query">RAG Query</option>
+                <option value="report_snapshot">Report Snapshot</option>
               </select>
               <input
                 type="number"
@@ -524,10 +565,14 @@ export function SavedAnalysesPage() {
             />
             {nextRunsPreview.length > 0 && (
               <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 space-y-1">
-                <div className="font-medium text-slate-800">Next Scheduled Runs (UTC):</div>
-                {nextRunsPreview.map((r) => (
-                  <div key={r}>{new Date(r).toLocaleString()}</div>
-                ))}
+                <div className="font-medium text-slate-800">Next Scheduled Runs ({tz || "UTC"}):</div>
+                {nextRunsPreview.map((r) => {
+                  try {
+                    return <div key={r}>{new Date(r).toLocaleString(undefined, { timeZone: tz || "UTC" })}</div>;
+                  } catch {
+                    return <div key={r}>{new Date(r).toLocaleString()}</div>;
+                  }
+                })}
               </div>
             )}
             <div className="flex justify-end gap-2">
@@ -543,6 +588,53 @@ export function SavedAnalysesPage() {
                 className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
               >
                 Save Schedule
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form
+            onSubmit={handleUpdate}
+            className="w-full max-w-md rounded-xl bg-white p-6 space-y-4 shadow-xl"
+          >
+            <h2 className="text-lg font-semibold text-slate-900">Edit Saved Analysis (v{editTarget.version})</h2>
+            <input
+              required
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              placeholder="Analysis title"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <textarea
+              value={editDescription}
+              onChange={(e) => setEditDescription(e.target.value)}
+              placeholder="Description"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+            <select
+              value={editVisibility}
+              onChange={(e) => setEditVisibility(e.target.value as "private" | "shared")}
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            >
+              <option value="private">Private</option>
+              <option value="shared">Shared</option>
+            </select>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditTarget(null)}
+                className="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+              >
+                Save Changes
               </button>
             </div>
           </form>

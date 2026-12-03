@@ -1145,7 +1145,7 @@ export function EnterpriseIdentityPage({
           {/* Create SCIM Token */}
           <div className="p-4 rounded-lg border bg-card space-y-4">
             <h2 className="text-base font-semibold">SCIM Provisioning Tokens</h2>
-            <form onSubmit={handleCreateScimToken} className="flex flex-wrap gap-2">
+            <form noValidate onSubmit={handleCreateScimToken} className="flex flex-wrap gap-2">
               <input
                 required
                 placeholder="Token label (e.g. Okta Production SCIM)"
@@ -1280,7 +1280,7 @@ export function EnterpriseIdentityPage({
               </p>
             </div>
             <form
-              onSubmit={handleTransferScheduleOwner}
+              noValidate onSubmit={handleTransferScheduleOwner}
               className="flex flex-wrap items-end gap-3"
             >
               <div>
@@ -1349,7 +1349,7 @@ export function EnterpriseIdentityPage({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <form onSubmit={handlePruneAuditLogs} className="flex items-center gap-2">
+              <form noValidate onSubmit={handlePruneAuditLogs} className="flex items-center gap-2">
                 <label htmlFor="retention-days-input" className="text-xs text-muted-foreground">
                   Prune older than (days):
                 </label>

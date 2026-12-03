@@ -29,7 +29,16 @@ interface SourceDependency {
   status_reason?: string | null;
 }
 
+interface DatabaseConnection {
+  id: number;
+  name: string;
+  db_type: string;
+}
+
 export function MonitoringPage() {
+  const [connections, setConnections] = useState<DatabaseConnection[]>([]);
+  const [selectedConnId, setSelectedConnId] = useState<number | "">("");
+  const [scanning, setScanning] = useState(false);
   const [events, setEvents] = useState<DriftEvent[]>([]);
   const [deps, setDeps] = useState<SourceDependency[]>([]);
   const [severityFilter, setSeverityFilter] = useState<string>("");
@@ -61,8 +70,48 @@ export function MonitoringPage() {
   };
 
   useEffect(() => {
+    fetch(`${API_BASE_URL}/api/databases`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((r) => (r.ok ? r.json() : []))
+      .then((list: DatabaseConnection[]) => {
+        setConnections(list);
+        if (list.length > 0) setSelectedConnId((prev) => (prev === "" ? list[0].id : prev));
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     fetchData();
   }, [severityFilter]);
+
+  const handleScanNow = async () => {
+    if (selectedConnId === "") {
+      toast.error("Select a database connection first");
+      return;
+    }
+    setScanning(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/monitoring/databases/${selectedConnId}/scan`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({}),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        toast.success(`Scan complete: ${data.events_detected ?? 0} drift event(s) detected`);
+        fetchData();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        toast.error(err.detail || "Schema scan failed");
+      }
+    } catch {
+      toast.error("Schema scan failed");
+    } finally {
+      setScanning(false);
+    }
+  };
 
   const handleAcknowledge = async (eventId: number) => {
     const res = await fetch(`${API_BASE_URL}/api/monitoring/events/${eventId}/acknowledge`, {
@@ -150,7 +199,33 @@ export function MonitoringPage() {
             Track schema drift, freshness gaps, null spikes, and repair affected metrics or analyses.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={selectedConnId}
+            onChange={(e) => setSelectedConnId(e.target.value ? Number(e.target.value) : "")}
+            className="border rounded-md px-3 py-1.5 text-sm bg-background"
+          >
+            <option value="">Select connection...</option>
+            {connections.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} ({c.db_type})
+              </option>
+            ))}
+          </select>
+          <button
+            onClick={handleScanNow}
+            disabled={scanning || selectedConnId === ""}
+            className="px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-md hover:opacity-90 disabled:opacity-50"
+          >
+            {scanning ? "Scanning..." : "Scan Now"}
+          </button>
+          <button
+            onClick={() => selectedConnId !== "" && handleRevalidate(selectedConnId)}
+            disabled={selectedConnId === ""}
+            className="px-3 py-1.5 text-sm border rounded-md hover:bg-muted disabled:opacity-50"
+          >
+            Revalidate Connection
+          </button>
           <select
             value={severityFilter}
             onChange={(e) => setSeverityFilter(e.target.value)}
