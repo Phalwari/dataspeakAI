@@ -94,13 +94,16 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
     }
   }, [messages, isStreaming]);
 
-  // Focus input when opened; return focus to launcher when closed
+  const wasOpenRef = useRef(false);
+
+  // Focus input when opened; return focus to launcher only when closing
   useEffect(() => {
     if (isOpen) {
       setTimeout(() => inputRef.current?.focus(), 150);
-    } else {
+    } else if (wasOpenRef.current) {
       launcherRef.current?.focus();
     }
+    wasOpenRef.current = isOpen;
   }, [isOpen]);
 
   // Close on Escape key

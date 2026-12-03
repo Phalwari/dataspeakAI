@@ -182,12 +182,14 @@ export function AlertsPage() {
 
       <form onSubmit={handleCreateRule} className="grid grid-cols-1 md:grid-cols-6 gap-3 p-4 rounded-xl border bg-card">
         <input
+          aria-label="Alert rule name"
           className="md:col-span-2 px-3 py-2 rounded-lg border bg-background text-sm"
           placeholder="Alert rule name (e.g. Revenue Drop)"
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
         <select
+          aria-label="Alert rule type"
           className="px-3 py-2 rounded-lg border bg-background text-sm"
           value={ruleType}
           onChange={(e) => setRuleType(e.target.value as "threshold" | "anomaly")}
@@ -198,6 +200,7 @@ export function AlertsPage() {
         {ruleType === "threshold" ? (
           <>
             <select
+              aria-label="Threshold comparison operator"
               className="px-3 py-2 rounded-lg border bg-background text-sm"
               value={comparisonOp}
               onChange={(e) => setComparisonOp(e.target.value)}
@@ -210,6 +213,7 @@ export function AlertsPage() {
             <input
               type="number"
               step="any"
+              aria-label="Threshold value"
               className="px-3 py-2 rounded-lg border bg-background text-sm"
               value={thresholdValue}
               onChange={(e) => setThresholdValue(e.target.value)}
@@ -218,6 +222,7 @@ export function AlertsPage() {
           </>
         ) : (
           <select
+            aria-label="Anomaly detection cadence"
             className="md:col-span-2 px-3 py-2 rounded-lg border bg-background text-sm"
             value={cadence}
             onChange={(e) => setCadence(e.target.value)}

@@ -29,6 +29,7 @@ import { Switch } from "../../components/ui/switch";
 import { Badge } from "../../components/ui/badge";
 import { Checkbox } from "../../components/ui/checkbox";
 import { toast } from "sonner";
+import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 
 interface WidgetKeyData {
   id: number;
@@ -86,6 +87,7 @@ export function ChatbotWidgetPage() {
   const [isRotating, setIsRotating] = useState(false);
   const [isRevoking, setIsRevoking] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [confirmKeyAction, setConfirmKeyAction] = useState<"rotate" | "toggle" | "delete" | null>(null);
   const [isCreatingKey, setIsCreatingKey] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [copiedSnippet, setCopiedSnippet] = useState(false);
@@ -407,16 +409,20 @@ export function ChatbotWidgetPage() {
   };
 
   // Rotate Key
-  const handleRotateKey = async () => {
+  const handleRotateKey = () => {
     if (!widgetKey) return;
-    const confirmRotate = window.confirm(
-      "Rotate this publishable key? A new public key will be generated immediately.\n\nYour previous key will remain valid for a 24-hour grace window to prevent any downtime while updating host websites."
-    );
-    if (!confirmRotate) return;
+    setConfirmKeyAction("rotate");
+  };
+
+  const executeRotateKey = async () => {
+    if (!widgetKey) return;
 
     setIsRotating(true);
     const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!token) {
+      setIsRotating(false);
+      return;
+    }
 
     try {
       const res = await fetch(`${API_BASE_URL}/api/keys/widget/${widgetKey.id}/rotate`, {
@@ -439,6 +445,7 @@ export function ChatbotWidgetPage() {
       );
       toast.success("Widget key rotated! 24-hour grace window active for old key.");
       setPreviewReloadKey((k) => k + 1);
+      setConfirmKeyAction(null);
     } catch (err) {
       console.error("Key rotation error:", err);
       toast.error("Failed to rotate key");
@@ -448,20 +455,22 @@ export function ChatbotWidgetPage() {
   };
 
   // Revoke / Disable or Re-enable Key
-  const handleToggleKey = async () => {
+  const handleToggleKey = () => {
+    if (!widgetKey) return;
+    setConfirmKeyAction("toggle");
+  };
+
+  const executeToggleKey = async () => {
     if (!widgetKey) return;
     const isCurrentlyEnabled = widgetKey.enabled;
     const actionLabel = isCurrentlyEnabled ? "Revoke / Disable" : "Re-enable";
-    const confirmAction = window.confirm(
-      isCurrentlyEnabled
-        ? "Revoke and disable this widget key? All websites using this key will immediately be blocked with HTTP 403."
-        : "Re-enable this widget key?"
-    );
-    if (!confirmAction) return;
 
     setIsRevoking(true);
     const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!token) {
+      setIsRevoking(false);
+      return;
+    }
 
     try {
       const url = isCurrentlyEnabled
@@ -488,6 +497,7 @@ export function ChatbotWidgetPage() {
       setWidgetKey(updated);
       toast.success(isCurrentlyEnabled ? "Widget key revoked and disabled." : "Widget key re-enabled successfully.");
       setPreviewReloadKey((k) => k + 1);
+      setConfirmKeyAction(null);
     } catch (err: any) {
       console.error("Key toggle error:", err);
       toast.error(err.message || `Failed to ${actionLabel.toLowerCase()} key`);
@@ -497,16 +507,20 @@ export function ChatbotWidgetPage() {
   };
 
   // Delete Key permanently
-  const handleDeleteKey = async () => {
+  const handleDeleteKey = () => {
     if (!widgetKey) return;
-    const confirmDelete = window.confirm(
-      "Are you sure you want to PERMANENTLY DELETE this widget key?\n\nThis cannot be undone. All websites embedding this key will cease to function."
-    );
-    if (!confirmDelete) return;
+    setConfirmKeyAction("delete");
+  };
+
+  const executeDeleteKey = async () => {
+    if (!widgetKey) return;
 
     setIsDeleting(true);
     const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!token) {
+      setIsDeleting(false);
+      return;
+    }
 
     try {
       const res = await fetch(`${API_BASE_URL}/api/keys/widget/${widgetKey.id}`, {
@@ -523,6 +537,7 @@ export function ChatbotWidgetPage() {
       setOriginsList([]);
       setAllowSql(false);
       setAllowedDbIds([]);
+      setConfirmKeyAction(null);
       setPublishedDocIds([]);
       toast.success("Widget key deleted successfully.");
       setPreviewReloadKey((k) => k + 1);
@@ -868,7 +883,7 @@ export function ChatbotWidgetPage() {
         {/* Left Side: Configuration Tabs (7 cols) */}
         <div className="lg:col-span-7 space-y-6">
           <Tabs defaultValue="snippet" className="w-full">
-            <TabsList className="grid grid-cols-5 w-full">
+            <TabsList className="flex flex-wrap h-auto gap-1 sm:grid sm:grid-cols-5 w-full">
               <TabsTrigger value="snippet" className="text-xs gap-1.5">
                 <Code2 className="w-3.5 h-3.5" /> Embed Code
               </TabsTrigger>
@@ -940,7 +955,7 @@ export function ChatbotWidgetPage() {
                   <div className="border-t pt-4 space-y-2">
                     <div className="flex items-center justify-between">
                       <Label className="text-xs font-medium text-slate-700">Optional Fallback: Full Iframe Embed</Label>
-                      <Button size="sm" variant="ghost" className="h-6 text-[11px] text-blue-600 px-2" onClick={copyIframeSnippet}>
+                      <Button size="sm" variant="ghost" className="h-8 text-xs text-primary px-2" onClick={copyIframeSnippet}>
                         {copiedIframe ? "Copied" : "Copy Iframe"}
                       </Button>
                     </div>
@@ -1397,6 +1412,45 @@ export function ChatbotWidgetPage() {
           </Card>
         </div>
       </div>
+
+      <ConfirmActionDialog
+        open={Boolean(confirmKeyAction)}
+        onOpenChange={(open) => !open && setConfirmKeyAction(null)}
+        title={
+          confirmKeyAction === "rotate"
+            ? "Rotate publishable widget key?"
+            : confirmKeyAction === "toggle"
+            ? widgetKey?.enabled
+              ? "Revoke and disable this widget key?"
+              : "Re-enable this widget key?"
+            : "Permanently delete this widget key?"
+        }
+        description={
+          confirmKeyAction === "rotate"
+            ? "A new public key will be generated immediately. Your previous key stays valid for a 24-hour grace window while you update host websites."
+            : confirmKeyAction === "toggle"
+            ? widgetKey?.enabled
+              ? "All websites using this key will immediately receive HTTP 403 until re-enabled."
+              : "Websites embedding this key will be allowed to initiate widget sessions again."
+            : "This cannot be undone. All websites embedding this key will immediately stop functioning."
+        }
+        confirmLabel={
+          confirmKeyAction === "rotate"
+            ? "Rotate Key"
+            : confirmKeyAction === "toggle"
+            ? widgetKey?.enabled
+              ? "Revoke Key"
+              : "Re-enable Key"
+            : "Delete Key"
+        }
+        variant={confirmKeyAction === "toggle" && !widgetKey?.enabled ? "default" : "destructive"}
+        loading={isRotating || isRevoking || isDeleting}
+        onConfirm={() => {
+          if (confirmKeyAction === "rotate") return executeRotateKey();
+          if (confirmKeyAction === "toggle") return executeToggleKey();
+          return executeDeleteKey();
+        }}
+      />
     </div>
   );
 }

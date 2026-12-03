@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { useTheme } from 'next-themes';
 import {
   motion,
   MotionConfig,
@@ -27,6 +28,8 @@ import {
   Play,
   Terminal,
   Layers,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE_URL } from '../config/api';
@@ -84,39 +87,41 @@ function Hero3DStage({ stopMotion }: { stopMotion: boolean }) {
         initial={stopMotion ? false : { opacity: 0, y: 24, scale: 0.98 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
         transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-        className="relative rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_60px_-15px_rgba(15,23,42,0.14)] overflow-hidden"
+        className="relative rounded-2xl border border-border bg-card shadow-[0_24px_60px_-15px_rgba(15,23,42,0.14)] overflow-hidden"
       >
         {/* Window Chrome */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-slate-50/90 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-background/90 px-4 py-3">
           <div className="flex items-center gap-2">
             <span className="h-3 w-3 rounded-full bg-slate-300" />
             <span className="h-3 w-3 rounded-full bg-slate-300" />
             <span className="h-3 w-3 rounded-full bg-slate-300" />
-            <span className="ml-3 text-xs font-medium text-slate-500">
+            <span className="ml-3 text-xs font-medium text-muted-foreground">
               DataSpeakAI Workspace · Synthetic Preview
             </span>
           </div>
 
           {/* Interactive Stage Tabs */}
-          <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-200/60 p-1">
+          <div role="tablist" aria-label="Product capability previews" className="flex flex-wrap items-center gap-1 rounded-lg bg-muted p-1">
             {STAGE_TABS.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
                 <button
                   key={tab.id}
                   type="button"
+                  role="tab"
+                  aria-selected={isActive}
                   onClick={() => setActiveTab(tab.id)}
                   className={`relative flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                     isActive
-                      ? 'text-slate-950'
-                      : 'text-slate-600 hover:text-slate-900'
+                      ? 'text-foreground'
+                      : 'text-muted-foreground hover:text-foreground'
                   }`}
                 >
                   {isActive && (
                     <motion.span
                       layoutId="stage-tab-pill"
                       transition={{ type: 'spring', stiffness: 380, damping: 30 }}
-                      className="absolute inset-0 rounded-md bg-white shadow-sm"
+                      className="absolute inset-0 rounded-md bg-card shadow-sm"
                     />
                   )}
                   <span className="relative z-10 flex items-center gap-1.5">
@@ -130,7 +135,7 @@ function Hero3DStage({ stopMotion }: { stopMotion: boolean }) {
         </div>
 
         {/* Stage Body */}
-        <div className="p-5 sm:p-7 bg-white">
+        <div className="p-5 sm:p-7 bg-card">
           <AnimatePresence mode="wait">
             {activeTab === 'sql' && (
               <motion.div
@@ -146,12 +151,12 @@ function Hero3DStage({ stopMotion }: { stopMotion: boolean }) {
                     <div className="text-xs font-semibold uppercase tracking-wider text-blue-700 mb-1.5">
                       Natural Language Query
                     </div>
-                    <p className="text-sm font-medium text-slate-900">
+                    <p className="text-sm font-medium text-foreground">
                       “Show Q3 revenue by region for active enterprise accounts, capped at 100 rows.”
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-slate-200 bg-slate-950 p-4 text-slate-100">
+                  <div className="rounded-xl border border-border bg-slate-950 p-4 text-slate-100">
                     <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
                       <span className="flex items-center gap-1.5 font-mono">
                         <Terminal className="w-3.5 h-3.5 text-blue-400" />
@@ -176,17 +181,17 @@ LIMIT 100;`}
                   </div>
                 </div>
 
-                <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-slate-50/70 p-5">
+                <div className="lg:col-span-7 rounded-xl border border-border bg-background/70 p-5">
                   <div className="flex items-center justify-between mb-4">
                     <div>
-                      <h3 className="text-sm font-semibold text-slate-900">
+                      <h3 className="text-sm font-semibold text-foreground">
                         Q3 Revenue by Region
                       </h3>
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-muted-foreground">
                         Parameterized execution · Read-only connection
                       </p>
                     </div>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-card px-2.5 py-1 text-xs font-medium text-foreground border border-border">
                       <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                       4 regions
                     </span>
@@ -201,8 +206,8 @@ LIMIT 100;`}
                     ].map((row) => (
                       <div key={row.region} className="space-y-1">
                         <div className="flex justify-between text-xs font-medium">
-                          <span className="text-slate-700">{row.region}</span>
-                          <span className="tabular-nums text-slate-950">{row.amount}</span>
+                          <span className="text-foreground">{row.region}</span>
+                          <span className="tabular-nums text-foreground">{row.amount}</span>
                         </div>
                         <div className="h-2.5 w-full rounded-full bg-slate-200/80 overflow-hidden">
                           <motion.div
@@ -229,8 +234,8 @@ LIMIT 100;`}
                 className="grid gap-6 lg:grid-cols-12 text-left"
               >
                 <div className="lg:col-span-5 space-y-3">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                    <div className="text-xs font-semibold text-slate-500 mb-2">
+                  <div className="rounded-xl border border-border bg-background p-4">
+                    <div className="text-xs font-semibold text-muted-foreground mb-2">
                       Indexed Knowledge Base (FAISS)
                     </div>
                     <div className="space-y-2">
@@ -241,21 +246,21 @@ LIMIT 100;`}
                       ].map((doc) => (
                         <div
                           key={doc.name}
-                          className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs"
+                          className="flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-xs"
                         >
-                          <span className="font-medium text-slate-900">{doc.name}</span>
-                          <span className="text-slate-500">{doc.chunks}</span>
+                          <span className="font-medium text-foreground">{doc.name}</span>
+                          <span className="text-muted-foreground">{doc.chunks}</span>
                         </div>
                       ))}
                     </div>
                   </div>
                 </div>
-                <div className="lg:col-span-7 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                <div className="lg:col-span-7 rounded-xl border border-border bg-card p-5 shadow-sm">
                   <div className="text-xs font-semibold uppercase tracking-wider text-blue-700 mb-2">
                     Cited Answer
                   </div>
-                  <p className="text-sm leading-relaxed text-slate-700 mb-4">
-                    Per <span className="font-semibold text-slate-950">Enterprise_SLA_2026.pdf (p. 4)</span>,
+                  <p className="text-sm leading-relaxed text-foreground mb-4">
+                    Per <span className="font-semibold text-foreground">Enterprise_SLA_2026.pdf (p. 4)</span>,
                     dedicated tenant clusters include a 99.95% uptime commitment and automated
                     10-second SQL statement timeouts to prevent runaway analytical queries.
                   </p>
@@ -263,7 +268,7 @@ LIMIT 100;`}
                     <span className="rounded-md bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700 border border-blue-100">
                       Source: Enterprise_SLA_2026.pdf · p.4
                     </span>
-                    <span className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700">
+                    <span className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-foreground">
                       Cosine similarity: 0.91
                     </span>
                   </div>
@@ -278,18 +283,18 @@ LIMIT 100;`}
                 animate={{ opacity: 1, y: 0 }}
                 exit={stopMotion ? undefined : { opacity: 0, y: -8 }}
                 transition={{ duration: 0.25 }}
-                className="rounded-xl border border-slate-200 bg-slate-50 p-6 text-left"
+                className="rounded-xl border border-border bg-background p-6 text-left"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-900">
+                    <h3 className="text-sm font-semibold text-foreground">
                       Catalog-First Schema Introspection
                     </h3>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-muted-foreground">
                       SQLAlchemy 2.0 bulk reflection across PostgreSQL, MySQL, and SQLite
                     </p>
                   </div>
-                  <span className="rounded-md bg-white px-2.5 py-1 text-xs font-medium text-slate-700 border border-slate-200">
+                  <span className="rounded-md bg-card px-2.5 py-1 text-xs font-medium text-foreground border border-border">
                     3 tables · 2 foreign keys
                   </span>
                 </div>
@@ -301,12 +306,12 @@ LIMIT 100;`}
                   ].map((t) => (
                     <div
                       key={t.table}
-                      className="rounded-lg border border-slate-200 bg-white p-3.5 shadow-sm"
+                      className="rounded-lg border border-border bg-card p-3.5 shadow-sm"
                     >
-                      <div className="border-b border-slate-100 pb-2 mb-2 text-xs font-bold text-slate-900 font-mono">
+                      <div className="border-b border-slate-100 pb-2 mb-2 text-xs font-bold text-foreground font-mono">
                         {t.table}
                       </div>
-                      <ul className="space-y-1 text-xs font-mono text-slate-600">
+                      <ul className="space-y-1 text-xs font-mono text-muted-foreground">
                         {t.cols.map((c) => (
                           <li key={c}>{c}</li>
                         ))}
@@ -327,12 +332,12 @@ LIMIT 100;`}
                 className="grid gap-6 lg:grid-cols-12 items-center text-left"
               >
                 <div className="lg:col-span-6 space-y-3">
-                  <h3 className="text-base font-semibold text-slate-900">
+                  <h3 className="text-base font-semibold text-foreground">
                     Embeddable, Origin-Checked AI Assistant
                   </h3>
-                  <p className="text-sm text-slate-600 leading-relaxed">
+                  <p className="text-sm text-muted-foreground leading-relaxed">
                     Drop a single script tag onto any site with a publishable{' '}
-                    <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono text-slate-900">
+                    <code className="rounded bg-slate-100 px-1.5 py-0.5 text-xs font-mono text-foreground">
                       pk_live_...
                     </code>{' '}
                     key. Sessions are signed with HMAC, rate-limited per IP, and streamed over SSE.
@@ -342,19 +347,19 @@ LIMIT 100;`}
                   </div>
                 </div>
                 <div className="lg:col-span-6 flex justify-center">
-                  <div className="w-full max-w-xs rounded-2xl border border-slate-200 bg-white shadow-xl overflow-hidden">
-                    <div className="bg-blue-600 px-4 py-3 text-white flex items-center justify-between">
+                  <div className="w-full max-w-xs rounded-2xl border border-border bg-card shadow-xl overflow-hidden">
+                    <div className="bg-primary px-4 py-3 text-white flex items-center justify-between">
                       <span className="text-sm font-semibold">DataSpeakAI Assistant</span>
                       <span className="h-2 w-2 rounded-full bg-emerald-300" />
                     </div>
-                    <div className="p-4 space-y-3 bg-slate-50 text-xs">
-                      <div className="rounded-lg bg-white p-2.5 border border-slate-200 text-slate-700">
+                    <div className="p-4 space-y-3 bg-background text-xs">
+                      <div className="rounded-lg bg-card p-2.5 border border-border text-foreground">
                         Hi! Ask me anything about our docs or live product data.
                       </div>
-                      <div className="ml-auto max-w-[85%] rounded-lg bg-blue-600 p-2.5 text-white">
+                      <div className="ml-auto max-w-[85%] rounded-lg bg-primary p-2.5 text-white">
                         What is our Q3 enterprise SLA uptime?
                       </div>
-                      <div className="rounded-lg bg-white p-2.5 border border-slate-200 text-slate-700">
+                      <div className="rounded-lg bg-card p-2.5 border border-border text-foreground">
                         99.95% uptime commitment per Enterprise_SLA_2026.pdf.
                       </div>
                     </div>
@@ -371,6 +376,8 @@ LIMIT 100;`}
 
 export function LandingPage() {
   const navigate = useNavigate();
+  const { resolvedTheme, setTheme } = useTheme();
+  const isDark = resolvedTheme === 'dark';
   const reduced = useReducedMotion();
   const [paused, setPaused] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -431,10 +438,10 @@ export function LandingPage() {
 
   return (
     <MotionConfig reducedMotion={stopMotion ? 'always' : 'user'}>
-      <div className="min-h-screen bg-slate-50 text-slate-950 selection:bg-blue-600 selection:text-white">
+      <div className="min-h-screen bg-background text-foreground selection:bg-primary selection:text-white">
         <a
           href="#main"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-lg focus:bg-blue-600 focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white"
         >
           Skip to content
         </a>
@@ -442,9 +449,9 @@ export function LandingPage() {
         {isLoggingIn && (
           <div
             role="status"
-            className="fixed inset-0 z-50 flex items-center justify-center gap-3 bg-white/90 backdrop-blur-sm text-sm font-medium text-slate-900"
+            className="fixed inset-0 z-50 flex items-center justify-center gap-3 bg-background/90 backdrop-blur-sm text-sm font-medium text-foreground"
           >
-            <Sparkles className="w-5 h-5 text-blue-600 animate-spin" />
+            <Sparkles className="w-5 h-5 text-primary animate-spin" />
             Completing secure login…
           </div>
         )}
@@ -453,48 +460,57 @@ export function LandingPage() {
         <header
           className={`sticky top-0 z-40 transition-all duration-200 ${
             hasScrolled
-              ? 'border-b border-slate-200/80 bg-white/85 backdrop-blur-md shadow-sm'
+              ? 'border-b border-border bg-card/85 backdrop-blur-md shadow-sm'
               : 'bg-transparent'
           }`}
         >
           <div className="mx-auto flex max-w-6xl items-center justify-between px-4 sm:px-6 py-3.5">
             <Link
               to="/"
-              className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-950"
+              className="flex items-center gap-2.5 text-lg font-bold tracking-tight text-foreground"
               aria-label="DataSpeakAI home"
             >
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
                 <MessageSquareCode className="w-5 h-5" />
               </span>
               <span>
-                DataSpeak<span className="text-blue-600">AI</span>
+                DataSpeak<span className="text-primary">AI</span>
               </span>
             </Link>
 
             <nav
               id="landing-navigation"
               aria-label="Main navigation"
-              className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600"
+              className="hidden md:flex items-center gap-7 text-sm font-medium text-muted-foreground"
             >
-              <a href="#platform" className="hover:text-slate-950 transition-colors">
+              <a href="#platform" className="hover:text-foreground transition-colors">
                 Platform
               </a>
-              <a href="#security" className="hover:text-slate-950 transition-colors">
+              <a href="#security" className="hover:text-foreground transition-colors">
                 Security
               </a>
-              <a href="#widget" className="hover:text-slate-950 transition-colors">
-                Widget
+              <a href="#widget" className="hover:text-foreground transition-colors">
+                Get Started
               </a>
             </nav>
 
             <div className="flex items-center gap-3">
               <button
                 type="button"
+                aria-label={isDark ? 'Switch to light theme' : 'Switch to dark theme'}
+                onClick={() => setTheme(isDark ? 'light' : 'dark')}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground hover:text-foreground transition-colors"
+              >
+                {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              </button>
+
+              <button
+                type="button"
                 aria-pressed={paused}
                 onClick={() => setPaused(!paused)}
                 disabled={!!reduced}
                 aria-label={paused ? 'Resume animations' : 'Pause animations'}
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-950 disabled:opacity-50"
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground disabled:opacity-50"
               >
                 {stopMotion ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
                 <span>{reduced ? 'Reduced' : paused ? 'Resume' : 'Pause'}</span>
@@ -502,13 +518,13 @@ export function LandingPage() {
 
               <Link
                 to="/login"
-                className="hidden sm:inline-flex text-sm font-medium text-slate-700 hover:text-slate-950 px-3 py-2"
+                className="hidden sm:inline-flex text-sm font-medium text-foreground hover:text-foreground px-3 py-2"
               >
                 Log in
               </Link>
               <Link
                 to="/signup"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm hover:bg-primary/90 transition-colors"
               >
                 Sign up
                 <ArrowUpRight className="w-4 h-4" />
@@ -517,7 +533,7 @@ export function LandingPage() {
               <button
                 id="landing-menu-toggle"
                 type="button"
-                className="md:hidden rounded-lg border border-slate-200 bg-white p-2 text-slate-700"
+                className="md:hidden rounded-lg border border-border bg-card p-2 text-foreground"
                 aria-expanded={menuOpen}
                 aria-controls="mobile-navigation"
                 aria-label={menuOpen ? 'Close navigation' : 'Open navigation'}
@@ -532,33 +548,33 @@ export function LandingPage() {
           {menuOpen && (
             <div
               id="mobile-navigation"
-              className="md:hidden border-t border-slate-200 bg-white px-4 py-4 space-y-3"
+              className="md:hidden border-t border-border bg-card px-4 py-4 space-y-3"
             >
               <a
                 href="#platform"
                 onClick={() => setMenuOpen(false)}
-                className="block text-sm font-medium text-slate-700"
+                className="block text-sm font-medium text-foreground"
               >
                 Platform
               </a>
               <a
                 href="#security"
                 onClick={() => setMenuOpen(false)}
-                className="block text-sm font-medium text-slate-700"
+                className="block text-sm font-medium text-foreground"
               >
                 Security
               </a>
               <a
                 href="#widget"
                 onClick={() => setMenuOpen(false)}
-                className="block text-sm font-medium text-slate-700"
+                className="block text-sm font-medium text-foreground"
               >
                 Widget
               </a>
               <Link
                 to="/login"
                 onClick={() => setMenuOpen(false)}
-                className="block text-sm font-medium text-slate-700"
+                className="block text-sm font-medium text-foreground"
               >
                 Log in
               </Link>
@@ -570,10 +586,10 @@ export function LandingPage() {
           {/* Hero Section */}
           <section className="relative overflow-hidden pt-14 pb-20 sm:pt-20 sm:pb-28 px-4 sm:px-6">
             <div className="mx-auto max-w-4xl text-center">
-              <h1 className="text-4xl sm:text-6xl font-bold tracking-tight text-slate-950 leading-[1.08] text-balance">
+              <h1 className="text-4xl sm:text-6xl font-bold tracking-tight text-foreground leading-[1.08] text-balance">
                 Query your databases and documents in plain English.
               </h1>
-              <p className="mx-auto mt-5 max-w-2xl text-base sm:text-lg text-slate-600 leading-relaxed">
+              <p className="mx-auto mt-5 max-w-2xl text-base sm:text-lg text-muted-foreground leading-relaxed">
                 DataSpeakAI connects PostgreSQL, MySQL, SQLite, and PDF knowledge bases into one
                 tenant-isolated workspace—generating verified SQL, schema ERDs, and cited answers
                 in seconds.
@@ -582,14 +598,14 @@ export function LandingPage() {
               <div className="mt-8 flex flex-wrap items-center justify-center gap-3.5">
                 <Link
                   to="/signup"
-                  className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-semibold text-white shadow-md shadow-blue-600/20 hover:bg-blue-700 transition-all"
+                  className="inline-flex items-center gap-2 rounded-xl bg-primary px-6 py-3.5 text-sm font-semibold text-primary-foreground shadow-md shadow-blue-600/20 hover:bg-primary/90 transition-all"
                 >
                   Start free
                   <ArrowUpRight className="w-4 h-4" />
                 </Link>
                 <Link
                   to="/login"
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-6 py-3.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
+                  className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-6 py-3.5 text-sm font-semibold text-foreground hover:bg-background transition-colors"
                 >
                   Log in to workspace
                 </Link>
@@ -600,13 +616,13 @@ export function LandingPage() {
           </section>
 
           {/* 4 Core Pillars */}
-          <section id="platform" className="py-20 px-4 sm:px-6 bg-white border-y border-slate-200/80">
+          <section id="platform" className="py-20 px-4 sm:px-6 bg-card border-y border-border">
             <div className="mx-auto max-w-6xl">
               <div className="max-w-2xl mb-12">
-                <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-950">
+                <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground">
                   Built for analysts, operators, and engineering teams.
                 </h2>
-                <p className="mt-3 text-base text-slate-600">
+                <p className="mt-3 text-base text-muted-foreground">
                   Every capability is designed for deterministic accuracy and multi-tenant isolation.
                 </p>
               </div>
@@ -614,19 +630,19 @@ export function LandingPage() {
               <div className="grid gap-6 md:grid-cols-2">
                 {[
                   {
-                    icon: <Database className="w-5 h-5 text-blue-600" />,
+                    icon: <Database className="w-5 h-5 text-primary" />,
                     title: 'Natural Language to SQL',
                     desc: 'Connect PostgreSQL, MySQL, or SQLite. Automatic schema introspection and catalog-first ERD mapping turn plain-English questions into parameterized, read-only SQL.',
                   },
                   {
                     icon: <FileText className="w-5 h-5 text-indigo-600" />,
-                    title: 'Multi-Modal RAG Knowledge Base',
-                    desc: 'Upload PDFs and documents. LangChain chunking, FAISS vector search, pdfplumber table extraction, and Gemini Vision OCR deliver cited answers.',
+                    title: 'Multi-Modal Document Knowledge Base',
+                    desc: 'Upload PDFs and business documents. Intelligent chunking, semantic vector search, table extraction, and visual OCR deliver cited answers.',
                   },
                   {
                     icon: <BarChart3 className="w-5 h-5 text-cyan-600" />,
                     title: 'Interactive Schema & Insights',
-                    desc: 'Explore table relationships visually with @xyflow/react ERDs, inspect 100-row previews safely, and stream token-level explanations.',
+                    desc: 'Explore table relationships visually with interactive ERDs, inspect 100-row previews safely, and stream real-time explanations.',
                   },
                   {
                     icon: <MessageSquareCode className="w-5 h-5 text-emerald-600" />,
@@ -638,13 +654,13 @@ export function LandingPage() {
                     key={pillar.title}
                     whileHover={stopMotion ? undefined : { y: -4 }}
                     transition={{ type: 'spring', stiffness: 300, damping: 24 }}
-                    className="rounded-2xl border border-slate-200 bg-slate-50/60 p-7 hover:bg-white hover:shadow-lg hover:shadow-slate-900/5 transition-all"
+                    className="rounded-2xl border border-border bg-muted/40 p-7 hover:bg-card hover:shadow-lg hover:shadow-slate-900/5 transition-all"
                   >
-                    <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-white border border-slate-200 shadow-sm">
+                    <div className="mb-4 inline-flex h-11 w-11 items-center justify-center rounded-xl bg-card border border-border shadow-sm">
                       {pillar.icon}
                     </div>
-                    <h3 className="text-lg font-semibold text-slate-950">{pillar.title}</h3>
-                    <p className="mt-2 text-sm leading-relaxed text-slate-600">{pillar.desc}</p>
+                    <h3 className="text-lg font-semibold text-foreground">{pillar.title}</h3>
+                    <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{pillar.desc}</p>
                   </motion.div>
                 ))}
               </div>
@@ -652,7 +668,7 @@ export function LandingPage() {
           </section>
 
           {/* Security & Guardrails */}
-          <section id="security" className="py-20 px-4 sm:px-6 bg-slate-50">
+          <section id="security" className="py-20 px-4 sm:px-6 bg-background">
             <div className="mx-auto max-w-6xl">
               <div className="rounded-3xl bg-slate-950 text-white p-8 sm:p-12 shadow-xl">
                 <div className="max-w-2xl mb-10">
@@ -699,26 +715,26 @@ export function LandingPage() {
           </section>
 
           {/* Final CTA */}
-          <section id="widget" className="py-20 px-4 sm:px-6 bg-white border-t border-slate-200/80">
+          <section id="widget" className="py-20 px-4 sm:px-6 bg-card border-t border-border">
             <div className="mx-auto max-w-3xl text-center">
-              <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-950">
+              <h2 className="text-3xl sm:text-4xl font-bold tracking-tight text-foreground">
                 Ready to make your data speak?
               </h2>
-              <p className="mt-4 text-base text-slate-600">
+              <p className="mt-4 text-base text-muted-foreground">
                 Create your workspace, connect a database or upload a PDF, and run your first
                 natural-language query in minutes.
               </p>
               <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
                 <Link
                   to="/signup"
-                  className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-7 py-3.5 text-sm font-semibold text-white shadow-md shadow-blue-600/20 hover:bg-blue-700 transition-colors"
+                  className="inline-flex items-center gap-2 rounded-xl bg-primary px-7 py-3.5 text-sm font-semibold text-primary-foreground shadow-md shadow-blue-600/20 hover:bg-primary/90 transition-colors"
                 >
                   Sign up free
                   <ArrowUpRight className="w-4 h-4" />
                 </Link>
                 <Link
                   to="/login"
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-7 py-3.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 transition-colors"
+                  className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-7 py-3.5 text-sm font-semibold text-foreground hover:bg-background transition-colors"
                 >
                   Log in
                 </Link>
@@ -727,17 +743,17 @@ export function LandingPage() {
           </section>
         </main>
 
-        <footer className="border-t border-slate-200 bg-slate-50 py-8 px-4 sm:px-6">
-          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
-            <div className="flex items-center gap-2 font-semibold text-slate-800">
-              <MessageSquareCode className="w-4 h-4 text-blue-600" />
+        <footer className="border-t border-border bg-background py-8 px-4 sm:px-6">
+          <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 text-xs text-muted-foreground">
+            <div className="flex items-center gap-2 font-semibold text-foreground">
+              <MessageSquareCode className="w-4 h-4 text-primary" />
               DataSpeakAI
             </div>
             <div className="flex items-center gap-6">
-              <Link to="/login" className="hover:text-slate-900">
+              <Link to="/login" className="hover:text-foreground">
                 Log in
               </Link>
-              <Link to="/signup" className="hover:text-slate-900">
+              <Link to="/signup" className="hover:text-foreground">
                 Sign up
               </Link>
             </div>

@@ -1,7 +1,7 @@
 // @ts-nocheck
 import React, { useState, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import html2canvas from 'html2canvas';
+import { motion, AnimatePresence } from 'motion/react';
+import { useTheme as useNextTheme } from 'next-themes';
 import {
   BarChart, Bar, LineChart, Line, AreaChart, Area,
   XAxis, YAxis, CartesianGrid, Tooltip, 
@@ -16,7 +16,11 @@ import {
   LayoutGrid, Filter, Database, Check, RefreshCw,
   Moon, Download, ArrowLeft
 } from 'lucide-react';
-const useTheme = () => ({ darkMode: false, toggleTheme: () => {} });
+const useTheme = () => {
+  const { resolvedTheme, setTheme } = useNextTheme();
+  const darkMode = resolvedTheme === 'dark';
+  return { darkMode, toggleTheme: () => setTheme(darkMode ? 'light' : 'dark') };
+};
 
 const DATASPEAK_THEME = {
   bg: '#f8fafc',
@@ -349,6 +353,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
       const actionBtns = container.querySelectorAll('.status-pills button, .download-chart-btn, .filter-btn, .back-btn');
       actionBtns.forEach(btn => { btn.style.opacity = '0'; });
 
+      const { default: html2canvas } = await import('html2canvas');
       const canvas = await html2canvas(container, {
         backgroundColor: darkMode ? '#06070f' : '#ffffff',
         scale: 2, // Crisp High-DPI export
@@ -673,22 +678,24 @@ export const DataSpeakDashboard: React.FC<any> = ({
                           zIndex: 999, width: '180px', maxHeight: '200px', overflowY: 'auto', padding: '6px 0'
                         }}
                       >
-                        <div
+                        <button
+                          type="button"
                           onClick={() => handleFilterClick(col, null)}
-                          className="filter-dd-item"
+                          className="filter-dd-item w-full text-left"
                         >
                           All
                           {!selectedVal && <Check size={12} color="#00c2cb" />}
-                        </div>
+                        </button>
                         {getFilterOptions(col).map(val => (
-                          <div
+                          <button
+                            type="button"
                             key={val}
                             onClick={() => handleFilterClick(col, val)}
-                            className="filter-dd-item"
+                            className="filter-dd-item w-full text-left"
                           >
                             {val}
                             {String(selectedVal) === String(val) && <Check size={12} color="#00c2cb" />}
-                          </div>
+                          </button>
                         ))}
                       </motion.div>
                     )}
@@ -1211,6 +1218,7 @@ const renderRecharts = (c, color, filteredRows = []) => {
       });
 
       return (
+        <div className="w-full h-full overflow-x-auto">
         <table className="heat-table" style={{ width: '100%', height: '100%' }}>
           <thead>
             <tr>
@@ -1237,6 +1245,7 @@ const renderRecharts = (c, color, filteredRows = []) => {
             ))}
           </tbody>
         </table>
+        </div>
       );
     }
 

@@ -13,7 +13,7 @@ export const TableNode = memo(({ data, selected }: NodeProps<any>) => {
       tabIndex={0}
       role="button"
       aria-label={`Table node: ${table.name}`}
-      className={`min-w-[240px] max-w-[320px] rounded-lg border bg-white dark:bg-slate-900 shadow-md transition-all duration-150 outline-none select-none text-xs ${
+      className={`min-w-[240px] max-w-[320px] rounded-lg border bg-card shadow-md transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring select-none text-xs ${
         selected
           ? "ring-2 ring-indigo-500 border-indigo-500 shadow-indigo-100 dark:shadow-indigo-950"
           : "border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700"

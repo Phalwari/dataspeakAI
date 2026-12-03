@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import { API_BASE_URL } from "../../config/api";
+import { toast } from "sonner";
+import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 import { Plus, Copy, RefreshCw, Trash2, Eye, EyeOff, Check } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
@@ -34,6 +36,8 @@ export function ApiKeysPage() {
   const [description, setDescription] = useState("");
   const [newGeneratedKey, setNewGeneratedKey] = useState<string | null>(null);
   const [copiedNewKey, setCopiedNewKey] = useState(false);
+  const [pendingAction, setPendingAction] = useState<{ type: "revoke" | "delete"; apiKey: any } | null>(null);
+  const [isMutating, setIsMutating] = useState(false);
 
   const fetchApiKeys = async () => {
     const token = localStorage.getItem("token");
@@ -77,46 +81,54 @@ export function ApiKeysPage() {
         setNewGeneratedKey(data.key);
         setName("");
         setDescription("");
+        toast.success(`API key "${name}" generated`);
         fetchApiKeys();
+      } else {
+        const err = await response.json().catch(() => ({}));
+        toast.error(err.detail || "Failed to generate API key");
       }
     } catch (error) {
       console.error("Failed to generate API key:", error);
+      toast.error("Failed to generate API key");
     }
   };
 
-  const handleRevokeKey = async (id: number) => {
+  const handleConfirmKeyAction = async () => {
+    if (!pendingAction) return;
     const token = localStorage.getItem("token");
     if (!token) return;
 
+    const { type, apiKey } = pendingAction;
+    setIsMutating(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/keys/${id}/revoke`, {
-        method: "PUT",
-        headers: { "Authorization": `Bearer ${token}` }
-      });
+      const response =
+        type === "revoke"
+          ? await fetch(`${API_BASE_URL}/api/keys/${apiKey.id}/revoke`, {
+              method: "PUT",
+              headers: { "Authorization": `Bearer ${token}` },
+            })
+          : await fetch(`${API_BASE_URL}/api/keys/${apiKey.id}`, {
+              method: "DELETE",
+              headers: { "Authorization": `Bearer ${token}` },
+            });
 
       if (response.ok) {
+        toast.success(
+          type === "revoke"
+            ? `API key "${apiKey.name}" revoked`
+            : `API key "${apiKey.name}" deleted`
+        );
+        setPendingAction(null);
         fetchApiKeys();
+      } else {
+        const err = await response.json().catch(() => ({}));
+        toast.error(err.detail || `Failed to ${type} API key`);
       }
     } catch (error) {
-      console.error("Failed to revoke API key:", error);
-    }
-  };
-
-  const handleDeleteKey = async (id: number) => {
-    const token = localStorage.getItem("token");
-    if (!token) return;
-
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/keys/${id}`, {
-        method: "DELETE",
-        headers: { "Authorization": `Bearer ${token}` }
-      });
-
-      if (response.ok) {
-        fetchApiKeys();
-      }
-    } catch (error) {
-      console.error("Failed to delete API key:", error);
+      console.error(`Failed to ${type} API key:`, error);
+      toast.error(`Failed to ${type} API key`);
+    } finally {
+      setIsMutating(false);
     }
   };
 
@@ -145,6 +157,7 @@ export function ApiKeysPage() {
   };
 
   const activeKeysCount = apiKeys.filter(k => k.status === 'active').length;
+  const revokedKeysCount = apiKeys.filter(k => k.status === 'revoked').length;
   const totalRequestsCount = apiKeys.reduce((acc, curr) => acc + (curr.total_requests || 0), 0);
 
   return (
@@ -152,7 +165,7 @@ export function ApiKeysPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold mb-2">API Keys</h1>
-          <p className="text-gray-600">
+          <p className="text-muted-foreground">
             Manage your API keys for accessing the chatbot platform
           </p>
         </div>
@@ -182,7 +195,7 @@ export function ApiKeysPage() {
                     API Key Generated Successfully
                   </DialogTitle>
                   <DialogDescription>
-                    Please copy your new API key now. For your security, this key will <strong>never be shown again</strong>.
+                    Copy your new API key now and store it securely. You can mask, reveal, or revoke this key anytime from the keys table.
                   </DialogDescription>
                 </DialogHeader>
 
@@ -296,20 +309,20 @@ export function ApiKeysPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <Card>
           <CardContent className="p-6">
-            <p className="text-sm text-gray-600 mb-2">Active Keys</p>
+            <p className="text-sm text-muted-foreground mb-2">Active Keys</p>
             <p className="text-3xl font-bold">{activeKeysCount}</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-6">
-            <p className="text-sm text-gray-600 mb-2">Total Requests</p>
+            <p className="text-sm text-muted-foreground mb-2">Total Requests</p>
             <p className="text-3xl font-bold">{totalRequestsCount.toLocaleString()}</p>
           </CardContent>
         </Card>
         <Card>
           <CardContent className="p-6">
-            <p className="text-sm text-gray-600 mb-2">Requests Today</p>
-            <p className="text-3xl font-bold">1,234</p>
+            <p className="text-sm text-muted-foreground mb-2">Revoked Keys</p>
+            <p className="text-3xl font-bold tabular-nums">{revokedKeysCount}</p>
           </CardContent>
         </Card>
       </div>
@@ -333,7 +346,14 @@ export function ApiKeysPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {apiKeys.map((apiKey) => (
+              {!isLoading && apiKeys.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-center py-10 text-muted-foreground">
+                    No API keys generated yet. Click "Generate API Key" to create one.
+                  </TableCell>
+                </TableRow>
+              ) : (
+              apiKeys.map((apiKey) => (
                 <TableRow key={apiKey.id}>
                   <TableCell className="font-medium">{apiKey.name}</TableCell>
                   <TableCell>
@@ -346,7 +366,8 @@ export function ApiKeysPage() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="h-7 w-7"
+                        className="h-8 w-8"
+                        aria-label={visibleKeys.has(apiKey.id) ? `Hide key ${apiKey.name}` : `Reveal key ${apiKey.name}`}
                         onClick={() => toggleKeyVisibility(apiKey.id)}
                       >
                         {visibleKeys.has(apiKey.id) ? (
@@ -368,10 +389,10 @@ export function ApiKeysPage() {
                       </span>
                     )}
                   </TableCell>
-                  <TableCell className="text-sm text-gray-600">
+                  <TableCell className="text-sm text-muted-foreground">
                     {new Date(apiKey.created_at).toLocaleDateString()}
                   </TableCell>
-                  <TableCell className="text-sm text-gray-600">
+                  <TableCell className="text-sm text-muted-foreground">
                     {apiKey.last_used_at ? new Date(apiKey.last_used_at).toLocaleDateString() : "Never"}
                   </TableCell>
                   <TableCell className="text-sm">
@@ -383,6 +404,7 @@ export function ApiKeysPage() {
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8"
+                        aria-label={`Copy API key ${apiKey.name}`}
                         onClick={() => copyToClipboard(apiKey.key, apiKey.id)}
                       >
                         {copiedKey === apiKey.id ? (
@@ -395,7 +417,8 @@ export function ApiKeysPage() {
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8"
-                        onClick={() => handleRevokeKey(apiKey.id)}
+                        aria-label={`Revoke API key ${apiKey.name}`}
+                        onClick={() => setPendingAction({ type: "revoke", apiKey })}
                         disabled={apiKey.status === "revoked"}
                         title="Revoke Key"
                       >
@@ -405,7 +428,8 @@ export function ApiKeysPage() {
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8"
-                        onClick={() => handleDeleteKey(apiKey.id)}
+                        aria-label={`Delete API key ${apiKey.name}`}
+                        onClick={() => setPendingAction({ type: "delete", apiKey })}
                         title="Delete Key"
                       >
                         <Trash2 className="w-4 h-4 text-red-500" />
@@ -413,7 +437,8 @@ export function ApiKeysPage() {
                     </div>
                   </TableCell>
                 </TableRow>
-              ))}
+              ))
+              )}
             </TableBody>
           </Table>
         </CardContent>
@@ -427,11 +452,11 @@ export function ApiKeysPage() {
         <CardContent className="space-y-4">
           <div>
             <h4 className="font-medium mb-2">Authentication</h4>
-            <p className="text-sm text-gray-600 mb-2">
+            <p className="text-sm text-muted-foreground mb-2">
               Include your API key in the request headers:
             </p>
             <pre className="bg-gray-900 text-gray-100 p-4 rounded-lg text-xs overflow-x-auto">
-              {`curl https://api.omniquery.ai/v1/query \\
+              {`curl ${API_BASE_URL}/api/chat \\
   -H "Authorization: Bearer YOUR_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"query": "Show all users"}'`}
@@ -440,12 +465,30 @@ export function ApiKeysPage() {
 
           <div>
             <h4 className="font-medium mb-2">Rate Limits</h4>
-            <p className="text-sm text-gray-600">
+            <p className="text-sm text-muted-foreground">
               Starter plan: 10,000 requests/month • Pro plan: Unlimited requests
             </p>
           </div>
         </CardContent>
       </Card>
+
+      <ConfirmActionDialog
+        open={Boolean(pendingAction)}
+        onOpenChange={(open) => !open && setPendingAction(null)}
+        title={
+          pendingAction?.type === "revoke"
+            ? `Revoke API key "${pendingAction?.apiKey?.name || ""}"?`
+            : `Delete API key "${pendingAction?.apiKey?.name || ""}"?`
+        }
+        description={
+          pendingAction?.type === "revoke"
+            ? "Any external integrations or scripts using this key will immediately lose access."
+            : "This permanently removes the API key and its request history from your workspace. This action cannot be undone."
+        }
+        confirmLabel={pendingAction?.type === "revoke" ? "Revoke Key" : "Delete Key"}
+        loading={isMutating}
+        onConfirm={handleConfirmKeyAction}
+      />
     </div>
   );
 }

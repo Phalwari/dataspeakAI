@@ -59,9 +59,10 @@ export function TableDetailsDrawer({
         </div>
 
         <button
+          type="button"
           onClick={onClose}
           aria-label="Close details panel"
-          className="p-1 rounded-md text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className="h-9 w-9 inline-flex items-center justify-center rounded-md text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
@@ -136,10 +137,11 @@ export function TableDetailsDrawer({
           ) : (
             <div className="space-y-1.5">
               {outboundRels.map((r) => (
-                <div
+                <button
+                  type="button"
                   key={r.id}
                   onClick={() => onSelectTable(r.target_table)}
-                  className="p-2 rounded-lg bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/60 hover:border-indigo-300 dark:hover:border-indigo-700 cursor-pointer transition-colors"
+                  className="w-full text-left p-2 rounded-lg bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/60 hover:border-indigo-300 dark:hover:border-indigo-700 cursor-pointer transition-colors"
                 >
                   <div className="flex items-center justify-between font-medium text-indigo-700 dark:text-indigo-300">
                     <span>{r.target_table}</span>
@@ -152,7 +154,7 @@ export function TableDetailsDrawer({
                   <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
                     ({r.source_columns.join(", ")}) → ({r.target_columns.join(", ")})
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           )}
@@ -172,10 +174,11 @@ export function TableDetailsDrawer({
           ) : (
             <div className="space-y-1.5">
               {inboundRels.map((r) => (
-                <div
+                <button
+                  type="button"
                   key={r.id}
                   onClick={() => onSelectTable(r.source_table)}
-                  className="p-2 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/60 hover:border-emerald-300 dark:hover:border-emerald-700 cursor-pointer transition-colors"
+                  className="w-full text-left p-2 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/60 hover:border-emerald-300 dark:hover:border-emerald-700 cursor-pointer transition-colors"
                 >
                   <div className="flex items-center justify-between font-medium text-emerald-700 dark:text-emerald-300">
                     <span>{r.source_table}</span>
@@ -188,7 +191,7 @@ export function TableDetailsDrawer({
                   <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
                     ({r.source_columns.join(", ")}) → ({r.target_columns.join(", ")})
                   </div>
-                </div>
+                </button>
               ))}
             </div>
           )}

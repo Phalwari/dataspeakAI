@@ -227,8 +227,8 @@ export function LogsPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold mb-1 text-gray-900">Query Logs & Audit History</h1>
-          <p className="text-gray-600 text-sm">
+          <h1 className="text-2xl font-semibold mb-1 text-foreground">Query Logs & Audit History</h1>
+          <p className="text-muted-foreground text-sm">
             Inspect natural language queries, generated SQL execution metrics, and error traces
           </p>
         </div>
@@ -265,8 +265,8 @@ export function LogsPage() {
                 <Clock className="w-5 h-5 text-blue-600" />
               </div>
               <div>
-                <p className="text-sm text-gray-600">Total Queries</p>
-                <p className="text-2xl font-bold text-gray-900">{stats.total_queries.toLocaleString()}</p>
+                <p className="text-sm text-muted-foreground">Total Queries</p>
+                <p className="text-2xl font-bold text-foreground">{stats.total_queries.toLocaleString()}</p>
               </div>
             </div>
           </CardContent>
@@ -279,10 +279,10 @@ export function LogsPage() {
                 <CheckCircle className="w-5 h-5 text-green-600" />
               </div>
               <div>
-                <p className="text-sm text-gray-600">Successful Queries</p>
+                <p className="text-sm text-muted-foreground">Successful Queries</p>
                 <p className="text-2xl font-bold text-green-700">
                   {stats.successful.toLocaleString()}
-                  <span className="text-xs text-gray-500 font-normal ml-2">
+                  <span className="text-xs text-muted-foreground font-normal ml-2">
                     ({stats.success_rate}%)
                   </span>
                 </p>
@@ -298,7 +298,7 @@ export function LogsPage() {
                 <XCircle className="w-5 h-5 text-red-600" />
               </div>
               <div>
-                <p className="text-sm text-gray-600">Failed Queries</p>
+                <p className="text-sm text-muted-foreground">Failed Queries</p>
                 <p className="text-2xl font-bold text-red-700">{stats.failed.toLocaleString()}</p>
               </div>
             </div>
@@ -312,7 +312,7 @@ export function LogsPage() {
                 <Clock className="w-5 h-5 text-purple-600" />
               </div>
               <div>
-                <p className="text-sm text-gray-600">Avg Latency</p>
+                <p className="text-sm text-muted-foreground">Avg Latency</p>
                 <p className="text-2xl font-bold text-purple-700">{stats.avg_response_time_ms} ms</p>
               </div>
             </div>
@@ -325,7 +325,7 @@ export function LogsPage() {
         <CardContent className="p-6">
           <form onSubmit={handleSearchSubmit} className="flex flex-col md:flex-row gap-4">
             <div className="flex-1 relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <Input
                 placeholder="Search by natural question or generated SQL..."
                 className="pl-10"
@@ -382,13 +382,13 @@ export function LogsPage() {
       <Card>
         <CardHeader className="flex flex-row items-center justify-between">
           <CardTitle className="text-base font-semibold">Execution Records ({total})</CardTitle>
-          <div className="text-xs text-gray-500">
+          <div className="text-xs text-muted-foreground">
             Page {page} of {totalPages}
           </div>
         </CardHeader>
         <CardContent>
           {loading ? (
-            <div className="py-16 text-center text-gray-500 space-y-3">
+            <div className="py-16 text-center text-muted-foreground space-y-3">
               <RefreshCw className="w-8 h-8 animate-spin mx-auto text-blue-600" />
               <p className="text-sm font-medium">Loading live execution logs...</p>
             </div>
@@ -408,16 +408,16 @@ export function LogsPage() {
                 <TableBody>
                   {logs.map((log) => (
                     <TableRow key={log.id} className="hover:bg-gray-50/80 transition-colors">
-                      <TableCell className="text-xs text-gray-500 whitespace-nowrap">
+                      <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
                         {log.timestamp || "—"}
                       </TableCell>
                       <TableCell>
                         <div className="space-y-1">
-                          <p className="font-medium text-sm text-gray-900 leading-snug">
+                          <p className="font-medium text-sm text-foreground leading-snug">
                             {log.userQuestion || "Direct Query"}
                           </p>
                           {log.generatedQuery && (
-                            <code className="text-xs bg-gray-50 border border-gray-200 px-2 py-1 rounded text-gray-700 block font-mono overflow-x-auto max-w-xl">
+                            <code className="text-xs bg-gray-50 border border-border px-2 py-1 rounded text-gray-700 block font-mono overflow-x-auto max-w-xl">
                               {log.generatedQuery}
                             </code>
                           )}
@@ -428,9 +428,9 @@ export function LogsPage() {
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="text-xs text-gray-600 font-medium">
+                      <TableCell className="text-xs text-muted-foreground font-medium">
                         <span className="inline-flex items-center gap-1.5">
-                          <Database className="w-3.5 h-3.5 text-gray-400" />
+                          <Database className="w-3.5 h-3.5 text-muted-foreground" />
                           {log.database}
                         </span>
                       </TableCell>
@@ -445,10 +445,10 @@ export function LogsPage() {
                           </span>
                         )}
                       </TableCell>
-                      <TableCell className="text-xs text-gray-600 font-mono">
+                      <TableCell className="text-xs text-muted-foreground font-mono">
                         {log.executionTime}
                       </TableCell>
-                      <TableCell className="text-xs text-gray-600 font-mono">
+                      <TableCell className="text-xs text-muted-foreground font-mono">
                         {log.rows}
                       </TableCell>
                     </TableRow>
@@ -457,10 +457,10 @@ export function LogsPage() {
               </Table>
             </div>
           ) : (
-            <div className="py-16 text-center text-gray-500">
+            <div className="py-16 text-center text-muted-foreground">
               <FileCode2 className="w-10 h-10 text-gray-300 mx-auto mb-2" />
               <p className="font-medium text-base text-gray-800">No Query Logs Found</p>
-              <p className="text-xs text-gray-500 mt-1 max-w-md mx-auto">
+              <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
                 {activeSearch || statusFilter !== "all" || selectedDb !== "all"
                   ? "No logs matched your active filter criteria. Try clearing search filters."
                   : "No queries have been executed by this tenant yet. Execute queries in the Chat workspace to see execution traces."}
@@ -470,8 +470,8 @@ export function LogsPage() {
 
           {/* Pagination Controls */}
           {totalPages > 1 && (
-            <div className="flex items-center justify-between border-t border-gray-100 pt-4 mt-4">
-              <p className="text-xs text-gray-500">
+            <div className="flex items-center justify-between border-t border-border pt-4 mt-4">
+              <p className="text-xs text-muted-foreground">
                 Showing {(page - 1) * limit + 1} to {Math.min(page * limit, total)} of {total} records
               </p>
               <div className="flex items-center gap-2">
