@@ -11,6 +11,11 @@ depends_on = None
 
 
 def upgrade() -> None:
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    if inspector.has_table("message_feedback"):
+        return
+
     op.create_table(
         "message_feedback",
         sa.Column("id", sa.Integer(), primary_key=True, index=True),
@@ -93,8 +98,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("evaluation_runs")
-    op.drop_table("prompt_versions")
-    op.drop_table("evaluation_cases")
-    op.drop_table("evaluation_datasets")
-    op.drop_table("message_feedback")
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    for table_name in ("evaluation_runs", "prompt_versions", "evaluation_cases", "evaluation_datasets", "message_feedback"):
+        if inspector.has_table(table_name):
+            op.drop_table(table_name)
