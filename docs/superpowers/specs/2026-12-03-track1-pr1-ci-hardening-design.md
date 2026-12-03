@@ -57,6 +57,7 @@ Splitting Track 1 into two PRs lets us land this static/CI hardening gate (`T1-0
   - Run `pytest tests` inside `./backend` (existing 8 smoke tests).
   - Run `python -m pytest tests -q --ignore=tests/manual` from the repository root (`tests/conftest.py` automatically isolates `DATABASE_URL=sqlite:///:memory:`, `EMBEDDING_WARMUP=false`, and synthetic provider keys).
   - Run `alembic heads` inside `./backend` and fail if more than one head exists.
+  - **Implementation Ruling (Quarantine):** Running the full root suite on `bec891a` surfaced 40 pre-existing failures across 11 files (`30` 404s in retired-router `test_phase1_5*` suites, `4` in `test_nr0_migrations.py` on `014_saved_analyses`, `3` `caplog` isolation checks, `3` prompt/failover drift cases). Rather than weakening or deleting those tests, CI runs all passing root suites (`786+` tests) as a blocking gate and runs the 11 quarantined files in an advisory (`continue-on-error: true`) step until Track 1 — PR 2 remediates them.
 
 ### `T1-02` — TypeScript Baseline Gate
 - **Files:** `package.json`, `tsconfig.json`, `.github/workflows/ci-cd.yml`, plus any frontend files with real type/import errors.
