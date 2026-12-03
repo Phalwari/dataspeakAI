@@ -49,7 +49,7 @@ export interface TransformOptions {
   direction?: "LR" | "TB";
 }
 
-export interface TableNodeData {
+export interface TableNodeData extends Record<string, unknown> {
   table: ErdTable;
   isLargeSchema: boolean;
   showPkFkOnly: boolean;

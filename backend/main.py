@@ -26,6 +26,8 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+from auth import DEV_DEFAULT_SECRET_KEY, validate_secret_key
+
 # Production security assertion
 if os.getenv("ENVIRONMENT", "").lower() == "production":
     if not os.getenv("WIDGET_HMAC_SECRET"):
@@ -34,9 +36,12 @@ if os.getenv("ENVIRONMENT", "").lower() == "production":
         )
 
 # Check secret key
-SECRET_KEY = os.getenv("SECRET_KEY", "dataspeakai-default-encryption-secret-key-32b")
-if not SECRET_KEY:
-    print("[WARNING] SECRET_KEY environment variable not set. Using fallback for development.")
+if os.getenv("ENVIRONMENT", "").lower() == "production":
+    SECRET_KEY = validate_secret_key(os.getenv("SECRET_KEY"), os.getenv("ENVIRONMENT"))
+else:
+    SECRET_KEY = os.getenv("SECRET_KEY", DEV_DEFAULT_SECRET_KEY)
+    if not os.getenv("SECRET_KEY"):
+        print("[WARNING] SECRET_KEY environment variable not set. Using fallback for development.")
 
 # Startup database check and lifecycle control
 env_mode = os.getenv("ENVIRONMENT", "development").lower()

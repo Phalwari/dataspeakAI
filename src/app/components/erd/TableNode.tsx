@@ -103,16 +103,14 @@ export const TableNode = memo(({ data, selected }: NodeProps<any>) => {
             >
               <div className="flex items-center gap-1.5 overflow-hidden">
                 {col.is_pk && (
-                  <Key
-                    className="w-3 h-3 text-amber-500 shrink-0"
-                    title="Primary Key"
-                  />
+                  <span title="Primary Key" className="inline-flex">
+                    <Key className="w-3 h-3 text-amber-500 shrink-0" />
+                  </span>
                 )}
                 {col.is_fk && (
-                  <Link2
-                    className="w-3 h-3 text-indigo-500 shrink-0"
-                    title="Foreign Key"
-                  />
+                  <span title="Foreign Key" className="inline-flex">
+                    <Link2 className="w-3 h-3 text-indigo-500 shrink-0" />
+                  </span>
                 )}
                 <span
                   className={`truncate ${
