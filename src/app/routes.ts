@@ -5,20 +5,6 @@ import { SignupPage } from "./pages/SignupPage";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { EmailVerificationPage } from "./pages/EmailVerificationPage";
 import { DashboardLayout } from "./components/DashboardLayout";
-import { DashboardOverview } from "./pages/dashboard/DashboardOverview";
-import { DatabasesPage } from "./pages/dashboard/DatabasesPage";
-import { KnowledgeBasePage } from "./pages/dashboard/KnowledgeBasePage";
-import { UploadDocumentsPage } from "./pages/dashboard/UploadDocumentsPage";
-import { AIInsightsPage } from "./pages/dashboard/AIInsightsPage";
-import { ApiKeysPage } from "./pages/dashboard/ApiKeysPage";
-import { ChatbotWidgetPage } from "./pages/dashboard/ChatbotWidgetPage";
-import { ChatPage } from "./pages/dashboard/ChatPage";
-import { UsagePage } from "./pages/dashboard/UsagePage";
-import { LogsPage } from "./pages/dashboard/LogsPage";
-import { SettingsPage } from "./pages/dashboard/SettingsPage";
-import { BusinessInsightsPage } from "./pages/dashboard/BusinessInsightsPage";
-import { CsvAnalyticsPage } from "./pages/dashboard/CsvAnalyticsPage";
-import { AdminPanel } from "./pages/admin/AdminPanel";
 
 export const router = createBrowserRouter([
   {
@@ -47,15 +33,24 @@ export const router = createBrowserRouter([
     children: [
       {
         index: true,
-        Component: DashboardOverview,
+        async lazy() {
+          const mod = await import("./pages/dashboard/DashboardOverview");
+          return { Component: mod.DashboardOverview };
+        },
       },
       {
         path: "chat",
-        Component: ChatPage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/ChatPage");
+          return { Component: mod.ChatPage };
+        },
       },
       {
         path: "databases",
-        Component: DatabasesPage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/DatabasesPage");
+          return { Component: mod.DatabasesPage };
+        },
       },
       {
         path: "databases/:id/erd",
@@ -66,11 +61,17 @@ export const router = createBrowserRouter([
       },
       {
         path: "knowledge-base",
-        Component: KnowledgeBasePage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/KnowledgeBasePage");
+          return { Component: mod.KnowledgeBasePage };
+        },
       },
       {
         path: "knowledge",
-        Component: KnowledgeBasePage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/KnowledgeBasePage");
+          return { Component: mod.KnowledgeBasePage };
+        },
       },
       {
         path: "glossary",
@@ -123,43 +124,73 @@ export const router = createBrowserRouter([
       },
       {
         path: "upload-documents",
-        Component: UploadDocumentsPage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/UploadDocumentsPage");
+          return { Component: mod.UploadDocumentsPage };
+        },
       },
       {
         path: "insights",
-        Component: BusinessInsightsPage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/BusinessInsightsPage");
+          return { Component: mod.BusinessInsightsPage };
+        },
       },
       {
         path: "csv-analytics",
-        Component: CsvAnalyticsPage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/CsvAnalyticsPage");
+          return { Component: mod.CsvAnalyticsPage };
+        },
       },
       {
         path: "ai-insights",
-        Component: AIInsightsPage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/AIInsightsPage");
+          return { Component: mod.AIInsightsPage };
+        },
       },
       {
         path: "api-keys",
-        Component: ApiKeysPage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/ApiKeysPage");
+          return { Component: mod.ApiKeysPage };
+        },
       },
       {
         path: "chatbot",
-        Component: ChatbotWidgetPage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/ChatbotWidgetPage");
+          return { Component: mod.ChatbotWidgetPage };
+        },
       },
       {
         path: "widget",
-        Component: ChatbotWidgetPage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/ChatbotWidgetPage");
+          return { Component: mod.ChatbotWidgetPage };
+        },
       },
       {
         path: "usage",
-        Component: UsagePage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/UsagePage");
+          return { Component: mod.UsagePage };
+        },
       },
       {
         path: "logs",
-        Component: LogsPage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/LogsPage");
+          return { Component: mod.LogsPage };
+        },
       },
       {
         path: "settings",
-        Component: SettingsPage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/SettingsPage");
+          return { Component: mod.SettingsPage };
+        },
       },
       {
         path: "enterprise-identity",
@@ -179,7 +210,9 @@ export const router = createBrowserRouter([
   },
   {
     path: "/admin",
-    Component: AdminPanel,
+    async lazy() {
+      const mod = await import("./pages/admin/AdminPanel");
+      return { Component: mod.AdminPanel };
+    },
   },
 ]);
-
