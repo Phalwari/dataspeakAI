@@ -60,6 +60,50 @@ class ProcessTenantLock:
                 pass
             self.fd = None
 
+
+class RedisTenantLock:
+    """
+    Distributed lock backed by Redis for multi-container index publication.
+    """
+    def __init__(self, redis_url: str, tenant_id: int, model_slug: str, timeout: float = 60.0):
+        import redis
+        self.redis_url = redis_url
+        self.lock_name = f"dataspeak:gen_lock:{tenant_id}:{model_slug}"
+        self.timeout = timeout
+        self._client = redis.from_url(redis_url)
+        self._lock = self._client.lock(self.lock_name, timeout=120, blocking_timeout=timeout)
+
+    def __enter__(self):
+        acquired = self._lock.acquire(blocking=True)
+        if not acquired:
+            raise TimeoutError("Index publication lock is busy; retry the operation")
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        try:
+            self._lock.release()
+        except Exception:
+            pass
+
+
+def acquire_tenant_lock(tenant_id: int, model_slug: str, lock_path: str, timeout: float = 60.0):
+    """
+    Return a RedisTenantLock when Redis is configured via REDIS_URL or CELERY_BROKER_URL,
+    falling back to ProcessTenantLock otherwise.
+    """
+    redis_url = (os.getenv("REDIS_URL") or "").strip()
+    if not redis_url:
+        broker_url = (os.getenv("CELERY_BROKER_URL") or "").strip()
+        if broker_url.startswith(("redis://", "rediss://", "unix://")):
+            redis_url = broker_url
+    if redis_url:
+        return RedisTenantLock(redis_url, tenant_id, model_slug, timeout=timeout)
+    return ProcessTenantLock(lock_path, timeout=timeout)
+
+
+def _is_s3_backend() -> bool:
+    return os.getenv("STORAGE_BACKEND", "local").strip().lower() == "s3"
+
 def get_tenant_generation_lock(tenant_id: int, model_slug: str) -> threading.Lock:
     key = (tenant_id, model_slug)
     with _registry_lock:
@@ -82,13 +126,78 @@ class IndexGenerationManager:
         self.legacy_dir = os.path.join(self.base_dir, f"tenant_{tenant_id}")
         self.pointer_file = os.path.join(self.tenant_dir, "active_generation.json")
         self.lock_file = os.path.join(self.tenant_dir, ".generation.lock")
+        self.s3_prefix = f"indexes/tenant_{tenant_id}_{self.model_slug}"
+        self.s3_pointer_key = f"{self.s3_prefix}/active_generation.json"
+
+    def _is_complete_generation_dir(self, gen_path: str) -> bool:
+        return (
+            os.path.isdir(gen_path)
+            and os.path.exists(os.path.join(gen_path, "index.faiss"))
+            and os.path.exists(os.path.join(gen_path, "bm25.pkl"))
+        )
+
+    def _hydrate_generation_from_s3(self, gen_name: str, pointer_bytes: bytes) -> Optional[str]:
+        if not isinstance(gen_name, str) or not gen_name or "/" in gen_name or "\\" in gen_name or ".." in gen_name:
+            return None
+        from services.storage import get_storage_service
+
+        gen_path = os.path.join(self.tenant_dir, gen_name)
+        hydrate_lock = get_tenant_generation_lock(self.tenant_id, f"hydrate_{self.model_slug}_{gen_name}")
+        with hydrate_lock:
+            if self._is_complete_generation_dir(gen_path):
+                return gen_path
+
+            os.makedirs(self.tenant_dir, exist_ok=True)
+            hydrating_dir = os.path.join(self.tenant_dir, f".hydrating_{uuid.uuid4().hex[:12]}")
+            os.makedirs(hydrating_dir, exist_ok=True)
+            try:
+                storage = get_storage_service()
+                ok = storage.download_directory(f"{self.s3_prefix}/{gen_name}", hydrating_dir)
+                if not ok or not self._is_complete_generation_dir(hydrating_dir):
+                    shutil.rmtree(hydrating_dir, ignore_errors=True)
+                    return None
+                try:
+                    os.replace(hydrating_dir, gen_path)
+                except OSError:
+                    if self._is_complete_generation_dir(gen_path):
+                        shutil.rmtree(hydrating_dir, ignore_errors=True)
+                    else:
+                        raise
+                temp_pointer = os.path.join(self.tenant_dir, f"active_generation_{uuid.uuid4().hex[:8]}.tmp")
+                with open(temp_pointer, "wb") as f:
+                    f.write(pointer_bytes)
+                os.replace(temp_pointer, self.pointer_file)
+                return gen_path
+            except Exception:
+                shutil.rmtree(hydrating_dir, ignore_errors=True)
+                raise
 
     def get_active_generation_path(self) -> Tuple[str, bool]:
         """
         Returns (path, exists).
-        If active_generation.json exists, returns the directory of the active generation.
+        In S3 mode, reads active_generation.json from storage_service and hydrates locally on cache miss.
+        If active_generation.json exists locally, returns the directory of the active generation.
         Falls back to tenant_dir if index.faiss exists there, then legacy_dir.
         """
+        if _is_s3_backend():
+            try:
+                from services.storage import get_storage_service
+                storage = get_storage_service()
+                pointer_bytes = storage.get_bytes(self.s3_pointer_key)
+                if pointer_bytes is not None:
+                    data = json.loads(pointer_bytes.decode("utf-8"))
+                    gen_name = data.get("active_generation")
+                    if gen_name:
+                        gen_path = os.path.join(self.tenant_dir, gen_name)
+                        if self._is_complete_generation_dir(gen_path):
+                            return gen_path, True
+                        hydrated = self._hydrate_generation_from_s3(gen_name, pointer_bytes)
+                        if hydrated is not None:
+                            return hydrated, True
+            except Exception as e:
+                print(f"[IndexGenerationManager] Failed hydrating active generation from S3: {e}")
+            return self.tenant_dir, False
+
         if os.path.exists(self.pointer_file):
             try:
                 with open(self.pointer_file, "r", encoding="utf-8") as f:
@@ -124,7 +233,7 @@ class IndexGenerationManager:
         from langchain_community.vectorstores import FAISS
 
         thread_lock = get_tenant_generation_lock(self.tenant_id, self.model_slug)
-        with thread_lock, ProcessTenantLock(self.lock_file):
+        with thread_lock, acquire_tenant_lock(self.tenant_id, self.model_slug, self.lock_file):
             os.makedirs(self.tenant_dir, exist_ok=True)
             staging_root = os.path.join(self.tenant_dir, ".staging")
             os.makedirs(staging_root, exist_ok=True)
@@ -224,9 +333,17 @@ class IndexGenerationManager:
                     "published_at": time.time(),
                     "chunk_count": len(generation_chunks)
                 }
+                pointer_payload = json.dumps(pointer_data, indent=2).encode("utf-8")
+
+                if _is_s3_backend():
+                    from services.storage import get_storage_service
+                    storage = get_storage_service()
+                    storage.upload_directory(target_gen_dir, f"{self.s3_prefix}/{gen_id}")
+                    storage.put_bytes(self.s3_pointer_key, pointer_payload, content_type="application/json")
+
                 temp_pointer = os.path.join(self.tenant_dir, f"active_generation_{gen_id}.tmp")
-                with open(temp_pointer, "w", encoding="utf-8") as f:
-                    json.dump(pointer_data, f, indent=2)
+                with open(temp_pointer, "wb") as f:
+                    f.write(pointer_payload)
                 os.replace(temp_pointer, self.pointer_file)
 
                 # Sync index files into tenant_dir directly for backwards compatibility
@@ -243,6 +360,9 @@ class IndexGenerationManager:
                     os.makedirs(self.legacy_dir, exist_ok=True)
                     shutil.copy2(src_bm25, legacy_bm25)
 
+                if _is_s3_backend():
+                    self._prune_old_generations(keep=3, active_gen=gen_id)
+
                 # Readers can have pinned an older generation. Retention/cleanup
                 # is an explicit reconciliation operation, not part of publication.
 
@@ -255,14 +375,28 @@ class IndexGenerationManager:
 
     def _prune_old_generations(self, keep: int = 3, active_gen: Optional[str] = None):
         try:
-            entries = [
-                d for d in os.listdir(self.tenant_dir)
-                if d.startswith("gen_") and os.path.isdir(os.path.join(self.tenant_dir, d))
-            ]
-            entries.sort(reverse=True)
-            to_delete = entries[keep:]
-            for old_gen in to_delete:
-                if old_gen != active_gen:
-                    shutil.rmtree(os.path.join(self.tenant_dir, old_gen), ignore_errors=True)
+            if os.path.isdir(self.tenant_dir):
+                entries = [
+                    d for d in os.listdir(self.tenant_dir)
+                    if d.startswith("gen_") and os.path.isdir(os.path.join(self.tenant_dir, d))
+                ]
+                entries.sort(reverse=True)
+                to_delete = entries[keep:]
+                for old_gen in to_delete:
+                    if old_gen != active_gen:
+                        shutil.rmtree(os.path.join(self.tenant_dir, old_gen), ignore_errors=True)
+            if _is_s3_backend():
+                from services.storage import get_storage_service
+                storage = get_storage_service()
+                prefixes = storage.list_prefixes(f"{self.s3_prefix}/")
+                s3_gens = [
+                    p.rstrip("/").split("/")[-1]
+                    for p in prefixes
+                    if p.rstrip("/").split("/")[-1].startswith("gen_")
+                ]
+                s3_gens.sort(reverse=True)
+                for old_gen in s3_gens[keep:]:
+                    if old_gen != active_gen:
+                        storage.delete_prefix(f"{self.s3_prefix}/{old_gen}/")
         except Exception as e:
             print(f"[IndexGenerationManager] Generation prune note: {e}")

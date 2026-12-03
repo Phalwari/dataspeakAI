@@ -68,11 +68,25 @@ def _reconcile_generation(db, tenant_id, model_name, dry_run):
     expected = {(m["chunk_id"], m["document_id"], m["version"], hashlib.sha256(t.encode("utf-8")).hexdigest())
                 for t, m in zip(texts, metadata)}
     try:
-        pointer = json.loads(Path(manager.pointer_file).read_text(encoding="utf-8"))
-        name = pointer["active_generation"]
-        if not isinstance(name, str) or not re.fullmatch(r"gen_\d+_[a-f0-9]+", name):
-            raise ValueError("Invalid generation name")
-        active = Path(manager.tenant_dir) / name
+        if os.getenv("STORAGE_BACKEND", "local").strip().lower() == "s3":
+            from services.storage import get_storage_service
+            pointer_bytes = get_storage_service().get_bytes(manager.s3_pointer_key)
+            if pointer_bytes is None:
+                raise ValueError("Missing S3 active generation pointer")
+            pointer = json.loads(pointer_bytes.decode("utf-8"))
+            name = pointer["active_generation"]
+            if not isinstance(name, str) or not re.fullmatch(r"gen_\d+_[a-f0-9]+", name):
+                raise ValueError("Invalid generation name")
+            active_path, active_exists = manager.get_active_generation_path()
+            if not active_exists:
+                raise ValueError("Missing active generation")
+            active = Path(active_path)
+        else:
+            pointer = json.loads(Path(manager.pointer_file).read_text(encoding="utf-8"))
+            name = pointer["active_generation"]
+            if not isinstance(name, str) or not re.fullmatch(r"gen_\d+_[a-f0-9]+", name):
+                raise ValueError("Invalid generation name")
+            active = Path(manager.tenant_dir) / name
         if not all((active / filename).is_file() for filename in ("index.faiss", "index.pkl", "bm25.pkl", "manifest.json")):
             raise ValueError("Incomplete generation")
         manifest = json.loads((active / "manifest.json").read_text(encoding="utf-8"))
