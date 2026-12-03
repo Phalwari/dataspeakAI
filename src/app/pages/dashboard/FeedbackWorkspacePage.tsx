@@ -283,6 +283,7 @@ export function FeedbackWorkspacePage() {
         <div className="space-y-4">
           <div className="flex items-center gap-3">
             <select
+              aria-label="Filter feedback by status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="px-3 py-2 border rounded-lg text-sm bg-white dark:bg-slate-900"
@@ -295,8 +296,8 @@ export function FeedbackWorkspacePage() {
               <option value="promoted">Promoted</option>
             </select>
           </div>
-          <div className="bg-white dark:bg-slate-900 border rounded-xl overflow-hidden">
-            <table className="w-full text-sm text-left">
+          <div className="bg-card border border-border rounded-xl overflow-x-auto">
+            <table className="w-full text-sm text-left min-w-[640px]">
               <thead className="bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                 <tr>
                   <th className="p-3">ID</th>
@@ -380,6 +381,7 @@ export function FeedbackWorkspacePage() {
         <div className="space-y-4">
           <form onSubmit={handleCreateDataset} className="flex gap-2">
             <input
+              aria-label="New evaluation dataset name"
               value={newDatasetName}
               onChange={(e) => setNewDatasetName(e.target.value)}
               placeholder="New evaluation dataset name..."
@@ -421,18 +423,21 @@ export function FeedbackWorkspacePage() {
             <h3 className="font-semibold text-sm">Create Draft Prompt Version</h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <input
+                aria-label="Prompt name"
                 value={newPromptName}
                 onChange={(e) => setNewPromptName(e.target.value)}
                 placeholder="Prompt name"
                 className="px-3 py-2 border rounded-lg text-sm"
               />
               <input
+                aria-label="Prompt version tag"
                 value={newPromptTag}
                 onChange={(e) => setNewPromptTag(e.target.value)}
                 placeholder="Version tag (e.g. v2.1)"
                 className="px-3 py-2 border rounded-lg text-sm"
               />
               <input
+                aria-label="Prompt model name"
                 value={newPromptModel}
                 onChange={(e) => setNewPromptModel(e.target.value)}
                 placeholder="Model name"
@@ -440,6 +445,7 @@ export function FeedbackWorkspacePage() {
               />
             </div>
             <textarea
+              aria-label="Prompt template text"
               value={newPromptText}
               onChange={(e) => setNewPromptText(e.target.value)}
               placeholder="Prompt template text..."
@@ -457,6 +463,7 @@ export function FeedbackWorkspacePage() {
             </h3>
             <div className="flex flex-wrap gap-2">
               <select
+                aria-label="Select evaluation dataset"
                 value={selectedDatasetId}
                 onChange={(e) => setSelectedDatasetId(e.target.value ? Number(e.target.value) : "")}
                 className="px-3 py-2 border rounded-lg text-sm"
@@ -467,6 +474,7 @@ export function FeedbackWorkspacePage() {
                 ))}
               </select>
               <select
+                aria-label="Select prompt version"
                 value={selectedPromptId}
                 onChange={(e) => setSelectedPromptId(e.target.value ? Number(e.target.value) : "")}
                 className="px-3 py-2 border rounded-lg text-sm"
@@ -485,6 +493,7 @@ export function FeedbackWorkspacePage() {
               <div className="pt-3 border-t flex flex-wrap items-center gap-2">
                 <GitCompare className="w-4 h-4 text-slate-500" />
                 <select
+                  aria-label="Select baseline evaluation run"
                   value={baselineRunId}
                   onChange={(e) => setBaselineRunId(e.target.value ? Number(e.target.value) : "")}
                   className="px-2 py-1.5 border rounded text-sm"
@@ -495,6 +504,7 @@ export function FeedbackWorkspacePage() {
                   ))}
                 </select>
                 <select
+                  aria-label="Select candidate evaluation run"
                   value={candidateRunId}
                   onChange={(e) => setCandidateRunId(e.target.value ? Number(e.target.value) : "")}
                   className="px-2 py-1.5 border rounded text-sm"
@@ -508,7 +518,7 @@ export function FeedbackWorkspacePage() {
                   Compare
                 </button>
                 {comparison && (
-                  <div className="w-full mt-2 p-3 bg-slate-50 dark:bg-slate-800 rounded-lg text-xs grid grid-cols-4 gap-2">
+                  <div className="w-full mt-2 p-3 bg-muted rounded-lg text-xs grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <div>Quality Δ: <strong>{comparison.deltas.quality_score}</strong></div>
                     <div>Abstention Δ: <strong>{comparison.deltas.abstention_rate}</strong></div>
                     <div>Latency Δ: <strong>{comparison.deltas.avg_latency_ms} ms</strong></div>

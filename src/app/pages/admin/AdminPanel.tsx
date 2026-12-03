@@ -303,11 +303,11 @@ export function AdminPanel() {
       <header className="bg-white border-b border-gray-200 px-6 py-4 sticky top-0 z-10">
         <div className="max-w-7xl mx-auto flex items-center justify-between">
           <div className="flex items-center gap-4">
-            <Link to="/dashboard">
-              <Button variant="ghost" size="icon">
+            <Button asChild variant="ghost" size="icon">
+              <Link to="/dashboard" aria-label="Back to dashboard">
                 <ArrowLeft className="w-5 h-5" />
-              </Button>
-            </Link>
+              </Link>
+            </Button>
             <div>
               <h1 className="text-xl font-semibold text-gray-900">Admin Control Center</h1>
               <p className="text-xs text-gray-500">Platform-wide multi-tenant observability</p>
@@ -472,8 +472,14 @@ export function AdminPanel() {
                     <p className="text-xs text-gray-500">FastAPI ASGI Core Engine</p>
                   </div>
                 </div>
-                <Badge className="bg-green-100 text-green-700 hover:bg-green-100">
-                  Healthy
+                <Badge
+                  className={
+                    health?.status === "healthy"
+                      ? "bg-green-100 text-green-700 hover:bg-green-100"
+                      : "bg-amber-100 text-amber-800 hover:bg-amber-100"
+                  }
+                >
+                  {health?.status === "healthy" ? "Healthy" : health?.status || "Checking"}
                 </Badge>
               </div>
             </div>

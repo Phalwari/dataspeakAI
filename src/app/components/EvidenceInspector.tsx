@@ -145,7 +145,7 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
           </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-2 pt-1">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
           <div className="rounded-lg bg-muted/50 p-2.5">
             <div className="text-[11px] text-muted-foreground">Confidence</div>
             <div className="text-base font-semibold text-foreground">

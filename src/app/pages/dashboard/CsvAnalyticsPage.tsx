@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { motion } from 'framer-motion';
+import { motion } from 'motion/react';
 import { 
   FileSpreadsheet,
   TrendingUp, Sparkles, Brain, Check, BarChart2, Database,
@@ -12,6 +12,7 @@ import { toast } from 'sonner';
 // local auth via token
 import { useAnalytics } from '../../context/AnalyticsContext';
 import DataSpeakDashboard from '../../components/templates/ECommerceTemplate';
+import { ConfirmActionDialog } from '../../components/ConfirmActionDialog';
 
 const pageVariants = {
   initial: { opacity: 0, y: 16 },
@@ -116,21 +117,8 @@ export function CsvAnalyticsPage() {
 
 
   const triggerAnalysisFlow = () => {
-    setAutoGenerateStep('analyzing');
-    setAgAnalysisStep(0);
-    
-    const interval = setInterval(() => {
-      setAgAnalysisStep(prev => {
-        if (prev >= 3) {
-          clearInterval(interval);
-          setTimeout(() => {
-            setAutoGenerateStep(null); // finish analysis
-          }, 600);
-          return 4;
-        }
-        return prev + 1;
-      });
-    }, 900);
+    setAutoGenerateStep(null);
+    setAgAnalysisStep(4);
   };
 
   // Drag & Drop / File Upload handlers
@@ -206,26 +194,41 @@ export function CsvAnalyticsPage() {
     }
   };
 
-  const handleDeleteDataset = async (e: React.MouseEvent, id: any) => {
+  const [datasetToDelete, setDatasetToDelete] = useState<any>(null);
+  const [isDeletingDataset, setIsDeletingDataset] = useState(false);
+
+  const handleDeleteDataset = (e: React.MouseEvent, id: any) => {
     e.stopPropagation(); // prevent select action
-    if (!window.confirm("Are you sure you want to delete this dataset?")) return;
+    setDatasetToDelete(id);
+  };
+
+  const executeDeleteDataset = async () => {
+    if (!datasetToDelete) return;
+    setIsDeletingDataset(true);
 
     try {
-      const res = await fetch(`${API_URL}/files/datasets/${id}`, {
+      const res = await fetch(`${API_URL}/files/datasets/${datasetToDelete}`, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
       });
       if (res.ok) {
+        toast.success('Dataset deleted');
         fetchDatasets();
-        if (selectedDatasetId === id) {
+        if (selectedDatasetId === datasetToDelete) {
           setSelectedDatasetId('');
           setRawData([]);
           setMlData(null);
           setFilename('');
         }
+        setDatasetToDelete(null);
+      } else {
+        toast.error('Failed to delete dataset');
       }
     } catch (err) {
       console.error(err);
+      toast.error('Failed to delete dataset');
+    } finally {
+      setIsDeletingDataset(false);
     }
   };
 
@@ -390,8 +393,16 @@ export function CsvAnalyticsPage() {
                   {datasets.map(ds => (
                     <div 
                       key={ds.id} 
+                      role="button"
+                      tabIndex={0}
                       className="dataset-item"
                       onClick={() => handleSelectDataset(ds)}
+                      onKeyDown={(e) => {
+                        if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                          e.preventDefault();
+                          handleSelectDataset(ds);
+                        }
+                      }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                         <div style={{ width: '36px', height: '36px', borderRadius: '8px', background: 'rgba(0,194,203,0.1)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
@@ -405,6 +416,8 @@ export function CsvAnalyticsPage() {
                         </div>
                       </div>
                       <button 
+                        type="button"
+                        aria-label={`Delete dataset ${ds.name}`}
                         onClick={(e) => handleDeleteDataset(e, ds.id)}
                         style={{ background: 'transparent', border: 'none', cursor: 'pointer', padding: '6px' }}
                         title="Delete dataset"
@@ -546,6 +559,16 @@ export function CsvAnalyticsPage() {
           />
         </div>
       )}
+
+      <ConfirmActionDialog
+        open={Boolean(datasetToDelete)}
+        onOpenChange={(open) => !open && setDatasetToDelete(null)}
+        title="Delete uploaded dataset?"
+        description="This permanently removes the CSV/Excel dataset and its cached analysis. This action cannot be undone."
+        confirmLabel="Delete Dataset"
+        loading={isDeletingDataset}
+        onConfirm={executeDeleteDataset}
+      />
 
     </div>
   );

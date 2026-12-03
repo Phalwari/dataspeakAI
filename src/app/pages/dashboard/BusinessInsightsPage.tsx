@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion, AnimatePresence } from 'motion/react';
 import { useNavigate } from 'react-router';
+import { useTheme } from 'next-themes';
 import { toast } from 'sonner';
-import html2canvas from 'html2canvas';
 // local auth
 // local theme
 import {
@@ -18,11 +18,12 @@ import {
 import { API_BASE_URL } from '../../config/api';
 import { databaseConnectionsAPI } from '../../api/connections';
 import { selectPeriodChart } from '../../utils/insightPeriods';
+import { ConfirmActionDialog } from '../../components/ConfirmActionDialog';
 const API_URL = `${API_BASE_URL}/api`;
 
-// Curated vibrant enterprise chart palette
-const PALETTE = ['#6c47ff', '#00c2cb', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#3b82f6', '#ec4899'];
-const KPI_ACCENTS = ['#6c47ff', '#00c2cb', '#10b981', '#f59e0b', '#8b5cf6', '#3b82f6'];
+// Direction B enterprise chart palette
+const PALETTE = ['#3B5BDB', '#0D9488', '#10B981', '#D97706', '#DC2626', '#7C3AED', '#2563EB', '#0284C7'];
+const KPI_ACCENTS = ['#3B5BDB', '#0D9488', '#10B981', '#D97706', '#7C3AED', '#2563EB'];
 const KPI_REASON_LABELS: Record<string, string> = {
   missing_role: 'Required column missing',
   missing_table: 'Source table unavailable',
@@ -79,25 +80,25 @@ const CustomChartTooltip = ({ active, payload, label }: any) => {
   if (active && payload && payload.length) {
     return (
       <div style={{
-        background: '#ffffff',
-        border: '1px solid #e2e8f0',
+        background: 'var(--card)',
+        border: '1px solid var(--border)',
         borderRadius: '10px',
         padding: '10px 14px',
-        boxShadow: '0 10px 25px rgba(0,0,0,0.08)',
+        boxShadow: 'var(--shadow-md)',
         fontSize: '12px',
-        color: '#0f172a'
+        color: 'var(--foreground)'
       }}>
-        <div style={{ color: '#64748b', fontWeight: 600, marginBottom: '4px' }}>
+        <div style={{ color: 'var(--muted-foreground)', fontWeight: 600, marginBottom: '4px' }}>
           {label}
         </div>
         {payload.map((p: any, i: number) => (
-          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, color: p.color || '#6c47ff' }}>
-            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: p.color || '#6c47ff' }} />
+          <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, color: p.color || 'var(--primary)' }}>
+            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: p.color || 'var(--primary)' }} />
             <span>{p.name || 'Value'}: {typeof p.value === 'number' ? (p.value >= 1000 ? p.value.toLocaleString() : p.value.toFixed(2)) : p.value}</span>
           </div>
         ))}
-        <div style={{ marginTop: '6px', fontSize: '10.5px', color: '#94a3b8', borderTop: '1px solid #f1f5f9', paddingTop: '4px' }}>
-          💡 Click point to inspect underlying records
+        <div style={{ marginTop: '6px', fontSize: '11px', color: 'var(--muted-foreground)', borderTop: '1px solid var(--border)', paddingTop: '4px' }}>
+          Click point to inspect underlying records
         </div>
       </div>
     );
@@ -106,9 +107,9 @@ const CustomChartTooltip = ({ active, payload, label }: any) => {
 };
 
 export function BusinessInsightsPage() {
-  // Business Insights Dashboard (White / Light Mode active)
   const token = localStorage.getItem('token') || localStorage.getItem('access_token') || '';
-  const darkMode = false;
+  const { resolvedTheme } = useTheme();
+  const darkMode = resolvedTheme === 'dark';
   const navigate = useNavigate();
   const headers = useMemo(() => ({ Authorization: `Bearer ${token}` }), [token]);
 
@@ -158,7 +159,7 @@ export function BusinessInsightsPage() {
     if (t.includes('postgres')) return '#8b5cf6';
     if (t.includes('mysql')) return '#3b82f6';
     if (t.includes('mongo')) return '#10b981';
-    return '#6c47ff';
+    return 'var(--primary)';
   };
 
   // Reusable connection fetcher
@@ -197,22 +198,31 @@ export function BusinessInsightsPage() {
     }
   };
 
+  const [connToDelete, setConnToDelete] = useState<{ id: string | number; name: string } | null>(null);
+  const [isDeletingConn, setIsDeletingConn] = useState(false);
+
   // Delete connection action
-  const handleDeleteConnection = async (e: React.MouseEvent, connId: string | number, connName: string) => {
+  const handleDeleteConnection = (e: React.MouseEvent, connId: string | number, connName: string) => {
     e.stopPropagation();
-    if (!window.confirm(`Are you sure you want to remove database connection "${connName}"?`)) {
-      return;
-    }
+    setConnToDelete({ id: connId, name: connName });
+  };
+
+  const executeDeleteConnection = async () => {
+    if (!connToDelete) return;
+    setIsDeletingConn(true);
     try {
-      await databaseConnectionsAPI.deleteConnection(connId);
-      toast.success(`Removed connection "${connName}"`);
-      if (selectedConnection === connId) {
+      await databaseConnectionsAPI.deleteConnection(connToDelete.id);
+      toast.success(`Removed connection "${connToDelete.name}"`);
+      if (selectedConnection === connToDelete.id) {
         setSelectedConnection('');
         setAvailableTables([]);
       }
+      setConnToDelete(null);
       fetchConnectionsList();
     } catch (err: any) {
       toast.error('Failed to delete connection.');
+    } finally {
+      setIsDeletingConn(false);
     }
   };
 
@@ -419,12 +429,13 @@ export function BusinessInsightsPage() {
         (el as HTMLElement).style.visibility = 'hidden';
       });
 
+      const { default: html2canvas } = await import('html2canvas');
       const canvas = await html2canvas(dashboardElem, {
         scale: 2,
         useCORS: true,
         logging: false,
         allowTaint: true,
-        backgroundColor: darkMode ? '#050714' : '#F8FAFC',
+        backgroundColor: darkMode ? '#090C12' : '#F9FAFB',
         windowWidth: 1440
       });
 
@@ -611,52 +622,41 @@ export function BusinessInsightsPage() {
           --bg: #f8fafc;
           --card: #ffffff;
           --card-elevated: #ffffff;
-          --border: #e2e8f0;
-          --border-subtle: #f1f5f9;
-          --text-primary: #0f172a;
-          --text-secondary: #64748b;
-          --text-muted: #94a3b8;
-          --hover-bg: #f1f5f9;
-          --shadow-card: 0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.05);
-          --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.06);
-          --primary: #6c47ff;
-          --primary-light: #f5f3ff;
+          --primary-light: var(--accent);
         }
         .glass-card {
-          background: #ffffff;
-          border: 1px solid #e2e8f0;
-          border-radius: 16px;
+          background: var(--card);
+          border: 1px solid var(--border);
+          border-radius: 14px;
           padding: 22px;
-          box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.05);
+          box-shadow: var(--shadow-card);
           transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease;
         }
         .glass-card:hover {
-          box-shadow: 0 6px 20px rgba(0, 0, 0, 0.06);
+          box-shadow: var(--shadow-md);
         }
         .btn-primary {
-          background: linear-gradient(135deg, #6c47ff, #00c2cb);
-          color: #ffffff;
+          background: var(--primary);
+          color: var(--primary-foreground);
           border: none;
           padding: 10px 18px;
           border-radius: 10px;
-          font-weight: 700;
+          font-weight: 600;
           font-size: 13px;
           cursor: pointer;
           display: inline-flex;
           align-items: center;
           gap: 8px;
-          box-shadow: 0 4px 18px rgba(108, 71, 255, 0.28);
-          transition: all 0.2s ease;
+          transition: opacity 0.15s ease;
           font-family: inherit;
         }
         .btn-primary:hover {
-          transform: translateY(-1.5px);
-          box-shadow: 0 6px 24px rgba(108, 71, 255, 0.38);
+          opacity: 0.92;
         }
         .btn-outline {
-          background: #ffffff;
-          border: 1px solid #e2e8f0;
-          color: #0f172a;
+          background: var(--card);
+          border: 1px solid var(--border);
+          color: var(--foreground);
           padding: 8px 14px;
           border-radius: 10px;
           font-weight: 600;
@@ -669,16 +669,16 @@ export function BusinessInsightsPage() {
           font-family: inherit;
         }
         .btn-outline:hover {
-          background: #f8fafc;
-          border-color: #6c47ff;
-          color: #6c47ff;
+          background: var(--muted);
+          border-color: var(--primary);
+          color: var(--primary);
         }
         .chip {
           padding: 6px 14px;
           border-radius: 20px;
-          border: 1px solid #e2e8f0;
-          background: #ffffff;
-          color: #64748b;
+          border: 1px solid var(--border);
+          background: var(--card);
+          color: var(--muted-foreground);
           font-size: 12px;
           font-weight: 600;
           cursor: pointer;
@@ -688,39 +688,38 @@ export function BusinessInsightsPage() {
           gap: 6px;
         }
         .chip:hover {
-          background: #f1f5f9;
-          color: #0f172a;
+          background: var(--muted);
+          color: var(--foreground);
         }
         .chip.active {
-          background: rgba(108, 71, 255, 0.08);
-          border-color: #6c47ff;
-          color: #6c47ff;
-          box-shadow: 0 0 10px rgba(108,71,255,0.12);
+          background: var(--accent);
+          border-color: var(--primary);
+          color: var(--primary);
         }
         .kpi-interactive-card {
-          background: #ffffff;
-          border: 1px solid #e2e8f0;
-          border-radius: 16px;
+          background: var(--card);
+          border: 1px solid var(--border);
+          border-radius: 14px;
           padding: 20px;
           position: relative;
           overflow: hidden;
           cursor: pointer;
-          box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.05);
+          box-shadow: var(--shadow-card);
           transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
         }
         .kpi-interactive-card:hover {
-          border-color: #6c47ff;
+          border-color: var(--primary);
           transform: translateY(-2px);
-          box-shadow: 0 8px 24px -10px rgba(108,71,255,0.22);
+          box-shadow: var(--shadow-md);
         }
         .kpi-interactive-card.expanded {
-          border-color: #6c47ff;
-          box-shadow: 0 10px 28px -6px rgba(108,71,255,0.25);
+          border-color: var(--primary);
+          box-shadow: var(--shadow-md);
         }
         .drawer-overlay {
           position: fixed;
           inset: 0;
-          background: rgba(15, 23, 42, 0.45);
+          background: rgba(9, 9, 11, 0.5);
           backdrop-filter: blur(4px);
           z-index: 9998;
         }
@@ -730,8 +729,8 @@ export function BusinessInsightsPage() {
           top: 0;
           bottom: 0;
           width: min(520px, 100vw);
-          background: #ffffff;
-          border-left: 1px solid #e2e8f0;
+          background: var(--card);
+          border-left: 1px solid var(--border);
           z-index: 9999;
           display: flex;
           flex-direction: column;
@@ -820,9 +819,17 @@ export function BusinessInsightsPage() {
                     return (
                       <div
                         key={conn.id}
+                        role="button"
+                        tabIndex={0}
                         onClick={() => setSelectedConnection(conn.id)}
+                        onKeyDown={(e) => {
+                          if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                            e.preventDefault();
+                            setSelectedConnection(conn.id);
+                          }
+                        }}
                         style={{
-                          background: isSelected ? 'rgba(108,71,255,0.08)' : 'var(--card-elevated, var(--card))',
+                          background: isSelected ? 'var(--accent)' : 'var(--card-elevated, var(--card))',
                           border: `1.5px solid ${isSelected ? 'var(--primary)' : 'var(--border)'}`,
                           borderRadius: '14px',
                           padding: '16px 18px',
@@ -830,7 +837,7 @@ export function BusinessInsightsPage() {
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          boxShadow: isSelected ? '0 0 0 1px var(--primary), 0 8px 25px rgba(108,71,255,0.18)' : 'none',
+                          boxShadow: isSelected ? '0 0 0 1px var(--primary)' : 'none',
                           transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)'
                         }}
                       >
@@ -970,18 +977,18 @@ export function BusinessInsightsPage() {
             transition={{ duration: 0.28 }}
             aria-live="polite"
             aria-label="Insight analysis progress"
-            style={{ width: '100%', maxWidth: '780px', overflow: 'hidden', background: 'var(--card)', border: '1px solid rgba(108, 71, 255, 0.2)', borderRadius: '20px', boxShadow: '0 18px 44px rgba(15, 23, 42, 0.10)' }}
+            style={{ width: '100%', maxWidth: '780px', overflow: 'hidden', background: 'var(--card)', border: '1px solid var(--border)', borderRadius: '16px', boxShadow: 'var(--shadow-md)' }}
           >
-            <div style={{ padding: '26px 28px 22px', background: 'linear-gradient(135deg, rgba(108, 71, 255, 0.10), rgba(0, 194, 203, 0.08))', borderBottom: '1px solid rgba(108, 71, 255, 0.14)' }}>
+            <div style={{ padding: '26px 28px 22px', background: 'var(--accent)', borderBottom: '1px solid var(--border)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: '16px', alignItems: 'flex-start', flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', gap: '14px', alignItems: 'flex-start' }}>
-                  <div style={{ width: '48px', height: '48px', background: 'linear-gradient(135deg,#6c47ff,#00c2cb)', borderRadius: '14px', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 8px 22px rgba(108,71,255,0.30)', flexShrink: 0 }}>
-                    <Layers size={24} color="#fff" />
+                  <div style={{ width: '48px', height: '48px', background: 'var(--primary)', color: 'var(--primary-foreground)', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    <Layers size={24} />
                   </div>
                   <div>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 8px', borderRadius: '999px', background: 'rgba(108, 71, 255, 0.12)', color: '#6246EA', fontSize: '10px', fontWeight: 800, letterSpacing: '0.08em' }}>
-                      <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#10B981', boxShadow: '0 0 0 4px rgba(16,185,129,0.12)' }} />
-                      PHASE A–F INSIGHT RUN
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 8px', borderRadius: '999px', background: 'var(--card)', color: 'var(--primary)', fontSize: '11px', fontWeight: 700, letterSpacing: '0.04em' }}>
+                      <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#10B981' }} />
+                      LIVE ANALYSIS PIPELINE
                     </div>
                     <h3 style={{ fontSize: '20px', lineHeight: 1.25, fontWeight: 800, color: 'var(--text-primary)', margin: '9px 0 5px', letterSpacing: '-0.02em' }}>
                       Building a trusted view of your data
@@ -1061,11 +1068,11 @@ export function BusinessInsightsPage() {
           animate={{ opacity: 1 }}
           transition={{ duration: 0.3 }}
           style={{
-            background: darkMode ? '#050714' : '#F8FAFC',
-            color: darkMode ? '#F8FAFC' : '#0F172A',
+            background: darkMode ? '#090C12' : '#F9FAFB',
+            color: darkMode ? '#F1F5F9' : '#09090B',
             padding: '28px',
-            borderRadius: '20px',
-            border: `1px solid ${darkMode ? 'rgba(139, 92, 246, 0.25)' : '#E2E8F0'}`
+            borderRadius: '16px',
+            border: `1px solid var(--border)`
           }}
         >
           {/* Dashboard Header Bar - Solid & High Contrast for Both Screen & Export */}
@@ -1220,9 +1227,9 @@ export function BusinessInsightsPage() {
                             style={{
                               padding: '5px 12px',
                               borderRadius: '20px',
-                              border: isActive ? '1px solid #6c47ff' : '1px solid var(--border)',
-                              background: isActive ? 'rgba(108, 71, 255, 0.08)' : 'var(--card)',
-                              color: isActive ? '#6c47ff' : 'var(--text-primary)',
+                              border: isActive ? '1px solid var(--primary)' : '1px solid var(--border)',
+                              background: isActive ? 'var(--accent)' : 'var(--card)',
+                              color: isActive ? 'var(--primary)' : 'var(--foreground)',
                               fontSize: '12px',
                               fontWeight: 600,
                               cursor: 'pointer',
@@ -1311,8 +1318,16 @@ export function BusinessInsightsPage() {
                 return (
                   <div
                     key={idx}
+                    role="button"
+                    tabIndex={0}
                     className={`kpi-interactive-card ${isExpanded ? 'expanded' : ''}`}
                     onClick={() => setExpandedKpi(isExpanded ? null : idx)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setExpandedKpi(isExpanded ? null : idx);
+                      }
+                    }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
                       <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
@@ -1400,6 +1415,7 @@ export function BusinessInsightsPage() {
               </h3>
 
               {periodComparisonData.length > 0 ? (
+                <div className="w-full overflow-x-auto">
                 <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px' }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--border)', textAlign: 'left', color: 'var(--text-secondary)' }}>
@@ -1432,6 +1448,7 @@ export function BusinessInsightsPage() {
                     })}
                   </tbody>
                 </table>
+                </div>
               ) : (
                 <div style={{ color: 'var(--text-secondary)', fontSize: '13px', textAlign: 'center', padding: '30px 0' }}>
                   No historical periods available for comparison.
@@ -1471,9 +1488,10 @@ export function BusinessInsightsPage() {
                     const pct = Math.min(100, Math.max(5, (pVal / maxPerformerVal) * 100));
 
                     return (
-                      <div
+                      <button
+                        type="button"
                         key={idx}
-                        style={{ marginBottom: '12px', cursor: 'pointer' }}
+                        style={{ width: '100%', textAlign: 'left', background: 'transparent', border: 'none', padding: 0, marginBottom: '12px', cursor: 'pointer', display: 'block' }}
                         onClick={() => handleOpenDrilldown(activeTopPerformer, pName)}
                         title={`Click to inspect records for ${pName}`}
                       >
@@ -1486,9 +1504,9 @@ export function BusinessInsightsPage() {
                           </span>
                         </div>
                         <div style={{ height: '7px', background: 'var(--hover-bg, #f1f5f9)', borderRadius: '10px', overflow: 'hidden' }}>
-                          <div style={{ width: `${pct}%`, height: '100%', background: 'linear-gradient(90deg, #6c47ff, #00c2cb)', borderRadius: '10px', transition: 'width 0.4s ease' }} />
+                          <div style={{ width: `${pct}%`, height: '100%', background: 'var(--primary)', borderRadius: '10px', transition: 'width 0.4s ease' }} />
                         </div>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -1598,9 +1616,13 @@ export function BusinessInsightsPage() {
 
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '10px', fontSize: '11px', color: 'var(--text-secondary)' }}>
                       <span>Source: {c.table || 'Relational Federation'}</span>
-                      <span style={{ color: 'var(--primary)', cursor: 'pointer', fontWeight: 600 }} onClick={() => handleOpenDrilldown(c, 'All')}>
+                      <button
+                        type="button"
+                        style={{ background: 'transparent', border: 'none', padding: 0, color: 'var(--primary)', cursor: 'pointer', fontWeight: 600, fontSize: 'inherit' }}
+                        onClick={() => handleOpenDrilldown(c, 'All')}
+                      >
                         Inspect All Records →
-                      </span>
+                      </button>
                     </div>
                   </div>
                 );
@@ -1967,6 +1989,16 @@ export function BusinessInsightsPage() {
           </>
         )}
       </AnimatePresence>
+
+      <ConfirmActionDialog
+        open={Boolean(connToDelete)}
+        onOpenChange={(open) => !open && setConnToDelete(null)}
+        title={`Remove connection "${connToDelete?.name || ""}"?`}
+        description="This disconnects the database from Business Insights and removes its saved credentials. This action cannot be undone."
+        confirmLabel="Remove Connection"
+        loading={isDeletingConn}
+        onConfirm={executeDeleteConnection}
+      />
     </div>
   );
 }

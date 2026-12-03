@@ -36,10 +36,14 @@ export function getWidgetStyles(themeColor: string = "#3b82f6", position: string
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+  .dataspeak-launcher:hover {
+    transform: none;
+  }
+  .dataspeak-typing-dot {
+    animation: none !important;
+  }
+  .dataspeak-window {
+    transition: opacity 0.15s ease !important;
   }
 }
 
@@ -57,7 +61,7 @@ export function getWidgetStyles(themeColor: string = "#3b82f6", position: string
   align-items: center;
   justify-content: center;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2), 0 2px 4px rgba(0, 0, 0, 0.1);
-  transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 0.2s ease;
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.2s ease;
   z-index: 2147483647;
   outline: none;
 }

@@ -463,12 +463,14 @@ export function SavedAnalysesPage() {
             <h2 className="text-lg font-semibold text-slate-900">New Saved Analysis</h2>
             <input
               required
+              aria-label="Analysis title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Analysis title"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
             <textarea
+              aria-label="Analysis description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Description (optional)"
@@ -476,6 +478,7 @@ export function SavedAnalysesPage() {
             />
             <div className="grid grid-cols-2 gap-3">
               <select
+                aria-label="Analysis type"
                 value={analysisType}
                 onChange={(e) => setAnalysisType(e.target.value as any)}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -488,6 +491,7 @@ export function SavedAnalysesPage() {
               </select>
               <input
                 type="number"
+                aria-label="Source ID"
                 value={sourceId}
                 onChange={(e) => setSourceId(e.target.value)}
                 placeholder="Source ID (optional)"
@@ -495,6 +499,7 @@ export function SavedAnalysesPage() {
               />
             </div>
             <select
+              aria-label="Analysis visibility"
               value={visibility}
               onChange={(e) => setVisibility(e.target.value as any)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -543,12 +548,14 @@ export function SavedAnalysesPage() {
               )}
             </div>
             <input
+              aria-label="IANA Timezone"
               value={tz}
               onChange={(e) => setTz(e.target.value)}
               placeholder="IANA Timezone (e.g. America/New_York)"
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
             <select
+              aria-label="Schedule recurrence"
               value={recurrence}
               onChange={(e) => setRecurrence(e.target.value as any)}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
@@ -558,6 +565,7 @@ export function SavedAnalysesPage() {
               <option value="monthly">Monthly</option>
             </select>
             <input
+              aria-label="Recipient emails"
               value={recipientsText}
               onChange={(e) => setRecipientsText(e.target.value)}
               placeholder="Verified tenant emails (comma-separated)"

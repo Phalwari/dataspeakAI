@@ -54,7 +54,7 @@ export const router = createBrowserRouter([
       },
       {
         path: "databases/:id/erd",
-        lazy: async () => {
+        async lazy() {
           const mod = await import("./pages/dashboard/DatabaseErdPage");
           return { Component: mod.DatabaseErdPage };
         },

@@ -49,6 +49,7 @@ import {
   DialogDescription,
 } from "../../components/ui/dialog";
 import { ScrollArea } from "../../components/ui/scroll-area";
+import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 
 export function KnowledgeBasePage() {
   const [searchQuery, setSearchQuery] = useState("");
@@ -74,6 +75,8 @@ export function KnowledgeBasePage() {
   const [minPage, setMinPage] = useState<string>("");
   const [maxPage, setMaxPage] = useState<string>("");
   const [searchMode, setSearchMode] = useState<"hybrid" | "semantic">("hybrid");
+  const [docToDelete, setDocToDelete] = useState<any>(null);
+  const [isDeletingDoc, setIsDeletingDoc] = useState(false);
 
   const handleTestQuery = async () => {
     if (!testQuery.trim()) return;
@@ -163,17 +166,20 @@ export function KnowledgeBasePage() {
     return () => clearInterval(interval);
   }, []);
 
-  const handleDelete = async (id: number) => {
+  const handleDelete = async () => {
+    if (!docToDelete) return;
     const token = localStorage.getItem("token");
     if (!token) return;
 
+    setIsDeletingDoc(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/documents/${id}`, {
+      const response = await fetch(`${API_BASE_URL}/api/documents/${docToDelete.id}`, {
         method: "DELETE",
         headers: { "Authorization": `Bearer ${token}` }
       });
       if (response.ok) {
         toast.success("Document deleted successfully");
+        setDocToDelete(null);
         fetchDocuments();
       } else {
         toast.error("Failed to delete document");
@@ -181,6 +187,8 @@ export function KnowledgeBasePage() {
     } catch (error) {
       console.error("Failed to delete document:", error);
       toast.error("Failed to delete document");
+    } finally {
+      setIsDeletingDoc(false);
     }
   };
 
@@ -302,7 +310,7 @@ export function KnowledgeBasePage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold">Knowledge Base</h1>
-        <p className="text-gray-600 mt-1">
+        <p className="text-muted-foreground mt-1">
           Upload and manage documents for AI-powered semantic search
         </p>
       </div>
@@ -313,7 +321,7 @@ export function KnowledgeBasePage() {
           <CardContent className="p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Total Documents</p>
+                <p className="text-sm text-muted-foreground mb-1">Total Documents</p>
                 <p className="text-2xl font-bold">{documents.length}</p>
               </div>
               <div className="w-12 h-12 rounded-lg bg-blue-100 flex items-center justify-center">
@@ -328,7 +336,7 @@ export function KnowledgeBasePage() {
           <CardContent className="p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Total Embeddings</p>
+                <p className="text-sm text-muted-foreground mb-1">Total Embeddings</p>
                 <p className="text-2xl font-bold">
                   {documents.reduce((acc, curr) => acc + (curr.embeddings_count || 0), 0).toLocaleString()}
                 </p>
@@ -337,7 +345,7 @@ export function KnowledgeBasePage() {
                 <Search className="w-6 h-6 text-purple-600" />
               </div>
             </div>
-            <p className="text-xs text-gray-600 mt-2">Vector database</p>
+            <p className="text-xs text-muted-foreground mt-2">Vector database</p>
           </CardContent>
         </Card>
 
@@ -345,7 +353,7 @@ export function KnowledgeBasePage() {
           <CardContent className="p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Storage Used</p>
+                <p className="text-sm text-muted-foreground mb-1">Storage Used</p>
                 <p className="text-2xl font-bold">
                   {(documents.reduce((acc, curr) => acc + (curr.size || 0), 0) / 1024 / 1024).toFixed(2)} MB
                 </p>
@@ -354,7 +362,7 @@ export function KnowledgeBasePage() {
                 <FileText className="w-6 h-6 text-green-600" />
               </div>
             </div>
-            <p className="text-xs text-gray-600 mt-2">of 5 GB limit</p>
+            <p className="text-xs text-muted-foreground mt-2">of 5 GB limit</p>
           </CardContent>
         </Card>
 
@@ -362,7 +370,7 @@ export function KnowledgeBasePage() {
           <CardContent className="p-6">
             <div className="flex items-center justify-between">
               <div>
-                <p className="text-sm text-gray-600 mb-1">Indexing Status</p>
+                <p className="text-sm text-muted-foreground mb-1">Indexing Status</p>
                 <p className="text-2xl font-bold">
                   {documents.filter(d => d.status === "Completed").length} / {documents.length}
                 </p>
@@ -371,7 +379,7 @@ export function KnowledgeBasePage() {
                 <RefreshCw className="w-6 h-6 text-yellow-600" />
               </div>
             </div>
-            <p className="text-xs text-gray-600 mt-2">
+            <p className="text-xs text-muted-foreground mt-2">
               {documents.filter(d => d.status === "Processing").length} processing
             </p>
           </CardContent>
@@ -385,7 +393,7 @@ export function KnowledgeBasePage() {
             <CardTitle>Documents</CardTitle>
             <div className="flex items-center gap-3">
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 <Input
                   placeholder="Search documents..."
                   value={searchQuery}
@@ -420,19 +428,28 @@ export function KnowledgeBasePage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {filteredDocuments.map((doc) => (
+              {filteredDocuments.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-center py-10 text-muted-foreground">
+                    {searchQuery.trim()
+                      ? `No documents match "${searchQuery}".`
+                      : "No documents uploaded yet. Upload a PDF or text file to build your knowledge base."}
+                  </TableCell>
+                </TableRow>
+              ) : (
+                filteredDocuments.map((doc) => (
                 <TableRow key={doc.id}>
                   <TableCell className="font-medium">
                     <div>
                       <div className="flex items-center gap-2">
-                        <FileText className="w-4 h-4 text-gray-400 shrink-0" />
+                        <FileText className="w-4 h-4 text-muted-foreground shrink-0" />
                         <span className="truncate max-w-xs">{doc.name}</span>
                         {publishedDocIds.includes(doc.id) ? (
                           <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-blue-50 text-blue-700 border-blue-200">
                             Widget Published
                           </Badge>
                         ) : (
-                          <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-slate-50 text-slate-500 border-slate-200">
+                          <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-slate-50 text-muted-foreground border-slate-200">
                             Private
                           </Badge>
                         )}
@@ -447,14 +464,14 @@ export function KnowledgeBasePage() {
                   <TableCell>
                     <Badge variant="outline">{doc.file_type}</Badge>
                   </TableCell>
-                  <TableCell className="text-gray-600">
+                  <TableCell className="text-muted-foreground">
                     {new Date(doc.created_at).toLocaleDateString()}
                   </TableCell>
                   <TableCell>{renderStatusCell(doc)}</TableCell>
-                  <TableCell className="text-gray-600">
+                  <TableCell className="text-muted-foreground">
                     {(doc.size / 1024).toFixed(1)} KB
                   </TableCell>
-                  <TableCell className="text-gray-600">
+                  <TableCell className="text-muted-foreground">
                     {(doc.embeddings_count || 0).toLocaleString()}
                   </TableCell>
                   <TableCell>
@@ -475,14 +492,15 @@ export function KnowledgeBasePage() {
                         variant="ghost" 
                         size="icon" 
                         className="text-red-500 hover:text-red-600 hover:bg-red-50"
-                        onClick={() => handleDelete(doc.id)}
+                        onClick={() => setDocToDelete(doc)}
+                        aria-label={`Delete ${doc.name}`}
                         title="Delete Document"
                       >
                         <Trash2 className="w-4 h-4" />
                       </Button>
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon">
+                          <Button variant="ghost" size="icon" aria-label={`Actions for ${doc.name}`}>
                             <MoreVertical className="w-4 h-4" />
                           </Button>
                         </DropdownMenuTrigger>
@@ -510,7 +528,8 @@ export function KnowledgeBasePage() {
                     </div>
                   </TableCell>
                 </TableRow>
-              ))}
+              ))
+              )}
             </TableBody>
           </Table>
         </CardContent>
@@ -532,17 +551,17 @@ export function KnowledgeBasePage() {
                 <RefreshCw className="w-6 h-6 text-blue-600 animate-spin" />
               </div>
             ) : documentChunks.length === 0 ? (
-              <div className="text-center p-8 text-gray-500">
+              <div className="text-center p-8 text-muted-foreground">
                 No embeddings found. This document may still be processing or failed to vectorize.
               </div>
             ) : (
               <ScrollArea className="h-[400px] rounded-md border p-4">
                 <div className="space-y-4">
                   {documentChunks.map((chunk, index) => (
-                    <div key={chunk.id} className="p-4 bg-gray-50 rounded-lg border border-gray-100">
+                    <div key={chunk.id} className="p-4 bg-gray-50 rounded-lg border border-border">
                       <div className="flex items-center justify-between mb-2">
                         <Badge variant="secondary">Chunk {index + 1}</Badge>
-                        <span className="text-xs text-gray-400 font-mono" title={chunk.id}>
+                        <span className="text-xs text-muted-foreground font-mono" title={chunk.id}>
                           {chunk.id.toString().substring(0, 8)}...
                         </span>
                       </div>
@@ -570,13 +589,13 @@ export function KnowledgeBasePage() {
           
           <div className="mt-4 space-y-4">
             {/* Search Filter Panel */}
-            <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 space-y-4">
+            <div className="bg-gray-50 border border-border rounded-lg p-4 space-y-4">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-gray-700 uppercase tracking-wider flex items-center gap-1.5">
-                  <Filter className="w-3.5 h-3.5 text-gray-500" /> Search Filters
+                  <Filter className="w-3.5 h-3.5 text-muted-foreground" /> Search Filters
                 </span>
                 <div className="flex items-center gap-2">
-                  <Label htmlFor="search-mode-switch" className="text-xs text-gray-600 cursor-pointer font-medium">
+                  <Label htmlFor="search-mode-switch" className="text-xs text-muted-foreground cursor-pointer font-medium">
                     {searchMode === "hybrid" ? "Hybrid (BM25 + FAISS)" : "Semantic Only (FAISS)"}
                   </Label>
                   <Switch
@@ -587,25 +606,25 @@ export function KnowledgeBasePage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 border-t border-gray-200">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 border-t border-border">
                 {/* Document Multi-select */}
                 <div className="space-y-1.5">
                   <Label className="text-xs font-medium text-gray-700">Filter Documents</Label>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
-                      <Button variant="outline" size="sm" className="w-full justify-between text-xs bg-white">
+                      <Button variant="outline" size="sm" className="w-full justify-between text-xs bg-card">
                         <span className="truncate">
                           {selectedDocIds.length === 0
                             ? "All Documents"
                             : `${selectedDocIds.length} Document(s)`}
                         </span>
-                        <ChevronDown className="w-3.5 h-3.5 ml-1 flex-shrink-0 text-gray-400" />
+                        <ChevronDown className="w-3.5 h-3.5 ml-1 flex-shrink-0 text-muted-foreground" />
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="start" className="w-64 max-h-56 overflow-y-auto p-2">
-                      <div className="text-xs font-semibold text-gray-500 mb-2 px-1">Select Documents</div>
+                      <div className="text-xs font-semibold text-muted-foreground mb-2 px-1">Select Documents</div>
                       {documents.length === 0 ? (
-                        <div className="text-xs text-gray-400 p-2">No documents uploaded</div>
+                        <div className="text-xs text-muted-foreground p-2">No documents uploaded</div>
                       ) : (
                         documents.map((doc) => (
                           <label
@@ -676,16 +695,16 @@ export function KnowledgeBasePage() {
                       placeholder="Min"
                       value={minPage}
                       onChange={(e) => setMinPage(e.target.value)}
-                      className="h-8 text-xs bg-white"
+                      className="h-8 text-xs bg-card"
                       min={1}
                     />
-                    <span className="text-xs text-gray-400">-</span>
+                    <span className="text-xs text-muted-foreground">-</span>
                     <Input
                       type="number"
                       placeholder="Max"
                       value={maxPage}
                       onChange={(e) => setMaxPage(e.target.value)}
-                      className="h-8 text-xs bg-white"
+                      className="h-8 text-xs bg-card"
                       min={1}
                     />
                   </div>
@@ -739,26 +758,26 @@ export function KnowledgeBasePage() {
 
                   {testResults.length > 0 ? (
                     <div>
-                      <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
+                      <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
                         Source Document Chunks ({testResults.length} matches via {searchMode === "hybrid" ? "Hybrid Search" : "Semantic Search"})
                       </h4>
                       <ScrollArea className="h-[300px] rounded-md border p-4">
                         <div className="space-y-4">
                           {testResults.map((result, index) => (
-                            <div key={index} className="p-4 bg-gray-50 rounded-lg border border-gray-100">
+                            <div key={index} className="p-4 bg-gray-50 rounded-lg border border-border">
                               <div className="flex items-center justify-between mb-2">
                                 <div className="flex items-center gap-2">
                                   <Badge variant="default" className="bg-blue-600">Match #{index + 1}</Badge>
                                   <Badge variant="outline" className="capitalize text-xs">
                                     {result.metadata?.content_type || "text"}
                                   </Badge>
-                                  <span className="text-xs text-gray-500 flex items-center gap-1 font-medium">
+                                  <span className="text-xs text-muted-foreground flex items-center gap-1 font-medium">
                                     <FileText className="w-3 h-3" />
                                     {result.metadata?.source || "Unknown Document"}
                                     {result.metadata?.page_number ? ` (p. ${result.metadata.page_number})` : ""}
                                   </span>
                                 </div>
-                                <span className="text-xs font-mono bg-white px-2 py-1 rounded border border-gray-200">
+                                <span className="text-xs font-mono bg-card px-2 py-1 rounded border border-border">
                                   Score: {result.score ? result.score.toFixed(4) : "N/A"}
                                 </span>
                               </div>
@@ -771,7 +790,7 @@ export function KnowledgeBasePage() {
                       </ScrollArea>
                     </div>
                   ) : testQuery && !isTestingQuery && !testAnswer ? (
-                    <div className="text-center p-8 text-gray-500 border rounded-md">
+                    <div className="text-center p-8 text-muted-foreground border rounded-md">
                       No matching results found. Try asking something else or adjusting your filters.
                     </div>
                   ) : null}
@@ -794,36 +813,46 @@ export function KnowledgeBasePage() {
           
           <div className="mt-4 space-y-4">
             <div className="grid grid-cols-2 gap-4">
-              <div className="p-4 bg-gray-50 rounded-lg border border-gray-100">
-                <p className="text-sm text-gray-500 mb-1">File Type</p>
+              <div className="p-4 bg-gray-50 rounded-lg border border-border">
+                <p className="text-sm text-muted-foreground mb-1">File Type</p>
                 <p className="font-medium">{selectedStatsDocument?.file_type}</p>
               </div>
-              <div className="p-4 bg-gray-50 rounded-lg border border-gray-100">
-                <p className="text-sm text-gray-500 mb-1">File Size</p>
+              <div className="p-4 bg-gray-50 rounded-lg border border-border">
+                <p className="text-sm text-muted-foreground mb-1">File Size</p>
                 <p className="font-medium">
                   {selectedStatsDocument ? (selectedStatsDocument.size / 1024).toFixed(2) : 0} KB
                 </p>
               </div>
-              <div className="p-4 bg-gray-50 rounded-lg border border-gray-100">
-                <p className="text-sm text-gray-500 mb-1">Total Pages</p>
+              <div className="p-4 bg-gray-50 rounded-lg border border-border">
+                <p className="text-sm text-muted-foreground mb-1">Total Pages</p>
                 <p className="font-medium">{selectedStatsDocument?.total_pages || 0}</p>
               </div>
-              <div className="p-4 bg-gray-50 rounded-lg border border-gray-100">
-                <p className="text-sm text-gray-500 mb-1">Visual Vision Pages</p>
+              <div className="p-4 bg-gray-50 rounded-lg border border-border">
+                <p className="text-sm text-muted-foreground mb-1">Visual Vision Pages</p>
                 <p className="font-medium">{selectedStatsDocument?.visual_pages || 0}</p>
               </div>
-              <div className="p-4 bg-gray-50 rounded-lg border border-gray-100">
-                <p className="text-sm text-gray-500 mb-1">Total Tables</p>
+              <div className="p-4 bg-gray-50 rounded-lg border border-border">
+                <p className="text-sm text-muted-foreground mb-1">Total Tables</p>
                 <p className="font-medium">{selectedStatsDocument?.table_count || 0}</p>
               </div>
-              <div className="p-4 bg-gray-50 rounded-lg border border-gray-100">
-                <p className="text-sm text-gray-500 mb-1">Total Images</p>
+              <div className="p-4 bg-gray-50 rounded-lg border border-border">
+                <p className="text-sm text-muted-foreground mb-1">Total Images</p>
                 <p className="font-medium">{selectedStatsDocument?.image_count || 0}</p>
               </div>
             </div>
           </div>
         </DialogContent>
       </Dialog>
+
+      <ConfirmActionDialog
+        open={Boolean(docToDelete)}
+        onOpenChange={(open) => !open && setDocToDelete(null)}
+        title={`Delete document "${docToDelete?.name || ""}"?`}
+        description="This permanently removes the document and its indexed FAISS vector embeddings from your knowledge base. This action cannot be undone."
+        confirmLabel="Delete Document"
+        loading={isDeletingDoc}
+        onConfirm={handleDelete}
+      />
 
     </div>
   );

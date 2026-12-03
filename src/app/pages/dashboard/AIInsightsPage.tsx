@@ -357,7 +357,7 @@ export function AIInsightsPage() {
             onClick={handleRefresh}
             disabled={refreshing || loading}
             size="sm"
-            className="gap-2 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white shadow-sm"
+            className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
           >
             {refreshing ? (
               <>
@@ -367,7 +367,7 @@ export function AIInsightsPage() {
             ) : (
               <>
                 <RefreshCw className="w-4 h-4" />
-                ⚡ Refresh AI Insights
+                Refresh AI Insights
               </>
             )}
           </Button>

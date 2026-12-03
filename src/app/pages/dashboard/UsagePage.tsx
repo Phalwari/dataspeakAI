@@ -272,8 +272,8 @@ export function UsagePage({
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold mb-1 text-gray-900">Usage & Metering</h1>
-          <p className="text-gray-600 text-sm">
+          <h1 className="text-2xl font-semibold mb-1 text-foreground">Usage & Metering</h1>
+          <p className="text-muted-foreground text-sm">
             Monitor API token consumption, reconciled ledger entries, plan quotas, and reservations
           </p>
         </div>
@@ -376,11 +376,11 @@ export function UsagePage({
                   </div>
                   <span className="text-xs text-blue-600 font-medium">Period: {period}</span>
                 </div>
-                <p className="text-sm text-gray-600 mb-1">Total Queries</p>
-                <p className="text-2xl font-bold text-gray-900">
+                <p className="text-sm text-muted-foreground mb-1">Total Queries</p>
+                <p className="text-2xl font-bold text-foreground">
                   {(data?.total_queries ?? 0).toLocaleString()}
                 </p>
-                <p className="text-xs text-gray-500 mt-1">Processed in selected timeframe</p>
+                <p className="text-xs text-muted-foreground mt-1">Processed in selected timeframe</p>
               </CardContent>
             </Card>
 
@@ -394,11 +394,11 @@ export function UsagePage({
                     {tokenUsagePercent}% Used
                   </span>
                 </div>
-                <p className="text-sm text-gray-600 mb-1">Tokens Used</p>
-                <p className="text-2xl font-bold text-gray-900">
+                <p className="text-sm text-muted-foreground mb-1">Tokens Used</p>
+                <p className="text-2xl font-bold text-foreground">
                   {((data?.tokens_used ?? 0) / 1000).toFixed(1)}K
                 </p>
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-xs text-muted-foreground mt-1">
                   Out of {((data?.token_limit ?? 500000) / 1000).toLocaleString()}K monthly limit
                 </p>
               </CardContent>
@@ -414,11 +414,11 @@ export function UsagePage({
                     {data?.databases_count ?? 0} active
                   </span>
                 </div>
-                <p className="text-sm text-gray-600 mb-1">Databases</p>
-                <p className="text-2xl font-bold text-gray-900">
+                <p className="text-sm text-muted-foreground mb-1">Databases</p>
+                <p className="text-2xl font-bold text-foreground">
                   {data?.databases_count ?? 0}
                 </p>
-                <p className="text-xs text-gray-500 mt-1">Connected data sources</p>
+                <p className="text-xs text-muted-foreground mt-1">Connected data sources</p>
               </CardContent>
             </Card>
 
@@ -432,9 +432,9 @@ export function UsagePage({
                     {data?.plan || "Starter"}
                   </span>
                 </div>
-                <p className="text-sm text-gray-600 mb-1">Estimated Cost</p>
-                <p className="text-2xl font-bold text-gray-900">{data?.current_cost || "$29"}</p>
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-sm text-muted-foreground mb-1">Estimated Cost</p>
+                <p className="text-2xl font-bold text-foreground">{data?.current_cost || "$29"}</p>
+                <p className="text-xs text-muted-foreground mt-1">
                   Billing period: {data?.billing_period || ledgerPeriod}
                 </p>
               </CardContent>
@@ -454,7 +454,7 @@ export function UsagePage({
                       <Clock className="w-3 h-3" />
                       Active Reservations: {activeReservations}
                     </span>
-                    <span className="text-xs text-gray-500">
+                    <span className="text-xs text-muted-foreground">
                       Period {data?.billing_period || ledgerPeriod}
                     </span>
                   </div>
@@ -463,22 +463,22 @@ export function UsagePage({
               <CardContent className="space-y-4">
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-sm">
-                    <span className="text-gray-600">
+                    <span className="text-muted-foreground">
                       Billable Units Consumed ({data?.plan || "Starter"} Policy)
                     </span>
-                    <span className="font-semibold text-gray-900">
+                    <span className="font-semibold text-foreground tabular-nums">
                       {billableUsed.toLocaleString()} /{" "}
                       {(billableLimit || 500).toLocaleString()} units ({billablePercent}%)
                     </span>
                   </div>
-                  <div className="w-full h-2.5 bg-gray-100 rounded-full overflow-hidden">
+                  <div className="w-full h-2.5 bg-muted rounded-full overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all ${
                         billablePercent >= 90
                           ? "bg-rose-600"
                           : billablePercent >= 75
                           ? "bg-amber-500"
-                          : "bg-indigo-600"
+                          : "bg-primary"
                       }`}
                       style={{ width: `${billablePercent}%` }}
                     />
@@ -486,36 +486,36 @@ export function UsagePage({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div className="p-3.5 rounded-lg border border-emerald-200 bg-emerald-50/70">
+                  <div className="p-3.5 rounded-lg border border-emerald-200 bg-emerald-50/70 dark:bg-emerald-950/30 dark:border-emerald-900">
                     <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs font-semibold text-emerald-900">
+                      <span className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
                         Measured (Provider) Tokens
                       </span>
-                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-medium">
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-medium">
                         Measured
                       </span>
                     </div>
-                    <p className="text-xl font-bold text-emerald-950">
+                    <p className="text-xl font-bold text-emerald-950 dark:text-emerald-100 tabular-nums">
                       {measuredTokens.toLocaleString()}
                     </p>
-                    <p className="text-[11px] text-emerald-800 mt-0.5">
+                    <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-0.5">
                       Exact token counts reported by LLM provider responses
                     </p>
                   </div>
 
-                  <div className="p-3.5 rounded-lg border border-amber-200 bg-amber-50/70">
+                  <div className="p-3.5 rounded-lg border border-amber-200 bg-amber-50/70 dark:bg-amber-950/30 dark:border-amber-900">
                     <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs font-semibold text-amber-900">
+                      <span className="text-xs font-semibold text-amber-900 dark:text-amber-200">
                         Estimated / Legacy Tokens
                       </span>
-                      <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-medium">
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 font-medium">
                         Estimated
                       </span>
                     </div>
-                    <p className="text-xl font-bold text-amber-950">
+                    <p className="text-xl font-bold text-amber-950 dark:text-amber-100 tabular-nums">
                       {estimatedTokens.toLocaleString()}
                     </p>
-                    <p className="text-[11px] text-amber-800 mt-0.5">
+                    <p className="text-xs text-amber-800 dark:text-amber-300 mt-0.5">
                       Heuristic or legacy query-log estimates (separate from measured billing)
                     </p>
                   </div>
@@ -530,12 +530,12 @@ export function UsagePage({
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
-                <p className="text-xs text-gray-600">
+                <p className="text-xs text-muted-foreground">
                   Release stale in-flight quota reservations whose TTL has expired without a final
                   settlement callback.
                 </p>
                 {reconcileForbidden ? (
-                  <div className="p-3 rounded-md border bg-slate-50 text-xs text-slate-600">
+                  <div className="p-3 rounded-md border border-border bg-muted text-xs text-muted-foreground">
                     Tenant Admin role required to trigger reservation reconciliation.
                   </div>
                 ) : (
@@ -551,20 +551,20 @@ export function UsagePage({
                   </Button>
                 )}
                 {ledger?.summary && (
-                  <div className="text-xs text-gray-600 space-y-1 pt-2 border-t">
+                  <div className="text-xs text-muted-foreground space-y-1 pt-2 border-t border-border">
                     <div className="flex justify-between">
                       <span>Operational Cost (period):</span>
-                      <span className="font-mono font-medium">
+                      <span className="font-mono font-medium text-foreground">
                         ${ledger.summary.operational_cost_usd.toFixed(4)}
                       </span>
                     </div>
                     <div className="flex justify-between">
                       <span>Cancelled Attempts:</span>
-                      <span className="font-medium">{ledger.summary.cancelled_attempts}</span>
+                      <span className="font-medium text-foreground">{ledger.summary.cancelled_attempts}</span>
                     </div>
                     <div className="flex justify-between">
                       <span>Retry Attempts:</span>
-                      <span className="font-medium">{ledger.summary.retry_attempts}</span>
+                      <span className="font-medium text-foreground">{ledger.summary.retry_attempts}</span>
                     </div>
                   </div>
                 )}
@@ -603,10 +603,10 @@ export function UsagePage({
                     </AreaChart>
                   </ResponsiveContainer>
                 ) : (
-                  <div className="h-[300px] flex flex-col items-center justify-center text-center text-gray-500 p-6">
+                  <div className="h-[300px] flex flex-col items-center justify-center text-center text-muted-foreground p-6">
                     <TrendingUp className="w-10 h-10 text-gray-300 mb-2" />
                     <p className="font-medium">No Query Activity in Selected Period</p>
-                    <p className="text-xs text-gray-400 mt-1">
+                    <p className="text-xs text-muted-foreground mt-1">
                       Execute queries to monitor timeline distributions.
                     </p>
                   </div>
@@ -643,10 +643,10 @@ export function UsagePage({
                     </PieChart>
                   </ResponsiveContainer>
                 ) : (
-                  <div className="h-[300px] flex flex-col items-center justify-center text-center text-gray-500 p-6">
+                  <div className="h-[300px] flex flex-col items-center justify-center text-center text-muted-foreground p-6">
                     <Database className="w-10 h-10 text-gray-300 mb-2" />
                     <p className="font-medium">No Database Distribution Data</p>
-                    <p className="text-xs text-gray-400 mt-1">
+                    <p className="text-xs text-muted-foreground mt-1">
                       Queries will be categorized by database type once executed.
                     </p>
                   </div>
@@ -680,10 +680,10 @@ export function UsagePage({
                   </LineChart>
                 </ResponsiveContainer>
               ) : (
-                <div className="h-[300px] flex flex-col items-center justify-center text-center text-gray-500 p-6">
+                <div className="h-[300px] flex flex-col items-center justify-center text-center text-muted-foreground p-6">
                   <Zap className="w-10 h-10 text-gray-300 mb-2" />
                   <p className="font-medium">No Token Consumption Recorded</p>
-                  <p className="text-xs text-gray-400 mt-1">
+                  <p className="text-xs text-muted-foreground mt-1">
                     AI generation tokens will be tracked chronologically here.
                   </p>
                 </div>

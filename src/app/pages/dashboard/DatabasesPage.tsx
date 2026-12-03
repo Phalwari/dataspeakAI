@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router";
 import { API_BASE_URL } from "../../config/api";
+import { toast } from "sonner";
+import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 import { Plus, CheckCircle, XCircle, Trash2, Database, Table, Search, Loader2, Sparkles, Network } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { QueryChatPanel } from "../../components/QueryChatPanel";
@@ -87,6 +89,9 @@ export function DatabasesPage() {
   const [isFetchingData, setIsFetchingData] = useState(false);
   const [tableStats, setTableStats] = useState<{rows: number, columns: number} | null>(null);
   const [explorerError, setExplorerError] = useState("");
+  const [tableSearch, setTableSearch] = useState("");
+  const [dbToDelete, setDbToDelete] = useState<any>(null);
+  const [isDeletingDb, setIsDeletingDb] = useState(false);
 
   // AI Query Chat Modal State
   const [isQueryModalOpen, setIsQueryModalOpen] = useState(false);
@@ -197,6 +202,7 @@ export function DatabasesPage() {
       });
 
       if (response.ok) {
+        toast.success(`Database "${name}" added`);
         setIsDialogOpen(false);
         // Reset form
         setName("");
@@ -208,27 +214,41 @@ export function DatabasesPage() {
         setUseConnectionString(false);
         setTestStatus("idle");
         fetchDatabases(); // Refresh list
+      } else {
+        const errData = await response.json().catch(() => ({}));
+        toast.error(errData.detail || "Failed to add database connection");
       }
     } catch (error) {
       console.error("Failed to add database:", error);
+      toast.error("Failed to add database connection");
     }
   };
 
-  const handleDeleteDatabase = async (id: number) => {
+  const handleDeleteDatabase = async () => {
+    if (!dbToDelete) return;
     const token = localStorage.getItem("token");
     if (!token) return;
 
+    setIsDeletingDb(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/databases/${id}`, {
+      const response = await fetch(`${API_BASE_URL}/api/databases/${dbToDelete.id}`, {
         method: "DELETE",
         headers: { "Authorization": `Bearer ${token}` }
       });
 
       if (response.ok) {
+        toast.success(`Database "${dbToDelete.name}" deleted`);
+        setDbToDelete(null);
         fetchDatabases();
+      } else {
+        const errData = await response.json().catch(() => ({}));
+        toast.error(errData.detail || "Failed to delete database");
       }
     } catch (error) {
       console.error("Failed to delete database:", error);
+      toast.error("Failed to delete database");
+    } finally {
+      setIsDeletingDb(false);
     }
   };
 
@@ -300,7 +320,7 @@ export function DatabasesPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold mb-2">Databases</h1>
-          <p className="text-gray-600">
+          <p className="text-muted-foreground">
             Manage your database connections and configurations
           </p>
         </div>
@@ -344,14 +364,14 @@ export function DatabasesPage() {
                       <button
                         type="button"
                         onClick={() => setUseConnectionString(false)}
-                        className={`text-xs px-2 py-0.5 rounded transition-colors ${!useConnectionString ? "bg-blue-100 text-blue-700 font-semibold" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
+                        className={`text-xs px-2 py-0.5 rounded transition-colors ${!useConnectionString ? "bg-blue-100 text-blue-700 font-semibold" : "bg-gray-100 text-muted-foreground hover:bg-gray-200"}`}
                       >
                         Host & Port
                       </button>
                       <button
                         type="button"
                         onClick={() => setUseConnectionString(true)}
-                        className={`text-xs px-2 py-0.5 rounded transition-colors ${useConnectionString ? "bg-blue-100 text-blue-700 font-semibold" : "bg-gray-100 text-gray-600 hover:bg-gray-200"}`}
+                        className={`text-xs px-2 py-0.5 rounded transition-colors ${useConnectionString ? "bg-blue-100 text-blue-700 font-semibold" : "bg-gray-100 text-muted-foreground hover:bg-gray-200"}`}
                       >
                         Connection URI
                       </button>
@@ -392,7 +412,7 @@ export function DatabasesPage() {
                     value={connectionString}
                     onChange={(e) => setConnectionString(e.target.value)}
                   />
-                  <p className="text-xs text-gray-500">
+                  <p className="text-xs text-muted-foreground">
                     Paste your full connection URI. Credentials will be securely encrypted at rest.
                   </p>
                 </div>
@@ -404,7 +424,7 @@ export function DatabasesPage() {
                         <Label htmlFor="db-host">Host</Label>
                         <Input
                           id="db-host"
-                          placeholder={dbType === "mongodb" ? "cluster0.mongodb.net" : "localhost:5432"}
+                          placeholder={dbType === "mongodb" ? "cluster0.mongodb.net" : "db.example.com"}
                           value={host}
                           onChange={(e) => setHost(e.target.value)}
                         />
@@ -466,7 +486,7 @@ export function DatabasesPage() {
       <div className="grid gap-6">
         {databases.length === 0 && !isLoading && (
           <div className="text-center p-8 border border-dashed rounded-lg bg-gray-50">
-            <p className="text-gray-500">No databases connected yet. Click "Add Database" to get started.</p>
+            <p className="text-muted-foreground">No databases connected yet. Click "Add Database" to get started.</p>
           </div>
         )}
         {databases.map((db) => (
@@ -491,15 +511,15 @@ export function DatabasesPage() {
 
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                     <div>
-                      <p className="text-gray-600 mb-1">Type</p>
+                      <p className="text-muted-foreground mb-1">Type</p>
                       <p className="font-medium">{db.db_type}</p>
                     </div>
                     <div>
-                      <p className="text-gray-600 mb-1">Host</p>
+                      <p className="text-muted-foreground mb-1">Host</p>
                       <p className="font-medium">{db.host}</p>
                     </div>
                     <div>
-                      <p className="text-gray-600 mb-1">DB Name</p>
+                      <p className="text-muted-foreground mb-1">DB Name</p>
                       <p className="font-medium">{db.database}</p>
                     </div>
                     {db.stats && (
@@ -536,13 +556,24 @@ export function DatabasesPage() {
                   <Button
                     variant="outline"
                     size="sm"
+                    disabled={db.db_type?.toLowerCase() === "mongodb"}
+                    title={
+                      db.db_type?.toLowerCase() === "mongodb"
+                        ? "ERD is available for relational SQL databases"
+                        : "View Entity-Relationship Diagram"
+                    }
                     onClick={() => navigate(`/dashboard/databases/${db.id}/erd`)}
                     className="gap-1.5"
                   >
                     <Network className="w-3.5 h-3.5" />
                     View ERD
                   </Button>
-                  <Button variant="ghost" size="icon" onClick={() => handleDeleteDatabase(db.id)}>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`Delete ${db.name}`}
+                    onClick={() => setDbToDelete(db)}
+                  >
                     <Trash2 className="w-4 h-4 text-red-500" />
                   </Button>
                 </div>
@@ -577,8 +608,14 @@ export function DatabasesPage() {
             {/* Sidebar - Tables List */}
             <div className="w-64 flex flex-col gap-4 border-r pr-6">
               <div className="relative">
-                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-gray-500" />
-                <Input placeholder="Search tables..." className="pl-9 h-9" />
+                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+                <Input
+                  placeholder="Search tables..."
+                  aria-label="Search tables"
+                  value={tableSearch}
+                  onChange={(e) => setTableSearch(e.target.value)}
+                  className="pl-9 h-9"
+                />
               </div>
               
               <div className="flex-1 overflow-y-auto space-y-1">
@@ -586,8 +623,10 @@ export function DatabasesPage() {
                   <div className="flex items-center justify-center py-8">
                     <Loader2 className="w-6 h-6 animate-spin text-blue-600" />
                   </div>
-                ) : tables.length > 0 ? (
-                  tables.map((table) => (
+                ) : tables.filter((t) => t.toLowerCase().includes(tableSearch.trim().toLowerCase())).length > 0 ? (
+                  tables
+                    .filter((t) => t.toLowerCase().includes(tableSearch.trim().toLowerCase()))
+                    .map((table) => (
                     <button
                       key={table}
                       onClick={() => fetchTableData(table)}
@@ -602,7 +641,7 @@ export function DatabasesPage() {
                     </button>
                   ))
                 ) : (
-                  <p className="text-sm text-gray-500 italic px-3 py-2">No tables found.</p>
+                  <p className="text-sm text-muted-foreground italic px-3 py-2">No tables found.</p>
                 )}
               </div>
             </div>
@@ -617,7 +656,7 @@ export function DatabasesPage() {
               )}
 
               {selectedTable ? (
-                <div className="flex-1 flex flex-col overflow-hidden bg-white border rounded-lg shadow-sm">
+                <div className="flex-1 flex flex-col overflow-hidden bg-card border rounded-lg shadow-sm">
                   <div className="p-3 border-b bg-gray-50 flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       <span className="text-sm font-semibold flex items-center gap-2">
@@ -625,22 +664,23 @@ export function DatabasesPage() {
                         Preview: {selectedTable}
                       </span>
                       {tableStats && (
-                        <div className="flex items-center gap-2 text-[10px] font-bold text-gray-500 uppercase bg-gray-100 px-2 py-0.5 rounded">
+                        <div className="flex items-center gap-2 text-[10px] font-bold text-muted-foreground uppercase bg-gray-100 px-2 py-0.5 rounded">
                           <span>{tableStats.rows.toLocaleString()} Rows</span>
                           <span>{tableStats.columns} Columns</span>
                         </div>
                       )}
                     </div>
-                    <span className="text-xs text-gray-500">Showing first 100 rows</span>
+                    <span className="text-xs text-muted-foreground">Showing first 100 rows</span>
                   </div>
                   
                   <div className="flex-1 overflow-auto">
                     {isFetchingData ? (
                       <div className="flex flex-col items-center justify-center h-full gap-2">
                         <Loader2 className="w-8 h-8 animate-spin text-blue-600" />
-                        <p className="text-sm text-gray-500 font-medium">Loading data...</p>
+                        <p className="text-sm text-muted-foreground font-medium">Loading data...</p>
                       </div>
                     ) : tableData.length > 0 ? (
+                      <div className="w-full overflow-x-auto">
                       <table className="w-full text-sm text-left border-collapse">
                         <thead className="bg-gray-50 sticky top-0 z-10 shadow-sm">
                           <tr>
@@ -655,9 +695,9 @@ export function DatabasesPage() {
                           {tableData.map((row, i) => (
                             <tr key={i} className="hover:bg-gray-50 border-b">
                               {Object.values(row).map((val: any, j) => (
-                                <td key={j} className="px-4 py-2 text-gray-600 truncate max-w-[250px]">
+                                <td key={j} className="px-4 py-2 text-muted-foreground truncate max-w-[250px]">
                                   {val === null || val === undefined ? (
-                                    <span className="text-gray-400 italic">null</span>
+                                    <span className="text-muted-foreground italic">null</span>
                                   ) : typeof val === "object" ? (
                                     <span className="font-mono text-xs text-indigo-700 bg-indigo-50 px-1 py-0.5 rounded">
                                       {JSON.stringify(val)}
@@ -671,8 +711,9 @@ export function DatabasesPage() {
                           ))}
                         </tbody>
                       </table>
+                      </div>
                     ) : (
-                      <div className="flex items-center justify-center h-full text-gray-500 italic">
+                      <div className="flex items-center justify-center h-full text-muted-foreground italic">
                         No data available in this table.
                       </div>
                     )}
@@ -681,7 +722,7 @@ export function DatabasesPage() {
               ) : (
                 <div className="flex-1 flex flex-col items-center justify-center border-2 border-dashed rounded-lg bg-gray-50">
                   <Database className="w-12 h-12 text-gray-300 mb-3" />
-                  <p className="text-gray-500 font-medium">Select a table from the sidebar to preview data</p>
+                  <p className="text-muted-foreground font-medium">Select a table from the sidebar to preview data</p>
                 </div>
               )}
             </div>
@@ -705,6 +746,16 @@ export function DatabasesPage() {
           />
         </DialogContent>
       </Dialog>
+
+      <ConfirmActionDialog
+        open={Boolean(dbToDelete)}
+        onOpenChange={(open) => !open && setDbToDelete(null)}
+        title={`Delete database "${dbToDelete?.name || ""}"?`}
+        description="This permanently removes saved credentials, cached ERD metadata, and disables SQL routing for linked chats and widgets. This action cannot be undone."
+        confirmLabel="Delete Database"
+        loading={isDeletingDb}
+        onConfirm={handleDeleteDatabase}
+      />
     </div>
   );
 }
