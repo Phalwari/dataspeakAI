@@ -139,3 +139,24 @@ def test_health_ready_db_failure_invalidates_migration_cache():
         # Recovery re-runs inspect_database_layout
         assert client.get("/health/ready").status_code == 200
         assert mock_inspect.call_count == 2
+
+
+def test_health_ready_closes_redis_client_and_pool(monkeypatch):
+    monkeypatch.setenv("REDIS_URL", "redis://:secret@localhost:6379/0")
+    mock_redis_client = MagicMock()
+    mock_redis_client.ping.return_value = True
+
+    client = TestClient(main.app)
+    with (
+        patch("main.inspect_database_layout", return_value={"layout": "LAYOUT_CURRENT"}),
+        patch("main.storage_service.health_check", return_value=(True, "local:storage")),
+        patch("main.get_embedding_warmup_status", return_value={"ok": True, "detail": "ready"}),
+        patch("redis.from_url", return_value=mock_redis_client) as mock_from_url,
+    ):
+        resp = client.get("/health/ready")
+        assert resp.status_code == 200
+        assert resp.json()["checks"]["redis"] == {"ok": True, "detail": "ok"}
+        mock_from_url.assert_called_once()
+        mock_redis_client.ping.assert_called_once()
+        mock_redis_client.close.assert_called_once()
+        mock_redis_client.connection_pool.disconnect.assert_called_once()

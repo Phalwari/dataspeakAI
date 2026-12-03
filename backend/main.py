@@ -287,6 +287,7 @@ def health_ready():
     if not redis_url:
         redis_check = {"ok": True, "detail": "not_configured"}
     else:
+        client = None
         try:
             import redis as redis_lib
             client = redis_lib.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
@@ -294,6 +295,14 @@ def health_ready():
             redis_check = {"ok": True, "detail": "ok"}
         except Exception as exc:
             redis_check = {"ok": False, "detail": redact_url(str(exc))}
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                finally:
+                    pool = getattr(client, "connection_pool", None)
+                    if pool is not None:
+                        pool.disconnect()
 
     # 4. Storage backend
     try:
