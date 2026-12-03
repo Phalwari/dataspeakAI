@@ -90,12 +90,12 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | NR1 / Phase NR-3 — Make the release operable (Track 1 → Track 3 → Track 2) |
-| Planning status | **Track 1 (`T1-01`–`T1-07`) COMPLETED; Track 3 (`T3-01`–`T3-05`: Insights V2 cutover, live UI audit & UX polish, docs reconciliation, `I-01`–`I-18` evidence matrix, upgrade/rollback guide) COMPLETED & VERIFIED (2026-12-03)**; Next: **Track 2 (`T2-01`–`T2-07`: $0 Containers, S3/R2 Storage & Prod Cutover)** |
-| Baseline revision / working directory | `2868d23` (`sync_trail_with_main`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\sync_trail_with_main` |
+| Planning status | **Track 1 (`T1-01`–`T1-07`) COMPLETED; Track 3 (`T3-01`–`T3-05`) COMPLETED; Track 2 — PR 1 (`T2-01`–`T2-04`) IN PROGRESS (Tasks 1–5 implemented & reviewed; Task 6 live Docker Compose build/recovery paused for next session)**; Next before Track 2 PR 2 (`T2-05`–`T2-07`): complete live Docker Compose build & `RUN_LIVE_DOCKER_TESTS=1` verification, full offline regression + `trail.cmd check`, `QA-NR2-20261019-EVIDENCE` report, and final whole-branch review |
+| Baseline revision / working directory | `f2f0d7e` (`update_trail_main_branch`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\update_trail_main_branch` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `T2-01` (Track 2) |
-| Last update | 2026-12-03 — Completed & verified Track 3 (`T3-01`–`T3-05`); see [2026-12-03-next-phases-track-1-3-2-plan.md](docs/plans/2026-12-03-next-phases-track-1-3-2-plan.md). |
+| First ready task | `T2-04` (Task 6 live Docker Compose verification & `QA-NR2-20261019-EVIDENCE` closure) |
+| Last update | 2026-12-04 — Track 2 PR 1 Tasks 1–5 completed & reviewed; Task 6 live Docker build paused for next session. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
