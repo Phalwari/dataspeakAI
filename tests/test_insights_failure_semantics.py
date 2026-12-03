@@ -19,6 +19,11 @@ from services import db_pipeline_service as pipeline_module
 from services import db_pool, db_utils
 
 
+@pytest.fixture(autouse=True)
+def _pin_legacy_planner(monkeypatch):
+    monkeypatch.setenv("INSIGHTS_PLANNER", "legacy")
+
+
 def _add_connection(db, *, database, schema, db_type="sqlite", connection_string=None):
     tenant = models.Tenant(name="Failure semantics test tenant")
     db.add(tenant)

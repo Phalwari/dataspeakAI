@@ -112,6 +112,7 @@ export function AdminPanel() {
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [health, setHealth] = useState<SystemHealthResponse | null>(null);
   const [loadingData, setLoadingData] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
 
   // 1. Role verification check with explicit platform authority check
@@ -160,6 +161,7 @@ export function AdminPanel() {
   const fetchAdminData = async () => {
     if (!authorized) return;
     setLoadingData(true);
+    setLoadError(null);
     try {
       const token = localStorage.getItem("token");
       const headers = { Authorization: `Bearer ${token}` };
@@ -179,20 +181,34 @@ export function AdminPanel() {
         return;
       }
 
+      const failedEndpoints: string[] = [];
       if (statsRes.ok) {
         const statsData = await statsRes.json();
         setStats(statsData);
+      } else {
+        failedEndpoints.push("stats");
       }
       if (tenantsRes.ok) {
         const tenantsData = await tenantsRes.json();
         setTenants(tenantsData);
+      } else {
+        failedEndpoints.push("tenants");
       }
       if (healthRes.ok) {
         const healthData = await healthRes.json();
         setHealth(healthData);
+      } else {
+        failedEndpoints.push("system-health");
+      }
+
+      if (failedEndpoints.length > 0) {
+        const message = `Failed to load admin ${failedEndpoints.join(", ")} telemetry`;
+        setLoadError(message);
+        toast.error(message);
       }
     } catch (err) {
       console.error("Error loading admin data:", err);
+      setLoadError("Failed to load admin telemetry");
       toast.error("Failed to load admin telemetry");
     } finally {
       setLoadingData(false);
@@ -335,6 +351,14 @@ export function AdminPanel() {
 
       {/* Main Content */}
       <main className="max-w-7xl mx-auto p-6 space-y-6">
+        {loadError && (
+          <div className="flex items-center justify-between gap-4 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+            <span>{loadError}</span>
+            <Button variant="outline" size="sm" onClick={fetchAdminData} disabled={loadingData}>
+              Retry
+            </Button>
+          </div>
+        )}
         {/* Stats Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
           {statCards.map((stat) => {

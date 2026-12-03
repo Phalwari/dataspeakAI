@@ -3,7 +3,14 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from scripts.insights_diff import compare, main, project
+
+
+@pytest.fixture(autouse=True)
+def _pin_legacy_planner(monkeypatch):
+    monkeypatch.setenv("INSIGHTS_PLANNER", "legacy")
 from test_insights_date_filters import _run as run_orders, orders_case
 from test_insights_generic_fixtures import run_fixture
 from test_insights_mongo_filters import FakeCollection, run_mongo_case

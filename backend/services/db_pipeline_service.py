@@ -182,13 +182,55 @@ def _cache_key(
 
 
 def _insights_planner_mode() -> str:
-    configured = os.getenv("INSIGHTS_PLANNER", "legacy").strip().casefold()
-    if configured in {"", "legacy"}:
-        return "legacy"
-    if configured == "v2":
+    configured = os.getenv("INSIGHTS_PLANNER", "v2").strip().casefold()
+    if configured in {"", "v2"}:
         return "v2"
-    logger.warning("Unsupported INSIGHTS_PLANNER value; using legacy planner")
-    return "legacy"
+    if configured == "legacy":
+        return "legacy"
+    logger.warning("Unsupported INSIGHTS_PLANNER value; using v2 planner")
+    return "v2"
+
+
+def _run_bounded_ai_synthesis(
+    *,
+    db_type: str,
+    is_federated: bool,
+    metrics: List[Dict[str, Any]],
+    charts: List[Dict[str, Any]],
+    deadline: float,
+) -> Dict[str, Any]:
+    prompt = f"""
+            You are DataSpeakAI's Chief Business Intelligence Analyst.
+            Analyze this live enterprise database profile and key performance indicators:
+            
+            Database type: {db_type}
+            Mode: {"Multi-Table Relational Federation" if is_federated else "Single Table"}
+
+            Aggregated numeric values only:
+            {json.dumps(_llm_safe_points(metrics, charts), indent=2, default=str)}
+            
+            Synthesize a concise executive summary using only the supplied numeric values.
+            Do not infer category names, customer identities, geographies, percentages, or trends that are not supplied.
+            Return STRICT JSON with business_domain, executive_summary,
+            strategic_insights, and tactical_recommendations. Use empty lists
+            when the numeric aggregates do not support an insight or recommendation.
+            """
+    from services.llm_generation_service import LLMFailure, generate
+    for attempt in range(2):
+        res_text = generate(
+            prompt,
+            provider="auto",
+            raise_on_failure=True,
+            deadline=deadline,
+        )
+        try:
+            return _parse_executive_summary(res_text)
+        except LLMFailure:
+            if attempt or time.monotonic() >= deadline:
+                raise
+            # One format-repair request shares the original deadline.
+            # Do not forward/log the rejected provider response.
+            prompt += "\nYour response must be a single JSON object with all required fields. No prose or Markdown."
 
 
 def _parse_executive_summary(response: str) -> Dict[str, Any]:
@@ -662,31 +704,59 @@ class DatabasePipelineService:
             finally:
                 client.close()
         else:
-            raise ValueError("Unsupported database type for insights")
+            raise UnsupportedDialectError("Unsupported SQL dialect for insights")
 
         key_metrics = result["key_metrics"]
-        gross = next((item for item in key_metrics if item["id"] == "revenue_total"), None)
-        row_count = next((
-            item for item in key_metrics
-            if item["id"].startswith("row_count_") or item["id"].startswith("document_count_")
-        ), None)
-        if (
-            gross and gross.get("status") in {"available", "zero"}
-            and isinstance(gross.get("raw_value"), (int, float))
-        ):
-            row_value = row_count.get("raw_value") if row_count else None
-            suffix = f" across {int(row_value):,} records" if isinstance(row_value, (int, float)) else ""
-            summary_text = f"Computed gross revenue is ${gross['raw_value']:,.2f}{suffix}."
-        else:
-            summary_text = "Insufficient data to generate a reliable business summary."
-        summary = {
-            "business_domain": "Unknown",
-            "executive_summary": summary_text,
-            "strategic_insights": [],
-            "tactical_recommendations": [],
-            "source": "deterministic_fallback",
-            "llm_error": None,
-        }
+
+        def v2_fallback(category: str) -> Dict[str, Any]:
+            gross = next((item for item in key_metrics if item["id"] == "revenue_total"), None)
+            row_count = next((
+                item for item in key_metrics
+                if item["id"].startswith("row_count_") or item["id"].startswith("document_count_")
+            ), None)
+            if (
+                gross and gross.get("status") in {"available", "zero"}
+                and isinstance(gross.get("raw_value"), (int, float))
+            ):
+                row_value = row_count.get("raw_value") if row_count else None
+                suffix = f" across {int(row_value):,} records" if isinstance(row_value, (int, float)) else ""
+                summary_text = f"Computed gross revenue is ${gross['raw_value']:,.2f}{suffix}."
+            else:
+                summary_text = "Insufficient data to generate a reliable business summary."
+            return {
+                "business_domain": "Unknown",
+                "executive_summary": summary_text,
+                "strategic_insights": [],
+                "tactical_recommendations": [],
+                "source": "deterministic_fallback",
+                "llm_error": category,
+            }
+
+        from services.llm_generation_service import _configured_seconds, _classify_failure
+        budget = _configured_seconds("LLM_PIPELINE_BUDGET_SECONDS", 30.0)
+        deadline = time.monotonic() + budget
+        executor = ThreadPoolExecutor(max_workers=1)
+        try:
+            future_ai = executor.submit(
+                _run_bounded_ai_synthesis,
+                db_type=db_type,
+                is_federated=len(available_tables) > 1 and not selected_table,
+                metrics=key_metrics,
+                charts=result["charts"],
+                deadline=deadline,
+            )
+            try:
+                summary = future_ai.result(timeout=max(0, deadline - time.monotonic()))
+            except FutureTimeout:
+                logger.warning("provider=auto category=Timeout duration_ms=%d", int(budget * 1000))
+                summary = v2_fallback("Timeout")
+            except Exception as error:
+                failure = _classify_failure(error)
+                logger.warning("provider=auto category=%s duration_ms=0", failure.category)
+                summary = v2_fallback(failure.category)
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+
         filters = [
             {"id": "date_from", "value": date_from},
             {"id": "date_to", "value": date_to},
@@ -715,8 +785,11 @@ class DatabasePipelineService:
             "filters": filters,
             "executive_summary": summary,
             "business_summary": summary,
-            "strategic_insights": [],
-            "playbook": {"strategic_insights": [], "tactical_recommendations": []},
+            "strategic_insights": summary.get("strategic_insights", []),
+            "playbook": {
+                "strategic_insights": summary.get("strategic_insights", []),
+                "tactical_recommendations": summary.get("tactical_recommendations", []),
+            },
             "anomalies": [],
             "data_quality": result["data_quality"],
             "applied_date_from": date_from,
@@ -2784,38 +2857,13 @@ class DatabasePipelineService:
         logger.info("Database pipeline layers 5 and 6: synthesis and anomaly detection")
 
         def run_ai_synthesis() -> Dict[str, Any]:
-            prompt = f"""
-            You are DataSpeakAI's Chief Business Intelligence Analyst.
-            Analyze this live enterprise database profile and key performance indicators:
-            
-            Database type: {db_conn.db_type}
-            Mode: {"Multi-Table Relational Federation" if is_federated_mode else "Single Table"}
-
-            Aggregated numeric values only:
-            {json.dumps(_llm_safe_points(computed_kpis, computed_charts), indent=2, default=str)}
-            
-            Synthesize a concise executive summary using only the supplied numeric values.
-            Do not infer category names, customer identities, geographies, percentages, or trends that are not supplied.
-            Return STRICT JSON with business_domain, executive_summary,
-            strategic_insights, and tactical_recommendations. Use empty lists
-            when the numeric aggregates do not support an insight or recommendation.
-            """
-            from services.llm_generation_service import LLMFailure, generate
-            for attempt in range(2):
-                res_text = generate(
-                    prompt,
-                    provider="auto",
-                    raise_on_failure=True,
-                    deadline=deadline,
-                )
-                try:
-                    return _parse_executive_summary(res_text)
-                except LLMFailure:
-                    if attempt or time.monotonic() >= deadline:
-                        raise
-                    # One format-repair request shares the original deadline.
-                    # Do not forward/log the rejected provider response.
-                    prompt += "\nYour response must be a single JSON object with all required fields. No prose or Markdown."
+            return _run_bounded_ai_synthesis(
+                db_type=str(db_conn.db_type),
+                is_federated=bool(is_federated_mode),
+                metrics=computed_kpis,
+                charts=computed_charts,
+                deadline=deadline,
+            )
 
 
         def computed_fallback(category: str) -> Dict[str, Any]:

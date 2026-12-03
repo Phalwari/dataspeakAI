@@ -129,7 +129,11 @@ The platform is configured via environment variables defined in root `.env` and 
 | `VITE_API_BASE_URL` | Frontend | `http://localhost:8000` | Target FastAPI backend URL for client-side API requests |
 | `VITE_APP_NAME` | Frontend | `DataSpeakAI` | Application branding name displayed across the UI |
 | `DATABASE_URL` | Backend | `sqlite:///./app.db` | SQLAlchemy database connection string (SQLite, PostgreSQL, or MySQL) |
+| `ENVIRONMENT` | Backend | `development` | Runtime mode (`production` fails closed if `SECRET_KEY` or `WIDGET_HMAC_SECRET` is unset) |
 | `SECRET_KEY` | Backend | — | Cryptographic secret key used to sign JWT access tokens and derive encryption keys |
+| `WIDGET_HMAC_SECRET` | Backend | — | HMAC signing secret for standalone chatbot widget visitor sessions |
+| `REDIS_URL` | Backend | `redis://localhost:6379/0` | Redis URL for caching, rate limiting, and stream lease accounting |
+| `INSIGHTS_PLANNER` | Backend | `v2` | Schema-derived Insights planner (`v2` default; `legacy` explicit rollback flag) |
 | `ALGORITHM` | Backend | `HS256` | JWT signing algorithm |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | Backend | `1440` | JWT access token validity period in minutes |
 | `FRONTEND_URL` | Backend | `http://localhost:5173` | Frontend application origin used for CORS and tenant invitation links |
@@ -169,31 +173,26 @@ dataspeak/
 │   │   ├── extractor.py               # File format parsers (PDF, DOCX, XLSX, PPTX, CSV, HTML, TXT)
 │   │   ├── chunking.py                # Recursive text splitter and table anchor strategies
 │   │   └── task_queue.py              # Celery tasks for asynchronous ingestion & re-indexing
-│   ├── routers/                       # FastAPI endpoint route controllers
-│   │   ├── users.py                   # /api/auth (Login, register, OAuth, OTP, password recovery)
-│   │   ├── tenants.py                 # /api/tenant (Organization profile, members, invites)
-│   │   ├── databases.py               # /api/databases (Database CRUD, schema introspection, preview)
-│   │   ├── query.py                   # /api/query (Direct NL-to-SQL query execution)
-│   │   ├── documents.py               # /api/documents (Upload, FAISS search, re-indexing, deletion)
-│   │   ├── chat.py                    # /api/chat & /api/conversations (Conversational sessions & assistant)
-│   │   ├── analytics.py               # /api/analytics (Usage analytics & system metrics)
-│   │   ├── api_keys.py                # /api/keys (Tenant API key creation and revocation)
-│   │   └── chatbot_config.py          # /api/chatbot-config (Chatbot widget customizations)
+│   ├── migrations/                    # Alembic migrations (001..022, head: 022_structured_conversation_context)
+│   ├── routers/                       # 26 FastAPI endpoint route controllers (auth, tenants, databases,
+│   │                                  # erd, query, documents, chat, widget, insights, analytics, usage,
+│   │                                  # billing, enterprise_identity, alerts, monitoring, joins, etc.)
 │   ├── search/                        # Hybrid dense-sparse retrieval and ranking
 │   │   ├── bm25_index.py              # BM25Okapi sparse index manager per tenant
 │   │   └── hybrid.py                  # Reciprocal Rank Fusion (RRF) and Cross-Encoder re-ranking
-│   ├── services/                      # Core business logic services
+│   ├── services/                      # Core business logic services (insights V2, billing, OIDC/SCIM, etc.)
+│   │   ├── insights/                  # Deterministic Insights Planner V2 (catalog, profiler, roles, compiler)
 │   │   ├── query_router.py            # Query intent classification and auto-database routing
 │   │   └── sql_engine.py              # Schema context extraction, SQL generation & safe execution
 │   └── scripts/                       # Maintenance & initialization scripts
 │       ├── seed_admin.py              # Local development superadmin auto-seeder
 │       └── migrate_embeddings.py      # Embedding model migration and index rebuild CLI
-├── src/                               # React + Vite frontend application
+├── src/                               # React + Vite frontend application (Direction B dual-theme UI)
 │   ├── main.tsx                       # React DOM entry point
 │   ├── styles/                        # Master stylesheet, Tailwind v4 imports, theme tokens
 │   └── app/
 │       ├── App.tsx                    # Root component with RouterProvider and Sonner Toaster
-│       ├── routes.ts                  # React Router v7 configuration (17 application routes)
+│       ├── routes.ts                  # React Router v7 configuration (lazy-loaded dashboard/admin routes)
 │       ├── config/
 │       │   └── api.ts                 # Central API configuration (VITE_API_BASE_URL)
 │       ├── components/
