@@ -159,7 +159,10 @@ export const router = createBrowserRouter([
       },
       {
         path: "ai-credentials",
-        Component: ApiKeysPage,
+        async lazy() {
+          const mod = await import("./pages/dashboard/ApiKeysPage");
+          return { Component: mod.ApiKeysPage };
+        },
       },
       {
         path: "chatbot",

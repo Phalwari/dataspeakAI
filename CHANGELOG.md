@@ -17,6 +17,12 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Fixed
+- **BYOK route startup regression (`src/app/routes.ts`)**: Changed `/dashboard/ai-credentials` to lazy-load `ApiKeysPage`, preventing the undefined component reference that caused a blank screen during router initialization.
+
+### Changed
+- **Landing page restoration (`src/app/pages/LandingPage.tsx`)**: Restored the black-themed landing page from commit `ebc94f8` (same page blob as `ai-credentials` commit `a32ef17`) and brought back its required CSS and showcase components.
+
 ### Added & Changed — Track 3: Insights V2 Cutover, Live UI Polish & Docs Reconciliation (`T3-01`–`T3-05` / `NR-3.2-B`) (2026-12-03)
 - **Insights Planner V2 Default Cutover (`T3-01`, `backend/services/db_pipeline_service.py`, `tests/test_insights_*.py`, `docs/insights/PLANNER_V2.md`, `docs/insights/KNOWN_ISSUES.md`)**: Promoted `_insights_planner_mode()` default from `legacy` to `v2` (retaining `INSIGHTS_PLANNER=legacy` as an explicit rollback flag), added `UnsupportedDialectError` parity and shared bounded LLM executive summary synthesis (`_run_bounded_ai_synthesis`) to `_run_planner_v2`, completed the 10-family offline parity suite in `tests/test_insights_generic_fixtures.py` (adding inventory, declared FK, inferred no-FK with orphans, nested Mongo, and Mongo mixed-types/status-aware revenue), added V2 tenant cache isolation coverage in `tests/test_insights_tenant_cache.py`, and pinned legacy-internal tests to `INSIGHTS_PLANNER=legacy` (`145 passed` across `tests/test_insights*.py`).
 - **Live UI Audit & UX Polish (`T3-02`, `src/app/pages/admin/AdminPanel.tsx`, `src/app/pages/dashboard/SettingsPage.tsx`)**: Verified `DashboardOverview.tsx`, `LogsPage.tsx`, `SettingsPage.tsx`, `AdminPanel.tsx`, and `AIInsightsPage.tsx` are wired to live endpoints; added explicit non-403 HTTP error tracking, `toast.error`, and retry banner in `AdminPanel.tsx`; standardized Sonner `toast` feedback on `SettingsPage.tsx` initial load/password updates and clarified browser-local notification preference storage.
