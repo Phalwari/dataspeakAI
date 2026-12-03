@@ -9,6 +9,8 @@
 
 > This document explains what to build, why it is needed, and how to verify it. Creating this document does not fix the identified defects or authorize deployment. At the owner's request, this documentation task creates only this file; it does not update the backlog, changelog, source code, or agent metadata. Future implementation work follows the normal repository instructions unless the owner gives a narrower instruction.
 
+> **Active Continuation Plan (2026-12-03):** As of `bec891a` (PR #34, Alembic head `022_structured_conversation_context`), **NR-0**, **NR-1**, **NR-2** (local), **NR-3.1-B**, **NR-4** (5/5), and **NR-5** (5/5) are implemented. See the [Next Phases Execution Plan (Track 1 → Track 3 → Track 2)](plans/2026-12-03-next-phases-track-1-3-2-plan.md) for the active execution sequence covering the remaining `NR-3.2-A`, `NR-3.2-B`, `NR-3.1-A`, and `QA-NR2-20261019-EVIDENCE` gates.
+
 ## Contents
 
 1. [Purpose, decisions, and release boundaries](#purpose)
