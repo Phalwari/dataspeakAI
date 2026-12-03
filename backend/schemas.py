@@ -667,6 +667,56 @@ class ConversationShareResponse(BaseModel):
     class Config:
         from_attributes = True
 
+class ContextFilter(BaseModel):
+    field: str
+    op: str = "="
+    value: Any
+
+
+class ContextDateRange(BaseModel):
+    start: Optional[str] = None
+    end: Optional[str] = None
+    label: Optional[str] = None
+
+
+class ContextMetricRef(BaseModel):
+    id: Optional[int] = None
+    name: str
+    version: int = 1
+    status: str = "approved"
+
+
+class ContextComparison(BaseModel):
+    type: str
+    label: str
+
+
+class StructuredConversationContext(BaseModel):
+    source_mode: Optional[str] = None
+    database_id: Optional[int] = None
+    database_name: Optional[str] = None
+    metric: Optional[ContextMetricRef] = None
+    entities: List[str] = []
+    dimensions: List[str] = []
+    filters: List[ContextFilter] = []
+    date_range: Optional[ContextDateRange] = None
+    timezone: str = "UTC"
+    comparison: Optional[ContextComparison] = None
+
+
+class ConversationContextPatchRequest(BaseModel):
+    expected_context_version: Optional[int] = None
+    remove_field: Optional[str] = None
+    remove_key: Optional[str] = None
+    context_state: Optional[StructuredConversationContext] = None
+
+
+class ConversationContextResponse(BaseModel):
+    conversation_id: int
+    context_state: Optional[Dict[str, Any]] = None
+    context_version: int = 0
+
+
 class ConversationResponse(BaseModel):
     id: int
     tenant_id: int
@@ -680,6 +730,8 @@ class ConversationResponse(BaseModel):
     shares: Optional[List[ConversationShareResponse]] = []
     messages: Optional[List[MessageResponse]] = []
     is_custom_title: Optional[bool] = False
+    context_state: Optional[Dict[str, Any]] = None
+    context_version: int = 0
 
     class Config:
         from_attributes = True
@@ -717,6 +769,7 @@ class ChatRequest(BaseModel):
     source_preference: Optional[str] = "auto"
     database_id: Optional[int] = None
     stream: Optional[bool] = False
+    expected_context_version: Optional[int] = None
 
 class SourceCitation(BaseModel):
     document_name: str
@@ -753,6 +806,13 @@ class ChatResponse(BaseModel):
     sql_agent: Optional[Dict[str, Any]] = None
     suggestions: Optional[List[str]] = []
     suggested_questions: Optional[List[str]] = []
+    context_state: Optional[Dict[str, Any]] = None
+    context_version: int = 0
+    interpreted_context: Optional[Dict[str, Any]] = None
+    context_conflict: bool = False
+    clarification_needed: bool = False
+    clarification_options: List[str] = []
+    revalidation_notices: List[str] = []
     created_at: datetime
 
 class WidgetChatRequest(BaseModel):

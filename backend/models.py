@@ -544,6 +544,8 @@ class Conversation(Base):
     summary_text = Column(Text, nullable=True)
     summary_turn_count = Column(Integer, default=0, nullable=False)
     is_custom_title = Column(Boolean, default=False, nullable=False, server_default=text("false"))
+    context_state = Column(JSON, nullable=True)
+    context_version = Column(Integer, default=0, nullable=False, server_default="0")
     created_at = Column(DateTime, default=utc_now)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 

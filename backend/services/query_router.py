@@ -195,18 +195,37 @@ def classify_query_route(
     db: Session,
     source_preference: Optional[str] = "auto",
     explicit_database_id: Optional[int] = None,
-    prior_database_id: Optional[int] = None
+    prior_database_id: Optional[int] = None,
+    structured_context: Optional[Dict[str, Any]] = None,
 ) -> QueryRouteDecision:
     """
     Classifies whether the user query should route to Conversational (platform help/greetings),
     RAG (document search), SQL (relational database), or Hybrid retrieval.
     """
+    if (
+        prior_database_id is None
+        and isinstance(structured_context, dict)
+        and structured_context.get("database_id") is not None
+    ):
+        try:
+            prior_database_id = int(structured_context["database_id"])
+        except (TypeError, ValueError):
+            pass
+
     # 1. User manual override
     if source_preference == "conversational":
         return QueryRouteDecision("conversational", 1.0, "Manual user preference: Conversational")
 
     if source_preference == "documents":
         return QueryRouteDecision("rag", 1.0, "Manual user preference: Documents (RAG)")
+
+    if (
+        source_preference == "auto"
+        and explicit_database_id is None
+        and isinstance(structured_context, dict)
+        and structured_context.get("source_mode") == "rag"
+    ):
+        return QueryRouteDecision("rag", 0.95, "Structured context mode: Documents (RAG)")
     
     if source_preference == "database":
         db_conn = None
