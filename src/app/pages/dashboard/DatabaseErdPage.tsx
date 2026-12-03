@@ -525,7 +525,7 @@ export function DatabaseErdPage() {
             onNodeDragStop={onNodeDragStop}
             nodeTypes={nodeTypes}
             onInit={(instance) => {
-              reactFlowInstance.current = instance;
+              reactFlowInstance.current = instance as ReactFlowInstance<Node<TableNodeData>, Edge>;
             }}
             fitView
             minZoom={0.08}
@@ -541,7 +541,7 @@ export function DatabaseErdPage() {
             />
             <MiniMap
               nodeColor={(n) => {
-                if (n.data?.table?.kind === "view") return "#c084fc";
+                if ((n.data as TableNodeData | undefined)?.table?.kind === "view") return "#c084fc";
                 return "#818cf8";
               }}
               maskColor="rgba(15, 23, 42, 0.4)"

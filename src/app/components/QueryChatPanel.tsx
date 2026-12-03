@@ -21,15 +21,15 @@ import { toast } from "sonner";
 
 interface QueryChatMessage {
   id: string;
-  query: str;
-  generated_sql?: str;
-  explanation?: str;
-  columns?: str[];
+  query: string;
+  generated_sql?: string;
+  explanation?: string;
+  columns?: string[];
   rows?: Record<string, any>[];
   row_count?: number;
   execution_time_ms?: number;
   status: "pending" | "success" | "error";
-  error_detail?: str;
+  error_detail?: string;
   timestamp: string;
 }
 
