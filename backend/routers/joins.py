@@ -34,7 +34,7 @@ class JoinCreateRequest(BaseModel):
 
 
 class JoinReviewRequest(BaseModel):
-    status: Literal["approved", "rejected"]
+    status: Literal["approved", "rejected", "deprecated"]
     cardinality: Optional[Literal["many_to_one", "one_to_many", "one_to_one", "many_to_many"]] = None
 
 
@@ -127,10 +127,8 @@ def create_join(
         cardinality=payload.cardinality,
         direction=payload.direction,
         source_kind="manual",
-        status="approved",
+        status="pending_review",
         version=1,
-        reviewed_by_user_id=current_user.id,
-        reviewed_at=datetime.now(timezone.utc),
     )
     db.add(join)
     db.commit()

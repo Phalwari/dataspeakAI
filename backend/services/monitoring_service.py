@@ -7,9 +7,46 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.orm import Session
 
 import models
+from services.connection_factory import DatabaseConnectionFactory
+
+
+def introspect_live_connection(conn: models.DatabaseConnection) -> tuple[Dict[str, Any], Dict[str, Any]]:
+    """Introspect live tables, columns, and foreign keys for a DatabaseConnection."""
+    url = DatabaseConnectionFactory.get_connection_url(conn)
+    if not url:
+        raise ValueError("Database connection URL is unavailable or invalid.")
+
+    engine = create_engine(url)
+    try:
+        inspector = inspect(engine)
+        tables_json: Dict[str, Any] = {}
+        profile_json: Dict[str, Any] = {}
+        for table_name in inspector.get_table_names():
+            cols = [
+                {
+                    "name": col["name"],
+                    "type": str(col["type"]),
+                    "nullable": bool(col.get("nullable", True)),
+                }
+                for col in inspector.get_columns(table_name)
+            ]
+            fks = [
+                {
+                    "referred_table": fk.get("referred_table"),
+                    "constrained_columns": fk.get("constrained_columns", []),
+                    "referred_columns": fk.get("referred_columns", []),
+                }
+                for fk in inspector.get_foreign_keys(table_name)
+            ]
+            tables_json[table_name] = {"columns": cols, "fks": fks}
+            profile_json[table_name] = {"null_rates": {}, "freshness_age_hours": 0.0}
+        return tables_json, profile_json
+    finally:
+        engine.dispose()
 
 
 def _utc_now() -> datetime:

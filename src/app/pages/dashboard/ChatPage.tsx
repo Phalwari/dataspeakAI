@@ -27,6 +27,8 @@ import {
   Users,
   Lock,
   Menu,
+  Flag,
+  ShieldCheck,
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
@@ -151,6 +153,42 @@ export function ChatPage() {
   const [selectedCitation, setSelectedCitation] = useState<SourceCitation | null>(null);
   const [expandedSources, setExpandedSources] = useState<Record<number, boolean>>({});
   const [evidenceDrawerData, setEvidenceDrawerData] = useState<EvidenceInspectorData | null>(null);
+  const [reportMessageId, setReportMessageId] = useState<number | null>(null);
+  const [reportCategory, setReportCategory] = useState("wrong_calculation");
+  const [reportComment, setReportComment] = useState("");
+  const [reportCorrection, setReportCorrection] = useState("");
+  const [submittingReport, setSubmittingReport] = useState(false);
+
+  const handleReportSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reportMessageId) return;
+    setSubmittingReport(true);
+    try {
+      const token = localStorage.getItem("token");
+      const res = await fetch(`${API_BASE_URL}/api/feedback`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          message_id: reportMessageId,
+          category: reportCategory,
+          comment: reportComment.trim() || undefined,
+          user_correction: reportCorrection.trim() || undefined,
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to submit feedback");
+      toast.success("Issue reported to Feedback & Eval queue");
+      setReportMessageId(null);
+      setReportComment("");
+      setReportCorrection("");
+    } catch {
+      toast.error("Failed to submit feedback");
+    } finally {
+      setSubmittingReport(false);
+    }
+  };
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -939,13 +977,43 @@ export function ChatPage() {
                               </Badge>
                             )}
                           </div>
-                          <button
-                            onClick={() => copyToClipboard(msg.content)}
-                            className="text-gray-400 hover:text-gray-600 p-1 rounded transition-colors"
-                            title="Copy response"
-                          >
-                            <Copy className="w-3 h-3" />
-                          </button>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEvidenceDrawerData({
+                                  message_id: msg.id,
+                                  answer: msg.content,
+                                  query_type: msg.query_type,
+                                  sources: msg.metadata_json?.sources || [],
+                                  grounding_data: msg.metadata_json?.grounding || (msg as any).grounding_data || null,
+                                  sql_data: msg.metadata_json?.sql_data || null,
+                                  sql_agent: msg.metadata_json?.sql_agent || null,
+                                })
+                              }
+                              className="text-gray-400 hover:text-blue-600 px-1.5 py-0.5 rounded text-[11px] inline-flex items-center gap-1 transition-colors"
+                              title="Inspect Evidence"
+                            >
+                              <ShieldCheck className="w-3 h-3" />
+                              Inspect Evidence
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setReportMessageId(msg.id)}
+                              className="text-gray-400 hover:text-rose-600 px-1.5 py-0.5 rounded text-[11px] inline-flex items-center gap-1 transition-colors"
+                              title="Report issue"
+                            >
+                              <Flag className="w-3 h-3" />
+                              Report issue
+                            </button>
+                            <button
+                              onClick={() => copyToClipboard(msg.content)}
+                              className="text-gray-400 hover:text-gray-600 p-1 rounded transition-colors"
+                              title="Copy response"
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
+                          </div>
                         </div>
                       )}
 
@@ -1341,6 +1409,57 @@ export function ChatPage() {
               <EvidenceInspector data={evidenceDrawerData} />
             </div>
           </div>
+        </div>
+      )}
+      {/* Report Issue Modal (NR-4.2-B) */}
+      {reportMessageId !== null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <form
+            onSubmit={handleReportSubmit}
+            className="w-full max-w-md rounded-xl bg-background border border-border p-5 space-y-4 shadow-xl"
+          >
+            <h3 className="text-base font-semibold text-foreground">Report Issue on Response</h3>
+            <select
+              value={reportCategory}
+              onChange={(e) => setReportCategory(e.target.value)}
+              className="w-full rounded-lg border border-border px-3 py-2 text-sm bg-background"
+            >
+              <option value="wrong_calculation">Wrong calculation</option>
+              <option value="wrong_source">Wrong source</option>
+              <option value="missing_answer">Missing answer</option>
+              <option value="unsafe_access">Unsafe access</option>
+              <option value="unclear_response">Unclear response</option>
+            </select>
+            <textarea
+              value={reportComment}
+              onChange={(e) => setReportComment(e.target.value)}
+              placeholder="Describe what went wrong..."
+              className="w-full rounded-lg border border-border px-3 py-2 text-sm bg-background"
+              rows={3}
+            />
+            <input
+              value={reportCorrection}
+              onChange={(e) => setReportCorrection(e.target.value)}
+              placeholder="Expected answer / correction (optional)"
+              className="w-full rounded-lg border border-border px-3 py-2 text-sm bg-background"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReportMessageId(null)}
+                className="px-3 py-1.5 text-sm rounded-lg border border-border hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submittingReport}
+                className="px-3 py-1.5 text-sm rounded-lg bg-rose-600 text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {submittingReport ? "Submitting..." : "Submit Report"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

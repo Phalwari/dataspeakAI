@@ -15,22 +15,28 @@ interface ApprovedJoin {
   target_table: string;
   source_columns: string[];
   target_columns: string[];
-  join_type: string;
+  direction: string;
   cardinality?: string | null;
-  status: "pending" | "approved" | "deprecated";
-  source: string;
+  status: "pending_review" | "approved" | "deprecated" | "rejected";
+  source_kind?: string;
   description?: string | null;
 }
 
-interface ResolvedPath {
-  path: Array<{
-    join_id: number;
-    source_table: string;
-    target_table: string;
-    source_columns: string[];
-    target_columns: string[];
-    join_type: string;
-  }>;
+interface ResolveStep {
+  join_id: number;
+  version?: number;
+  left_table: string;
+  left_columns: string[];
+  right_table: string;
+  right_columns: string[];
+  cardinality?: string;
+}
+
+interface ResolvePathResult {
+  status: "resolved" | "clarification_required" | "not_found";
+  steps?: ResolveStep[];
+  candidate_paths?: Array<Array<{ join_id?: number; source_table?: string; target_table?: string; left_table?: string; right_table?: string }>>;
+  detail?: string;
 }
 
 export function JoinsPage() {
@@ -53,7 +59,7 @@ export function JoinsPage() {
   // Path resolver
   const [pathSource, setPathSource] = useState("");
   const [pathTarget, setPathTarget] = useState("");
-  const [resolvedPaths, setResolvedPaths] = useState<ResolvedPath[] | null>(null);
+  const [resolvedResult, setResolvedResult] = useState<ResolvePathResult | null>(null);
   const [resolving, setResolving] = useState(false);
 
   const token = localStorage.getItem("token");
@@ -122,7 +128,7 @@ export function JoinsPage() {
       });
       if (res.ok) {
         const data = await res.json();
-        toast.success(`Synced ${data.created ?? 0} new joins (${data.skipped ?? 0} existing)`);
+        toast.success(`Synced ${data.synced_count ?? data.created ?? 0} new joins`);
         fetchJoins();
       } else {
         toast.error("Failed to sync joins from catalog");
@@ -150,7 +156,7 @@ export function JoinsPage() {
           target_table: targetTable.trim(),
           source_columns: sourceCols.split(",").map((s) => s.trim()).filter(Boolean),
           target_columns: targetCols.split(",").map((s) => s.trim()).filter(Boolean),
-          join_type: joinType,
+          direction: joinType,
           description: description.trim() || undefined,
         }),
       });
@@ -209,9 +215,10 @@ export function JoinsPage() {
       });
       if (res.ok) {
         const data = await res.json();
-        setResolvedPaths(data.paths ?? []);
+        setResolvedResult(data);
       } else {
         const err = await res.json().catch(() => ({}));
+        setResolvedResult({ status: "not_found", detail: err.detail || "No approved join path found between those tables." });
         toast.error(err.detail || "Failed to resolve join path");
       }
     } catch {
@@ -274,9 +281,10 @@ export function JoinsPage() {
           className="px-3 py-2 text-sm rounded-md border bg-background"
         >
           <option value="">All Statuses</option>
-          <option value="pending">Pending</option>
+          <option value="pending_review">Pending</option>
           <option value="approved">Approved</option>
           <option value="deprecated">Deprecated</option>
+          <option value="rejected">Rejected</option>
         </select>
       </div>
 
@@ -320,7 +328,6 @@ export function JoinsPage() {
             >
               <option value="inner">INNER JOIN</option>
               <option value="left">LEFT JOIN</option>
-              <option value="right">RIGHT JOIN</option>
             </select>
             <input
               placeholder="Description (optional)"
@@ -366,7 +373,7 @@ export function JoinsPage() {
                   <td className="p-3 font-mono text-xs">
                     {j.target_table} ({j.target_columns.join(", ")})
                   </td>
-                  <td className="p-3 uppercase text-xs">{j.join_type}</td>
+                  <td className="p-3 uppercase text-xs">{j.direction}</td>
                   <td className="p-3">
                     <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${statusBadge(j.status)}`}>
                       {j.status}
@@ -424,16 +431,25 @@ export function JoinsPage() {
           </button>
         </div>
 
-        {resolvedPaths !== null && (
+        {resolvedResult !== null && (
           <div className="pt-2 space-y-2 text-xs">
-            {resolvedPaths.length === 0 ? (
-              <p className="text-muted-foreground">No approved join path found between those tables.</p>
+            {resolvedResult.status === "resolved" && resolvedResult.steps && resolvedResult.steps.length > 0 ? (
+              <div className="p-2 rounded bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 font-mono">
+                {resolvedResult.steps.map((s) => `${s.left_table} (${s.left_columns.join(", ")}) -> ${s.right_table} (${s.right_columns.join(", ")})`).join(" | ")}
+              </div>
+            ) : resolvedResult.status === "clarification_required" && resolvedResult.candidate_paths ? (
+              <div className="space-y-1">
+                <p className="font-medium text-amber-700 dark:text-amber-300">
+                  {resolvedResult.detail || "Multiple join paths found — clarification required:"}
+                </p>
+                {resolvedResult.candidate_paths.map((cp, idx) => (
+                  <div key={idx} className="p-2 rounded bg-muted/40 font-mono">
+                    {cp.map((hop) => `${hop.left_table ?? hop.source_table} -> ${hop.right_table ?? hop.target_table}`).join(" | ")}
+                  </div>
+                ))}
+              </div>
             ) : (
-              resolvedPaths.map((p, idx) => (
-                <div key={idx} className="p-2 rounded bg-muted/40 font-mono">
-                  {p.path.map((hop) => `${hop.source_table} -> ${hop.target_table}`).join(" | ")}
-                </div>
-              ))
+              <p className="text-muted-foreground">{resolvedResult.detail || "No approved join path found between those tables."}</p>
             )}
           </div>
         )}
