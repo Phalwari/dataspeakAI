@@ -116,6 +116,32 @@ def test_docker_compose_prod_forwards_auth_and_email_env_vars():
         assert var in api_env, f"docker-compose.prod.yml services.api.environment must forward {var}"
 
 
+def test_docker_compose_prod_forwards_multi_provider_llm_env_vars():
+    compose_path = REPO_ROOT / "docker-compose.prod.yml"
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    env_example = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+
+    llm_vars = (
+        "GEMINI_API_KEY",
+        "GEMINI_API_KEYS",
+        "GEMINI_MODEL",
+        "GROQ_API_KEY",
+        "GROQ_API_KEYS",
+        "GROQ_MODEL",
+        "OPENROUTER_API_KEY",
+        "OPENROUTER_API_KEYS",
+        "OPENROUTER_MODEL",
+        "LLM_PROVIDER_ORDER",
+    )
+    for svc_name in ("api", "worker"):
+        svc_env = _parse_env(compose["services"][svc_name].get("environment"))
+        for var in llm_vars:
+            assert var in svc_env, f"docker-compose.prod.yml services.{svc_name}.environment must forward {var}"
+
+    for var in llm_vars:
+        assert f"{var}=" in env_example, f".env.example must document {var}"
+
+
 def test_cicd_deploy_backend_uses_lightsail_ssh_and_health_check():
     workflow_path = REPO_ROOT / ".github" / "workflows" / "ci-cd.yml"
     workflow_text = workflow_path.read_text(encoding="utf-8")
