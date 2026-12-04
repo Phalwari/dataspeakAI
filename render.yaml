@@ -1,9 +1,13 @@
+# NOTE: Render's 512 MB free tier OOMs when loading CPU PyTorch + all-MiniLM-L6-v2 + faiss-cpu + scikit-learn/xgboost.
+# Running this service on Render requires at least a 2 GB RAM paid tier (e.g., Standard) plus external S3/R2 storage and Redis.
+# For a strict $0-forever deployment (16 GB RAM, durable object storage, Postgres, Redis, and SPA hosting),
+# follow docs/setup/CLOUD_DEPLOYMENT_ZERO_COST.md (Vercel + Neon + Upstash + Cloudflare R2 + Hugging Face Docker Spaces).
 services:
   - type: web
     name: dataspeakai-backend
     env: python
     region: ohio
-    plan: free
+    plan: standard
     buildCommand: "pip install -r backend/requirements.txt"
     startCommand: "python backend/scripts/migrate.py upgrade && uvicorn backend.main:app --host 0.0.0.0 --port $PORT"
     envVars:
@@ -12,6 +16,8 @@ services:
       - key: PYTHONPATH
         value: "backend"
       # Add other environment variables needed for production below.
-      # For secrets (like API keys, Database URLs), configure them in the Render Dashboard directly.
+      # For secrets (like API keys, Database URLs, S3/R2, Redis, CORS_ORIGINS), configure them in the Render Dashboard directly.
       - key: ENVIRONMENT
         value: production
+      - key: WARMUP_EMBEDDINGS_ON_STARTUP
+        value: "true"

@@ -68,3 +68,33 @@ def test_docker_compose_prod_stateless_contract():
     api_health = services["api"].get("healthcheck") or {}
     health_test = " ".join(api_health.get("test") or []) if isinstance(api_health.get("test"), list) else str(api_health.get("test") or "")
     assert "/health/ready" in health_test
+
+
+def test_env_example_and_render_yaml_document_track2_vars():
+    env_example = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+    required_vars = (
+        "STORAGE_BACKEND",
+        "S3_ENDPOINT_URL",
+        "S3_BUCKET",
+        "S3_ACCESS_KEY_ID",
+        "S3_SECRET_ACCESS_KEY",
+        "S3_REGION",
+        "S3_FORCE_PATH_STYLE",
+        "STORAGE_CACHE_DIR",
+        "CELERY_BROKER_URL",
+        "CELERY_RESULT_BACKEND",
+        "CELERY_VISIBILITY_TIMEOUT",
+        "CORS_ORIGINS",
+        "WARMUP_EMBEDDINGS_ON_STARTUP",
+        "GEMINI_API_KEY",
+    )
+    for var in required_vars:
+        assert f"{var}=" in env_example, f".env.example must document {var}"
+
+    render_yaml = (REPO_ROOT / "render.yaml").read_text(encoding="utf-8")
+    assert "CLOUD_DEPLOYMENT_ZERO_COST.md" in render_yaml
+    assert "512 MB" in render_yaml
+    assert "2 GB" in render_yaml
+
+    cloud_guide = REPO_ROOT / "docs" / "setup" / "CLOUD_DEPLOYMENT_ZERO_COST.md"
+    assert cloud_guide.is_file(), "docs/setup/CLOUD_DEPLOYMENT_ZERO_COST.md must exist"
