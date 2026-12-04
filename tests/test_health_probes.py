@@ -160,3 +160,21 @@ def test_health_ready_closes_redis_client_and_pool(monkeypatch):
         mock_redis_client.ping.assert_called_once()
         mock_redis_client.close.assert_called_once()
         mock_redis_client.connection_pool.disconnect.assert_called_once()
+
+
+def test_normalize_database_url_for_sqlalchemy_21():
+    from database import normalize_database_url
+
+    assert (
+        normalize_database_url("postgresql://user:pass@postgres:5432/dataspeak")
+        == "postgresql+psycopg2://user:pass@postgres:5432/dataspeak"
+    )
+    assert (
+        normalize_database_url("postgres://user:pass@host:5432/db")
+        == "postgresql+psycopg2://user:pass@host:5432/db"
+    )
+    assert (
+        normalize_database_url("postgresql+psycopg://user:pass@host:5432/db")
+        == "postgresql+psycopg://user:pass@host:5432/db"
+    )
+    assert normalize_database_url("sqlite:///./app.db") == "sqlite:///./app.db"

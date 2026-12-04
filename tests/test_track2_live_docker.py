@@ -21,6 +21,24 @@ ADMIN_EMAIL = os.getenv("DEFAULT_ADMIN_EMAIL", "admin@dataspeak.ai")
 ADMIN_PASSWORD = os.getenv("DEFAULT_ADMIN_PASSWORD", "AdminPassword123!")
 
 
+def _compose_env() -> dict:
+    """Strip tests/conftest.py overrides so docker compose subprocesses keep container defaults."""
+    env = os.environ.copy()
+    for key in (
+        "ENVIRONMENT",
+        "SECRET_KEY",
+        "WIDGET_HMAC_SECRET",
+        "DATABASE_URL",
+        "REDIS_URL",
+        "CELERY_BROKER_URL",
+        "CELERY_RESULT_BACKEND",
+        "EMBEDDING_WARMUP",
+    ):
+        env.pop(key, None)
+    env.setdefault("CELERY_VISIBILITY_TIMEOUT", "15")
+    return env
+
+
 def _wait_for_ready(timeout_seconds: int = 120) -> dict:
     deadline = time.time() + timeout_seconds
     last_error = None
@@ -135,7 +153,7 @@ def test_3_dataset_survives_api_restart_via_minio():
     csv_bytes = b"region,revenue,units\nNorth,1250.50,10\nSouth,980.25,8\n"
 
     upload_resp = httpx.post(
-        f"{BASE_URL}/api/files/upload",
+        f"{BASE_URL}/api/files/upload-dataset",
         headers=headers,
         files={"file": (csv_name, io.BytesIO(csv_bytes), "text/csv")},
         timeout=30.0,
@@ -145,6 +163,7 @@ def test_3_dataset_survives_api_restart_via_minio():
 
     restart_res = subprocess.run(
         ["docker", "compose", "restart", "api"],
+        env=_compose_env(),
         capture_output=True,
         text=True,
         timeout=120,
@@ -191,6 +210,7 @@ def test_4_sigkill_worker_recovery_and_reconcile_zero_drift():
 
     kill_res = subprocess.run(
         ["docker", "compose", "kill", "-s", "SIGKILL", "worker"],
+        env=_compose_env(),
         capture_output=True,
         text=True,
         timeout=60,
@@ -198,7 +218,8 @@ def test_4_sigkill_worker_recovery_and_reconcile_zero_drift():
     assert kill_res.returncode == 0, f"docker compose kill worker failed: {kill_res.stderr}"
 
     up_res = subprocess.run(
-        ["docker", "compose", "up", "-d", "worker"],
+        ["docker", "compose", "up", "-d", "--no-deps", "worker"],
+        env=_compose_env(),
         capture_output=True,
         text=True,
         timeout=120,
@@ -219,6 +240,7 @@ def test_4_sigkill_worker_recovery_and_reconcile_zero_drift():
             "backend/scripts/reconcile_indexes.py",
             "--dry-run",
         ],
+        env=_compose_env(),
         capture_output=True,
         text=True,
         timeout=120,

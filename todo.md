@@ -90,12 +90,12 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | NR1 / Phase NR-3 — Make the release operable (Track 1 → Track 3 → Track 2) |
-| Planning status | **Track 1 (`T1-01`–`T1-07`) COMPLETED; Track 3 (`T3-01`–`T3-05`) COMPLETED; Track 2 — PR 1 (`T2-01`–`T2-04`) IN PROGRESS (Tasks 1–5 implemented & reviewed; Task 6 live Docker Compose build/recovery paused for next session)**; Next before Track 2 PR 2 (`T2-05`–`T2-07`): complete live Docker Compose build & `RUN_LIVE_DOCKER_TESTS=1` verification, full offline regression + `trail.cmd check`, `QA-NR2-20261019-EVIDENCE` report, and final whole-branch review |
-| Baseline revision / working directory | `f2f0d7e` (`update_trail_main_branch`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\update_trail_main_branch` |
+| Planning status | **Track 1 (`T1-01`–`T1-07`) COMPLETED; Track 3 (`T3-01`–`T3-05`) COMPLETED; Track 2 — PR 1 (`T2-01`–`T2-04` & `QA-NR2-20261019-EVIDENCE`) COMPLETED & VERIFIED**; Next: **Track 2 — PR 2 (`T2-05`–`T2-07`)** ($0 cloud deployment manifests, backup/restore rehearsal runbook, and final RC sign-off) |
+| Baseline revision / working directory | `6994440` (`trail_main_sync`, PR #39 merged on `main`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\trail_main_sync` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `T2-04` (Task 6 live Docker Compose verification & `QA-NR2-20261019-EVIDENCE` closure) |
-| Last update | 2026-12-04 — Track 2 PR 1 Tasks 1–5 completed & reviewed; Task 6 live Docker build paused for next session. |
+| First ready task | `T2-05` ($0 cloud deployment manifests & `.env.example` updates — Track 2 PR 2) |
+| Last update | 2026-12-04 — Track 2 PR 1 Task 6 live Docker Compose recovery (`4 passed`), full offline regression, and `QA-NR2-20261019-EVIDENCE` closed. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
@@ -230,14 +230,14 @@ Insert the selected phase's actual milestone, sprint, and task blocks here, befo
 
 **Tracker reconciled:** 43 unique historical roadmap tasks archived: NR-2.1-A 8/8, NR-2.1-B 8/8, NR-2.2-A 8/8, NR-2.2-B 10/10, NR-2.3-A 9/9. Seven audit repair tasks are archived with current evidence. Duplicated phase/workflow blocks and checked active task copies were removed. Historical completion descriptions are preserved, subject to the current evidence corrections.
 
-- [ ] **QA-NR2-20261019-EVIDENCE (P2) — Complete production evidence before final phase sign-off**. Local repairs, backend/FYP/frontend gates, synthetic workflow measurements and tracker reconciliation are complete. Remaining: exercise NR-3.1-A shared durable storage and Redis/Celery with worker replacement, concurrent instances, restart and restore; record live-provider quality/network database evidence before making production quality claims. Depends on: NR-3.1-A service/storage contract. Offline passes do not establish these properties.
+- **Durable stack & worker recovery (`QA-NR2-20261019-EVIDENCE`):** Closed & archived — verified live against Docker Compose (`postgres`, `redis`, `minio`, stateless `api` + `worker` with zero shared volumes) in [docs/reports/2026-12-03-qa-nr2-durable-stack-evidence.md](docs/reports/2026-12-03-qa-nr2-durable-stack-evidence.md).
 
-#### Phase NR-2 Delivery Gate Verification Check (PRODUCTION INTEGRATION PENDING)
+#### Phase NR-2 Delivery Gate Verification Check (DURABLE STACK VERIFIED; FORMAL RC SIGN-OFF IN T2-07)
 
-The local delivery checks and regression probes pass. NR-3.1-A infrastructure and NR-3.2-A verification work can proceed under their explicit prerequisites. Later product phases remain subject to the NR1 release gate.
+The local delivery checks, regression probes, and Track 2 — PR 1 live Compose durable storage/worker recovery gate pass. Backup/restore rehearsal (`T2-06`) and final RC sign-off (`T2-07`) remain in Track 2 — PR 2.
 
-- [ ] Verify NR-3.1-A production ingestion/recovery prerequisite with deployed services and durable shared storage.
-- [ ] Complete the production evidence task above and record formal NR-2 acceptance; do not infer production readiness from offline results.
+- [x] Verify NR-3.1-A production ingestion/recovery prerequisite with deployed services and durable shared storage. [Completed: 2026-12-04 | `tests/test_track2_live_docker.py` 4/4 passed; see [docs/reports/2026-12-03-qa-nr2-durable-stack-evidence.md](docs/reports/2026-12-03-qa-nr2-durable-stack-evidence.md)]
+- [ ] Complete formal NR-2/NR-3 Release Candidate sign-off (`T2-07`) after `T2-05`–`T2-06` backup/restore rehearsal.
 
 <!-- phase-nr2-plan:end -->
 
@@ -2007,3 +2007,9 @@ Historical completion claims are retained. The [current verification record](doc
   - **Plan:** [docs/plans/2026-12-03-next-phases-track-1-3-2-plan.md](docs/plans/2026-12-03-next-phases-track-1-3-2-plan.md)
   - **Targets:** `backend/services/db_pipeline_service.py`, `tests/test_insights_*.py`, `docs/insights/PLANNER_V2.md`, `docs/insights/KNOWN_ISSUES.md`, `src/app/pages/admin/AdminPanel.tsx`, `src/app/pages/dashboard/SettingsPage.tsx`, `AGENTS.md`, `README.md`, `docs/database/Database_ERD.md`, `docs/reports/2026-12-03-release-evidence-matrix-i01-i18.md`, `docs/setup/UPGRADE_AND_ROLLBACK_GUIDE.md`, `.env.example`, `CHANGELOG.md`, `todo.md`
   - **Summary:** Promoted `INSIGHTS_PLANNER` default to `v2` (retaining `legacy` rollback), wired bounded LLM executive summary synthesis and `UnsupportedDialectError` parity into `_run_planner_v2`, and completed the 10-family parity suite (`145 passed` in `tests/test_insights*.py`); audited the 5 dashboard/admin UI pages and polished error/toast handling in `AdminPanel.tsx` and `SettingsPage.tsx`; reconciled `AGENTS.md`, `README.md`, and `Database_ERD.md` with the 74 ORM models, 26 routers, and Alembic `022` head; compiled the `I-01`–`I-18` evidence matrix and published the upgrade/rollback guide. Verified via `pytest tests/test_insights*.py` (`145 passed`), `pytest tests/test_demo_qa_remediation.py -q` (`21 passed`), `pytest backend/tests -q` (`8 passed`), `npm run typecheck` (`0` errors), `npm test` (`64 passed`), `npm run build` & `npm run build:widget` (`0` errors), and `trail.cmd build --check` (`OK`).
+
+- [x] **Track 2 — PR 1 (`T2-01`–`T2-04` / `NR-3.1-A`) & `QA-NR2-20261019-EVIDENCE` — Durable S3/MinIO Storage, Stateless Containers, Health Probes & Live Compose Recovery**
+  - **Completed:** 2026-12-04 | Antigravity AI Engineer
+  - **Plan & Evidence:** [docs/superpowers/plans/2026-12-03-track-2-pr1-durable-container-stack.md](docs/superpowers/plans/2026-12-03-track-2-pr1-durable-container-stack.md), [docs/reports/2026-12-03-qa-nr2-durable-stack-evidence.md](docs/reports/2026-12-03-qa-nr2-durable-stack-evidence.md)
+  - **Targets:** `backend/services/storage.py`, `backend/search/generation_manager.py`, `backend/scripts/reconcile_indexes.py`, `backend/routers/{documents,files,file_insights,chat}.py`, `backend/ingestion/task_queue.py`, `backend/celery_app.py`, `backend/main.py`, `backend/database.py`, `backend/migrations/env.py`, `backend/scripts/{migrate,schema_preflight}.py`, `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `tests/test_track2_live_docker.py`, `tests/test_health_probes.py`
+  - **Summary:** Implemented `StorageAdapter`/`S3StorageAdapter` (`STORAGE_BACKEND=local|s3`), Redis-locked S3 index generation sync, stateless multi-stage `Dockerfile` + `docker-compose.yml` (zero shared `storage/` or `vector_store/` volumes), `/health/live` & `/health/ready` probes with async embedding warm-up, and Celery worker-loss recovery (`task_reject_on_worker_lost=True`, `CELERY_VISIBILITY_TIMEOUT`). Live Docker Compose verification uncovered and fixed SQLAlchemy 2.1 bare `postgresql://` driver resolution (`normalize_database_url` -> `postgresql+psycopg2://`) and PostgreSQL `alembic_version.version_num` `VARCHAR(128)` widening. Verified via `RUN_LIVE_DOCKER_TESTS=1 pytest tests/test_track2_live_docker.py -v` (`4 passed`), `pytest tests -q --ignore=tests/manual` (`940 passed, 9 skipped`, with `tests/test_automl_service.py` rerun `18 passed`), `pytest backend/tests -q` (`8 passed`), and `trail.cmd build --check` / `trail.cmd check` (`OK` / `no conflicts`).

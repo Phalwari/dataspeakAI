@@ -23,6 +23,7 @@ backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
+from database import normalize_database_url
 from scripts.schema_preflight import inspect_database_layout, redact_url
 from services.db_migration import run_schema_migrations
 
@@ -35,7 +36,7 @@ def get_alembic_config(database_url: str) -> Config:
     ini_path = Path(backend_dir) / "alembic.ini"
     cfg = Config(str(ini_path))
     cfg.set_main_option("script_location", str(Path(backend_dir) / "migrations"))
-    cfg.set_main_option("sqlalchemy.url", database_url)
+    cfg.set_main_option("sqlalchemy.url", normalize_database_url(database_url))
     return cfg
 
 
@@ -44,6 +45,7 @@ def apply_migration(database_url: str) -> int:
     Executes controlled migration based on preflight layout classification.
     Returns 0 on success, 1 on error/rejection.
     """
+    database_url = normalize_database_url(database_url)
     redacted = redact_url(database_url)
     logger.info(f"[MIGRATE] Preflight inspection on {redacted}")
     
@@ -113,7 +115,7 @@ if __name__ == "__main__":
     parser.add_argument("--database-url", default=None, help="Database connection URL")
     args = parser.parse_args()
     
-    url = args.database_url or os.getenv("DATABASE_URL", "sqlite:///./app.db")
+    url = normalize_database_url(args.database_url or os.getenv("DATABASE_URL", "sqlite:///./app.db"))
     
     if args.action == "check":
         from scripts.schema_preflight import run_preflight
