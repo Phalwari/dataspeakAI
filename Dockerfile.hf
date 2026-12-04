@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1
+
+FROM python:3.11-slim AS builder
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m venv /opt/venv
+COPY backend/requirements.txt /tmp/requirements.txt
+RUN /opt/venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/venv/bin/pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch \
+    && /opt/venv/bin/pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r /tmp/requirements.txt
+
+
+FROM python:3.11-slim AS runtime
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libpq5 curl \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd --create-home --uid 1000 --shell /bin/bash appuser
+
+WORKDIR /app
+
+COPY --from=builder /opt/venv /opt/venv
+COPY --chown=appuser:appuser backend/ /app/backend/
+COPY --chown=appuser:appuser deploy/hf-space/start.sh /app/deploy/hf-space/start.sh
+
+RUN sed -i 's/\r$//' /app/deploy/hf-space/start.sh \
+    && chmod 0755 /app/deploy/hf-space/start.sh \
+    && mkdir -p /home/appuser/.cache/huggingface /tmp/dataspeak_storage_cache \
+    && chown -R appuser:appuser /home/appuser/.cache /tmp/dataspeak_storage_cache /app
+
+USER appuser
+
+ENV PATH="/opt/venv/bin:$PATH" \
+    PYTHONPATH=/app/backend \
+    PYTHONUNBUFFERED=1 \
+    PORT=7860 \
+    WARMUP_EMBEDDINGS_ON_STARTUP=true \
+    EMBEDDING_WARMUP=true
+
+EXPOSE 7860
+
+CMD ["/app/deploy/hf-space/start.sh"]
