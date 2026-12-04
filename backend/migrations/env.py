@@ -4,6 +4,7 @@ from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config
 from sqlalchemy import pool
+from sqlalchemy import text
 
 from alembic import context
 
@@ -14,6 +15,7 @@ if backend_dir not in sys.path:
 
 # Import models metadata safely without importing main.py or triggering startup DDL
 import models
+from database import normalize_database_url
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -30,10 +32,10 @@ def get_url() -> str:
     """Retrieve database URL from alembic config, environment, or fallback."""
     cfg_url = config.get_main_option("sqlalchemy.url")
     if cfg_url and "%(" not in cfg_url:
-        return cfg_url
+        return normalize_database_url(cfg_url)
     url = os.getenv("DATABASE_URL")
     if url:
-        return url
+        return normalize_database_url(url)
     return "sqlite:///./app.db"
 
 
@@ -65,6 +67,23 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        if connection.dialect.name == "postgresql":
+            connection.execute(
+                text(
+                    "CREATE TABLE IF NOT EXISTS alembic_version ("
+                    "version_num VARCHAR(128) NOT NULL, "
+                    "CONSTRAINT alembic_version_pkc PRIMARY KEY (version_num)"
+                    ")"
+                )
+            )
+            connection.execute(
+                text(
+                    "ALTER TABLE alembic_version "
+                    "ALTER COLUMN version_num TYPE VARCHAR(128)"
+                )
+            )
+            connection.commit()
+
         context.configure(
             connection=connection,
             target_metadata=target_metadata,

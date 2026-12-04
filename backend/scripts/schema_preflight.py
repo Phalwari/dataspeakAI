@@ -27,6 +27,7 @@ if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
 import models
+from database import normalize_database_url
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger("dataspeak.schema_preflight")
@@ -160,6 +161,7 @@ def inspect_database_layout(engine: Engine) -> Dict[str, Any]:
 
 def run_preflight(database_url: str) -> int:
     """Executes preflight check and logs results. Returns 0 on success, 1 on drift."""
+    database_url = normalize_database_url(database_url)
     redacted = redact_url(database_url)
     logger.info(f"Running read-only schema preflight on: {redacted}")
     engine = create_engine(database_url)
@@ -183,5 +185,5 @@ if __name__ == "__main__":
     parser.add_argument("--database-url", default=None, help="Database connection URL")
     args = parser.parse_args()
     
-    url = args.database_url or os.getenv("DATABASE_URL", "sqlite:///./app.db")
+    url = normalize_database_url(args.database_url or os.getenv("DATABASE_URL", "sqlite:///./app.db"))
     sys.exit(run_preflight(url))

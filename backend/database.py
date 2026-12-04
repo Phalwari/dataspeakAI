@@ -6,13 +6,23 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+
+def normalize_database_url(url: str) -> str:
+    """Normalize bare postgres(ql):// URLs to postgresql+psycopg2:// for SQLAlchemy 2.1+."""
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg2://" + url[len("postgres://"):]
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg2://" + url[len("postgresql://"):]
+    return url
+
+
 raw_db_url = os.getenv("DATABASE_URL")
 if not raw_db_url or raw_db_url == "sqlite:///./app.db":
     backend_dir = os.path.dirname(os.path.abspath(__file__))
     default_db = os.path.join(backend_dir, "app.db").replace("\\", "/")
     SQLALCHEMY_DATABASE_URL = f"sqlite:///{default_db}"
 else:
-    SQLALCHEMY_DATABASE_URL = raw_db_url
+    SQLALCHEMY_DATABASE_URL = normalize_database_url(raw_db_url)
 
 # For SQLite, we need connect_args={"check_same_thread": False}
 # For PostgreSQL (production), we don't.
