@@ -140,10 +140,24 @@ def _get_all_groq_keys() -> List[str]:
     return keys
 
 
+def _get_all_openrouter_keys() -> List[str]:
+    keys = []
+    for var in ["OPENROUTER_API_KEYS", "OPENROUTER_API_KEY"]:
+        for k in _extract_keys(os.getenv(var)):
+            if k not in keys:
+                keys.append(k)
+    for i in range(1, 16):
+        for k in _extract_keys(os.getenv(f"OPENROUTER_API_KEY_{i}")):
+            if k not in keys:
+                keys.append(k)
+    return keys
+
+
 # ── Token Depletion & Quota Cooldown Tracker ─────────────────────────────────
 
 _gemini_counter = 0
 _groq_counter = 0
+_openrouter_counter = 0
 _counter_lock = threading.Lock()
 # Maps key -> timestamp until which it is throttled / exhausted
 _key_cooldowns: Dict[str, float] = {}
@@ -151,13 +165,16 @@ _key_cooldowns: Dict[str, float] = {}
 
 def _rotate_keys(keys: List[str], provider_type: str) -> List[str]:
     """Rotate keys list so that subsequent requests start from the next key (Round-Robin)."""
-    global _gemini_counter, _groq_counter
+    global _gemini_counter, _groq_counter, _openrouter_counter
     if len(keys) <= 1 or provider_type == "explicit":
         return keys
     with _counter_lock:
         if provider_type == "gemini":
             start_idx = _gemini_counter % len(keys)
             _gemini_counter += 1
+        elif provider_type == "openrouter":
+            start_idx = _openrouter_counter % len(keys)
+            _openrouter_counter += 1
         else:
             start_idx = _groq_counter % len(keys)
             _groq_counter += 1
@@ -185,21 +202,53 @@ def _mask_key(key: str) -> str:
 # ── Active Model Configurations ──────────────────────────────────────────────
 
 GEMINI_MODELS = [
+    "gemini-flash-latest",
     "gemini-3.6-flash",
     "gemini-3.5-flash",
-    "gemini-3.8-flash",
-    "gemini-3.7-flash",
-    "gemini-flash-latest",
     "gemini-flash-lite-latest",
 ]
 
 GROQ_MODELS = [
     "openai/gpt-oss-120b",
+    "llama-3.3-70b-versatile",
     "openai/gpt-oss-20b",
-    "qwen/qwen3.8-27b",
+    "llama-3.1-8b-instant",
 ]
 
+OPENROUTER_MODELS = [
+    "google/gemma-4-31b-it:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "google/gemma-4-26b-a4b-it:free",
+    "openrouter/free",
+]
+
+DEFAULT_PROVIDER_ORDER = ("gemini", "groq", "openrouter")
+
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+
+
+def _resolve_provider_order(provider: Optional[str] = "auto") -> List[str]:
+    """
+    Resolve provider execution order from LLM_PROVIDER_ORDER env var (default: gemini,groq,openrouter).
+    If an explicit provider is requested, prioritize it first while preserving the remaining fallback order.
+    """
+    raw = os.getenv("LLM_PROVIDER_ORDER", "")
+    configured: List[str] = []
+    for part in raw.replace(";", ",").split(","):
+        p = part.strip().lower()
+        if p in DEFAULT_PROVIDER_ORDER and p not in configured:
+            configured.append(p)
+    if not configured:
+        configured = list(DEFAULT_PROVIDER_ORDER)
+    else:
+        for p in DEFAULT_PROVIDER_ORDER:
+            if p not in configured:
+                configured.append(p)
+
+    prov = (provider or "auto").strip().lower()
+    if prov in DEFAULT_PROVIDER_ORDER:
+        return [prov] + [p for p in configured if p != prov]
+    return configured
 
 
 # ── Unified Non-Blocking Async LLMGateway ────────────────────────────────────
@@ -269,6 +318,244 @@ class LLMGateway:
         models_to_try = [model] + [m for m in base_models if m != model] if model else base_models
         return ordered_keys, models_to_try
 
+    def _get_openrouter_candidates(
+        self,
+        model: Optional[str] = None,
+        api_key: Optional[str] = None,
+        user: Optional[Any] = None
+    ) -> tuple[List[str], List[str]]:
+        explicit_keys = []
+        if api_key:
+            explicit_keys.extend(_extract_keys(api_key))
+        if user and getattr(user, "openrouter_api_key", None):
+            explicit_keys.extend(_extract_keys(user.openrouter_api_key))
+
+        if explicit_keys:
+            ordered_keys = _get_active_ordered_keys(list(dict.fromkeys(explicit_keys)), "explicit")
+        else:
+            harvested = list(dict.fromkeys(_get_all_openrouter_keys()))
+            ordered_keys = _get_active_ordered_keys(harvested, "openrouter")
+
+        env_model = os.getenv("OPENROUTER_MODEL")
+        base_models = list(OPENROUTER_MODELS)
+        if env_model and env_model not in base_models:
+            base_models = [env_model] + base_models
+        elif env_model:
+            base_models = [env_model] + [m for m in base_models if m != env_model]
+
+        models_to_try = [model] + [m for m in base_models if m != model] if model else base_models
+        return ordered_keys, models_to_try
+
+    def _openai_provider_config(self, provider_name: str, key: str) -> tuple[str, Dict[str, str]]:
+        if provider_name == "openrouter":
+            referer = os.getenv("FRONTEND_URL") or "https://dataspeak-ai.vercel.app"
+            return (
+                "https://openrouter.ai/api/v1/chat/completions",
+                {
+                    "Authorization": f"Bearer {key}",
+                    "Content-Type": "application/json",
+                    "HTTP-Referer": referer,
+                    "X-Title": "DataSpeakAI",
+                },
+            )
+        return (
+            "https://api.groq.com/openai/v1/chat/completions",
+            {
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+            },
+        )
+
+    async def _generate_gemini(
+        self,
+        prompt: str,
+        model: Optional[str],
+        temperature: float,
+        api_key: Optional[str],
+        user: Optional[Any],
+        tenant_id: Optional[int],
+        purpose: str,
+        deadline: Optional[float],
+        start_time: float,
+        prompt_tokens_est: int,
+    ) -> tuple[Optional[str], Optional[LLMFailure]]:
+        last_err: Optional[LLMFailure] = None
+        gemini_keys, gemini_models = self._get_gemini_candidates(model, api_key, user)
+        if not gemini_keys:
+            return None, None
+
+        has_active_gemini = any(_key_cooldowns.get(k, 0) <= time.time() for k in gemini_keys)
+        async with httpx.AsyncClient(timeout=self.request_timeout) as client:
+            for key in gemini_keys:
+                masked = _mask_key(key)
+                now = time.time()
+                if has_active_gemini and _key_cooldowns.get(key, 0) > now:
+                    continue
+
+                for m in gemini_models:
+                    request_timeout = _remaining(deadline, self.request_timeout)
+                    url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={key}"
+                    payload = {
+                        "contents": [{"parts": [{"text": prompt}]}],
+                        "generationConfig": {"temperature": temperature},
+                    }
+                    try:
+                        resp = await client.post(url, json=payload, timeout=request_timeout)
+                        latency_ms = (time.time() - start_time) * 1000
+
+                        if resp.status_code == 200:
+                            _key_cooldowns.pop(key, None)
+                            text_out = _provider_text(resp, "gemini")
+
+                            comp_tokens_est = max(1, len(text_out) // 4)
+                            llm_metrics.record_request(
+                                provider="gemini",
+                                model=m,
+                                tenant_id=tenant_id,
+                                purpose=purpose,
+                                prompt_tokens=prompt_tokens_est,
+                                completion_tokens=comp_tokens_est,
+                                latency_ms=latency_ms,
+                                status_code=200,
+                                masked_key=masked
+                            )
+                            return text_out, None
+
+                        elif resp.status_code in {429, 403}:
+                            _key_cooldowns[key] = time.time() + 60.0
+                            llm_metrics.record_key_cooldown(masked, "gemini", 60.0)
+                            llm_metrics.record_request(
+                                provider="gemini",
+                                model=m,
+                                tenant_id=tenant_id,
+                                purpose=purpose,
+                                status_code=resp.status_code,
+                                error="Quota / Rate limit exhausted",
+                                masked_key=masked
+                            )
+                            logger.warning("provider=gemini category=Quota duration_ms=%d", int(latency_ms))
+                            last_err = LLMFailure("Quota")
+                            break  # Break model loop to switch key immediately
+
+                        elif resp.status_code in RETRYABLE_STATUS_CODES or resp.status_code == 404:
+                            llm_metrics.record_request(
+                                provider="gemini",
+                                model=m,
+                                tenant_id=tenant_id,
+                                purpose=purpose,
+                                status_code=resp.status_code,
+                                error=f"Server status {resp.status_code}",
+                                masked_key=masked
+                            )
+                            last_err = LLMFailure("ProviderError", retryable=resp.status_code >= 500)
+                            logger.warning("provider=gemini category=%s duration_ms=%d", last_err.category, int(latency_ms))
+                            continue
+
+                        else:
+                            last_err = LLMFailure("ProviderError")
+                            break
+
+                    except Exception as ex:
+                        last_err = _classify_failure(ex)
+                        logger.warning("provider=gemini category=%s duration_ms=%d", last_err.category, int((time.time() - start_time) * 1000))
+                        if last_err.category == "InvalidResponse":
+                            break
+                        continue
+        return None, last_err
+
+    async def _generate_openai_compat(
+        self,
+        provider_name: str,
+        prompt: str,
+        model: Optional[str],
+        temperature: float,
+        api_key: Optional[str],
+        user: Optional[Any],
+        tenant_id: Optional[int],
+        purpose: str,
+        deadline: Optional[float],
+        start_time: float,
+        prompt_tokens_est: int,
+    ) -> tuple[Optional[str], Optional[LLMFailure]]:
+        last_err: Optional[LLMFailure] = None
+        if provider_name == "openrouter":
+            keys, models = self._get_openrouter_candidates(model, api_key, user)
+        else:
+            keys, models = self._get_groq_candidates(model, api_key, user)
+
+        if not keys:
+            return None, None
+
+        has_active = any(_key_cooldowns.get(k, 0) <= time.time() for k in keys)
+        async with httpx.AsyncClient(timeout=self.request_timeout) as client:
+            for key in keys:
+                masked = _mask_key(key)
+                now = time.time()
+                if has_active and _key_cooldowns.get(key, 0) > now:
+                    continue
+
+                url, headers = self._openai_provider_config(provider_name, key)
+                for m in models:
+                    request_timeout = _remaining(deadline, self.request_timeout)
+                    payload = {
+                        "model": m,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "temperature": temperature,
+                    }
+                    try:
+                        resp = await client.post(url, json=payload, headers=headers, timeout=request_timeout)
+                        latency_ms = (time.time() - start_time) * 1000
+
+                        if resp.status_code == 200:
+                            _key_cooldowns.pop(key, None)
+                            text_out = _provider_text(resp, provider_name)
+
+                            comp_tokens_est = max(1, len(text_out) // 4)
+                            llm_metrics.record_request(
+                                provider=provider_name,
+                                model=m,
+                                tenant_id=tenant_id,
+                                purpose=purpose,
+                                prompt_tokens=prompt_tokens_est,
+                                completion_tokens=comp_tokens_est,
+                                latency_ms=latency_ms,
+                                status_code=200,
+                                masked_key=masked
+                            )
+                            return text_out, None
+
+                        elif resp.status_code in {429, 403}:
+                            _key_cooldowns[key] = time.time() + 60.0
+                            llm_metrics.record_key_cooldown(masked, provider_name, 60.0)
+                            llm_metrics.record_request(
+                                provider=provider_name,
+                                model=m,
+                                tenant_id=tenant_id,
+                                purpose=purpose,
+                                status_code=resp.status_code,
+                                error=f"{provider_name} Rate limit exhausted",
+                                masked_key=masked
+                            )
+                            logger.warning("provider=%s category=Quota duration_ms=%d", provider_name, int(latency_ms))
+                            last_err = LLMFailure("Quota")
+                            break
+
+                        elif resp.status_code in RETRYABLE_STATUS_CODES or resp.status_code == 404:
+                            last_err = LLMFailure("ProviderError", retryable=True)
+                            continue
+
+                        else:
+                            last_err = LLMFailure("ProviderError")
+                            break
+
+                    except Exception as ex:
+                        last_err = _classify_failure(ex)
+                        logger.warning("provider=%s category=%s duration_ms=%d", provider_name, last_err.category, int((time.time() - start_time) * 1000))
+                        if last_err.category == "InvalidResponse":
+                            break
+                        continue
+        return None, last_err
+
     async def generate(
         self,
         prompt: str,
@@ -282,173 +569,33 @@ class LLMGateway:
         deadline: Optional[float] = None,
     ) -> str:
         """
-        Non-blocking async text generation with multi-key rotation and Groq failover.
+        Non-blocking async text generation with multi-key rotation and configurable provider failover.
         """
         start_time = time.time()
         prompt_tokens_est = max(1, len(prompt) // 4)
         last_err: Optional[LLMFailure] = None
 
-        prov = (provider or "auto").lower()
-        try_gemini_first = prov in ("gemini", "auto")
+        prov = (provider or "auto").strip().lower()
+        provider_order = _resolve_provider_order(prov)
 
-        # ── Step 1: Attempt Gemini Candidates ─────────────────────────────────
-        if try_gemini_first:
-            gemini_keys, gemini_models = self._get_gemini_candidates(model, api_key, user)
-            has_active_gemini = any(_key_cooldowns.get(k, 0) <= time.time() for k in gemini_keys)
-            async with httpx.AsyncClient(timeout=self.request_timeout) as client:
-                for key in gemini_keys:
-                    masked = _mask_key(key)
-                    now = time.time()
-                    if has_active_gemini and _key_cooldowns.get(key, 0) > now:
-                        continue
+        for current_provider in provider_order:
+            effective_key = api_key if prov in (current_provider, "auto") else None
+            if current_provider == "gemini":
+                text_out, err = await self._generate_gemini(
+                    prompt, model, temperature, effective_key, user,
+                    tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+                )
+            else:
+                text_out, err = await self._generate_openai_compat(
+                    current_provider, prompt, model, temperature, effective_key, user,
+                    tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+                )
+            if text_out is not None:
+                return text_out
+            if err is not None:
+                last_err = err
 
-                    for m in gemini_models:
-                        request_timeout = _remaining(deadline, self.request_timeout)
-                        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={key}"
-                        payload = {
-                            "contents": [{"parts": [{"text": prompt}]}],
-                            "generationConfig": {"temperature": temperature},
-                        }
-                        try:
-                            resp = await client.post(url, json=payload, timeout=request_timeout)
-                            latency_ms = (time.time() - start_time) * 1000
-
-                            if resp.status_code == 200:
-                                _key_cooldowns.pop(key, None)
-                                text_out = _provider_text(resp, "gemini")
-
-                                comp_tokens_est = max(1, len(text_out) // 4)
-                                llm_metrics.record_request(
-                                    provider="gemini",
-                                    model=m,
-                                    tenant_id=tenant_id,
-                                    purpose=purpose,
-                                    prompt_tokens=prompt_tokens_est,
-                                    completion_tokens=comp_tokens_est,
-                                    latency_ms=latency_ms,
-                                    status_code=200,
-                                    masked_key=masked
-                                )
-                                return text_out
-
-                            elif resp.status_code in {429, 403}:
-                                _key_cooldowns[key] = time.time() + 60.0
-                                llm_metrics.record_key_cooldown(masked, "gemini", 60.0)
-                                llm_metrics.record_request(
-                                    provider="gemini",
-                                    model=m,
-                                    tenant_id=tenant_id,
-                                    purpose=purpose,
-                                    status_code=resp.status_code,
-                                    error="Quota / Rate limit exhausted",
-                                    masked_key=masked
-                                )
-                                logger.warning("provider=gemini category=Quota duration_ms=%d", int(latency_ms))
-                                last_err = LLMFailure("Quota")
-                                break  # Break model loop to switch key immediately
-
-                            elif resp.status_code in RETRYABLE_STATUS_CODES or resp.status_code == 404:
-                                llm_metrics.record_request(
-                                    provider="gemini",
-                                    model=m,
-                                    tenant_id=tenant_id,
-                                    purpose=purpose,
-                                    status_code=resp.status_code,
-                                    error=f"Server status {resp.status_code}",
-                                    masked_key=masked
-                                )
-                                last_err = LLMFailure("ProviderError", retryable=resp.status_code >= 500)
-                                logger.warning("provider=gemini category=%s duration_ms=%d", last_err.category, int(latency_ms))
-                                continue
-
-                            else:
-                                last_err = LLMFailure("ProviderError")
-                                break
-
-                        except Exception as ex:
-                            last_err = _classify_failure(ex)
-                            logger.warning("provider=gemini category=%s duration_ms=%d", last_err.category, int((time.time() - start_time) * 1000))
-                            if last_err.category == "InvalidResponse":
-                                break
-                            continue
-
-        # ── Step 2: Attempt Groq Candidates (Failover) ────────────────────────
-        groq_keys, groq_models = self._get_groq_candidates(model, api_key, user)
-        if groq_keys:
-            has_active_groq = any(_key_cooldowns.get(k, 0) <= time.time() for k in groq_keys)
-            async with httpx.AsyncClient(timeout=self.request_timeout) as client:
-                for key in groq_keys:
-                    masked = _mask_key(key)
-                    now = time.time()
-                    if has_active_groq and _key_cooldowns.get(key, 0) > now:
-                        continue
-
-                    for m in groq_models:
-                        request_timeout = _remaining(deadline, self.request_timeout)
-                        url = "https://api.groq.com/openai/v1/chat/completions"
-                        payload = {
-                            "model": m,
-                            "messages": [{"role": "user", "content": prompt}],
-                            "temperature": temperature,
-                        }
-                        headers = {
-                            "Authorization": f"Bearer {key}",
-                            "Content-Type": "application/json",
-                        }
-                        try:
-                            resp = await client.post(url, json=payload, headers=headers, timeout=request_timeout)
-                            latency_ms = (time.time() - start_time) * 1000
-
-                            if resp.status_code == 200:
-                                _key_cooldowns.pop(key, None)
-                                text_out = _provider_text(resp, "groq")
-
-                                comp_tokens_est = max(1, len(text_out) // 4)
-                                llm_metrics.record_request(
-                                    provider="groq",
-                                    model=m,
-                                    tenant_id=tenant_id,
-                                    purpose=purpose,
-                                    prompt_tokens=prompt_tokens_est,
-                                    completion_tokens=comp_tokens_est,
-                                    latency_ms=latency_ms,
-                                    status_code=200,
-                                    masked_key=masked
-                                )
-                                return text_out
-
-                            elif resp.status_code in {429, 403}:
-                                _key_cooldowns[key] = time.time() + 60.0
-                                llm_metrics.record_key_cooldown(masked, "groq", 60.0)
-                                llm_metrics.record_request(
-                                    provider="groq",
-                                    model=m,
-                                    tenant_id=tenant_id,
-                                    purpose=purpose,
-                                    status_code=resp.status_code,
-                                    error="Groq Rate limit exhausted",
-                                    masked_key=masked
-                                )
-                                logger.warning("provider=groq category=Quota duration_ms=%d", int(latency_ms))
-                                last_err = LLMFailure("Quota")
-                                break
-
-                            elif resp.status_code in RETRYABLE_STATUS_CODES or resp.status_code == 404:
-                                last_err = LLMFailure("ProviderError", retryable=True)
-                                continue
-
-                            else:
-                                last_err = LLMFailure("ProviderError")
-                                break
-
-                        except Exception as ex:
-                            last_err = _classify_failure(ex)
-                            logger.warning("provider=groq category=%s duration_ms=%d", last_err.category, int((time.time() - start_time) * 1000))
-                            if last_err.category == "InvalidResponse":
-                                break
-                            continue
-
-        # ── Step 3: Ollama Local Fallback (if running) ─────────────────────────
+        # ── Ollama Local Fallback (if running) ────────────────────────────────
         try:
             return generate_with_ollama(
                 prompt, model or os.getenv("OLLAMA_MODEL", "llama3"), temperature,
@@ -489,208 +636,212 @@ class LLMGateway:
             "LLM_STREAM_TOTAL_TIMEOUT_SECONDS", 18.0
         )
 
-        prov = (provider or "auto").lower()
-        try_gemini_first = prov in ("gemini", "auto")
+        prov = (provider or "auto").strip().lower()
+        provider_order = _resolve_provider_order(prov)
 
-        # ── Step 1: Gemini SSE Streaming ──────────────────────────────────────
-        if try_gemini_first:
-            gemini_keys, gemini_models = self._get_gemini_candidates(model, api_key, user)
-            has_active_gemini = any(_key_cooldowns.get(k, 0) <= time.time() for k in gemini_keys)
-            async with httpx.AsyncClient(timeout=self.request_timeout) as client:
-                for key in gemini_keys:
-                    if time.monotonic() >= stream_deadline:
-                        break
-                    masked = _mask_key(key)
-                    now = time.time()
-                    if has_active_gemini and _key_cooldowns.get(key, 0) > now:
-                        continue
+        for current_provider in provider_order:
+            if time.monotonic() >= stream_deadline:
+                break
+            effective_key = api_key if prov in (current_provider, "auto") else None
 
-                    for m in gemini_models:
-                        remaining = stream_deadline - time.monotonic()
-                        if remaining <= 0:
+            if current_provider == "gemini":
+                gemini_keys, gemini_models = self._get_gemini_candidates(model, effective_key, user)
+                has_active_gemini = any(_key_cooldowns.get(k, 0) <= time.time() for k in gemini_keys)
+                async with httpx.AsyncClient(timeout=self.request_timeout) as client:
+                    for key in gemini_keys:
+                        if time.monotonic() >= stream_deadline:
                             break
-                        url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:streamGenerateContent?alt=sse&key={key}"
-                        payload = {
-                            "contents": [{"parts": [{"text": prompt}]}],
-                            "generationConfig": {"temperature": temperature},
-                        }
-                        try:
-                            async with client.stream(
-                                "POST", url, json=payload,
-                                timeout=min(self.request_timeout, max(1.0, remaining))
-                            ) as resp:
-                                if resp.status_code == 200:
-                                    _key_cooldowns.pop(key, None)
-                                    async for line in resp.aiter_lines():
-                                        if not line or not line.startswith("data:"):
-                                            continue
-                                        raw_json = line[len("data:"):].strip()
-                                        if not raw_json or raw_json == "[DONE]":
-                                            continue
-
-                                        try:
-                                            chunk_data = json.loads(raw_json)
-                                            cands = chunk_data.get("candidates", [])
-                                            if cands and "content" in cands[0]:
-                                                parts = cands[0]["content"].get("parts", [])
-                                                if parts and "text" in parts[0]:
-                                                    token = parts[0]["text"]
-                                                    if token:
-                                                        if not ttft_recorded:
-                                                            ttft_ms = (time.time() - start_time) * 1000
-                                                            llm_metrics.record_request(
-                                                                provider="gemini",
-                                                                model=m,
-                                                                tenant_id=tenant_id,
-                                                                purpose=purpose,
-                                                                prompt_tokens=prompt_tokens_est,
-                                                                latency_ms=ttft_ms,
-                                                                ttft_ms=ttft_ms,
-                                                                masked_key=masked
-                                                            )
-                                                            ttft_recorded = True
-                                                        total_text_yielded.append(token)
-                                                        yield token
-                                        except json.JSONDecodeError:
-                                            continue
-
-                                    # Stream completed successfully
-                                    total_latency = (time.time() - start_time) * 1000
-                                    full_text = "".join(total_text_yielded)
-                                    llm_metrics.record_request(
-                                        provider="gemini",
-                                        model=m,
-                                        tenant_id=tenant_id,
-                                        purpose=purpose,
-                                        prompt_tokens=prompt_tokens_est,
-                                        completion_tokens=max(1, len(full_text) // 4),
-                                        latency_ms=total_latency,
-                                        status_code=200,
-                                        masked_key=masked
-                                    )
-                                    return
-
-                                elif resp.status_code in {429, 403}:
-                                    _key_cooldowns[key] = time.time() + 60.0
-                                    llm_metrics.record_key_cooldown(masked, "gemini", 60.0)
-                                    logger.warning("provider=gemini category=Quota duration_ms=%d", int((time.time() - start_time) * 1000))
-                                    last_err = RuntimeError(f"Gemini key {masked} throttled ({resp.status_code})")
-                                    break
-
-                                else:
-                                    logger.warning(
-                                        "provider=gemini stream_status=%d model=%s key=%s",
-                                        resp.status_code, m, masked
-                                    )
-                                    last_err = RuntimeError(f"Gemini stream returned {resp.status_code}")
-                                    continue
-
-                        except Exception as ex:
-                            last_err = ex
-                            logger.warning("provider=gemini category=%s duration_ms=%d", _classify_failure(ex).category, int((time.time() - start_time) * 1000))
+                        masked = _mask_key(key)
+                        now = time.time()
+                        if has_active_gemini and _key_cooldowns.get(key, 0) > now:
                             continue
 
-        # ── Step 2: Groq SSE Streaming (Failover) ──────────────────────────────
-        groq_keys, groq_models = self._get_groq_candidates(model, api_key, user)
-        if groq_keys:
-            has_active_groq = any(_key_cooldowns.get(k, 0) <= time.time() for k in groq_keys)
-            async with httpx.AsyncClient(timeout=self.request_timeout) as client:
-                for key in groq_keys:
-                    if time.monotonic() >= stream_deadline:
-                        break
-                    masked = _mask_key(key)
-                    now = time.time()
-                    if has_active_groq and _key_cooldowns.get(key, 0) > now:
-                        continue
+                        for m in gemini_models:
+                            remaining = stream_deadline - time.monotonic()
+                            if remaining <= 0:
+                                break
+                            url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:streamGenerateContent?alt=sse&key={key}"
+                            payload = {
+                                "contents": [{"parts": [{"text": prompt}]}],
+                                "generationConfig": {"temperature": temperature},
+                            }
+                            try:
+                                async with client.stream(
+                                    "POST", url, json=payload,
+                                    timeout=min(self.request_timeout, max(1.0, remaining))
+                                ) as resp:
+                                    if resp.status_code == 200:
+                                        _key_cooldowns.pop(key, None)
+                                        async for line in resp.aiter_lines():
+                                            if not line or not line.startswith("data:"):
+                                                continue
+                                            raw_json = line[len("data:"):].strip()
+                                            if not raw_json or raw_json == "[DONE]":
+                                                continue
 
-                    for m in groq_models:
-                        remaining = stream_deadline - time.monotonic()
-                        if remaining <= 0:
-                            break
-                        url = "https://api.groq.com/openai/v1/chat/completions"
-                        payload = {
-                            "model": m,
-                            "messages": [{"role": "user", "content": prompt}],
-                            "temperature": temperature,
-                            "stream": True,
-                        }
-                        headers = {
-                            "Authorization": f"Bearer {key}",
-                            "Content-Type": "application/json",
-                        }
-                        try:
-                            async with client.stream(
-                                "POST", url, json=payload, headers=headers,
-                                timeout=min(self.request_timeout, max(1.0, remaining))
-                            ) as resp:
-                                if resp.status_code == 200:
-                                    _key_cooldowns.pop(key, None)
-                                    async for line in resp.aiter_lines():
-                                        if not line or not line.startswith("data:"):
-                                            continue
-                                        raw_json = line[len("data:"):].strip()
-                                        if not raw_json or raw_json == "[DONE]":
-                                            continue
+                                            try:
+                                                chunk_data = json.loads(raw_json)
+                                                cands = chunk_data.get("candidates", [])
+                                                if cands and "content" in cands[0]:
+                                                    parts = cands[0]["content"].get("parts", [])
+                                                    if parts and "text" in parts[0]:
+                                                        token = parts[0]["text"]
+                                                        if token:
+                                                            if not ttft_recorded:
+                                                                ttft_ms = (time.time() - start_time) * 1000
+                                                                llm_metrics.record_request(
+                                                                    provider="gemini",
+                                                                    model=m,
+                                                                    tenant_id=tenant_id,
+                                                                    purpose=purpose,
+                                                                    prompt_tokens=prompt_tokens_est,
+                                                                    latency_ms=ttft_ms,
+                                                                    ttft_ms=ttft_ms,
+                                                                    masked_key=masked
+                                                                )
+                                                                ttft_recorded = True
+                                                            total_text_yielded.append(token)
+                                                            yield token
+                                            except json.JSONDecodeError:
+                                                continue
 
-                                        try:
-                                            chunk_data = json.loads(raw_json)
-                                            choices = chunk_data.get("choices", [])
-                                            if choices and "delta" in choices[0]:
-                                                token = choices[0]["delta"].get("content", "")
-                                                if token:
-                                                    if not ttft_recorded:
-                                                        ttft_ms = (time.time() - start_time) * 1000
-                                                        llm_metrics.record_request(
-                                                            provider="groq",
-                                                            model=m,
-                                                            tenant_id=tenant_id,
-                                                            purpose=purpose,
-                                                            prompt_tokens=prompt_tokens_est,
-                                                            latency_ms=ttft_ms,
-                                                            ttft_ms=ttft_ms,
-                                                            masked_key=masked
-                                                        )
-                                                        ttft_recorded = True
-                                                    total_text_yielded.append(token)
-                                                    yield token
-                                        except json.JSONDecodeError:
-                                            continue
+                                        # Stream completed successfully
+                                        total_latency = (time.time() - start_time) * 1000
+                                        full_text = "".join(total_text_yielded)
+                                        llm_metrics.record_request(
+                                            provider="gemini",
+                                            model=m,
+                                            tenant_id=tenant_id,
+                                            purpose=purpose,
+                                            prompt_tokens=prompt_tokens_est,
+                                            completion_tokens=max(1, len(full_text) // 4),
+                                            latency_ms=total_latency,
+                                            status_code=200,
+                                            masked_key=masked
+                                        )
+                                        return
 
-                                    # Stream completed successfully
-                                    total_latency = (time.time() - start_time) * 1000
-                                    full_text = "".join(total_text_yielded)
-                                    llm_metrics.record_request(
-                                        provider="groq",
-                                        model=m,
-                                        tenant_id=tenant_id,
-                                        purpose=purpose,
-                                        prompt_tokens=prompt_tokens_est,
-                                        completion_tokens=max(1, len(full_text) // 4),
-                                        latency_ms=total_latency,
-                                        status_code=200,
-                                        masked_key=masked
-                                    )
-                                    return
+                                    elif resp.status_code in {429, 403}:
+                                        _key_cooldowns[key] = time.time() + 60.0
+                                        llm_metrics.record_key_cooldown(masked, "gemini", 60.0)
+                                        logger.warning("provider=gemini category=Quota duration_ms=%d", int((time.time() - start_time) * 1000))
+                                        last_err = RuntimeError(f"Gemini key {masked} throttled ({resp.status_code})")
+                                        break
 
-                                elif resp.status_code in {429, 403}:
-                                    _key_cooldowns[key] = time.time() + 60.0
-                                    llm_metrics.record_key_cooldown(masked, "groq", 60.0)
-                                    logger.warning("provider=groq category=Quota duration_ms=%d", int((time.time() - start_time) * 1000))
-                                    last_err = RuntimeError(f"Groq key {masked} throttled ({resp.status_code})")
+                                    else:
+                                        logger.warning(
+                                            "provider=gemini stream_status=%d model=%s key=%s",
+                                            resp.status_code, m, masked
+                                        )
+                                        last_err = RuntimeError(f"Gemini stream returned {resp.status_code}")
+                                        continue
+
+                            except Exception as ex:
+                                last_err = ex
+                                logger.warning("provider=gemini category=%s duration_ms=%d", _classify_failure(ex).category, int((time.time() - start_time) * 1000))
+                                continue
+
+            else:
+                if current_provider == "openrouter":
+                    compat_keys, compat_models = self._get_openrouter_candidates(model, effective_key, user)
+                else:
+                    compat_keys, compat_models = self._get_groq_candidates(model, effective_key, user)
+
+                if compat_keys:
+                    has_active = any(_key_cooldowns.get(k, 0) <= time.time() for k in compat_keys)
+                    async with httpx.AsyncClient(timeout=self.request_timeout) as client:
+                        for key in compat_keys:
+                            if time.monotonic() >= stream_deadline:
+                                break
+                            masked = _mask_key(key)
+                            now = time.time()
+                            if has_active and _key_cooldowns.get(key, 0) > now:
+                                continue
+
+                            url, headers = self._openai_provider_config(current_provider, key)
+                            for m in compat_models:
+                                remaining = stream_deadline - time.monotonic()
+                                if remaining <= 0:
                                     break
+                                payload = {
+                                    "model": m,
+                                    "messages": [{"role": "user", "content": prompt}],
+                                    "temperature": temperature,
+                                    "stream": True,
+                                }
+                                try:
+                                    async with client.stream(
+                                        "POST", url, json=payload, headers=headers,
+                                        timeout=min(self.request_timeout, max(1.0, remaining))
+                                    ) as resp:
+                                        if resp.status_code == 200:
+                                            _key_cooldowns.pop(key, None)
+                                            async for line in resp.aiter_lines():
+                                                if not line or not line.startswith("data:"):
+                                                    continue
+                                                raw_json = line[len("data:"):].strip()
+                                                if not raw_json or raw_json == "[DONE]":
+                                                    continue
 
-                                else:
-                                    logger.warning(
-                                        "provider=groq stream_status=%d model=%s key=%s",
-                                        resp.status_code, m, masked
-                                    )
-                                    last_err = RuntimeError(f"Groq stream returned {resp.status_code}")
+                                                try:
+                                                    chunk_data = json.loads(raw_json)
+                                                    choices = chunk_data.get("choices", [])
+                                                    if choices and "delta" in choices[0]:
+                                                        token = choices[0]["delta"].get("content", "")
+                                                        if token:
+                                                            if not ttft_recorded:
+                                                                ttft_ms = (time.time() - start_time) * 1000
+                                                                llm_metrics.record_request(
+                                                                    provider=current_provider,
+                                                                    model=m,
+                                                                    tenant_id=tenant_id,
+                                                                    purpose=purpose,
+                                                                    prompt_tokens=prompt_tokens_est,
+                                                                    latency_ms=ttft_ms,
+                                                                    ttft_ms=ttft_ms,
+                                                                    masked_key=masked
+                                                                )
+                                                                ttft_recorded = True
+                                                            total_text_yielded.append(token)
+                                                            yield token
+                                                except json.JSONDecodeError:
+                                                    continue
+
+                                            # Stream completed successfully
+                                            total_latency = (time.time() - start_time) * 1000
+                                            full_text = "".join(total_text_yielded)
+                                            llm_metrics.record_request(
+                                                provider=current_provider,
+                                                model=m,
+                                                tenant_id=tenant_id,
+                                                purpose=purpose,
+                                                prompt_tokens=prompt_tokens_est,
+                                                completion_tokens=max(1, len(full_text) // 4),
+                                                latency_ms=total_latency,
+                                                status_code=200,
+                                                masked_key=masked
+                                            )
+                                            return
+
+                                        elif resp.status_code in {429, 403}:
+                                            _key_cooldowns[key] = time.time() + 60.0
+                                            llm_metrics.record_key_cooldown(masked, current_provider, 60.0)
+                                            logger.warning("provider=%s category=Quota duration_ms=%d", current_provider, int((time.time() - start_time) * 1000))
+                                            last_err = RuntimeError(f"{current_provider} key {masked} throttled ({resp.status_code})")
+                                            break
+
+                                        else:
+                                            logger.warning(
+                                                "provider=%s stream_status=%d model=%s key=%s",
+                                                current_provider, resp.status_code, m, masked
+                                            )
+                                            last_err = RuntimeError(f"{current_provider} stream returned {resp.status_code}")
+                                            continue
+
+                                except Exception as ex:
+                                    last_err = ex
+                                    logger.warning("provider=%s category=%s duration_ms=%d", current_provider, _classify_failure(ex).category, int((time.time() - start_time) * 1000))
                                     continue
-
-                        except Exception as ex:
-                            last_err = ex
-                            logger.warning("provider=groq category=%s duration_ms=%d", _classify_failure(ex).category, int((time.time() - start_time) * 1000))
-                            continue
 
         failure = _classify_failure(last_err) if last_err else LLMFailure("ProviderError")
         logger.error("provider=auto category=%s duration_ms=%d", failure.category, int((time.time() - start_time) * 1000))
@@ -826,7 +977,7 @@ def generate_multimodal_with_gemini(
     deadline: Optional[float] = None,
 ) -> str:
     """Send text + Base64 PNG images to Gemini with multi-key failover."""
-    active_model = model or os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    active_model = model or os.getenv("GEMINI_MODEL", "gemini-flash-latest")
     keys = []
     if api_key:
         keys.extend(_extract_keys(api_key))

@@ -32,7 +32,11 @@ except ImportError:
 
 # ── Multi-Key Harvesting ──────────────────────────────────────────────────────
 
-from services.llm_generation_service import _get_all_gemini_keys, _get_all_groq_keys
+from services.llm_generation_service import (
+    _get_all_gemini_keys,
+    _get_all_groq_keys,
+    _get_all_openrouter_keys,
+)
 
 def get_groq_keys() -> List[str]:
     """Harvest all configured Groq keys from environment via canonical harvesting."""
@@ -42,6 +46,11 @@ def get_groq_keys() -> List[str]:
 def get_gemini_keys() -> List[str]:
     """Harvest all configured Gemini/Google keys from environment via canonical harvesting."""
     return _get_all_gemini_keys()
+
+
+def get_openrouter_keys() -> List[str]:
+    """Harvest all configured OpenRouter keys from environment via canonical harvesting."""
+    return _get_all_openrouter_keys()
 
 
 def get_deepseek_keys() -> List[str]:
@@ -58,6 +67,12 @@ def get_gemini_key() -> Optional[str]:
 def get_groq_key() -> Optional[str]:
     """Convenience getter for a single Groq key."""
     keys = get_groq_keys()
+    return keys[0] if keys else None
+
+
+def get_openrouter_key() -> Optional[str]:
+    """Convenience getter for a single OpenRouter key."""
+    keys = get_openrouter_keys()
     return keys[0] if keys else None
 
 
