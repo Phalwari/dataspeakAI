@@ -120,6 +120,26 @@ def _process_document(document_id: int, file_path: str, tenant_id: int, chunk_si
         return
 
     try:
+        from services.storage import storage_service
+
+        resolved_path = file_path
+        if not resolved_path or not os.path.exists(resolved_path):
+            resolved_path = storage_service.materialize_file(
+                tenant_id,
+                doc.id,
+                doc.content_sha256 or "",
+                filename=doc.name,
+                storage_key=file_path or doc.storage_key,
+            )
+        if not resolved_path or not os.path.exists(resolved_path):
+            doc.status = "Failed"
+            doc.progress_step = "failed"
+            doc.error_message = "Original document file not found in storage."
+            doc.last_heartbeat_at = datetime.utcnow()
+            db.commit()
+            return
+        file_path = resolved_path
+
         # Assign job ID and initial step (NR-2.2-B-T03)
         if not doc.ingestion_job_id:
             doc.ingestion_job_id = str(uuid.uuid4())
@@ -615,17 +635,17 @@ def retry_document_ingestion(
         raise HTTPException(status_code=400, detail="Cannot retry a deleted document")
 
     from services.storage import storage_service
-    file_to_process = None
-    if doc.content_sha256:
-        stored_path = storage_service.get_file_path(current_user.tenant_id, doc.id, doc.content_sha256, filename=doc.name)
-        if stored_path and os.path.exists(stored_path):
-            file_to_process = stored_path
-
-    if not file_to_process and doc.storage_key and os.path.exists(doc.storage_key):
-        file_to_process = doc.storage_key
-
-    if not file_to_process:
+    stored_path = storage_service.materialize_file(
+        current_user.tenant_id,
+        doc.id,
+        doc.content_sha256 or "",
+        filename=doc.name,
+        storage_key=doc.storage_key,
+    )
+    if not stored_path or not os.path.exists(stored_path):
         raise HTTPException(status_code=400, detail="Original document file not found in storage. Please re-upload.")
+
+    file_to_process = doc.storage_key or stored_path
 
     doc.status = "Processing"
     doc.progress_step = "queued"

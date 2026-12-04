@@ -20,8 +20,16 @@ from database import get_db
 from dependencies import get_current_user
 from services.automl_service import run_full_pipeline, detect_problem_type
 from services.redis_service import cache_get, cache_set, make_cache_key
+from services.storage import storage_service
 
 router = APIRouter(prefix="/api/file-insights", tags=["File Insights"])
+
+
+def _materialize_dataset_or_404(dataset: models.Dataset, detail: str = "Dataset file not found on disk.") -> str:
+    local_path = storage_service.materialize_dataset_file(dataset.file_path)
+    if not local_path or not os.path.exists(local_path):
+        raise HTTPException(status_code=404, detail=detail)
+    return local_path
 
 
 def _parse_dataset_id(file_id: str) -> int:
@@ -74,11 +82,10 @@ async def get_ml_analysis(
         cache_set(redis_key, dataset.ml_insights_cache, ttl_seconds=86400)
         return dataset.ml_insights_cache
 
-    if not os.path.exists(dataset.file_path):
-        raise HTTPException(status_code=404, detail="Underlying dataset file not found on disk.")
+    local_path = _materialize_dataset_or_404(dataset, "Underlying dataset file not found on disk.")
 
     pipeline_results = await asyncio.to_thread(
-        run_full_pipeline, dataset.file_path, dataset.file_type, template_type
+        run_full_pipeline, local_path, dataset.file_type, template_type
     )
 
     if not pipeline_results.get("success"):
@@ -141,12 +148,11 @@ async def get_quick_stats(
     if redis_cached:
         return {**redis_cached, "cached": True, "cache_source": "redis"}
 
-    if not os.path.exists(dataset.file_path):
-        raise HTTPException(status_code=404, detail="Dataset file not found on disk.")
+    local_path = _materialize_dataset_or_404(dataset, "Dataset file not found on disk.")
 
     try:
         import pandas as pd
-        file_path = dataset.file_path
+        file_path = local_path
         file_type = dataset.file_type.lower()
         if file_type in ["csv"]:
             df = pd.read_csv(file_path)
@@ -359,7 +365,12 @@ async def stream_ml_analysis(
 
             yield f"data: {json.dumps({'type': 'progress', 'message': 'Training machine learning models & evaluating feature importance...', 'step': 3, 'total': 6})}\n\n"
 
-            result = await asyncio.to_thread(run_full_pipeline, dataset.file_path, dataset.file_type)
+            local_path = storage_service.materialize_dataset_file(dataset.file_path)
+            if not local_path or not os.path.exists(local_path):
+                yield f"data: {json.dumps({'type': 'error', 'message': 'Underlying dataset file not found on disk.'})}\n\n"
+                return
+
+            result = await asyncio.to_thread(run_full_pipeline, local_path, dataset.file_type)
 
             if result.get("success"):
                 clean_json_str = json.dumps(result, default=str)
@@ -395,10 +406,11 @@ async def chat_with_dataset(
 
     import pandas as pd
     try:
+        local_path = _materialize_dataset_or_404(dataset, "Dataset file not found on disk.")
         if dataset.file_type.lower() in ["csv"]:
-            df = pd.read_csv(dataset.file_path)
+            df = pd.read_csv(local_path)
         else:
-            df = pd.read_excel(dataset.file_path)
+            df = pd.read_excel(local_path)
 
         df_subset = df.head(100) if len(df) > 100 else df
         df_stats_str = (

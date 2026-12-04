@@ -12,10 +12,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 import models
 from database import engine, get_db
 from dependencies import get_current_admin_user
+from scripts.schema_preflight import inspect_database_layout, redact_url
+from services.storage import storage_service
+from routers.chat import start_embedding_warmup_async, get_embedding_warmup_status
 from routers import (
     users, tenants, databases, api_keys, chatbot_config, documents,
     query, chat, analytics, connections, insights, files, file_insights,
@@ -70,12 +74,13 @@ else:
         except Exception as e:
             print(f"[STARTUP] Superadmin seed note: {e}")
 
-# Startup embedding model warm-up (controlled by EMBEDDING_WARMUP, default true in non-test)
+# Startup embedding model warm-up (non-blocking background thread; controlled by WARMUP_EMBEDDINGS_ON_STARTUP / EMBEDDING_WARMUP)
 try:
-    from routers.chat import warmup_embeddings
-    warmup_embeddings()
+    start_embedding_warmup_async()
 except Exception as e:
     print(f"[EMBEDDING WARMUP] Note: {e}")
+
+_migrations_verified: bool = False
 
 app = FastAPI(title="DataSpeakAI Platform API")
 
@@ -238,6 +243,99 @@ app.include_router(billing.router)
 @app.get("/")
 def read_root():
     return {"message": "Welcome to DataSpeakAI Platform API"}
+
+
+@app.get("/health/live")
+def health_live():
+    """Liveness probe: returns 200 immediately with zero external I/O."""
+    return {"status": "alive"}
+
+
+@app.get("/health/ready")
+def health_ready():
+    """Readiness probe: checks DB, cached Alembic layout, Redis (if configured), storage, and embedding warmup."""
+    global _migrations_verified
+
+    # 1. Database connectivity
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        db_check = {"ok": True, "detail": "ok"}
+    except Exception as exc:
+        _migrations_verified = False
+        db_check = {"ok": False, "detail": redact_url(str(exc))}
+
+    # 2. Migrations / schema layout (cached once LAYOUT_CURRENT is verified; invalidated on DB failure)
+    if not db_check["ok"]:
+        migrations_check = {"ok": False, "detail": "skipped_db_unhealthy"}
+    elif _migrations_verified:
+        migrations_check = {"ok": True, "detail": "LAYOUT_CURRENT (cached)"}
+    else:
+        try:
+            report = inspect_database_layout(engine)
+            layout = str(report.get("layout", "unknown"))
+            if layout == "LAYOUT_CURRENT":
+                _migrations_verified = True
+                migrations_check = {"ok": True, "detail": "LAYOUT_CURRENT"}
+            else:
+                migrations_check = {"ok": False, "detail": redact_url(layout)}
+        except Exception as exc:
+            migrations_check = {"ok": False, "detail": redact_url(str(exc))}
+
+    # 3. Redis (when configured via REDIS_URL or CELERY_BROKER_URL)
+    redis_url = (os.getenv("REDIS_URL") or os.getenv("CELERY_BROKER_URL") or "").strip()
+    if not redis_url:
+        redis_check = {"ok": True, "detail": "not_configured"}
+    else:
+        client = None
+        try:
+            import redis as redis_lib
+            client = redis_lib.from_url(redis_url, socket_connect_timeout=2, socket_timeout=2)
+            client.ping()
+            redis_check = {"ok": True, "detail": "ok"}
+        except Exception as exc:
+            redis_check = {"ok": False, "detail": redact_url(str(exc))}
+        finally:
+            if client is not None:
+                try:
+                    client.close()
+                finally:
+                    pool = getattr(client, "connection_pool", None)
+                    if pool is not None:
+                        pool.disconnect()
+
+    # 4. Storage backend
+    try:
+        storage_ok, storage_detail = storage_service.health_check()
+        storage_check = {"ok": bool(storage_ok), "detail": redact_url(str(storage_detail))}
+    except Exception as exc:
+        storage_check = {"ok": False, "detail": redact_url(str(exc))}
+
+    # 5. Embedding warmup status
+    try:
+        emb_status = get_embedding_warmup_status()
+        embeddings_check = {
+            "ok": bool(emb_status.get("ok", False)),
+            "detail": redact_url(str(emb_status.get("detail", ""))),
+        }
+    except Exception as exc:
+        embeddings_check = {"ok": False, "detail": redact_url(str(exc))}
+
+    checks = {
+        "database": db_check,
+        "migrations": migrations_check,
+        "redis": redis_check,
+        "storage": storage_check,
+        "embeddings": embeddings_check,
+    }
+    all_ok = all(item["ok"] for item in checks.values())
+    return JSONResponse(
+        status_code=200 if all_ok else 503,
+        content={
+            "status": "ready" if all_ok else "not_ready",
+            "checks": checks,
+        },
+    )
 
 
 @app.get("/widget.js")

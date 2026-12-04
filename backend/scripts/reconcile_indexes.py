@@ -68,11 +68,25 @@ def _reconcile_generation(db, tenant_id, model_name, dry_run):
     expected = {(m["chunk_id"], m["document_id"], m["version"], hashlib.sha256(t.encode("utf-8")).hexdigest())
                 for t, m in zip(texts, metadata)}
     try:
-        pointer = json.loads(Path(manager.pointer_file).read_text(encoding="utf-8"))
-        name = pointer["active_generation"]
-        if not isinstance(name, str) or not re.fullmatch(r"gen_\d+_[a-f0-9]+", name):
-            raise ValueError("Invalid generation name")
-        active = Path(manager.tenant_dir) / name
+        if os.getenv("STORAGE_BACKEND", "local").strip().lower() == "s3":
+            from services.storage import get_storage_service
+            pointer_bytes = get_storage_service().get_bytes(manager.s3_pointer_key)
+            if pointer_bytes is None:
+                raise ValueError("Missing S3 active generation pointer")
+            pointer = json.loads(pointer_bytes.decode("utf-8"))
+            name = pointer["active_generation"]
+            if not isinstance(name, str) or not re.fullmatch(r"gen_\d+_[a-f0-9]+", name):
+                raise ValueError("Invalid generation name")
+            active_path, active_exists = manager.get_active_generation_path()
+            if not active_exists:
+                raise ValueError("Missing active generation")
+            active = Path(active_path)
+        else:
+            pointer = json.loads(Path(manager.pointer_file).read_text(encoding="utf-8"))
+            name = pointer["active_generation"]
+            if not isinstance(name, str) or not re.fullmatch(r"gen_\d+_[a-f0-9]+", name):
+                raise ValueError("Invalid generation name")
+            active = Path(manager.tenant_dir) / name
         if not all((active / filename).is_file() for filename in ("index.faiss", "index.pkl", "bm25.pkl", "manifest.json")):
             raise ValueError("Incomplete generation")
         manifest = json.loads((active / "manifest.json").read_text(encoding="utf-8"))
@@ -153,7 +167,18 @@ def reconcile_indexes(dry_run: bool = True, db: Optional[Session] = None):
         for tenant_id, model_name in sorted(groups):
             generation_reports.append(_reconcile_generation(db, tenant_id, model_name, dry_run))
 
-        # 4. Check stale staging directories without racing an active publisher.
+        # 4. Check orphan index prefixes in S3 (when configured) and stale local staging directories.
+        if os.getenv("STORAGE_BACKEND", "local").strip().lower() == "s3":
+            from search.generation_manager import IndexGenerationManager
+            from services.storage import get_storage_service
+            storage = get_storage_service()
+            known_s3_prefixes = {
+                f"{IndexGenerationManager(t, m).s3_prefix}/" for t, m in groups
+            }
+            for prefix in storage.list_prefixes("indexes/"):
+                if prefix not in known_s3_prefixes and storage.get_bytes(f"{prefix}active_generation.json") is not None:
+                    orphan_index_dirs.append(prefix)
+
         if os.path.exists("vector_store"):
             from search.generation_manager import IndexGenerationManager, ProcessTenantLock
             known_dirs = {Path(IndexGenerationManager(t, m).tenant_dir).resolve() for t, m in groups}

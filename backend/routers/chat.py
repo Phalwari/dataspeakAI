@@ -4,7 +4,9 @@ from sqlalchemy.orm import Session
 from typing import List, Optional, Dict, Any, Tuple, Set
 import os
 import re
+import sys
 import asyncio
+import threading
 import requests
 import json
 import datetime
@@ -32,8 +34,27 @@ from services import conversation_context_service
 
 router = APIRouter(prefix="/api", tags=["chat"])
 
-# Cached HuggingFace embeddings model
+# Cached HuggingFace embeddings model and async warmup state
 embeddings_model = None
+_warmup_lock = threading.Lock()
+_warmup_state: str = "not_required"  # not_required | warming | ready | failed
+_warmup_error: Optional[str] = None
+_warmup_thread: Optional[threading.Thread] = None
+
+
+def _should_warmup_embeddings() -> bool:
+    """Determines whether startup embedding warmup is enabled (respects WARMUP_EMBEDDINGS_ON_STARTUP and EMBEDDING_WARMUP)."""
+    is_testing = bool(
+        os.getenv("PYTEST_CURRENT_TEST")
+        or "pytest" in sys.modules
+        or any("pytest" in arg.lower() for arg in sys.argv)
+    )
+    default_warmup = "false" if is_testing else "true"
+    raw_cfg = os.getenv("WARMUP_EMBEDDINGS_ON_STARTUP")
+    if raw_cfg is None or not raw_cfg.strip():
+        raw_cfg = os.getenv("EMBEDDING_WARMUP", default_warmup)
+    return raw_cfg.strip().lower() in ("1", "true", "yes", "on")
+
 
 def get_embeddings():
     global embeddings_model
@@ -46,21 +67,65 @@ def get_embeddings():
     return embeddings_model
 
 
+def start_embedding_warmup_async() -> None:
+    """Starts non-blocking background warm-up of the HuggingFace embeddings model."""
+    global _warmup_state, _warmup_error, _warmup_thread
+    if not _should_warmup_embeddings():
+        with _warmup_lock:
+            if _warmup_state != "ready":
+                _warmup_state = "not_required"
+                _warmup_error = None
+        return
+
+    with _warmup_lock:
+        if _warmup_state in ("warming", "ready"):
+            return
+        _warmup_state = "warming"
+        _warmup_error = None
+
+        def _worker() -> None:
+            global _warmup_state, _warmup_error
+            try:
+                get_embeddings()
+                with _warmup_lock:
+                    _warmup_state = "ready"
+                    _warmup_error = None
+            except Exception as e:
+                with _warmup_lock:
+                    _warmup_state = "failed"
+                    _warmup_error = str(e)
+                print(f"[EMBEDDING WARMUP] Note: {e}")
+
+        _warmup_thread = threading.Thread(target=_worker, name="embedding-warmup", daemon=True)
+        _warmup_thread.start()
+
+
+def get_embedding_warmup_status() -> Dict[str, Any]:
+    """Returns current embedding warm-up readiness status for /health/ready."""
+    with _warmup_lock:
+        state = _warmup_state
+        err = _warmup_error
+    if state in ("not_required", "ready"):
+        return {"ok": True, "detail": state}
+    if state == "warming":
+        return {"ok": False, "detail": "warming"}
+    return {"ok": False, "detail": f"failed: {err}" if err else "failed"}
+
+
 def warmup_embeddings() -> bool:
-    """Warms up the HuggingFace embeddings model at startup if enabled (default true in prod, false in tests)."""
-    import sys
-    is_testing = bool(
-        os.getenv("PYTEST_CURRENT_TEST")
-        or "pytest" in sys.modules
-        or any("pytest" in arg.lower() for arg in sys.argv)
-    )
-    default_warmup = "false" if is_testing else "true"
-    warmup_cfg = os.getenv("EMBEDDING_WARMUP", default_warmup).strip().lower()
-    if warmup_cfg in ("1", "true", "yes", "on"):
+    """Warms up the HuggingFace embeddings model synchronously if enabled (default true in prod, false in tests)."""
+    global _warmup_state, _warmup_error
+    if _should_warmup_embeddings():
         try:
             get_embeddings()
+            with _warmup_lock:
+                _warmup_state = "ready"
+                _warmup_error = None
             return True
         except Exception as e:
+            with _warmup_lock:
+                _warmup_state = "failed"
+                _warmup_error = str(e)
             print(f"[EMBEDDING WARMUP] Note: {e}")
             return False
     return False
