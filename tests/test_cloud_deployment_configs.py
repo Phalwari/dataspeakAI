@@ -131,7 +131,14 @@ def test_cicd_deploy_backend_uses_lightsail_ssh_and_health_check():
     assert "RENDER_DEPLOY_HOOK_URL" not in workflow_text
 
     steps_text = "\n".join(str(step) for step in deploy_job.get("steps", []))
-    for token in ("LIGHTSAIL_HOST", "LIGHTSAIL_SSH_KEY", "git fetch --tags", "docker-compose.prod.yml", "/health/ready"):
+    for token in (
+        "LIGHTSAIL_HOST",
+        "LIGHTSAIL_SSH_KEY",
+        'APP_DIR="${LIGHTSAIL_APP_DIR:-~/dataspeakAI}"',
+        "git fetch --tags",
+        "docker-compose.prod.yml",
+        "/health/ready",
+    ):
         assert token in steps_text, f"deploy-backend job must reference {token}"
 
     fe_job = workflow["jobs"]["deploy-frontend"]

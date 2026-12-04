@@ -198,7 +198,7 @@ jobs:
           fi
 
           DEPLOY_USER="${LIGHTSAIL_USER:-ubuntu}"
-          APP_DIR="${LIGHTSAIL_APP_DIR:-}"
+          APP_DIR="${LIGHTSAIL_APP_DIR:-~/dataspeakAI}"
 
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
