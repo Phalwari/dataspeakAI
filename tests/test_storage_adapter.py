@@ -219,3 +219,41 @@ def test_s3_adapter_documents_datasets_and_directories(tmp_path, monkeypatch):
     finally:
         monkeypatch.setenv("STORAGE_BACKEND", "local")
         get_storage_service(reset=True)
+
+
+def test_s3_adapter_configures_r2_compatible_checksum_policy(monkeypatch, tmp_path):
+    captured = {}
+
+    fake_boto3 = types.ModuleType("boto3")
+    fake_boto3.client = lambda service_name, **kwargs: (
+        captured.setdefault("service_name", service_name),
+        captured.setdefault("kwargs", kwargs),
+        _InMemoryS3Client(),
+    )[-1]
+    monkeypatch.setitem(sys.modules, "boto3", fake_boto3)
+
+    class _FakeConfig:
+        def __init__(self, **kwargs):
+            for k, v in kwargs.items():
+                setattr(self, k, v)
+
+    fake_botocore = types.ModuleType("botocore")
+    fake_botocore_config = types.ModuleType("botocore.config")
+    fake_botocore_config.Config = _FakeConfig
+    fake_botocore.config = fake_botocore_config
+    monkeypatch.setitem(sys.modules, "botocore", fake_botocore)
+    monkeypatch.setitem(sys.modules, "botocore.config", fake_botocore_config)
+
+    S3StorageAdapter(
+        endpoint_url="https://example.r2.cloudflarestorage.com",
+        bucket="dataspeak-storage",
+        access_key_id="ak",
+        secret_access_key="sk",
+        region_name="auto",
+        force_path_style=True,
+        cache_dir=str(tmp_path / "cache"),
+    )
+    cfg = captured["kwargs"]["config"]
+    assert cfg.s3 == {"addressing_style": "path"}
+    assert cfg.request_checksum_calculation == "when_required"
+    assert cfg.response_checksum_validation == "when_required"

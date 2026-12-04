@@ -327,9 +327,15 @@ class S3StorageAdapter:
         try:
             from botocore.config import Config
 
-            client_kwargs["config"] = Config(
-                s3={"addressing_style": "path" if force_path_style else "virtual"}
-            )
+            s3_cfg = {"addressing_style": "path" if force_path_style else "virtual"}
+            try:
+                client_kwargs["config"] = Config(
+                    s3=s3_cfg,
+                    request_checksum_calculation="when_required",
+                    response_checksum_validation="when_required",
+                )
+            except TypeError:
+                client_kwargs["config"] = Config(s3=s3_cfg)
         except ImportError:
             pass
         if self.endpoint_url:
