@@ -89,5 +89,28 @@
 1. **Restore application code** to the previous release tag/commit.
 2. **Database rollback:**
    - Prefer restoring from the pre-upgrade database snapshot when rolling back across multiple schema revisions.
-   - For single-revision rollbacks, run `alembic -c backend/alembic.ini downgrade <target_rev>` (note: downgrading drops tables/columns introduced by newer revisions, so back up first).
+   - For single-revision rollbacks, run `alembic -c alembic.ini downgrade <target_rev>` from `backend/` (note: `alembic.ini` sets `script_location = migrations`, so inside containers run `docker compose exec -T -w /app/backend api alembic -c alembic.ini downgrade <target_rev>`; downgrading drops tables/columns introduced by newer revisions, so back up first).
 3. **Rebuild frontend** (`npm run build && npm run build:widget`) from the restored commit and restart services.
+
+---
+
+## 6. Containerized Backup, Restore & Timed Rehearsal (`T2-06`)
+
+Verified live against Docker Compose (`postgres:16-alpine`, `redis:7-alpine`, `minio`, stateless `api`, `worker`) in [2026-12-04-t2-06-backup-restore-rehearsal.md](../reports/2026-12-04-t2-06-backup-restore-rehearsal.md):
+
+1. **PostgreSQL Backup & Restore (`pg_dump` `0.42s`, `pg_restore` `2.09s`):**
+   ```bash
+   docker compose exec -T postgres sh -c "pg_dump -U dataspeak -Fc dataspeak > /tmp/backup.dump"
+   docker compose exec -T postgres sh -c "createdb -U dataspeak dataspeak_restore && pg_restore -U dataspeak -d dataspeak_restore /tmp/backup.dump"
+   ```
+2. **Object Storage & Index Reconciliation (`0.77s` round-trip, `0` drift):**
+   - Back up / mirror the S3/R2/MinIO bucket before major upgrades, then run:
+   ```bash
+   docker compose exec -T api python backend/scripts/reconcile_indexes.py --dry-run
+   ```
+3. **Alembic Downgrade / Upgrade (`1.04s` downgrade, `1.01s` upgrade):**
+   ```bash
+   docker compose exec -T -w /app/backend api alembic -c alembic.ini downgrade -1
+   docker compose exec -T -w /app/backend api alembic -c alembic.ini upgrade head
+   docker compose exec -T api python backend/scripts/schema_preflight.py
+   ```

@@ -73,3 +73,23 @@ def test_docker_compose_has_no_shared_storage_volumes():
 
     worker_env = _parse_env(services["worker"].get("environment"))
     assert "CELERY_VISIBILITY_TIMEOUT" in worker_env
+
+
+def test_celery_rediss_auto_configures_tls_and_override(monkeypatch):
+    import ssl
+    try:
+        monkeypatch.setenv("CELERY_BROKER_URL", "rediss://default:tok@upstash.io:6379/0")
+        monkeypatch.setenv("CELERY_RESULT_BACKEND", "rediss://default:tok@upstash.io:6379/0")
+        monkeypatch.delenv("CELERY_REDIS_SSL_CERT_REQS", raising=False)
+        reloaded = importlib.reload(celery_app_module)
+        assert reloaded.celery_app.conf.broker_use_ssl == {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+        assert reloaded.celery_app.conf.redis_backend_use_ssl == {"ssl_cert_reqs": ssl.CERT_REQUIRED}
+
+        monkeypatch.setenv("CELERY_REDIS_SSL_CERT_REQS", "CERT_NONE")
+        reloaded = importlib.reload(celery_app_module)
+        assert reloaded.celery_app.conf.broker_use_ssl == {"ssl_cert_reqs": ssl.CERT_NONE}
+    finally:
+        monkeypatch.delenv("CELERY_BROKER_URL", raising=False)
+        monkeypatch.delenv("CELERY_RESULT_BACKEND", raising=False)
+        monkeypatch.delenv("CELERY_REDIS_SSL_CERT_REQS", raising=False)
+        importlib.reload(celery_app_module)
