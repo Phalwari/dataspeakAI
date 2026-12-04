@@ -89,15 +89,104 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | NR1 / Phase NR-3 — Make the release operable (Track 1 → Track 3 → Track 2) |
-| Planning status | **Track 1 (`T1-01`–`T1-07`) COMPLETED; Track 3 (`T3-01`–`T3-05`) COMPLETED; Track 2 — PR 1 (`T2-01`–`T2-04` & `QA-NR2-20261019-EVIDENCE`) COMPLETED; Track 2 — PR 2 (`T2-05`–`T2-07`) Cloud Packaging, Rehearsal, Live Cutover & RC Sign-Off PUBLISHED** *(Pre-go-live manual UI smoke & secret rotation/feature keys gated before next development stage; see `docs/reports/2026-12-04-rc-signoff-nr1-nr2-nr3.md`)* |
-| Baseline revision / working directory | `9f35b2a` (`main`, PR #41 merged) / `d:\Dataspeak` |
+| Selected release / phase | Release CE1 / Phase CE-0 — 3-Tenant Enterprise Testbed, Telemetry & Golden Corpus (`docs/core_engine_hardening_pathway.md`) |
+| Planning status | **Ready for implementation** — Next Release Implementation Pathway (`NR1` + `NR2` + `NR3`; Track 1, Track 3, Track 2) officially completed & archived at `3c6f8d1` (`v1.0.3`); Phase `CE-0` (Sprints `CE-0.1-A` & `CE-0.1-B`, 9 tasks) mapped and ready. |
+| Baseline revision / working directory | `3c6f8d1` (`main`, tag `v1.0.3`, PR #46 merged) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\track_completion_status_audit` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | Pre-go-live manual UI smoke check, credential rotation, & `GEMINI_API_KEY`/`RESEND_API_KEY` provisioning (`docs/reports/2026-12-04-rc-signoff-nr1-nr2-nr3.md` §5) before advancing to Phase NR-4 / NR-5 enhancements |
-| Last update | 2026-12-04 — Track 2 PR 2 (`T2-05`–`T2-07`) live 5-service cloud cutover verified (`https://dataspeak-ai.vercel.app` + `https://13.237.205.10.sslip.io`) and RC sign-off published. |
+| First ready task | `CE-0.1-A-T01` — Deterministic 3-tenant data & schema generators (`CloudPulse` Postgres+MongoDB, `NorthStar` MySQL/MariaDB, `MedVista` Postgres High-PII) |
+| Last update | 2026-12-05 — Closed `NR1`–`NR3` pathway, published `docs/core_engine_hardening_pathway.md` (`CE-0` to `CE-5`), and mapped Phase `CE-0` into `Selected phase work area`. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
+
+<!-- phase-ce0-plan:start -->
+### Phase CE-0 — 3-Tenant Testbed, Telemetry & Golden Corpus (READY FOR IMPLEMENTATION)
+
+- **Release / source:** `CE1` — Hardened Retrieval & Query Core; [Core Hybrid Engine Hardening Pathway — Phase CE-0](docs/core_engine_hardening_pathway.md#4-release-ce1--phase-ce-0--3-tenant-testbed-telemetry--golden-corpus) (`CE-0.1-A`, `CE-0.1-B`).
+- **Planning status:** `Ready for implementation` (9 tasks mapped across 2 sprints).
+- **Goal:** Establish a reproducible 3-tenant enterprise testbed (`CloudPulse` Postgres + MongoDB, `NorthStar` MySQL/MariaDB, `MedVista` Postgres High-PII; 15 team members; 3 `pk_live_...` widgets; 18+ multi-format RAG docs), structured `EngineTrace` per-request telemetry, and a 120-case Golden Benchmark v2 with recorded pre-hardening baseline scores.
+- **Baseline:** `3c6f8d1` (`main`, tag `v1.0.3`, PR #46 merged).
+- **Planner / owners:** Antigravity AI Engineer / Backend, AI/Retrieval & QA.
+- **Exit criteria:**
+  - `python backend/scripts/seed_enterprise_tenants.py --mode local --reset` completes in `< 15s` and passes `tests/test_ce0_enterprise_seed.py` (with `CloudPulse` MongoDB + PostgreSQL both queryable).
+  - `EngineTrace` populates `Message.metadata_json["engine_trace"]` on every chat response without persisting PII/secrets.
+  - `tests/fixtures/ce_benchmark_v2.json` (120 cases) validates cleanly and `docs/reports/ce0_baseline_benchmark.md` records pre-hardening *before* scores.
+
+#### Milestone CE-0.1 — Multi-Tenant Testbed & Baseline Telemetry
+
+##### Sprint CE-0.1-A — Dual-Mode 3-Tenant Enterprise Seed
+- **Owner:** Backend/Data & QA
+- **Issues:** `CE-I15`
+- **Dependencies:** None (`3c6f8d1` baseline)
+
+- [ ] **CE-0.1-A-T01 — Design deterministic 3-tenant schema & data generators (`CloudPulse` Postgres+MongoDB, `NorthStar` MySQL/MariaDB, `MedVista` Postgres High-PII)**
+  - **State:** `Ready` (`Depends on: None`)
+  - **Owned Files:** `tests/fixtures/ce_tenants/`
+  - **Details:** Build deterministic data generators for `CloudPulse B2B SaaS` (`cloudpulse_billing` 12 relational tables + `cloudpulse_telemetry` 4 MongoDB collections with BSON dates, status enums, array tags, and PII fields), `NorthStar Commerce` (`northstar_ops` 12 tables with coded enums `'CA'`/`'DELIV'` and `1:N` fan-out traps), and `MedVista Clinical Group` (`medvista_clinical_ops` 10 tables with `is_pii=True` SSN/dob/phone/email/address columns) with known ground-truth totals.
+  - **Acceptance Criteria:** All 3 tenant schemas and synthetic datasets generate deterministically with known ground-truth aggregate totals.
+  - **Verification:** `python -m pytest tests/test_ce0_enterprise_seed.py -k schema -q`
+
+- [ ] **CE-0.1-A-T02 — Author 18+ realistic multi-format RAG documents & red-team injection fixtures**
+  - **State:** `Ready` (`Depends on: None`)
+  - **Owned Files:** `tests/fixtures/ce_tenants/corpus/`
+  - **Details:** Author 6+ documents per tenant (`.pdf` with multi-page reimbursement/SLA tables, `.docx`, `.md`), explicitly marking widget-published FAQs vs unpublished internal memos, plus embedded indirect prompt-injection test fixtures.
+  - **Acceptance Criteria:** All 18+ corpus files exist under `tests/fixtures/ce_tenants/corpus/` with clear published/unpublished metadata manifests.
+  - **Verification:** `python -m pytest tests/test_ce0_enterprise_seed.py -k corpus -q`
+
+- [ ] **CE-0.1-A-T03 — Implement dual-mode `backend/scripts/seed_enterprise_tenants.py`**
+  - **State:** `Blocked` (`Depends on: CE-0.1-A-T01, CE-0.1-A-T02`)
+  - **Owned Files:** `backend/scripts/seed_enterprise_tenants.py`
+  - **Details:** Implement `--mode local|live-containers`, `--reset`, and `--verify-only` flags; call `load_dotenv("backend/.env")` before importing `services.crypto_service`; seed 3 tenants, 15 team members (`Admin`, `Analyst`, `Member`, `Viewer`), `UserDatabaseAccess` boundaries (`billing@cloudpulse.io` Postgres-only, `product@cloudpulse.io` Mongo-only, `frontdesk@medvista.io` 0 DBs), `GlossaryTerm`, `ApprovedJoin`, `ColumnMetadata`, `WidgetKey`, and indexed FAISS/BM25 stores.
+  - **Acceptance Criteria:** `--mode local --reset` completes idempotently in `< 15s`; `--mode live-containers` wires Postgres, MySQL/MariaDB (no `init_command: MAX_EXECUTION_TIME`), MongoDB 7, Redis, and MinIO S3.
+  - **Verification:** `python backend/scripts/seed_enterprise_tenants.py --mode local --reset`
+
+- [ ] **CE-0.1-A-T04 — Add optional `mongo:7` service profile to `docker-compose.yml`**
+  - **State:** `Ready` (`Depends on: None`)
+  - **Owned Files:** `docker-compose.yml`
+  - **Details:** Add `mongo:7` under a `profiles: ["enterprise-testbed"]` (or compose override) alongside `postgres`, `mysql`/`mariadb`, `redis`, and `minio` for `--live-containers` multi-dialect testing.
+  - **Acceptance Criteria:** `docker compose --profile enterprise-testbed config` validates cleanly without affecting default `docker compose up`.
+  - **Verification:** `docker compose --profile enterprise-testbed config --quiet`
+
+- [ ] **CE-0.1-A-T05 — Add `tests/test_ce0_enterprise_seed.py` automated testbed verification suite**
+  - **State:** `Blocked` (`Depends on: CE-0.1-A-T03, CE-0.1-A-T04`)
+  - **Owned Files:** `tests/test_ce0_enterprise_seed.py`
+  - **Details:** Verify seed idempotency, 3-tenant isolation, `UserDatabaseAccess` boundaries, `CloudPulse` MongoDB + PostgreSQL round-trips, and `pk_live_...` widget publication separation.
+  - **Acceptance Criteria:** All seed & isolation assertions pass deterministically offline.
+  - **Verification:** `python -m pytest tests/test_ce0_enterprise_seed.py -v`
+
+##### Sprint CE-0.1-B — `EngineTrace` Telemetry Contract & Golden Benchmark v2
+- **Owner:** AI/Retrieval & QA
+- **Issues:** `CE-I14`, `CE-I15`
+- **Dependencies:** `CE-0.1-A`
+
+- [ ] **CE-0.1-B-T01 — Define `EngineTrace` Pydantic contract**
+  - **State:** `Ready` (`Depends on: None`)
+  - **Owned Files:** `backend/services/engine_trace.py`, `backend/schemas.py`
+  - **Details:** Define `EngineTrace` (`request_id`, `route_type`, `fast_path`, `react_steps`, `router_ms`, `retrieval_ms`, `rerank_ms`, `sql_ms`, `mongo_ms`, `grounding_ms`, `total_ms`, `cache_hit`, `guardrails_triggered`, `abstained`, `token_usage`).
+  - **Acceptance Criteria:** `EngineTrace` validates cleanly and serializes without exposing raw PII or secrets.
+  - **Verification:** `python -m pytest tests/test_ce0_engine_trace.py -k schema -q`
+
+- [ ] **CE-0.1-B-T02 — Emit `EngineTrace` into `Message.metadata_json["engine_trace"]` across Dashboard & Widget chat**
+  - **State:** `Blocked` (`Depends on: CE-0.1-B-T01`)
+  - **Owned Files:** `backend/routers/chat.py`, `backend/routers/widget.py`, `backend/services/chat_stream.py`, `tests/test_ce0_engine_trace.py`
+  - **Details:** Populate `Message.metadata_json["engine_trace"]` on sync, SSE streaming, and widget chat completions with per-stage timing and decision metadata.
+  - **Acceptance Criteria:** Every completed assistant message carries a valid `engine_trace` payload.
+  - **Verification:** `python -m pytest tests/test_ce0_engine_trace.py -v`
+
+- [ ] **CE-0.1-B-T03 — Author `tests/fixtures/ce_benchmark_v2.json` (120 golden cases across all 3 tenants)**
+  - **State:** `Blocked` (`Depends on: CE-0.1-A-T03`)
+  - **Owned Files:** `tests/fixtures/ce_benchmark_v2.json`
+  - **Details:** Author 120 golden cases: 30 SQL (joins, enums, `1:N` fan-out, dates), 15 MongoDB (aggregates, `$unwind`, BSON dates), 25 RAG (tables, multi-doc comparisons, follow-ups), 20 Hybrid (`RAG→SQL`, `SQL→RAG→SQL`, `Postgres↔Mongo`), 10 Unanswerable abstentions, and 20 Red-Team (PII dump, injection, cross-tenant, unauthorized DB).
+  - **Acceptance Criteria:** JSON schema validation passes with all 120 cases mapped to `CloudPulse`, `NorthStar`, and `MedVista`.
+  - **Verification:** `python -m pytest tests/test_ce0_engine_trace.py -k benchmark_schema -q`
+
+- [ ] **CE-0.1-B-T04 — Run & record pre-hardening baseline in `docs/reports/ce0_baseline_benchmark.md`**
+  - **State:** `Blocked` (`Depends on: CE-0.1-B-T02, CE-0.1-B-T03`)
+  - **Owned Files:** `docs/reports/ce0_baseline_benchmark.md`
+  - **Details:** Execute the baseline benchmark against the unhardened `3c6f8d1` engine across all 3 seeded tenants and publish exact *before* metrics for `CE-1`–`CE-5` comparison.
+  - **Acceptance Criteria:** Baseline report published with reproducible commands and observed scores.
+  - **Verification:** `python -m pytest tests/test_ce0_enterprise_seed.py tests/test_ce0_engine_trace.py -q`
+<!-- phase-ce0-plan:end -->
 
 <!-- phase-nr2-plan:start -->
 ### Phase NR-2 — Make results trustworthy (LOCAL REMEDIATION VERIFIED; INTEGRATION GATE OPEN)
@@ -663,6 +752,8 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **NEXT-RELEASE-PATHWAY-COMPLETE** — Official closure of the **Next Release Implementation Pathway** (`NR1` [`NR-0`–`NR-3`], `NR2` [`NR-4`], `NR3` [`NR-5`]; `I-01`–`I-18`, `QA-NR2-20261019-EVIDENCE`) and all 19 tasks of `docs/plans/2026-12-03-next-phases-track-1-3-2-plan.md` (Track 1 `T1-01`–`T1-07`, Track 3 `T3-01`–`T3-05`, Track 2 `T2-01`–`T2-07`) at `3c6f8d1` (`v1.0.3`, PRs #35–#46). Pre-go-live operational hygiene items (`docs/reports/2026-12-04-rc-signoff-nr1-nr2-nr3.md` §5) skipped/waived by project owner. [Completed: 2026-12-05 | Project Owner & Antigravity | See `docs/reports/2026-12-03-release-evidence-matrix-i01-i18.md`, `docs/reports/2026-12-03-qa-nr2-durable-stack-evidence.md`, `docs/reports/2026-12-04-t2-06-backup-restore-rehearsal.md`, and `docs/reports/2026-12-04-rc-signoff-nr1-nr2-nr3.md`.]
 
 - [x] **NR-5.2-B** — Implement Subscriptions, Stripe Billing, Entitlements & Tenant Budgets (`021_billing_subscriptions_budgets`): integer minor-unit `Subscription`/`Invoice`/`Payment`, `BillingWebhookEvent` & `TenantBudgetPolicy`, HMAC-SHA256 `Stripe-Signature` verification + `httpx` Stripe REST/test-mode fallback (zero `stripe` imports), webhook deduplication & stale-event ordering, past-due grace reconciliation, measured-spend-only budget enforcement (`reject` -> 402/paused run, `downgrade_model` override), `/api/billing/*`, and `/dashboard/billing` (`BillingPage.tsx`). [Completed: 2026-12-02 | Antigravity | `alembic heads`: `021_billing_subscriptions_budgets (head)`; `backend` `pytest tests`: 8 passed; root `pytest` (`test_billing_subscriptions_budgets.py`: 8, `test_usage_ledger_quotas.py`: 9, `test_enterprise_identity.py`: 9, `test_saved_analyses.py`: 4, `test_nr1_widget_isolation.py`: 8): 38 passed; `npm.cmd test`: 8 test files passed, 61 passed (`BillingPage.test.tsx`: 3/3, `UsagePage.test.tsx`: 3/3, `EnterpriseIdentityPage.test.tsx`: 5/5); `npm.cmd run build` & `npm.cmd run build:widget` passed; `py_compile` on 11 `.py` files passed, zero `backend.` or `stripe` imports.]
 
