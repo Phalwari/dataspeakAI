@@ -38,9 +38,9 @@ services:
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health/ready"]
       interval: 10s
-      timeout: 5s
-      retries: 12
-      start_period: 30s
+      timeout: 15s
+      retries: 18
+      start_period: 90s
 
   worker:
     build: .
