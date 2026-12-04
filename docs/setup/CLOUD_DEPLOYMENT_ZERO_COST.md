@@ -48,7 +48,10 @@ This guide deploys the full DataSpeakAI stack at **$0/month** with durable Postg
    - `S3_REGION=us-east-1` *(your bucket region)*
    - `S3_FORCE_PATH_STYLE=false`
 
-### Step 4: Hugging Face Docker Space (Backend + Worker)
+### Step 4: Compute — Hugging Face Docker Space *(or AWS Lightsail + Caddy HTTPS)*
+> **Note (2026-12-04):** Hugging Face now gates **Docker** and **Gradio** Spaces behind a paid plan on free accounts (`Static` only on free tier). If your HF account does not have Docker Spaces unlocked, use **Option B (AWS Lightsail 4 GB + Caddy + `docker-compose.prod.yml`)** below — this is the live-verified production path.
+
+#### Option A: Hugging Face Docker Space (when Docker SDK is enabled)
 Generate cryptographic secrets locally first:
 ```bash
 python -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(48)); print('WIDGET_HMAC_SECRET=' + secrets.token_urlsafe(48))"
@@ -72,12 +75,28 @@ python -c "import secrets; print('SECRET_KEY=' + secrets.token_urlsafe(48)); pri
    - `GET https://<user>-<space>.hf.space/health/live` → `200 {"status":"alive"}`
    - `GET https://<user>-<space>.hf.space/health/ready` → `200 {"status":"ready", ...}`
 
+#### Option B: AWS Lightsail (4 GB Ubuntu) + Caddy Automatic HTTPS + `docker-compose.prod.yml` *(Live-Verified)*
+1. Provision an **Ubuntu 24.04 LTS** Lightsail instance with **4 GB RAM / 2 vCPU** (co-located in `us-east-1` when possible to minimize latency to Neon/Upstash), attach a **static IPv4**, and open TCP ports **`22`**, **`80`**, and **`443`** in the Lightsail firewall.
+2. Install Docker + Caddy on the VM and configure Caddy for automatic Let's Encrypt HTTPS (using `<static-ip>.sslip.io` or your custom domain):
+   ```text
+   <static-ip>.sslip.io {
+       reverse_proxy 127.0.0.1:8000
+   }
+   ```
+3. Clone the repository into `~/dataspeakAI`, populate `.env.production` (Neon `DATABASE_URL`, Upstash `REDIS_URL` / `CELERY_*`, R2 `STORAGE_BACKEND=s3` / `S3_*`, generated `SECRET_KEY` + `WIDGET_HMAC_SECRET`, `CORS_ORIGINS`, `FRONTEND_URL`, and `GEMINI_API_KEY`), and start both stateless containers:
+   ```bash
+   docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+   ```
+4. Verify live HTTPS probes:
+   - `GET https://<static-ip>.sslip.io/health/live` → `200 {"status":"alive"}`
+   - `GET https://<static-ip>.sslip.io/health/ready` → `200 {"status":"ready", ...}`
+
 ### Step 5: Vercel (Frontend SPA)
 1. Import the GitHub repository in Vercel (framework: **Vite**, output: `dist`, routing via `vercel.json`).
-2. Set Environment Variable:
-   - `VITE_API_BASE_URL=https://<user>-<space>.hf.space`
-3. Deploy and copy your Vercel production URL (`https://<your-app>.vercel.app`).
-4. Update `CORS_ORIGINS` and `FRONTEND_URL` in the HF Space settings to match the Vercel URL (no wildcard `*`; `ENVIRONMENT=production` fails closed without explicit `CORS_ORIGINS`).
+2. Set Environment Variable (save as type **Config**, not **Secret**, because `VITE_*` variables are browser-public — Vercel rejects `VITE_*` Secrets):
+   - `VITE_API_BASE_URL=https://<your-backend-https-host>` *(e.g., `https://<static-ip>.sslip.io` or `https://<user>-<space>.hf.space`, no trailing slash)*
+3. Deploy (or **Redeploy** after changing `VITE_API_BASE_URL` so Vite bakes the updated URL into the bundle) and copy your Vercel production URL (`https://<your-app>.vercel.app`).
+4. Update `CORS_ORIGINS` and `FRONTEND_URL` on your backend host (`.env.production` on Lightsail + `docker compose ... up -d --force-recreate api`, or HF Space Settings) to match the Vercel URL (no wildcard `*`; `ENVIRONMENT=production` fails closed without explicit `CORS_ORIGINS`).
 
 ---
 
