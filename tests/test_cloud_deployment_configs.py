@@ -98,3 +98,58 @@ def test_env_example_and_render_yaml_document_track2_vars():
 
     cloud_guide = REPO_ROOT / "docs" / "setup" / "CLOUD_DEPLOYMENT_ZERO_COST.md"
     assert cloud_guide.is_file(), "docs/setup/CLOUD_DEPLOYMENT_ZERO_COST.md must exist"
+
+
+def test_docker_compose_prod_forwards_auth_and_email_env_vars():
+    compose_path = REPO_ROOT / "docker-compose.prod.yml"
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    api_env = _parse_env(compose["services"]["api"].get("environment"))
+
+    for var in (
+        "EMAIL_USER",
+        "EMAIL_PASS",
+        "RESEND_API_KEY",
+        "GITHUB_CLIENT_ID",
+        "GITHUB_CLIENT_SECRET",
+        "TRUSTED_PROXIES",
+    ):
+        assert var in api_env, f"docker-compose.prod.yml services.api.environment must forward {var}"
+
+
+def test_cicd_deploy_backend_uses_lightsail_ssh_and_health_check():
+    workflow_path = REPO_ROOT / ".github" / "workflows" / "ci-cd.yml"
+    workflow_text = workflow_path.read_text(encoding="utf-8")
+    workflow = yaml.safe_load(workflow_text)
+
+    on_block = workflow.get("on") if "on" in workflow else workflow.get(True)
+    assert isinstance(on_block, dict) and "workflow_dispatch" in on_block
+    assert "v*" in (on_block.get("push") or {}).get("tags", [])
+
+    deploy_job = workflow["jobs"]["deploy-backend"]
+    assert deploy_job["environment"] == "production"
+    assert "refs/tags/v" in str(deploy_job.get("if", ""))
+    assert "RENDER_DEPLOY_HOOK_URL" not in workflow_text
+
+    steps_text = "\n".join(str(step) for step in deploy_job.get("steps", []))
+    for token in ("LIGHTSAIL_HOST", "LIGHTSAIL_SSH_KEY", "git fetch --tags", "docker-compose.prod.yml", "/health/ready"):
+        assert token in steps_text, f"deploy-backend job must reference {token}"
+
+    fe_job = workflow["jobs"]["deploy-frontend"]
+    assert fe_job["environment"] == "production"
+    assert "deploy-backend" in fe_job.get("needs", [])
+    assert "refs/tags/v" in str(fe_job.get("if", ""))
+    fe_steps_text = "\n".join(str(step) for step in fe_job.get("steps", []))
+    for token in ("VERCEL_TOKEN", "VERCEL_ORG_ID", "VERCEL_PROJECT_ID", "vercel@latest deploy --prebuilt --prod"):
+        assert token in fe_steps_text, f"deploy-frontend job must reference {token}"
+
+
+def test_vercel_json_disables_main_auto_deploy():
+    import json
+
+    vercel_path = REPO_ROOT / "vercel.json"
+    vercel_cfg = json.loads(vercel_path.read_text(encoding="utf-8"))
+    assert vercel_cfg["git"]["deploymentEnabled"]["main"] is False
+    assert any(
+        r.get("source") == "/(.*)" and r.get("destination") == "/index.html"
+        for r in vercel_cfg.get("rewrites", [])
+    )
