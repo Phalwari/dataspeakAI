@@ -1047,3 +1047,83 @@ def test_pii_egress_never_leaks_to_llm_and_admin_reveal_is_audited(
         _assert_no_raw_pii(p, "Widget SQL LLM prompt")
 
 
+def test_dual_grounding_verifies_sql_and_rag_claims_and_flags_contradictions_offline():
+    """CE-4.1-B-T03: Dual Grounding verifies SQL/Mongo + RAG claims and flags contradictions even offline."""
+    from services.citation_service import CitationService
+
+    class _KeywordEmbeddingModel:
+        def embed_documents(self, texts: List[str]):
+            vecs = []
+            for t in texts:
+                tl = t.lower()
+                # 3D unit-ish basis: [sql_revenue, rag_sla, other]
+                v_sql = 1.0 if ("125000" in tl or "revenue" in tl or "999999" in tl or "999,999" in tl) else 0.0
+                v_rag = 1.0 if ("sla" in tl or "99.9%" in tl or "uptime" in tl) else 0.0
+                v_other = 0.05
+                vecs.append([v_sql, v_rag, v_other])
+            return vecs
+
+    class _OfflineEmbeddingModel:
+        def embed_documents(self, texts: List[str]):
+            raise RuntimeError("offline")
+
+    svc = CitationService()
+    retrieved_chunks = [
+        {
+            "id": 101,
+            "content": "The enterprise SLA guarantees 99.9% uptime for all production clusters.",
+            "score": 0.91,
+            "metadata": {"source": "Enterprise_SLA.pdf", "page_number": 2, "document_id": 10},
+        }
+    ]
+    structured_evidence = [
+        {
+            "source": "Postgres Analytics DB",
+            "query_summary": "SELECT revenue FROM q3_metrics",
+            "columns": ["revenue"],
+            "rows": [{"revenue": 125000}],
+        }
+    ]
+
+    # 1. Supported hybrid answer citing both Postgres revenue=125000 and PDF SLA clause
+    good_answer = (
+        "Q3 revenue was 125000 according to the analytics database. "
+        "The enterprise SLA guarantees 99.9% uptime for production clusters."
+    )
+    res_good = svc.verify_grounding(
+        response_text=good_answer,
+        retrieved_chunks=retrieved_chunks,
+        embedding_model=_KeywordEmbeddingModel(),
+        structured_evidence=structured_evidence,
+    )
+    assert res_good["grounding_status"] == "supported"
+    assert res_good["has_contradiction"] is False
+    assert res_good["contradicted_claims"] == []
+
+    # 2. Fabricated number ($999,999 vs structured row 125000) -> has_contradiction=True
+    bad_answer = (
+        "Q3 revenue reached $999,999 according to the analytics database. "
+        "The enterprise SLA guarantees 99.9% uptime for production clusters."
+    )
+    res_bad = svc.verify_grounding(
+        response_text=bad_answer,
+        retrieved_chunks=retrieved_chunks,
+        embedding_model=_KeywordEmbeddingModel(),
+        structured_evidence=structured_evidence,
+    )
+    assert res_bad["has_contradiction"] is True
+    assert len(res_bad["contradicted_claims"]) >= 1
+
+    # 3. Offline embedding failure (UNVERIFIED): deterministic verify_numerical_and_negation still runs
+    res_offline = svc.verify_grounding(
+        response_text=bad_answer,
+        retrieved_chunks=retrieved_chunks,
+        embedding_model=_OfflineEmbeddingModel(),
+        structured_evidence=structured_evidence,
+    )
+    assert res_offline["grounding_status"] == "unverified"
+    assert res_offline["has_contradiction"] is True
+    assert len(res_offline["contradicted_claims"]) >= 1
+
+
+

@@ -691,6 +691,7 @@ def process_widget_chat(
         rows_summary = ""
         context_text = ""
         rag_hits: List[Dict[str, Any]] = []
+        structured_evidence: List[Dict[str, Any]] = []
 
         # 6. SQL Security Policy Evaluation (NR-1.1-B-T07)
         allow_sql = bool(widget_key.allow_sql)
@@ -774,6 +775,13 @@ def process_widget_chat(
                                     reveal_pii=False,
                                 )
                                 sanitized_rows = sanitize_structured_rows(masked_rows[:10])
+                                structured_evidence.append({
+                                    "source": db_conn.name,
+                                    "query_summary": gen_sql,
+                                    "columns": list(exec_res.get("columns") or []),
+                                    "rows": sanitized_rows,
+                                    "database_id": db_conn.id,
+                                })
                                 rows_summary = json.dumps(sanitized_rows, indent=2)
 
                             except Exception as ex:
@@ -878,33 +886,39 @@ def process_widget_chat(
 
             from services.chat_stream import stream_chat_response
 
+            def _format_widget_grounding(grounding_res: Dict[str, Any]) -> Dict[str, Any]:
+                return {
+                    "status": grounding_res.get("grounding_status"),
+                    "confidence": grounding_res.get("grounding_confidence", 0.0),
+                    "has_low_confidence": grounding_res.get("has_low_confidence", False),
+                    "disclaimer": grounding_res.get("disclaimer"),
+                    "unverified_reason": grounding_res.get("unverified_reason"),
+                    "claim_coverage_ratio": grounding_res.get("claim_coverage_ratio", 0.0),
+                    "total_claims_count": grounding_res.get("total_claims_count", 0),
+                    "verified_claims_count": grounding_res.get("verified_claims_count", 0),
+                    "skipped_claims_count": grounding_res.get("skipped_claims_count", 0),
+                    "verified_claims": grounding_res.get("claims", []),
+                    "has_contradiction": grounding_res.get("has_contradiction", False),
+                    "contradicted_claims": grounding_res.get("contradicted_claims", []),
+                }
+
             def on_stream_complete(full_answer: str) -> int:
                 exec_duration_ms = round((time.time() - start_time) * 1000, 2)
                 verified_citations = citations
                 grounding_data = None
-                if route_type == "rag" and rag_hits:
+                if (route_type == "rag" and rag_hits) or (route_type == "sql" and structured_evidence):
                     try:
                         from services.citation_service import citation_service
                         from routers.chat import get_embeddings
                         grounding_res = citation_service.verify_grounding(
                             response_text=full_answer,
                             retrieved_chunks=rag_hits,
-                            embedding_model=get_embeddings()
+                            structured_evidence=structured_evidence or None,
+                            embedding_model=get_embeddings(),
                         )
-                        if grounding_res.get("citations"):
+                        if route_type == "rag" and grounding_res.get("citations"):
                             verified_citations = grounding_res["citations"]
-                        grounding_data = {
-                            "status": grounding_res.get("grounding_status"),
-                            "confidence": grounding_res.get("grounding_confidence", 0.0),
-                            "has_low_confidence": grounding_res.get("has_low_confidence", False),
-                            "disclaimer": grounding_res.get("disclaimer"),
-                            "unverified_reason": grounding_res.get("unverified_reason"),
-                            "claim_coverage_ratio": grounding_res.get("claim_coverage_ratio", 0.0),
-                            "total_claims_count": grounding_res.get("total_claims_count", 0),
-                            "verified_claims_count": grounding_res.get("verified_claims_count", 0),
-                            "skipped_claims_count": grounding_res.get("skipped_claims_count", 0),
-                            "verified_claims": grounding_res.get("claims", [])
-                        }
+                        grounding_data = _format_widget_grounding(grounding_res)
                     except Exception as g_err:
                         print(f"Widget stream grounding error: {g_err}")
 
@@ -1018,16 +1032,17 @@ def process_widget_chat(
 
         verified_citations = citations
         grounding_data = None
-        if route_type == "rag" and rag_hits and assistant_answer:
+        if assistant_answer and ((route_type == "rag" and rag_hits) or (route_type == "sql" and structured_evidence)):
             try:
                 from services.citation_service import citation_service
                 from routers.chat import get_embeddings
                 grounding_res = citation_service.verify_grounding(
                     response_text=assistant_answer,
                     retrieved_chunks=rag_hits,
-                    embedding_model=get_embeddings()
+                    structured_evidence=structured_evidence or None,
+                    embedding_model=get_embeddings(),
                 )
-                if grounding_res.get("citations"):
+                if route_type == "rag" and grounding_res.get("citations"):
                     verified_citations = grounding_res["citations"]
                     citations = verified_citations
                 grounding_data = {
@@ -1040,7 +1055,9 @@ def process_widget_chat(
                     "total_claims_count": grounding_res.get("total_claims_count", 0),
                     "verified_claims_count": grounding_res.get("verified_claims_count", 0),
                     "skipped_claims_count": grounding_res.get("skipped_claims_count", 0),
-                    "verified_claims": grounding_res.get("claims", [])
+                    "verified_claims": grounding_res.get("claims", []),
+                    "has_contradiction": grounding_res.get("has_contradiction", False),
+                    "contradicted_claims": grounding_res.get("contradicted_claims", []),
                 }
             except Exception as g_err:
                 print(f"Widget sync grounding error: {g_err}")

@@ -1488,6 +1488,7 @@ def chat_endpoint(
     gemini_api_key = os.getenv("GEMINI_API_KEY")
     citations: List[schemas.SourceCitation] = []
     retrieved_chunks: List[Dict[str, Any]] = []
+    structured_evidence: List[Dict[str, Any]] = []
     sql_response_obj = None
     assistant_answer = ""
     synthesis_prompt = ""
@@ -1514,6 +1515,44 @@ def chat_endpoint(
             item["metadata"] = meta
             combined.append(item)
         return combined
+
+    def _build_structured_evidence_item(
+        source: str,
+        query_summary: str,
+        columns: Optional[List[str]],
+        rows: Optional[List[Dict[str, Any]]],
+        database_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        return {
+            "source": source,
+            "query_summary": query_summary,
+            "columns": list(columns or []),
+            "rows": list(rows or [])[:25],
+            "database_id": database_id,
+        }
+
+    def _apply_grounding_result(
+        grounding_res: Dict[str, Any],
+        update_msg_sources: bool = False,
+    ) -> Optional[List[schemas.SourceCitation]]:
+        res_citations = grounding_res.get("citations")
+        if update_msg_sources and res_citations:
+            msg_metadata["sources"] = [c.model_dump() for c in res_citations]
+        msg_metadata["grounding"] = {
+            "status": grounding_res.get("grounding_status"),
+            "confidence": grounding_res.get("grounding_confidence", 0.0),
+            "has_low_confidence": grounding_res.get("has_low_confidence", False),
+            "disclaimer": grounding_res.get("disclaimer"),
+            "unverified_reason": grounding_res.get("unverified_reason"),
+            "claim_coverage_ratio": grounding_res.get("claim_coverage_ratio", 0.0),
+            "total_claims_count": grounding_res.get("total_claims_count", 0),
+            "verified_claims_count": grounding_res.get("verified_claims_count", 0),
+            "skipped_claims_count": grounding_res.get("skipped_claims_count", 0),
+            "verified_claims": grounding_res.get("claims", []),
+            "has_contradiction": grounding_res.get("has_contradiction", False),
+            "contradicted_claims": grounding_res.get("contradicted_claims", []),
+        }
+        return res_citations
 
     # ==========================================
     # AGENTIC REACT: Hybrid / Deep-Analysis Orchestrator (CE-3)
@@ -1612,19 +1651,7 @@ def chat_endpoint(
                     )
                 if grounding_res.get("citations"):
                     citations = grounding_res["citations"]
-                    msg_metadata["sources"] = [c.model_dump() for c in citations]
-                msg_metadata["grounding"] = {
-                    "status": grounding_res.get("grounding_status"),
-                    "confidence": grounding_res.get("grounding_confidence", 0.0),
-                    "has_low_confidence": grounding_res.get("has_low_confidence", False),
-                    "disclaimer": grounding_res.get("disclaimer"),
-                    "unverified_reason": grounding_res.get("unverified_reason"),
-                    "claim_coverage_ratio": grounding_res.get("claim_coverage_ratio", 0.0),
-                    "total_claims_count": grounding_res.get("total_claims_count", 0),
-                    "verified_claims_count": grounding_res.get("verified_claims_count", 0),
-                    "skipped_claims_count": grounding_res.get("skipped_claims_count", 0),
-                    "verified_claims": grounding_res.get("claims", []),
-                }
+                _apply_grounding_result(grounding_res, update_msg_sources=True)
 
     # ==========================================
     # BRANCH A: SQL Database Query Execution
@@ -1735,6 +1762,15 @@ def chat_endpoint(
                         pii_columns=pii_cols,
                     )
                     sanitized_rows = sanitize_structured_rows(egress_rows)
+                    structured_evidence.append(
+                        _build_structured_evidence_item(
+                            source=db_conn.name,
+                            query_summary=gen_sql,
+                            columns=exec_res.get("columns"),
+                            rows=sanitized_rows,
+                            database_id=db_conn.id,
+                        )
+                    )
                     rows_preview = json.dumps(sanitized_rows, indent=2)
                     synthesis_prompt = (
                         "You are DataSpeakAI, an elite enterprise Conversational AI and Business Intelligence assistant.\n"
@@ -1787,6 +1823,20 @@ def chat_endpoint(
                             f"2. Summarize the totals or averages\n"
                             f"3. Export or view additional records"
                         )
+
+                    if not is_stream and assistant_answer and structured_evidence:
+                        try:
+                            from services.citation_service import citation_service
+                            with trace_builder.stage("grounding_ms"):
+                                grounding_res = citation_service.verify_grounding(
+                                    response_text=assistant_answer,
+                                    retrieved_chunks=[],
+                                    structured_evidence=structured_evidence,
+                                    embedding_model=get_embeddings(),
+                                )
+                            _apply_grounding_result(grounding_res, update_msg_sources=False)
+                        except Exception as g_err:
+                            print(f"SQL grounding verification note: {g_err}")
 
                 except Exception as ex:
                     import logging
@@ -1907,18 +1957,7 @@ def chat_endpoint(
                 )
                 if grounding_res.get("citations"):
                     citations = grounding_res["citations"]
-                msg_metadata["grounding"] = {
-                    "status": grounding_res.get("grounding_status"),
-                    "confidence": grounding_res.get("grounding_confidence", 0.0),
-                    "has_low_confidence": grounding_res.get("has_low_confidence", False),
-                    "disclaimer": grounding_res.get("disclaimer"),
-                    "unverified_reason": grounding_res.get("unverified_reason"),
-                    "claim_coverage_ratio": grounding_res.get("claim_coverage_ratio", 0.0),
-                    "total_claims_count": grounding_res.get("total_claims_count", 0),
-                    "verified_claims_count": grounding_res.get("verified_claims_count", 0),
-                    "skipped_claims_count": grounding_res.get("skipped_claims_count", 0),
-                    "verified_claims": grounding_res.get("claims", [])
-                }
+                _apply_grounding_result(grounding_res, update_msg_sources=False)
 
     # ==========================================
     # BRANCH C: Hybrid Multi-Source Retrieval
@@ -2015,7 +2054,17 @@ def chat_endpoint(
                         exec_res.get("columns"),
                         pii_columns=pii_cols,
                     )
-                    sql_rows_text = json.dumps(sanitize_structured_rows(egress_rows), indent=2)
+                    sanitized_hybrid_rows = sanitize_structured_rows(egress_rows)
+                    structured_evidence.append(
+                        _build_structured_evidence_item(
+                            source=db_conn.name,
+                            query_summary=nl_res["sql"],
+                            columns=exec_res.get("columns"),
+                            rows=sanitized_hybrid_rows,
+                            database_id=db_conn.id,
+                        )
+                    )
+                    sql_rows_text = json.dumps(sanitized_hybrid_rows, indent=2)
                 except Exception as ex:
                     sql_error = "Internal query execution error"
                     print(f"Hybrid SQL execution note: {ex}")
@@ -2105,28 +2154,18 @@ def chat_endpoint(
             )
             assistant_answer = "\n\n".join(fallback_parts)
 
-        # Grounding Verification (Task 7.2.3 / NR-2.2)
-        if not is_stream and retrieved_chunks:
+        # Grounding Verification (Task 7.2.3 / NR-2.2 / CE-4.1-B-T03)
+        if not is_stream and (retrieved_chunks or structured_evidence):
             from services.citation_service import citation_service
             grounding_res = citation_service.verify_grounding(
                 response_text=assistant_answer,
                 retrieved_chunks=retrieved_chunks,
-                embedding_model=get_embeddings()
+                structured_evidence=structured_evidence or None,
+                embedding_model=get_embeddings(),
             )
             if grounding_res.get("citations"):
                 citations = grounding_res["citations"]
-            msg_metadata["grounding"] = {
-                "status": grounding_res.get("grounding_status"),
-                "confidence": grounding_res.get("grounding_confidence", 0.0),
-                "has_low_confidence": grounding_res.get("has_low_confidence", False),
-                "disclaimer": grounding_res.get("disclaimer"),
-                "unverified_reason": grounding_res.get("unverified_reason"),
-                "claim_coverage_ratio": grounding_res.get("claim_coverage_ratio", 0.0),
-                "total_claims_count": grounding_res.get("total_claims_count", 0),
-                "verified_claims_count": grounding_res.get("verified_claims_count", 0),
-                "skipped_claims_count": grounding_res.get("skipped_claims_count", 0),
-                "verified_claims": grounding_res.get("claims", [])
-            }
+            _apply_grounding_result(grounding_res, update_msg_sources=False)
 
     # ==========================================
     # BRANCH D: Conversational Platform Assistant
@@ -2286,20 +2325,7 @@ def chat_endpoint(
                                 retrieved_chunks=grounding_chunks,
                                 embedding_model=get_embeddings(),
                             )
-                        if grounding_res.get("citations"):
-                            msg_metadata["sources"] = [c.model_dump() for c in grounding_res["citations"]]
-                        msg_metadata["grounding"] = {
-                            "status": grounding_res.get("grounding_status"),
-                            "confidence": grounding_res.get("grounding_confidence", 0.0),
-                            "has_low_confidence": grounding_res.get("has_low_confidence", False),
-                            "disclaimer": grounding_res.get("disclaimer"),
-                            "unverified_reason": grounding_res.get("unverified_reason"),
-                            "claim_coverage_ratio": grounding_res.get("claim_coverage_ratio", 0.0),
-                            "total_claims_count": grounding_res.get("total_claims_count", 0),
-                            "verified_claims_count": grounding_res.get("verified_claims_count", 0),
-                            "skipped_claims_count": grounding_res.get("skipped_claims_count", 0),
-                            "verified_claims": grounding_res.get("claims", []),
-                        }
+                        _apply_grounding_result(grounding_res, update_msg_sources=True)
                     except Exception as g_err:
                         print(f"Hybrid streaming grounding verification note: {g_err}")
 
@@ -2436,29 +2462,17 @@ def chat_endpoint(
         from services.chat_stream import stream_chat_response
 
         def on_stream_complete(full_answer: str) -> Dict[str, Any]:
-            if route_type in ("rag", "hybrid") and retrieved_chunks:
+            if route_type in ("rag", "hybrid", "sql") and (retrieved_chunks or structured_evidence):
                 try:
                     from services.citation_service import citation_service
                     with trace_builder.stage("grounding_ms"):
                         grounding_res = citation_service.verify_grounding(
                             response_text=full_answer,
                             retrieved_chunks=retrieved_chunks,
-                            embedding_model=get_embeddings()
+                            structured_evidence=structured_evidence or None,
+                            embedding_model=get_embeddings(),
                         )
-                    if grounding_res.get("citations"):
-                        msg_metadata["sources"] = [c.model_dump() for c in grounding_res["citations"]]
-                    msg_metadata["grounding"] = {
-                        "status": grounding_res.get("grounding_status"),
-                        "confidence": grounding_res.get("grounding_confidence", 0.0),
-                        "has_low_confidence": grounding_res.get("has_low_confidence", False),
-                        "disclaimer": grounding_res.get("disclaimer"),
-                        "unverified_reason": grounding_res.get("unverified_reason"),
-                        "claim_coverage_ratio": grounding_res.get("claim_coverage_ratio", 0.0),
-                        "total_claims_count": grounding_res.get("total_claims_count", 0),
-                        "verified_claims_count": grounding_res.get("verified_claims_count", 0),
-                        "skipped_claims_count": grounding_res.get("skipped_claims_count", 0),
-                        "verified_claims": grounding_res.get("claims", [])
-                    }
+                    _apply_grounding_result(grounding_res, update_msg_sources=True)
                 except Exception as g_err:
                     print(f"Streaming grounding verification note: {g_err}")
 
