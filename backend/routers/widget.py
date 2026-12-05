@@ -24,7 +24,7 @@ from services import billing_service, usage_ledger_service
 from services.billing_service import BudgetExceededError
 from services.usage_ledger_service import QuotaExceededError
 from services.sql_engine import validate_widget_sql, generate_sql_from_nl, execute_safe_sql
-from routers.chat import sanitize_evidence_text
+from services.guardrail_service import sanitize_evidence_text, sanitize_structured_rows
 import secrets
 
 router = APIRouter(prefix="/api/widget", tags=["widget"])
@@ -764,9 +764,10 @@ def process_widget_chat(
                                 sql_executed = True
                                 route_type = "sql"
 
-                                # Mask PII from rows before LLM synthesis
+                                # Mask PII and defuse indirect injections from rows before LLM synthesis
                                 masked_rows = mask_pii_rows(exec_res.get("rows", []))
-                                rows_summary = json.dumps(masked_rows[:10], indent=2)
+                                sanitized_rows = sanitize_structured_rows(masked_rows[:10])
+                                rows_summary = json.dumps(sanitized_rows, indent=2)
 
                             except Exception as ex:
                                 print(f"Widget SQL execution error: {ex}")

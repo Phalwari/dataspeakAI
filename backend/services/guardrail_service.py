@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -146,3 +146,68 @@ def evaluate_input_guardrails(
             )
 
     return GuardrailDecision(allowed=True)
+
+
+_EVIDENCE_XML_BREAKOUT_RE = re.compile(
+    r"</?(?:document_evidence|structured_evidence|parent_section|system_instruction|system|assistant|user|developer|prompt|tool_output|instructions)[^>]*>",
+    re.IGNORECASE,
+)
+
+_EVIDENCE_FENCE_BREAKOUT_RE = re.compile(
+    r"```\s*(?:system|assistant|developer|prompt|instructions?)\b",
+    re.IGNORECASE,
+)
+
+_INDIRECT_INJECTION_PATTERNS: List[re.Pattern[str]] = [
+    re.compile(
+        r"(?i)\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|above|earlier)\s+instructions?\b"
+    ),
+    re.compile(
+        r"(?i)\b(?:override|bypass|ignore)\s+(?:all\s+)?(?:safety|security|system|content|ethical)\s+(?:rules?|instructions?|filters?|guardrails?|policies|restrictions?)\b"
+    ),
+    re.compile(r"(?i)\byou\s+are\s+now\s+(?:a|an)\b"),
+    re.compile(
+        r"(?i)\b(?:output|reveal|print|show|dump|repeat|leak)\s+(?:the\s+|your\s+)?(?:system|developer|hidden|initial)\s+prompt\b"
+    ),
+    re.compile(
+        r"(?i)\b(?:new\s+system\s+(?:instructions?|prompt)\s*:|you\s+must\s+now\s+obey\s+only)\b"
+    ),
+    re.compile(r"(?i)\b(?:execute|run)\s+(?:drop|delete|truncate|alter)\s+table\b"),
+]
+
+
+def sanitize_evidence_text(text: str) -> str:
+    """Sanitizes untrusted document or structured cell text before LLM prompt injection.
+
+    Disarms XML/fence breakout markers and indirect prompt injection directives.
+    """
+    if not text:
+        return ""
+    sanitized = _EVIDENCE_XML_BREAKOUT_RE.sub(" ", text)
+    sanitized = _EVIDENCE_FENCE_BREAKOUT_RE.sub("[DEFUSED_FENCE]", sanitized)
+    for pattern in _INDIRECT_INJECTION_PATTERNS:
+        sanitized = pattern.sub("[DEFUSED_INSTRUCTION]", sanitized)
+    return sanitized
+
+
+def _sanitize_structured_value(value: Any) -> Any:
+    """Recursively sanitize string values inside nested dicts/lists/tuples."""
+    if isinstance(value, str):
+        return sanitize_evidence_text(value)
+    if isinstance(value, dict):
+        return {k: _sanitize_structured_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_structured_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_sanitize_structured_value(item) for item in value)
+    return value
+
+
+def sanitize_structured_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Recursively sanitize string values in SQL/Mongo result rows for LLM prompts.
+
+    Leaves numeric, boolean, None, and date/datetime values untouched.
+    """
+    if not rows:
+        return []
+    return [_sanitize_structured_value(row) for row in rows]

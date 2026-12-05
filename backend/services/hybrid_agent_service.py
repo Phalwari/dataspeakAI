@@ -18,6 +18,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 import models
+from services.guardrail_service import sanitize_evidence_text, sanitize_structured_rows
 
 logger = logging.getLogger(__name__)
 
@@ -178,7 +179,7 @@ def _format_sql_evidence_summary(
     rows = exec_res.get("rows") or []
     columns = exec_res.get("columns") or []
     row_count = exec_res.get("row_count", len(rows))
-    preview_rows = rows[:10]
+    preview_rows = sanitize_structured_rows(rows[:10])
     lines = [
         f"[Structured Evidence Step {step_num} | Source: {db_name}]",
         f"Question: {question}",
@@ -230,7 +231,7 @@ def build_synthesis_prompt(
             db_name = res.get("database_name") or "database"
             sql_q = res.get("sql") or ""
             cols = res.get("columns") or []
-            rows = (res.get("rows") or [])[:25]
+            rows = sanitize_structured_rows((res.get("rows") or [])[:25])
             row_count = res.get("row_count", len(rows))
             sql_blocks.append(
                 f'<structured_evidence id="{idx}" source="{db_name}" row_count="{row_count}">\n'
@@ -321,7 +322,7 @@ class HybridAgentOrchestrator:
                 retrieved_chunks.append(ch)
                 added += 1
             src = meta.get("source", "document")
-            snippets.append(f"[{src}] {(ch.get('content') or '').strip()[:180]}")
+            snippets.append(f"[{src}] {sanitize_evidence_text((ch.get('content') or '').strip()[:180])}")
 
         if not chunks:
             return "No matching documents found in the knowledge base.", 0

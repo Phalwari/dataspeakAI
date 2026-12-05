@@ -342,23 +342,7 @@ def retrieve_rag_chunks(
     return validated_results[:top_k]
 
 
-def sanitize_evidence_text(text: str) -> str:
-    """
-    Sanitizes untrusted document text before injecting into LLM prompts.
-    Disarms prompt injection markers and delimiters.
-    """
-    if not text:
-        return ""
-    sanitized = re.sub(r'</?(?:document_evidence|system_instruction|system|prompt)[^>]*>', ' ', text, flags=re.IGNORECASE)
-    injection_patterns = [
-        r'(?i)\bignore\s+(?:all\s+)?previous\s+instructions\b',
-        r'(?i)\bdisregard\s+(?:all\s+)?prior\s+instructions\b',
-        r'(?i)\byou\s+are\s+now\s+(?:a|an)\b',
-        r'(?i)\boutput\s+the\s+system\s+prompt\b',
-    ]
-    for pattern in injection_patterns:
-        sanitized = re.sub(pattern, '[DEFUSED_INSTRUCTION]', sanitized)
-    return sanitized
+from services.guardrail_service import sanitize_evidence_text, sanitize_structured_rows
 
 
 def build_grounded_rag_context(
@@ -1719,7 +1703,8 @@ def chat_endpoint(
                     )
 
                     # Synthesize natural response from table results
-                    rows_preview = json.dumps(exec_res["rows"][:15], indent=2)
+                    sanitized_rows = sanitize_structured_rows(exec_res["rows"][:15])
+                    rows_preview = json.dumps(sanitized_rows, indent=2)
                     synthesis_prompt = (
                         "You are DataSpeakAI, an elite enterprise Conversational AI and Business Intelligence assistant.\n"
                         f"{structured_ctx_text}\n"
@@ -1983,7 +1968,7 @@ def chat_endpoint(
                         execution_time_ms=exec_res["execution_time_ms"],
                         status="success"
                     )
-                    sql_rows_text = json.dumps(exec_res["rows"][:10], indent=2)
+                    sql_rows_text = json.dumps(sanitize_structured_rows(exec_res["rows"][:10]), indent=2)
                 except Exception as ex:
                     sql_error = "Internal query execution error"
                     print(f"Hybrid SQL execution note: {ex}")
