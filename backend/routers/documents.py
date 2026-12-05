@@ -814,10 +814,8 @@ def search_documents(
     try:
         from services.embedding_provider import get_active_embedding_model_name
         active_model_name = get_active_embedding_model_name()
-        global embeddings_model
-        if embeddings_model is None:
-            embeddings_model = _load_hf_embeddings(active_model_name)
-            
+        active_embeddings = _document_embeddings(active_model_name)
+
         index_path, exists = resolve_tenant_vector_index_path(current_user.tenant_id, active_model_name)
         if not exists:
              return {
@@ -834,13 +832,13 @@ def search_documents(
             active_model_name,
             active_gen_id,
             index_path,
-            embeddings_model,
+            active_embeddings,
         )
         vectorstore = cached_entry.vectorstore
         
         # 1. Dense FAISS Search with Dimension Safety Guard (Task 7.2.4)
         import numpy as np
-        embedding = embeddings_model.embed_query(query.query)
+        embedding = active_embeddings.embed_query(query.query)
         query_arr = np.array([embedding], dtype=np.float32)
 
         dense_results = []
@@ -882,8 +880,10 @@ def search_documents(
                     if p_num and not (query.page_range[0] <= p_num <= query.page_range[1]):
                         continue
                         
+                from ingestion.semantic_chunker import strip_contextual_header
+                clean_content = meta.get("raw_content") or strip_contextual_header(doc.page_content)
                 dense_results.append({
-                    "content": doc.page_content,
+                    "content": clean_content,
                     "metadata": meta,
                     "score": float(score)
                 })

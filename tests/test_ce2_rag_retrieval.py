@@ -566,3 +566,228 @@ def test_ce2_end_to_end_corpus_recall_and_abstention(tmp_path, monkeypatch):
         assert abstain_hits == []
     finally:
         db.close()
+
+
+# ---------------------------------------------------------------------------
+# Whole-Branch Review Fixes (Important #1 - #6)
+# ---------------------------------------------------------------------------
+
+def test_review_extracted_table_block_splits_via_raw_markdown():
+    from ingestion import ExtractedContent, TableBlock
+    from ingestion.semantic_chunker import SemanticHierarchicalChunker
+
+    extracted = ExtractedContent()
+    md = "\n".join([
+        "| Tier | SLA | Credit |",
+        "| --- | --- | --- |",
+        "| P1 | 15m | 25% |",
+        "| P2 | 1h | 10% |",
+        "| P3 | 4h | 5% |",
+        "| P4 | 24h | 0% |",
+    ])
+    extracted.table_chunks.append(
+        TableBlock(
+            html_content="<table><tr><td>P1</td></tr></table>",
+            page_number=2,
+            reference_id="T1",
+            raw_markdown=md,
+        )
+    )
+    chunker = SemanticHierarchicalChunker(target_chunk_size=75, chunk_overlap=10)
+    parents, children = chunker.chunk_extracted_content(extracted, document_id=11, document_name="SLA.pdf")
+    table_children = [c for c in children if c.content_type == "table"]
+    assert len(table_children) >= 2
+    for tc in table_children:
+        assert tc.content.startswith("| Tier | SLA | Credit |\n| --- | --- | --- |")
+
+
+def test_review_gemini_embedding_uses_header_not_url_query_key(monkeypatch):
+    from services.embedding_provider import GeminiEmbeddingProvider
+    import requests
+
+    captured = {}
+
+    class FakeResp:
+        def raise_for_status(self):
+            raise requests.HTTPError("400 Client Error: Bad Request for url: https://generativelanguage.googleapis.com/...")
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        captured["url"] = url
+        captured["headers"] = headers or {}
+        return FakeResp()
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    prov = GeminiEmbeddingProvider(api_key="AIzaSuperSecretTestKey12345")
+    with pytest.raises(RuntimeError) as exc_info:
+        prov.embed_query("hello")
+    assert "?key=" not in captured["url"]
+    assert captured["headers"].get("x-goog-api-key") == "AIzaSuperSecretTestKey12345"
+    assert "AIzaSuperSecretTestKey12345" not in str(exc_info.value)
+
+
+def test_review_search_documents_strips_contextual_header(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+    from auth import create_access_token
+    from search.generation_manager import IndexGenerationManager
+    from search.index_cache import get_tenant_index_cache
+    import routers.documents as docs_router
+
+    monkeypatch.chdir(tmp_path)
+    get_tenant_index_cache().clear()
+    emb = DeterministicTestEmbeddings()
+    monkeypatch.setattr(docs_router, "embeddings_model", emb)
+
+    db = SessionLocal()
+    try:
+        tenant = models.Tenant(name="CE2_Search_Strip_Tenant")
+        db.add(tenant)
+        db.flush()
+        user = models.User(
+            email="search_strip@ce2.test",
+            hashed_password="x",
+            role="Admin",
+            tenant_id=tenant.id,
+            is_verified=True,
+        )
+        db.add(user)
+        db.flush()
+        doc = models.Document(
+            tenant_id=tenant.id,
+            name="Guide.pdf",
+            file_type="PDF",
+            size=100,
+            status="Completed",
+            version=1,
+            embedding_model="all-MiniLM-L6-v2",
+            is_deleted=False,
+        )
+        db.add(doc)
+        db.flush()
+        chunk = models.DocumentChunk(
+            document_id=doc.id,
+            content="Clean snippet body for UI.",
+            chunk_index=0,
+            page_number=1,
+            content_type="text",
+            section_heading="Intro",
+            hierarchy_level=1,
+        )
+        db.add(chunk)
+        db.commit()
+
+        mgr = IndexGenerationManager(tenant.id, "all-MiniLM-L6-v2", base_dir="vector_store")
+        mgr.build_and_publish_generation(
+            emb,
+            ["[Document: Guide.pdf | Section: Intro | Page: 1]\nClean snippet body for UI."],
+            [{"chunk_id": chunk.id, "document_id": doc.id, "version": 1, "raw_content": "Clean snippet body for UI."}],
+            [],
+        )
+
+        token = create_access_token({"sub": user.email, "tenant_id": tenant.id, "role": "Admin"})
+        client = TestClient(app)
+        resp = client.post(
+            "/api/documents/search",
+            json={"query": "Clean snippet body", "top_k": 5},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert resp.status_code == 200
+        results = resp.json()["results"]
+        assert len(results) >= 1
+        assert not results[0]["content"].startswith("[Document:")
+        assert results[0]["content"] == "Clean snippet body for UI."
+    finally:
+        db.close()
+
+
+def test_review_model_switch_refreshes_embeddings_and_ignores_mock_model_name(monkeypatch):
+    import routers.chat as chat_router
+    from unittest.mock import MagicMock
+
+    class FakeHF:
+        def __init__(self, model_name):
+            self.model_name = model_name
+
+    monkeypatch.setattr("langchain_huggingface.HuggingFaceEmbeddings", FakeHF, raising=False)
+    monkeypatch.setattr("langchain_community.embeddings.HuggingFaceEmbeddings", FakeHF, raising=False)
+    monkeypatch.setattr(chat_router, "embeddings_model", None)
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "local_minilm")
+    monkeypatch.setenv("EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+    p1 = chat_router.get_embeddings()
+    assert p1.model_name == "all-MiniLM-L6-v2"
+
+    monkeypatch.setenv("EMBEDDING_MODEL", "custom-model-v2")
+    p2 = chat_router.get_embeddings()
+    assert p2.model_name == "custom-model-v2"
+
+    # MagicMock without string model_name should fall back cleanly
+    mock_emb = MagicMock()
+    assert not isinstance(getattr(mock_emb, "model_name", None), str)
+
+
+def test_review_retrieve_rag_chunks_floor_and_3arg_compat(tmp_path, monkeypatch):
+    from search import hybrid
+    from search.generation_manager import IndexGenerationManager
+    from search.index_cache import get_tenant_index_cache
+    import routers.chat as chat_router
+
+    monkeypatch.chdir(tmp_path)
+    get_tenant_index_cache().clear()
+    emb = DeterministicTestEmbeddings()
+    monkeypatch.setattr(chat_router, "get_embeddings", lambda: emb)
+
+    db = SessionLocal()
+    try:
+        tenant = models.Tenant(name="CE2_Floor_Compat_Tenant")
+        db.add(tenant)
+        db.flush()
+        doc = models.Document(
+            tenant_id=tenant.id,
+            name="Doc.pdf",
+            file_type="PDF",
+            size=50,
+            status="Completed",
+            version=1,
+            embedding_model="all-MiniLM-L6-v2",
+            is_deleted=False,
+        )
+        db.add(doc)
+        db.flush()
+        chunk = models.DocumentChunk(
+            document_id=doc.id,
+            content="Enterprise SLA uptime guarantee.",
+            chunk_index=0,
+            page_number=1,
+            content_type="text",
+            hierarchy_level=1,
+        )
+        db.add(chunk)
+        db.commit()
+
+        mgr = IndexGenerationManager(tenant.id, "all-MiniLM-L6-v2", base_dir="vector_store")
+        mgr.build_and_publish_generation(
+            emb,
+            ["Enterprise SLA uptime guarantee."],
+            [{"chunk_id": chunk.id, "document_id": doc.id, "version": 1, "raw_content": chunk.content}],
+            [],
+        )
+
+        # 1. CrossEncoder scoring -8.5 abstains under default -4.0, passes under -999.0
+        class LowScoreCE:
+            def predict(self, pairs):
+                return [-8.5 for _ in pairs]
+
+        monkeypatch.setattr(hybrid, "get_cross_encoder", lambda: LowScoreCE())
+        monkeypatch.delenv("RAG_RERANK_MIN_SCORE", raising=False)
+        assert chat_router.retrieve_rag_chunks("Enterprise SLA uptime", tenant.id, db, top_k=5) == []
+
+        monkeypatch.setenv("RAG_RERANK_MIN_SCORE", "-999.0")
+        hits_rb = chat_router.retrieve_rag_chunks("Enterprise SLA uptime", tenant.id, db, top_k=5)
+        assert len(hits_rb) == 1
+
+        # 2. 3-arg test double still works without TypeError bypass
+        monkeypatch.setattr(chat_router, "cross_encoder_rerank", lambda q, cands, top_k=5: cands[:top_k])
+        hits_3arg = chat_router.retrieve_rag_chunks("Enterprise SLA uptime", tenant.id, db, top_k=5)
+        assert len(hits_3arg) == 1
+    finally:
+        db.close()

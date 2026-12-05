@@ -59,9 +59,27 @@ def _should_warmup_embeddings() -> bool:
 
 def get_embeddings():
     global embeddings_model
+    from services.embedding_provider import (
+        EmbeddingProvider,
+        LocalMiniLMProvider,
+        get_active_embedding_model_name,
+        get_active_embedding_provider_name,
+        get_embedding_provider,
+    )
+
+    desired_key = (get_active_embedding_provider_name(), get_active_embedding_model_name())
     if embeddings_model is None:
-        from services.embedding_provider import get_embedding_provider
-        embeddings_model = get_embedding_provider()
+        provider = get_embedding_provider(force_reload=True)
+        if isinstance(provider, LocalMiniLMProvider):
+            provider._get_model()
+        embeddings_model = provider
+    elif isinstance(embeddings_model, EmbeddingProvider):
+        current_key = (embeddings_model.provider_name, embeddings_model.model_name)
+        if current_key != desired_key:
+            provider = get_embedding_provider(force_reload=True)
+            if isinstance(provider, LocalMiniLMProvider):
+                provider._get_model()
+            embeddings_model = provider
     return embeddings_model
 
 
@@ -159,7 +177,12 @@ def retrieve_rag_chunks(
 
     emb_model = get_embeddings()
     from services.embedding_provider import get_active_embedding_model_name
-    active_model_name = getattr(emb_model, "model_name", None) or get_active_embedding_model_name()
+    raw_model = getattr(emb_model, "model_name", None)
+    active_model_name = (
+        raw_model.strip()
+        if isinstance(raw_model, str) and raw_model.strip()
+        else get_active_embedding_model_name()
+    )
 
     from routers.documents import resolve_tenant_vector_index_path
     index_path, exists = resolve_tenant_vector_index_path(tenant_id, active_model_name)
@@ -275,12 +298,21 @@ def retrieve_rag_chunks(
 
     # 4. Optional Cross-Encoder Re-ranking with calibrated abstention floor (CE-2.1-B-T04)
     if top_results:
+        import inspect
+        from search.hybrid import get_rag_rerank_min_score
+        min_score = get_rag_rerank_min_score()
         try:
-            from search.hybrid import get_rag_rerank_min_score
-            top_results = cross_encoder_rerank(
-                query, top_results, top_k=top_k, min_score=get_rag_rerank_min_score()
-            )
-        except Exception:
+            sig = inspect.signature(cross_encoder_rerank)
+            if "min_score" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                top_results = cross_encoder_rerank(
+                    query, top_results, top_k=top_k, min_score=min_score
+                )
+            else:
+                top_results = cross_encoder_rerank(query, top_results, top_k=top_k)
+        except Exception as rerank_err:
+            print(f"[RAG] CrossEncoder rerank fallback ({rerank_err}); returning unreranked candidates")
             top_results = top_results[:top_k]
 
     # 5. Live DB record & status revalidation (NR-1.1-B-T06 / Defect I-13 / F09)

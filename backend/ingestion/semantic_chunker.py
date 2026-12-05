@@ -204,14 +204,17 @@ class SemanticHierarchicalChunker:
         # 2. Process Tables (Preserve table structure as Level 0 parent)
         table_blocks = getattr(extracted_content, "table_chunks", [])
         for tbl in table_blocks:
-            tbl_html = getattr(tbl, "html_content", "") or getattr(tbl, "markdown", "") or ""
+            tbl_html = getattr(tbl, "html_content", "") or ""
+            tbl_md = getattr(tbl, "raw_markdown", None) or getattr(tbl, "markdown", None) or ""
+            parent_tbl_content = tbl_html or tbl_md
+            child_tbl_source = tbl_md or tbl_html
             p_num = getattr(tbl, "page_number", None)
             ref_id = getattr(tbl, "reference_id", None)
             tbl_heading = f"Table {ref_id}" if ref_id else "Extracted Table"
 
             p_idx = len(parents)
             parent_table = SemanticChunkSpec(
-                content=tbl_html,
+                content=parent_tbl_content,
                 hierarchy_level=0,
                 content_type="table",
                 section_heading=tbl_heading,
@@ -229,7 +232,7 @@ class SemanticHierarchicalChunker:
             parents.append(parent_table)
 
             # Tables can also be indexed as header-preserved child slices
-            tbl_slices = self._split_markdown_table(tbl_html, self.chunk_size)
+            tbl_slices = self._split_markdown_table(child_tbl_source, self.chunk_size)
             tbl_header = format_contextual_header(document_name, tbl_heading, p_num)
             for tbl_slice in tbl_slices:
                 child_table = SemanticChunkSpec(

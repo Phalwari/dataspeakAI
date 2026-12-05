@@ -86,11 +86,22 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
         api_key = self._require_key()
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.model_name}:embedContent?key={api_key}"
+            f"{self.model_name}:embedContent"
         )
         payload = {"content": {"parts": [{"text": text or ""}]}}
-        resp = requests.post(url, json=payload, timeout=30)
-        resp.raise_for_status()
+        try:
+            resp = requests.post(
+                url,
+                json=payload,
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                timeout=30,
+            )
+            resp.raise_for_status()
+        except requests.RequestException as exc:
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            raise RuntimeError(
+                f"Gemini embedContent request failed (status={status_code or 'error'})"
+            ) from None
         data = resp.json()
         values = data.get("embedding", {}).get("values")
         if not isinstance(values, list):
@@ -103,15 +114,26 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
         api_key = self._require_key()
         url = (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{self.model_name}:batchEmbedContents?key={api_key}"
+            f"{self.model_name}:batchEmbedContents"
         )
         model_ref = f"models/{self.model_name}"
         requests_body = [
             {"model": model_ref, "content": {"parts": [{"text": t or ""}]}}
             for t in texts
         ]
-        resp = requests.post(url, json={"requests": requests_body}, timeout=60)
-        resp.raise_for_status()
+        try:
+            resp = requests.post(
+                url,
+                json={"requests": requests_body},
+                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                timeout=60,
+            )
+            resp.raise_for_status()
+        except requests.RequestException as exc:
+            status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            raise RuntimeError(
+                f"Gemini batchEmbedContents request failed (status={status_code or 'error'})"
+            ) from None
         data = resp.json()
         embeddings = data.get("embeddings") or []
         return [[float(x) for x in item.get("values", [])] for item in embeddings]
@@ -175,13 +197,14 @@ def get_active_embedding_model_name(provider_name: Optional[str] = None) -> str:
 def get_embedding_provider(
     provider_name: Optional[str] = None,
     model_name: Optional[str] = None,
+    force_reload: bool = False,
 ) -> EmbeddingProvider:
     prov = (provider_name or get_active_embedding_provider_name()).strip().lower()
     resolved_model = (model_name or get_active_embedding_model_name(prov)).strip()
 
     if prov in ("local", "local_minilm", "huggingface", "minilm"):
         with _local_lock:
-            inst = _local_instances.get(resolved_model)
+            inst = None if force_reload else _local_instances.get(resolved_model)
             if inst is None:
                 inst = LocalMiniLMProvider(model_name=resolved_model)
                 _local_instances[resolved_model] = inst
