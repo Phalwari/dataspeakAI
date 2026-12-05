@@ -205,8 +205,10 @@ def retrieve_rag_chunks(
             if doc_id is None or int(doc_id) not in active_doc_ids:
                 continue
 
+            from ingestion.semantic_chunker import strip_contextual_header
+            clean_content = meta.get("raw_content") or strip_contextual_header(content_str)
             dense_results.append({
-                "content": content_str,
+                "content": clean_content,
                 "metadata": meta,
                 "score": float(score)
             })

@@ -326,7 +326,7 @@ class IndexGenerationManager:
                 # Compare SQL/index state without deserializing a vector-store pickle.
                 manifest = [{"chunk_id": chunk["id"], "document_id": chunk["metadata"].get("document_id"),
                              "version": chunk["metadata"].get("version", 1),
-                             "sha256": hashlib.sha256(chunk["content"].encode("utf-8")).hexdigest()}
+                             "sha256": hashlib.sha256((chunk["metadata"].get("raw_content") or chunk["content"]).encode("utf-8")).hexdigest()}
                             for chunk in generation_chunks]
                 with open(os.path.join(staging_gen_dir, "manifest.json"), "w", encoding="utf-8") as handle:
                     json.dump(manifest, handle)

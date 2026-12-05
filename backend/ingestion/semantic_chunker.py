@@ -12,6 +12,29 @@ from typing import List, Dict, Any, Optional, Tuple
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 
+_CONTEXTUAL_HEADER_RE = re.compile(r"^\[Document:\s*[^\n]+\]\r?\n")
+
+
+def format_contextual_header(
+    doc_name: str,
+    section_heading: Optional[str] = None,
+    page_number: Optional[int] = None,
+) -> str:
+    """Build a deterministic contextual breadcrumb header for FAISS/BM25 indexing."""
+    clean_doc = (doc_name or "document").strip()
+    clean_section = (section_heading or "Overview").strip() or "Overview"
+    if page_number is not None:
+        return f"[Document: {clean_doc} | Section: {clean_section} | Page: {page_number}]"
+    return f"[Document: {clean_doc} | Section: {clean_section}]"
+
+
+def strip_contextual_header(text: str) -> str:
+    """Remove a leading contextual breadcrumb header when hydrating clean display snippets."""
+    if not text:
+        return ""
+    return _CONTEXTUAL_HEADER_RE.sub("", text, count=1)
+
+
 @dataclass
 class SemanticChunkSpec:
     content: str
@@ -22,6 +45,7 @@ class SemanticChunkSpec:
     reference_id: Optional[str] = None
     parent_local_index: Optional[int] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
+    indexed_content: Optional[str] = None
 
 
 class SemanticHierarchicalChunker:
@@ -125,6 +149,7 @@ class SemanticHierarchicalChunker:
                     sub_texts = [sec_body]
 
                 for sub in sub_texts:
+                    header = format_contextual_header(document_name, effective_heading, page_num)
                     child_chunk = SemanticChunkSpec(
                         content=sub,
                         hierarchy_level=1,
@@ -139,7 +164,8 @@ class SemanticHierarchicalChunker:
                             "content_type": "text",
                             "section_heading": effective_heading,
                             "hierarchy_level": 1
-                        }
+                        },
+                        indexed_content=f"{header}\n{sub}",
                     )
                     children.append(child_chunk)
 
@@ -171,6 +197,7 @@ class SemanticHierarchicalChunker:
             parents.append(parent_table)
 
             # Tables can also be indexed as child chunks
+            tbl_header = format_contextual_header(document_name, tbl_heading, p_num)
             child_table = SemanticChunkSpec(
                 content=tbl_html,
                 hierarchy_level=1,
@@ -186,7 +213,8 @@ class SemanticHierarchicalChunker:
                     "content_type": "table",
                     "reference_id": ref_id,
                     "hierarchy_level": 1
-                }
+                },
+                indexed_content=f"{tbl_header}\n{tbl_html}",
             )
             children.append(child_table)
 
@@ -215,6 +243,8 @@ class SemanticHierarchicalChunker:
             )
             parents.append(parent_vis)
 
+            vis_heading = f"Visual {ref_id}" if ref_id else "Visual Figure"
+            vis_header = format_contextual_header(document_name, vis_heading, p_num)
             child_vis = SemanticChunkSpec(
                 content=desc,
                 hierarchy_level=1,
@@ -229,7 +259,8 @@ class SemanticHierarchicalChunker:
                     "content_type": "image",
                     "reference_id": ref_id,
                     "hierarchy_level": 1
-                }
+                },
+                indexed_content=f"{vis_header}\n{desc}",
             )
             children.append(child_vis)
 
@@ -281,6 +312,7 @@ class SemanticHierarchicalChunker:
                     }
                 )
                 parents.append(parent_tbl)
+                tbl_header = format_contextual_header(doc_name, f"{effective_heading} Table", page_number)
                 child_tbl = SemanticChunkSpec(
                     content=table_content,
                     hierarchy_level=1,
@@ -295,7 +327,8 @@ class SemanticHierarchicalChunker:
                         "content_type": "table",
                         "section_heading": f"{effective_heading} Table",
                         "hierarchy_level": 1
-                    }
+                    },
+                    indexed_content=f"{tbl_header}\n{table_content}",
                 )
                 children.append(child_tbl)
 
@@ -324,6 +357,7 @@ class SemanticHierarchicalChunker:
                     sub_texts = [narrative_body]
 
                 for sub in sub_texts:
+                    header = format_contextual_header(doc_name, effective_heading, page_number)
                     child_chunk = SemanticChunkSpec(
                         content=sub,
                         hierarchy_level=1,
@@ -338,7 +372,8 @@ class SemanticHierarchicalChunker:
                             "content_type": "text",
                             "section_heading": effective_heading,
                             "hierarchy_level": 1
-                        }
+                        },
+                        indexed_content=f"{header}\n{sub}",
                     )
                     children.append(child_chunk)
 

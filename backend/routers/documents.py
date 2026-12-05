@@ -252,11 +252,12 @@ def _process_document(document_id: int, file_path: str, tenant_id: int, chunk_si
         doc.last_heartbeat_at = datetime.utcnow()
         db.commit()
 
-        # 5. Index Chunks into Immutable Generation (Task NR-2.2-B-T07)
+        # 5. Index Chunks into Immutable Generation (Task NR-2.2-B-T07 / CE-2.1-A-T01)
+        from ingestion.semantic_chunker import format_contextual_header
         target_specs = child_specs if child_specs else parent_specs
         target_db_objs = child_db_objs if child_specs else parent_db_objs
 
-        all_chunks = [s.content for s in target_specs]
+        all_chunks = [s.indexed_content or s.content for s in target_specs]
         all_metadatas = []
         for s, db_chunk in zip(target_specs, target_db_objs):
             meta = dict(s.metadata)
@@ -265,6 +266,7 @@ def _process_document(document_id: int, file_path: str, tenant_id: int, chunk_si
             meta["document_id"] = document_id
             meta["source"] = doc.name
             meta["version"] = doc.version
+            meta["raw_content"] = s.content
             all_metadatas.append(meta)
 
         model_name = getattr(doc, "embedding_model", "all-MiniLM-L6-v2") or "all-MiniLM-L6-v2"
@@ -280,32 +282,39 @@ def _process_document(document_id: int, file_path: str, tenant_id: int, chunk_si
             models.Document.is_deleted == False
         ).all()
         
-        bm25_input = [
-            {
+        bm25_input = []
+        for c in all_tenant_chunks:
+            src_name = c.document.name if (hasattr(c, "document") and c.document) else doc.name
+            header = format_contextual_header(src_name, c.section_heading, c.page_number)
+            bm25_input.append({
                 "id": c.id,
                 "content": c.content,
+                "indexed_content": f"{header}\n{c.content}",
                 "metadata": {
                     "document_id": c.document_id,
                     "chunk_index": c.chunk_index,
                     "page_number": c.page_number,
                     "content_type": c.content_type,
                     "reference_id": c.reference_id,
-                    "source": c.document.name if (hasattr(c, "document") and c.document) else doc.name
+                    "source": src_name,
+                    "raw_content": c.content,
                 }
-            } for c in all_tenant_chunks
-        ]
+            })
         # Include current document's newly flushed chunks into BM25
         for db_c in target_db_objs:
+            header = format_contextual_header(doc.name, db_c.section_heading, db_c.page_number)
             bm25_input.append({
                 "id": db_c.id,
                 "content": db_c.content,
+                "indexed_content": f"{header}\n{db_c.content}",
                 "metadata": {
                     "document_id": document_id,
                     "chunk_index": db_c.chunk_index,
                     "page_number": db_c.page_number,
                     "content_type": db_c.content_type,
                     "reference_id": db_c.reference_id,
-                    "source": doc.name
+                    "source": doc.name,
+                    "raw_content": db_c.content,
                 }
             })
 
@@ -383,19 +392,23 @@ def _reembed_stored_chunks(document_id: int, tenant_id: int, db: Session = None)
         all_chunks = []
         all_metadatas = []
         if db_chunks:
-            all_chunks = [c.content for c in db_chunks]
-            all_metadatas = [{
-                "chunk_id": c.id,
-                "document_id": document_id,
-                "parent_chunk_id": c.parent_chunk_id,
-                "hierarchy_level": c.hierarchy_level,
-                "source": doc.name,
-                "version": doc.version,
-                "page_number": c.page_number,
-                "content_type": c.content_type,
-                "section_heading": c.section_heading,
-                "reference_id": c.reference_id
-            } for c in db_chunks]
+            from ingestion.semantic_chunker import format_contextual_header
+            for c in db_chunks:
+                header = format_contextual_header(doc.name, c.section_heading, c.page_number)
+                all_chunks.append(f"{header}\n{c.content}")
+                all_metadatas.append({
+                    "chunk_id": c.id,
+                    "document_id": document_id,
+                    "parent_chunk_id": c.parent_chunk_id,
+                    "hierarchy_level": c.hierarchy_level,
+                    "source": doc.name,
+                    "version": doc.version,
+                    "page_number": c.page_number,
+                    "content_type": c.content_type,
+                    "section_heading": c.section_heading,
+                    "reference_id": c.reference_id,
+                    "raw_content": c.content,
+                })
 
         doc.progress = 0.5
         db.commit()
@@ -409,20 +422,25 @@ def _reembed_stored_chunks(document_id: int, tenant_id: int, db: Session = None)
             models.Document.is_deleted == False
         ).all()
 
-        bm25_input = [
-            {
+        from ingestion.semantic_chunker import format_contextual_header
+        bm25_input = []
+        for c in all_tenant_chunks:
+            src_name = c.document.name if (hasattr(c, "document") and c.document) else doc.name
+            header = format_contextual_header(src_name, c.section_heading, c.page_number)
+            bm25_input.append({
                 "id": c.id,
                 "content": c.content,
+                "indexed_content": f"{header}\n{c.content}",
                 "metadata": {
                     "document_id": c.document_id,
                     "chunk_index": c.chunk_index,
                     "page_number": c.page_number,
                     "content_type": c.content_type,
                     "reference_id": c.reference_id,
-                    "source": c.document.name if (hasattr(c, "document") and c.document) else doc.name
+                    "source": src_name,
+                    "raw_content": c.content,
                 }
-            } for c in all_tenant_chunks
-        ]
+            })
 
         from search.generation_manager import IndexGenerationManager
         gen_mgr = IndexGenerationManager(tenant_id=tenant_id, model_name=model_name)

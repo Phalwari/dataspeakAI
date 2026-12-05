@@ -78,7 +78,7 @@ class BM25IndexManager:
         self.corpus = []
         
         for c in chunks:
-            tokens = self.tokenize(c["content"])
+            tokens = self.tokenize(c.get("indexed_content") or c["content"])
             self.corpus.append(tokens)
             self.doc_ids.append(c["id"])
             self.chunk_metadatas.append(c.get("metadata", {}))

@@ -1,0 +1,139 @@
+"""Phase CE-2 deterministic offline tests for Contextual Hybrid RAG & Index Runtime."""
+
+import json
+from pathlib import Path
+from typing import List
+
+import pytest
+from langchain_core.embeddings import Embeddings
+
+import models
+from database import SessionLocal
+
+
+class DeterministicTestEmbeddings(Embeddings):
+    """Lightweight deterministic 16-dim embeddings for $0 offline FAISS tests."""
+
+    model_name = "all-MiniLM-L6-v2"
+
+    def _vec(self, text: str) -> List[float]:
+        vec = [0.0] * 16
+        for token in (text or "").lower().split():
+            idx = sum(ord(ch) for ch in token) % 16
+            vec[idx] += 1.0
+        norm = sum(v * v for v in vec) ** 0.5 or 1.0
+        return [v / norm for v in vec]
+
+    def embed_documents(self, texts: List[str]) -> List[List[float]]:
+        return [self._vec(t) for t in texts]
+
+    def embed_query(self, text: str) -> List[float]:
+        return self._vec(text)
+
+
+# ---------------------------------------------------------------------------
+# Task 1 (CE-2.1-A-T01): Contextual Breadcrumb Headers & Clean Display
+# ---------------------------------------------------------------------------
+
+def test_contextual_headers_indexed_but_display_clean():
+    from ingestion.semantic_chunker import (
+        SemanticHierarchicalChunker,
+        format_contextual_header,
+        strip_contextual_header,
+    )
+
+    chunker = SemanticHierarchicalChunker(target_chunk_size=200, chunk_overlap=20)
+    raw = "# SLA Credits\nEnterprise tier receives 25% service credit when uptime drops below 99.5%."
+    parents, children = chunker.chunk_raw_text(
+        raw_text=raw,
+        document_id=7,
+        document_name="2026_Enterprise_SLA_Policy.pdf",
+        page_number=3,
+    )
+    assert len(parents) >= 1
+    assert len(children) >= 1
+    c = children[0]
+    assert not c.content.startswith("[Document:")
+    assert c.indexed_content is not None
+    expected_prefix = format_contextual_header("2026_Enterprise_SLA_Policy.pdf", "SLA Credits", 3)
+    assert c.indexed_content.startswith(f"{expected_prefix}\n")
+    assert c.content in c.indexed_content
+    assert strip_contextual_header(c.indexed_content) == c.content
+
+
+def test_contextual_headers_strip_fallback_without_raw_content():
+    from ingestion.semantic_chunker import format_contextual_header, strip_contextual_header
+
+    header = format_contextual_header("Policy.pdf", "Billing", None)
+    assert header == "[Document: Policy.pdf | Section: Billing]"
+    assert strip_contextual_header(f"{header}\nNet 30 payment terms.") == "Net 30 payment terms."
+    assert strip_contextual_header("Plain text without header") == "Plain text without header"
+
+
+def test_contextual_headers_reconcile_no_drift(tmp_path, monkeypatch):
+    from ingestion.semantic_chunker import format_contextual_header
+    from search.generation_manager import IndexGenerationManager
+    from scripts.reconcile_indexes import _reconcile_generation
+
+    monkeypatch.chdir(tmp_path)
+    db = SessionLocal()
+    try:
+        tenant = models.Tenant(name="CE2_Reconcile_Tenant")
+        db.add(tenant)
+        db.flush()
+        doc = models.Document(
+            tenant_id=tenant.id,
+            name="SLA.pdf",
+            file_type="PDF",
+            size=128,
+            status="Completed",
+            version=1,
+            embedding_model="all-MiniLM-L6-v2",
+            is_deleted=False,
+        )
+        db.add(doc)
+        db.flush()
+        parent = models.DocumentChunk(
+            document_id=doc.id,
+            content="Enterprise SLA section body",
+            chunk_index=0,
+            page_number=2,
+            content_type="text",
+            section_heading="SLA Tiers",
+            hierarchy_level=0,
+        )
+        db.add(parent)
+        db.flush()
+        child = models.DocumentChunk(
+            document_id=doc.id,
+            content="Enterprise tier guarantees 99.9% uptime.",
+            chunk_index=1,
+            page_number=2,
+            content_type="text",
+            section_heading="SLA Tiers",
+            parent_chunk_id=parent.id,
+            hierarchy_level=1,
+        )
+        db.add(child)
+        db.commit()
+
+        header = format_contextual_header("SLA.pdf", "SLA Tiers", 2)
+        indexed = f"{header}\n{child.content}"
+        emb = DeterministicTestEmbeddings()
+        mgr = IndexGenerationManager(tenant.id, "all-MiniLM-L6-v2", base_dir="vector_store")
+        mgr.build_and_publish_generation(
+            embeddings_model=emb,
+            new_chunks=[indexed],
+            new_metadatas=[{
+                "chunk_id": child.id,
+                "document_id": doc.id,
+                "version": 1,
+                "raw_content": child.content,
+            }],
+            all_bm25_chunks=[],
+        )
+
+        report = _reconcile_generation(db, tenant.id, "all-MiniLM-L6-v2", dry_run=True)
+        assert report["issues"] == [], f"Unexpected drift: {report}"
+    finally:
+        db.close()
