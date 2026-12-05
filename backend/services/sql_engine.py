@@ -552,19 +552,16 @@ def generate_sql_from_nl(
             structured_context_text=structured_context_text,
         )
     except Exception as agent_err:
-        logger.error("SQLAgent failed; using standard fallback (%s)", type(agent_err).__name__)
+        logger.error("SQLAgent failed; returning honest abstention (%s)", type(agent_err).__name__)
         schema_ctx = get_db_schema_context(db_conn, db_session, allowed_tables=allowed_tables)
-        fallback_table = "users"
-        if allowed_tables:
-            fallback_table = allowed_tables[0]
-        elif "Table: " in schema_ctx:
-            tables = re.findall(r'Table:\s*(\w+)', schema_ctx)
-            if tables:
-                fallback_table = tables[0]
-
+        tables = re.findall(r'Table:\s*(\w+)', schema_ctx)
+        table_hint = f" Available tables include: {', '.join(tables[:6])}." if tables else ""
         return {
-            "sql": f"SELECT * FROM {fallback_table} LIMIT 10;",
-            "explanation": f"Generated safe fallback preview query on table '{fallback_table}'.",
+            "sql": "",
+            "explanation": (
+                f"I could not generate a verified SQL query ({type(agent_err).__name__}).{table_hint} "
+                "Please clarify the metric, table, or filter values you want to query."
+            ),
             "schema_context": schema_ctx,
             "attempts": 1,
             "corrections_made": False,

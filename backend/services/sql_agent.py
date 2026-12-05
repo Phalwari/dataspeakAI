@@ -791,27 +791,23 @@ class SQLAgent:
                 "error": None
             }
 
-        # If all attempts exhausted, trigger safe fallback
+        # If all attempts exhausted, return honest abstention (never execute SELECT * LIMIT 10)
         logger.warning(f"[SQLAgent] Failed after {self.max_attempts} attempts. Last error: {last_error}")
 
-        fallback_table = "users"
-        if "Table: " in schema_ctx:
-            tables = re.findall(r'Table:\s*(\w+)', schema_ctx)
-            if tables:
-                fallback_table = tables[0]
-
-        fallback_sql = f"SELECT * FROM {fallback_table} LIMIT 10;"
-        fallback_exp = (
-            f"Note: Agent could not resolve a fully verified query after {self.max_attempts} attempts. "
-            f"Generated safe fallback preview query on table '{fallback_table}'."
+        tables = re.findall(r'Table:\s*(\w+)', schema_ctx)
+        table_hint = f" Available tables include: {', '.join(tables[:6])}." if tables else ""
+        abstention_msg = (
+            f"I could not generate a verified SQL query after {self.max_attempts} attempts "
+            f"({last_error or 'query validation failed'}).{table_hint} "
+            "Please clarify the metric, table, or filter values you want to query."
         )
 
         return {
-            "sql": fallback_sql,
-            "explanation": fallback_exp,
+            "sql": "",
+            "explanation": abstention_msg,
             "schema_context": schema_ctx,
             "attempts": self.max_attempts,
-            "corrections_made": True,
+            "corrections_made": self.max_attempts > 1,
             "status": "failed",
             "error": last_error or "Max correction attempts exceeded."
         }

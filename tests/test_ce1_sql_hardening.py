@@ -396,3 +396,23 @@ def test_zero_row_repair_recovers_coded_enum_without_probing_pii(isolated_db: Se
         db_session=isolated_db,
     )
     assert mismatches == []
+
+
+def test_honest_abstention_never_runs_select_star(isolated_db: Session, tmp_path: Path, monkeypatch):
+    from services.sql_agent import SQLAgent
+    from services.sql_engine import generate_sql_from_nl
+
+    _, ns_conn, _ = _create_ce_tenant_with_catalog(isolated_db, tmp_path / "ns", "northstar", "northstar_ops", True)
+    monkeypatch.setattr("services.sql_agent.llm_gateway.generate_sync", lambda **kw: "SELECT nonexistent_col FROM orders")
+
+    res = SQLAgent(max_attempts=2).run(ns_conn, "Show unknown metric", db_session=isolated_db)
+    assert res["status"] == "failed"
+    assert res["sql"] == ""
+    assert "SELECT *" not in res["sql"]
+    assert res.get("error")
+
+    monkeypatch.setattr("services.sql_agent.SQLAgent.run", lambda self, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
+    res_engine = generate_sql_from_nl(ns_conn, "Show unknown metric", db_session=isolated_db)
+    assert res_engine["status"] == "failed"
+    assert res_engine["sql"] == ""
+    assert "SELECT *" not in res_engine["sql"]
