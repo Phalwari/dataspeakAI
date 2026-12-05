@@ -16,7 +16,7 @@ import numpy as np
 import models
 import schemas
 from database import get_db
-from dependencies import get_current_user, require_query_executor
+from dependencies import get_current_user, require_query_executor, resolve_accessible_database
 from services.query_router import classify_query_route, auto_select_database
 from services.connection_factory import DatabaseConnectionFactory
 from services.sql_engine import (
@@ -935,6 +935,13 @@ def patch_conversation_context(
     conv, _, _ = get_accessible_conversation(
         conversation_id, current_user, db, require_write=True
     )
+    if payload.context_state is not None and payload.context_state.database_id is not None:
+        resolve_accessible_database(
+            db,
+            current_user,
+            payload.context_state.database_id,
+            tenant_id=int(current_user.tenant_id),
+        )
     try:
         new_state, new_version = conversation_context_service.apply_context_patch(
             db=db,
@@ -1340,12 +1347,7 @@ def chat_endpoint(
                 pass
 
     if req.database_id is not None:
-        check_conn = db.query(models.DatabaseConnection).filter(
-            models.DatabaseConnection.id == req.database_id,
-            models.DatabaseConnection.tenant_id == tenant_id
-        ).first()
-        if not check_conn:
-            raise HTTPException(status_code=404, detail="Database connection not found")
+        resolve_accessible_database(db, current_user, req.database_id, tenant_id=tenant_id)
 
     from services.engine_trace import EngineTraceBuilder
     trace_builder = EngineTraceBuilder()
@@ -1485,6 +1487,7 @@ def chat_endpoint(
             prior_database_id=effective_prior_db_id,
             structured_context=revalidated_context,
             deep_analysis=bool(req.deep_analysis),
+            current_user=current_user,
         )
 
     route_type = route_decision.route_type
@@ -1629,13 +1632,18 @@ def chat_endpoint(
     # ==========================================
     elif route_type == "sql":
         if route_decision.database_id:
-            db_conn = db.query(models.DatabaseConnection).filter(
-                models.DatabaseConnection.id == route_decision.database_id,
-                models.DatabaseConnection.tenant_id == tenant_id
-            ).first()
+            db_conn = resolve_accessible_database(
+                db, current_user, route_decision.database_id, tenant_id=tenant_id
+            )
 
         if not db_conn:
-            db_conn = auto_select_database(user_query, tenant_id, db, fallback_database_id=prior_database_id)
+            db_conn = auto_select_database(
+                user_query,
+                tenant_id,
+                db,
+                fallback_database_id=prior_database_id,
+                current_user=current_user,
+            )
 
         if not db_conn:
             assistant_answer = (
@@ -1926,12 +1934,17 @@ def chat_endpoint(
         # auto-selection here can choose a different source for mixed queries
         # when the question mentions both a table and a document policy.
         if not multi_source_route and route_decision.database_id:
-            db_conn = db.query(models.DatabaseConnection).filter(
-                models.DatabaseConnection.id == route_decision.database_id,
-                models.DatabaseConnection.tenant_id == tenant_id
-            ).first()
+            db_conn = resolve_accessible_database(
+                db, current_user, route_decision.database_id, tenant_id=tenant_id
+            )
         if not multi_source_route and not db_conn:
-            db_conn = auto_select_database(user_query, tenant_id, db, fallback_database_id=prior_database_id)
+            db_conn = auto_select_database(
+                user_query,
+                tenant_id,
+                db,
+                fallback_database_id=prior_database_id,
+                current_user=current_user,
+            )
         sql_rows_text = "None"
         sql_error = "Multiple explicit database sources require separate source-specific queries" if multi_source_route else None
         if db_conn:

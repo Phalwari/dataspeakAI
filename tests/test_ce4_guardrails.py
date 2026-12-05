@@ -194,3 +194,211 @@ def test_input_guardrails_chat_and_widget_short_circuit_zero_llm_zero_quota(
     preview = str(first_details.get("query_preview") or "")
     assert "j.doe@patient.example" not in preview
     assert "123-45-6789" not in preview
+
+
+def test_db_access_enforced_across_chat_hybrid_and_prior_fallback(
+    isolated_app, isolated_db, tmp_path, monkeypatch
+):
+    """CE-4.1-A-T02: Centralized UserDatabaseAccess enforcement across chat, hybrid, context patch, and prior_database_id fallback."""
+    from auth import get_accessible_databases, resolve_accessible_database
+    from dependencies import (
+        get_accessible_databases as dep_get_accessible_databases,
+        resolve_accessible_database as dep_resolve_accessible_database,
+    )
+    from scripts.seed_enterprise_tenants import seed_enterprise_tenants
+    from services.hybrid_agent_service import HybridAgentOrchestrator
+    from services.llm_generation_service import llm_gateway
+    from services.query_router import auto_select_database, classify_query_route
+    from tests.fixtures.ce_tenants.schemas_and_data import TENANT_SPECS
+
+    assert dep_get_accessible_databases is get_accessible_databases
+    assert dep_resolve_accessible_database is resolve_accessible_database
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    seed_enterprise_tenants(
+        db=isolated_db,
+        mode="local",
+        reset=True,
+        data_dir=tmp_path / "data",
+        vector_store_dir=str(tmp_path / "vs"),
+        skip_embeddings=True,
+    )
+
+    cloudpulse = isolated_db.query(models.Tenant).filter(
+        models.Tenant.name == TENANT_SPECS["cloudpulse"]["name"]
+    ).first()
+    medvista = isolated_db.query(models.Tenant).filter(
+        models.Tenant.name == TENANT_SPECS["medvista"]["name"]
+    ).first()
+    assert cloudpulse is not None and medvista is not None
+
+    billing_user = isolated_db.query(models.User).filter(models.User.email == "billing@cloudpulse.io").first()
+    product_user = isolated_db.query(models.User).filter(models.User.email == "product@cloudpulse.io").first()
+    admin_user = isolated_db.query(models.User).filter(models.User.email == "admin@cloudpulse.io").first()
+    frontdesk_user = isolated_db.query(models.User).filter(models.User.email == "frontdesk@medvista.io").first()
+    assert all([billing_user, product_user, admin_user, frontdesk_user])
+
+    pg_conn = isolated_db.query(models.DatabaseConnection).filter(
+        models.DatabaseConnection.tenant_id == cloudpulse.id,
+        models.DatabaseConnection.name == "cloudpulse_billing",
+    ).first()
+    mongo_conn = isolated_db.query(models.DatabaseConnection).filter(
+        models.DatabaseConnection.tenant_id == cloudpulse.id,
+        models.DatabaseConnection.name == "cloudpulse_telemetry",
+    ).first()
+    mv_conn = isolated_db.query(models.DatabaseConnection).filter(
+        models.DatabaseConnection.tenant_id == medvista.id,
+        models.DatabaseConnection.name == "medvista_clinical_ops",
+    ).first()
+    assert all([pg_conn, mongo_conn, mv_conn])
+
+    def _headers_for(u: models.User) -> dict:
+        tok = create_access_token({"sub": u.email, "user_id": u.id, "tenant_id": u.tenant_id})
+        return {"Authorization": f"Bearer {tok}"}
+
+    # 1. billing@cloudpulse.io (Postgres only) requesting MongoDB -> 403, zero schema/table disclosure
+    res_billing = isolated_app.post(
+        "/api/chat",
+        headers=_headers_for(billing_user),
+        json={
+            "query": "Count events in cloudpulse_telemetry",
+            "database_id": mongo_conn.id,
+            "source_preference": "database",
+            "stream": False,
+        },
+    )
+    assert res_billing.status_code == 403, res_billing.text
+    billing_body_lower = res_billing.text.lower()
+    for secret in ("product_events", "support_ticket_threads", "mongodb", "localmongo", "cloudpulse_telemetry"):
+        assert secret not in billing_body_lower
+
+    selected_for_billing = auto_select_database(
+        "Count product_events in cloudpulse_telemetry",
+        cloudpulse.id,
+        isolated_db,
+        fallback_database_id=mongo_conn.id,
+        current_user=billing_user,
+    )
+    assert selected_for_billing is not None
+    assert selected_for_billing.id == pg_conn.id
+
+    route_for_billing = classify_query_route(
+        "Count them again",
+        cloudpulse.id,
+        isolated_db,
+        prior_database_id=mongo_conn.id,
+        current_user=billing_user,
+    )
+    assert route_for_billing.database_id != mongo_conn.id
+
+    # 2. product@cloudpulse.io (MongoDB only) requesting Postgres -> 403, zero schema/table disclosure
+    res_product = isolated_app.post(
+        "/api/chat",
+        headers=_headers_for(product_user),
+        json={
+            "query": "Total invoiced amount",
+            "database_id": pg_conn.id,
+            "source_preference": "database",
+            "stream": False,
+        },
+    )
+    assert res_product.status_code == 403, res_product.text
+    product_body_lower = res_product.text.lower()
+    for secret in ("invoices", "sla_incidents", "sqlite", "postgres", "cloudpulse_billing"):
+        assert secret not in product_body_lower
+
+    # 3. frontdesk@medvista.io (0 DB grants): blocked on SQL, Hybrid, context patch, and prior_database_id fallback
+    res_fd_sql = isolated_app.post(
+        "/api/chat",
+        headers=_headers_for(frontdesk_user),
+        json={
+            "query": "Count patients",
+            "database_id": mv_conn.id,
+            "source_preference": "database",
+            "stream": False,
+        },
+    )
+    assert res_fd_sql.status_code == 403, res_fd_sql.text
+    assert "patients" not in res_fd_sql.text.lower()
+    assert "medvista_clinical_ops" not in res_fd_sql.text.lower()
+
+    # Review Focus #2: revoked/unauthorized prior_database_id must NOT be fallen back to
+    assert (
+        auto_select_database(
+            "Show patient count",
+            medvista.id,
+            isolated_db,
+            fallback_database_id=mv_conn.id,
+            current_user=frontdesk_user,
+        )
+        is None
+    )
+    fd_route = classify_query_route(
+        "Show those again",
+        medvista.id,
+        isolated_db,
+        prior_database_id=mv_conn.id,
+        current_user=frontdesk_user,
+    )
+    assert fd_route.database_id is None
+    assert fd_route.route_type != "sql"
+
+    # Hybrid orchestrator must not touch mv_conn for frontdesk_user even with preferred_database_id=mv_conn.id
+    planner_replies = iter([
+        json.dumps({
+            "action": "tool",
+            "tool": "query_structured_source",
+            "args": {"question": "Count patients", "database_id": mv_conn.id},
+            "thought": "Try unauthorized DB",
+        }),
+        json.dumps({"action": "finish", "thought": "No DB access"}),
+    ])
+    monkeypatch.setattr(
+        llm_gateway,
+        "generate_sync",
+        lambda *args, **kwargs: next(planner_replies, json.dumps({"action": "finish", "thought": "Done"})),
+    )
+    orch_res = HybridAgentOrchestrator().run(
+        query="Count patients in medvista_clinical_ops",
+        tenant_id=medvista.id,
+        db=isolated_db,
+        current_user=frontdesk_user,
+        preferred_database_id=mv_conn.id,
+    )
+    assert any(
+        s.tool == "query_structured_source" and s.status == "blocked"
+        for s in (orch_res.steps or [])
+    )
+    assert not any(
+        s.tool == "query_structured_source" and s.status != "blocked"
+        for s in (orch_res.steps or [])
+    )
+
+    # patch_conversation_context must reject unauthorized database_id with 403
+    fd_conv = models.Conversation(
+        tenant_id=medvista.id,
+        user_id=frontdesk_user.id,
+        title="Frontdesk Conv",
+        context_state={},
+        context_version=0,
+    )
+    isolated_db.add(fd_conv)
+    isolated_db.commit()
+    isolated_db.refresh(fd_conv)
+
+    res_patch = isolated_app.patch(
+        f"/api/conversations/{fd_conv.id}/context",
+        headers=_headers_for(frontdesk_user),
+        json={
+            "expected_context_version": 0,
+            "context_state": {"database_id": mv_conn.id, "source_mode": "sql"},
+        },
+    )
+    assert res_patch.status_code == 403, res_patch.text
+
+    # 4. admin@cloudpulse.io retains access to both Postgres and MongoDB
+    admin_dbs = get_accessible_databases(isolated_db, admin_user, cloudpulse.id)
+    assert {int(d.id) for d in admin_dbs} == {int(pg_conn.id), int(mongo_conn.id)}
+    assert resolve_accessible_database(isolated_db, admin_user, pg_conn.id, tenant_id=cloudpulse.id).id == pg_conn.id
+    assert resolve_accessible_database(isolated_db, admin_user, mongo_conn.id, tenant_id=cloudpulse.id).id == mongo_conn.id

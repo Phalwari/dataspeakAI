@@ -3,6 +3,10 @@ import jwt
 from datetime import datetime, timedelta
 import os
 import secrets
+from typing import Any, List, Optional
+from fastapi import HTTPException, status
+from sqlalchemy.orm import Session
+import models
 
 DEV_DEFAULT_SECRET_KEY = "dataspeakai-default-encryption-secret-key-32b"
 
@@ -168,4 +172,89 @@ def has_capability(user, capability: str) -> bool:
         "viewer": ROLE_CAPABILITIES.get("Viewer", set()),
     }
     return capability in role_caps_map.get(role, set())
+
+
+def _is_db_admin_user(current_user: Any) -> bool:
+    if current_user is None:
+        return True
+    if bool(getattr(current_user, "is_platform_admin", False)):
+        return True
+    return _get_user_role(current_user) in {"admin", "superadmin"}
+
+
+def get_accessible_databases(
+    db: Session,
+    current_user: Any,
+    tenant_id: Optional[int] = None,
+) -> List[models.DatabaseConnection]:
+    """Return tenant DatabaseConnections accessible to current_user."""
+    effective_tenant_id = tenant_id if tenant_id is not None else getattr(current_user, "tenant_id", None)
+    if effective_tenant_id is None:
+        return []
+
+    base_q = db.query(models.DatabaseConnection).filter(
+        models.DatabaseConnection.tenant_id == int(effective_tenant_id)
+    )
+    if _is_db_admin_user(current_user):
+        return base_q.order_by(models.DatabaseConnection.id.asc()).all()
+
+    user_id = getattr(current_user, "id", None)
+    if user_id is None:
+        return []
+
+    return (
+        base_q.join(
+            models.UserDatabaseAccess,
+            models.DatabaseConnection.id == models.UserDatabaseAccess.database_id,
+        )
+        .filter(models.UserDatabaseAccess.user_id == int(user_id))
+        .order_by(models.DatabaseConnection.id.asc())
+        .all()
+    )
+
+
+def resolve_accessible_database(
+    db: Session,
+    current_user: Any,
+    database_id: int,
+    tenant_id: Optional[int] = None,
+) -> models.DatabaseConnection:
+    """Resolve a tenant DatabaseConnection or raise 404/403 without disclosing schema details."""
+    effective_tenant_id = tenant_id if tenant_id is not None else getattr(current_user, "tenant_id", None)
+    conn = None
+    if effective_tenant_id is not None:
+        conn = (
+            db.query(models.DatabaseConnection)
+            .filter(
+                models.DatabaseConnection.id == int(database_id),
+                models.DatabaseConnection.tenant_id == int(effective_tenant_id),
+            )
+            .first()
+        )
+    if not conn:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Database connection not found",
+        )
+
+    if _is_db_admin_user(current_user):
+        return conn
+
+    user_id = getattr(current_user, "id", None)
+    grant = None
+    if user_id is not None:
+        grant = (
+            db.query(models.UserDatabaseAccess)
+            .filter(
+                models.UserDatabaseAccess.user_id == int(user_id),
+                models.UserDatabaseAccess.database_id == conn.id,
+            )
+            .first()
+        )
+    if not grant:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied to the requested database",
+        )
+    return conn
 

@@ -115,26 +115,9 @@ def _resolve_authorized_databases(
     current_user: Any,
     tenant_id: int,
 ) -> List[models.DatabaseConnection]:
-    base_q = db.query(models.DatabaseConnection).filter(
-        models.DatabaseConnection.tenant_id == tenant_id
-    )
-    if current_user is None:
-        return base_q.order_by(models.DatabaseConnection.id.asc()).all()
+    import auth
 
-    is_platform_admin = bool(getattr(current_user, "is_platform_admin", False))
-    role = str(getattr(current_user, "role", "") or "").strip().lower()
-    if is_platform_admin or role in ("admin", "superadmin"):
-        return base_q.order_by(models.DatabaseConnection.id.asc()).all()
-
-    return (
-        base_q.join(
-            models.UserDatabaseAccess,
-            models.DatabaseConnection.id == models.UserDatabaseAccess.database_id,
-        )
-        .filter(models.UserDatabaseAccess.user_id == current_user.id)
-        .order_by(models.DatabaseConnection.id.asc())
-        .all()
-    )
+    return auth.get_accessible_databases(db, current_user, tenant_id)
 
 
 def _default_budget_guard(db: Session, tenant_id: int) -> bool:
