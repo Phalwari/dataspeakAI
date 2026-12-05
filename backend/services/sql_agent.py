@@ -488,10 +488,19 @@ class SQLAgent:
             glossary_text=glossary_text,
             structured_context_text=structured_context_text,
         )
+        from services.schema_profiler import get_enum_prompt_hints
+        enum_hints = get_enum_prompt_hints(
+            user_question,
+            db_conn,
+            db_session,
+            table_names=selected_tables or None,
+        )
         if selected_tables:
-            schema_ctx = linker.format_pruned_schema_context(db_conn, db_session, selected_tables)
+            schema_ctx = linker.format_pruned_schema_context(db_conn, db_session, selected_tables, enum_hints=enum_hints)
         else:
             schema_ctx = get_db_schema_context(db_conn, db_session, allowed_tables=allowed_tables)
+            if enum_hints:
+                schema_ctx = f"{schema_ctx}\n\n{enum_hints}"
 
         base_prompt = (
             f"You are a Senior SQL & Database Engineer. Given the following database schema context and user question, "

@@ -399,3 +399,187 @@ def get_table_profiles_for_agents(db_conn: models.DatabaseConnection, db: Sessio
 
     return table_profiles
 
+
+
+_CANONICAL_PII_PATTERN = re.compile(
+    r"(email|e.?mail|password|passwd|secret|token|ssn|phone|credit|card|cvv|hash|salary|auth|"
+    r"address|street_address|dob|date.?of.?birth|api.?key|private.?key)",
+    re.IGNORECASE,
+)
+
+_CATEGORICAL_TYPE_HINTS = ("char", "text", "varchar", "nvarchar", "enum", "string", "clob")
+
+
+def is_pii_column_name(col_name: str) -> bool:
+    """Canonical PII column-name detector uniting catalog sync and egress patterns."""
+    return bool(_CANONICAL_PII_PATTERN.search(str(col_name or "")))
+
+
+def _is_categorical_type(data_type: str) -> bool:
+    dt = str(data_type or "").lower()
+    return any(h in dt for h in _CATEGORICAL_TYPE_HINTS)
+
+
+def profile_non_pii_enums(
+    db_conn: models.DatabaseConnection,
+    db_session: Session,
+    max_distinct: int = 50,
+    only_missing: bool = False,
+    table_names: Optional[List[str]] = None,
+) -> dict[str, list[str]]:
+    """
+    Profile distinct values for non-PII categorical columns (<= max_distinct) and store in
+    ColumnMetadata.sample_data. PII columns (is_pii=True or matching PII regex) are never queried
+    and keep sample_data=None. High-cardinality (> max_distinct) or empty columns store [] as a
+    profiled sentinel so lazy backfill (only_missing=True) does not re-probe them.
+    """
+    if not db_session or not getattr(db_conn, "id", None):
+        return {}
+    if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
+        return {}
+
+    schemas = (
+        db_session.query(models.DatabaseSchema)
+        .filter(models.DatabaseSchema.connection_id == db_conn.id)
+        .all()
+    )
+    if not schemas:
+        return {}
+
+    schema_ids = [s.id for s in schemas]
+    tbl_query = db_session.query(models.TableMetadata).filter(models.TableMetadata.schema_id.in_(schema_ids))
+    tbl_rows = tbl_query.all()
+    if table_names is not None:
+        allowed_set = {t.lower().strip() for t in table_names}
+        tbl_rows = [t for t in tbl_rows if t.table_name.lower().strip() in allowed_set]
+
+    candidates: list[tuple[models.TableMetadata, models.ColumnMetadata]] = []
+    for tbl in tbl_rows:
+        for col in tbl.columns:
+            if col.is_pii or is_pii_column_name(col.column_name):
+                if col.sample_data is not None:
+                    col.sample_data = None
+                continue
+            if getattr(col, "is_primary_key", False) or getattr(col, "is_foreign_key", False):
+                continue
+            if not _is_categorical_type(col.data_type):
+                continue
+            if only_missing and col.sample_data is not None:
+                continue
+            candidates.append((tbl, col))
+
+    if not candidates:
+        return {}
+
+    conn_url = get_connection_url(db_conn)
+    if not conn_url:
+        return {}
+
+    dialect = str(getattr(db_conn, "db_type", "") or "").lower()
+    results: dict[str, list[str]] = {}
+    try:
+        engine = get_engine(conn_url)
+        with engine.connect() as conn:
+            if "sqlite" in dialect:
+                conn.execute(text("PRAGMA query_only = ON;"))
+            elif "postgres" in dialect:
+                conn.execute(text("SET TRANSACTION READ ONLY;"))
+            elif dialect in ("mysql", "mariadb"):
+                conn.execute(text("SET SESSION TRANSACTION READ ONLY;"))
+
+            for tbl, col in candidates:
+                q_tbl = quote_ident(tbl.table_name, dialect)
+                q_col = quote_ident(col.column_name, dialect)
+                sql = (
+                    f"SELECT DISTINCT {q_col} FROM {q_tbl} "
+                    f"WHERE {q_col} IS NOT NULL LIMIT {int(max_distinct) + 1}"
+                )
+                try:
+                    rows = conn.execute(text(sql)).fetchall()
+                    vals = sorted({str(r[0]).strip() for r in rows if r[0] is not None and str(r[0]).strip()})
+                    if 1 <= len(vals) <= max_distinct:
+                        col.sample_data = vals
+                        results[f"{tbl.table_name}.{col.column_name}"] = vals
+                    else:
+                        col.sample_data = []
+                except Exception as col_err:
+                    logger.debug("Enum profile skipped for %s.%s: %s", tbl.table_name, col.column_name, col_err)
+        db_session.commit()
+    except Exception as err:
+        logger.debug("Enum profiling failed (%s)", type(err).__name__)
+    return results
+
+
+_COMMON_VALUE_SYNONYMS: dict[str, tuple[str, ...]] = {
+    "CA": ("california",),
+    "NY": ("new york",),
+    "TX": ("texas",),
+    "FL": ("florida",),
+    "DELIV": ("delivered",),
+    "BACKORD": ("backordered", "backorder"),
+    "CANC": ("cancelled", "canceled"),
+    "PEND": ("pending",),
+    "PAID": ("paid",),
+    "DENIED": ("denied",),
+    "APPROVED": ("approved",),
+}
+
+
+def get_enum_prompt_hints(
+    user_question: str,
+    db_conn: models.DatabaseConnection,
+    db_session: Optional[Session],
+    table_names: Optional[List[str]] = None,
+) -> str:
+    """Format non-PII enum values from ColumnMetadata.sample_data for SQLAgent prompts."""
+    if not db_session or not getattr(db_conn, "id", None):
+        return ""
+    if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
+        return ""
+
+    try:
+        profile_non_pii_enums(db_conn, db_session, max_distinct=50, only_missing=True, table_names=table_names)
+    except Exception:
+        pass
+
+    schemas = (
+        db_session.query(models.DatabaseSchema)
+        .filter(models.DatabaseSchema.connection_id == db_conn.id)
+        .all()
+    )
+    if not schemas:
+        return ""
+
+    schema_ids = [s.id for s in schemas]
+    tbl_rows = db_session.query(models.TableMetadata).filter(models.TableMetadata.schema_id.in_(schema_ids)).all()
+    if table_names is not None:
+        allowed_set = {t.lower().strip() for t in table_names}
+        tbl_rows = [t for t in tbl_rows if t.table_name.lower().strip() in allowed_set]
+
+    q_lower = (user_question or "").lower()
+    hint_lines: list[str] = []
+    synonym_lines: list[str] = []
+
+    for tbl in tbl_rows:
+        for col in tbl.columns:
+            if col.is_pii or is_pii_column_name(col.column_name):
+                continue
+            vals = col.sample_data
+            if not isinstance(vals, list) or not vals:
+                continue
+            preview = ", ".join(repr(str(v)) for v in vals[:20])
+            suffix = f" (+{len(vals) - 20} more)" if len(vals) > 20 else ""
+            hint_lines.append(f"  - {tbl.table_name}.{col.column_name}: [{preview}{suffix}]")
+            for v in vals:
+                v_str = str(v)
+                for syn in _COMMON_VALUE_SYNONYMS.get(v_str.upper(), ()):
+                    if syn in q_lower:
+                        synonym_lines.append(f"  - '{syn}' -> {tbl.table_name}.{col.column_name} = '{v_str}'")
+
+    if not hint_lines:
+        return ""
+    out = ["KNOWN NON-PII ENUM / CATEGORICAL VALUES:", *hint_lines]
+    if synonym_lines:
+        out.append("MATCHED NATURAL-LANGUAGE CODE HINTS:")
+        out.extend(synonym_lines)
+    return "\n".join(out)

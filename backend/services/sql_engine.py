@@ -106,7 +106,7 @@ def sync_database_catalog(db_conn: models.DatabaseConnection, db_session) -> Opt
             ).delete(synchronize_session=False)
             db_session.flush()
 
-        pii_patterns = re.compile(r"(email|password|secret|ssn|token|phone|credit|card|cvv|hash|salary|auth)", re.IGNORECASE)
+        from services.schema_profiler import is_pii_column_name, profile_non_pii_enums
 
         for t_name in table_names:
             tbl_meta = models.TableMetadata(
@@ -132,7 +132,7 @@ def sync_database_catalog(db_conn: models.DatabaseConnection, db_session) -> Opt
             for col in columns:
                 c_name = col["name"]
                 c_type = str(col["type"])
-                is_pii_flag = bool(pii_patterns.search(c_name))
+                is_pii_flag = is_pii_column_name(c_name)
                 is_pk = c_name in pk_cols
                 is_fk = c_name in fk_map
                 fk_target = fk_map.get(c_name)
@@ -151,6 +151,10 @@ def sync_database_catalog(db_conn: models.DatabaseConnection, db_session) -> Opt
 
         db_session.commit()
         engine.dispose()
+        try:
+            profile_non_pii_enums(db_conn, db_session, max_distinct=50)
+        except Exception as prof_err:
+            logger.debug("Non-PII enum profiling skipped (%s)", type(prof_err).__name__)
         return db_schema
     except Exception as err:
         db_session.rollback()

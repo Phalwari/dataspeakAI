@@ -185,3 +185,63 @@ def test_schema_linker_prunes_large_schema_with_neighbors(isolated_db: Session):
     assert len(selected) <= 12
     assert "invoices" in selected
     assert "organizations" in selected  # 1-hop neighbor preserved
+
+
+def test_enum_linking_skips_pii_and_caches_high_cardinality(isolated_db: Session, tmp_path: Path, monkeypatch):
+    from services.schema_profiler import get_enum_prompt_hints, is_pii_column_name, profile_non_pii_enums
+
+    assert is_pii_column_name("street_address") is True
+    assert is_pii_column_name("email") is True
+    assert is_pii_column_name("state_code") is False
+
+    _, ns_conn, _ = _create_ce_tenant_with_catalog(isolated_db, tmp_path / "ns", "northstar", "northstar_ops", True)
+    _, mv_conn, mv_path = _create_ce_tenant_with_catalog(isolated_db, tmp_path / "mv", "medvista", "medvista_clinical_ops", True)
+
+    # Add a high-cardinality (> 50 distinct) non-PII text column to NorthStar SQLite + catalog
+    sqlite_con = sqlite3.connect(str(ns_conn.database))
+    sqlite_con.execute("CREATE TABLE high_card_items (id INTEGER PRIMARY KEY, item_code TEXT)")
+    sqlite_con.executemany(
+        "INSERT INTO high_card_items (id, item_code) VALUES (?, ?)",
+        [(i, f"CODE_{i:03d}") for i in range(1, 65)],
+    )
+    sqlite_con.commit()
+    sqlite_con.close()
+
+    ns_schema = isolated_db.query(models.DatabaseSchema).filter(models.DatabaseSchema.connection_id == ns_conn.id).first()
+    hc_tbl = models.TableMetadata(schema_id=ns_schema.id, table_name="high_card_items", row_count_estimate=64)
+    isolated_db.add(hc_tbl)
+    isolated_db.flush()
+    hc_col = models.ColumnMetadata(table_id=hc_tbl.id, column_name="item_code", data_type="TEXT", is_pii=False)
+    isolated_db.add(hc_col)
+    isolated_db.commit()
+
+    profile_non_pii_enums(mv_conn, isolated_db)
+    med_pii_cols = (
+        isolated_db.query(models.ColumnMetadata)
+        .join(models.TableMetadata)
+        .join(models.DatabaseSchema)
+        .filter(models.DatabaseSchema.connection_id == mv_conn.id, models.ColumnMetadata.is_pii == True)
+        .all()
+    )
+    assert len(med_pii_cols) > 0
+    assert all(c.sample_data is None for c in med_pii_cols)
+
+    profile_non_pii_enums(ns_conn, isolated_db)
+    isolated_db.refresh(hc_col)
+    assert hc_col.sample_data == []  # Sentinel for >50 distinct prevents re-probing
+
+    hints = get_enum_prompt_hints("Show California delivered orders", ns_conn, isolated_db, ["orders", "customers"])
+    assert "CA" in hints
+    assert "DELIV" in hints
+
+    # Verify lazy backfill (only_missing=True) executes 0 SELECT DISTINCT queries once profiled
+    orig_exec = sqlite3.Connection.execute
+    distinct_calls = []
+
+    def spy_get_url(c):
+        distinct_calls.append(c.id)
+        return None
+
+    monkeypatch.setattr("services.schema_profiler.get_connection_url", spy_get_url)
+    profile_non_pii_enums(ns_conn, isolated_db, only_missing=True)
+    assert distinct_calls == []

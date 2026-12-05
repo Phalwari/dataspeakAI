@@ -455,6 +455,12 @@ def seed_enterprise_tenants(
                         status="approved",
                         reviewed_by_user_id=admin_user.id if admin_user else None,
                     ))
+                db.flush()
+                try:
+                    from services.schema_profiler import profile_non_pii_enums
+                    profile_non_pii_enums(db_conn, db, max_distinct=50)
+                except Exception:
+                    pass
 
             # 3. Seed UserDatabaseAccess boundaries
             for u_spec in spec["users"]:
