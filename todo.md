@@ -90,87 +90,24 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | Release CE2 / Phase CE-3 — Tiered Hybrid Agentic Loop (`Fast-Path` + `Bounded ReAct`) (`docs/core_engine_hardening_pathway.md`) |
-| Planning status | **Ready for implementation** — Release `CE1` (`Phase CE-0` 9/9, `Phase CE-1` 12/12, `Phase CE-2` 7/7) completed & archived; Phase `CE-3` (Sprints `CE-3.1-A`, `CE-3.1-B`; 7 tasks) mapped and ready. Full live-LLM end-to-end evaluation remains deferred until all phases (`CE-1`–`CE-5`) are complete. |
-| Baseline revision / working directory | `346915e` (`merge_latest_main_trail`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\merge_latest_main_trail` |
+| Planning status | **Completed & Verified (7/7)** — Phase `CE-3` (`CE-3.1-A` 3/3, `CE-3.1-B` 4/4) completed, whole-branch reviewed, and archived. Full live-LLM end-to-end evaluation remains deferred until all phases (`CE-1`–`CE-5`) are complete. |
+| Baseline revision / working directory | `9c82635` (`update_trail_branch_main`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\update_trail_branch_main` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `CE-3.1-A-T01` — Add `execution_mode: Literal["fast_path", "agentic_react"]` and calibrated escalation rules to `QueryRouteDecision` in `backend/services/query_router.py` |
-| Last update | 2026-12-05 — Closed Phase `CE-2` (7/7 + review polish) and mapped Phase `CE-3` (7 tasks across `CE-3.1-A`, `CE-3.1-B`) into `Selected phase work area`. |
+| First ready task | None — Phase `CE-3` complete; next phase is `CE-4` (Defense-in-Depth Guardrails) |
+| Last update | 2026-12-06 — Completed & archived Phase `CE-3` (7/7 tasks + whole-branch fix wave `9c82635`). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
 <!-- phase-ce3-plan:start -->
-### Phase CE-3 — Tiered Hybrid Agentic Loop (`Fast-Path` + `Bounded ReAct`) (READY FOR IMPLEMENTATION — 7 TASKS)
+### Phase CE-3 — Tiered Hybrid Agentic Loop (`Fast-Path` + `Bounded ReAct`) (COMPLETED & VERIFIED — 7/7)
 
 - **Release / source:** `CE2` — Agentic Hybrid & Defense-in-Depth Guardrails; [Core Hybrid Engine Hardening Pathway — Phase CE-3](docs/core_engine_hardening_pathway.md#7-release-ce2--phase-ce-3--tiered-hybrid-agentic-loop-fast-path--bounded-react) (`CE-3.1-A`, `CE-3.1-B`).
-- **Planning status:** `Ready for implementation` (7 tasks mapped across 2 sprints).
-- **Prerequisites (Completed in `CE-0`, `CE-1`, `CE-2`):** `CE-1.1-A` / `CE-1.1-B` (hardened NL-to-SQL), `CE-1.2-A` (first-class MongoDB), `CE-2.1-B` (cached contextual Hybrid RAG).
-- **Testing policy:** Verified via `$0` deterministic offline tests (`pytest tests/test_ce3_hybrid_react.py -v` + `npm run build`); full live-LLM end-to-end evaluation runs after all phases (`CE-1`–`CE-5`) complete.
-- **Goal:** Single-source queries stay fast (`1-hop` Fast-Path), while complex cross-source (`RAG↔SQL/Mongo`) and multi-hop root-cause queries execute deterministically inside a bounded 4-step Agentic State Machine with live SSE `event: step` progress and full `EngineTrace` visibility in `EvidenceInspector.tsx`.
-- **Exit criteria:**
-  - Router accuracy `>= 92%` across `ce_benchmark_v2.json`; single-source queries stay on `fast_path`.
-  - Both `CloudPulse` (`RAG→SQL` SLA credit) and `NorthStar` (`SQL→RAG→SQL` APAC disruption root cause) pass end-to-end in `tests/test_ce3_hybrid_react.py`, with `EvidenceInspector.tsx` displaying the step trace and `npm run build` passing with 0 errors.
-
-#### Milestone CE-3.1 — Tiered Routing & Guarded Agentic State Machine
-
-##### Sprint CE-3.1-A — Calibrated Query Router & Escalation Policy
-- **Owner:** AI/Retrieval
-- **Issues:** `CE-I06`, `CE-I14`
-- **Dependencies:** `CE-1.1-A`, `CE-1.2-A`, `CE-2.1-B` (completed)
-
-- [ ] **CE-3.1-A-T01 — Add `execution_mode` (`fast_path` | `agentic_react`) and calibrated escalation rules to `QueryRouteDecision`**
-  - **State:** `Ready` (`Depends on: CE-1.1-A, CE-1.2-A, CE-2.1-B`)
-  - **Owned Files:** `backend/services/query_router.py`
-  - **Details:** Update `QueryRouteDecision` with `execution_mode: Literal["fast_path", "agentic_react"]`; keep `fast_path` for clean single-source SQL/Mongo/RAG/Conversational queries and escalate to `agentic_react` on `hybrid`, multi-DB comparison (`Postgres↔Mongo`), causal `"why"` spanning metrics+docs, or `req.deep_analysis == True`.
-  - **Acceptance Criteria:** Deterministic Fast-Path vs Agentic routing with `>= 92%` router accuracy on `ce_benchmark_v2.json`.
-  - **Verification:** `python -m pytest tests/test_ce3_hybrid_react.py -k router_escalation -v`
-
-- [ ] **CE-3.1-A-T02 — Route LLM intent classifier through `llm_gateway.generate_sync(..., purpose="intent_classification")`**
-  - **State:** `Ready` (`Depends on: CE-1.1-A, CE-1.2-A, CE-2.1-B`)
-  - **Owned Files:** `backend/services/query_router.py`
-  - **Details:** Fix stale LLM classifier fallback model references in `query_router.py` to route consistently through `llm_gateway.generate_sync(..., purpose="intent_classification")` for unified cooldowns and token accounting.
-  - **Acceptance Criteria:** Zero stale hardcoded model strings in `query_router.py`; token usage and cooldowns tracked via `LLMGateway`.
-  - **Verification:** `python -m pytest tests/test_ce3_hybrid_react.py -k classifier_gateway -v`
-
-- [ ] **CE-3.1-A-T03 — Add `deep_analysis: bool = False` to `ChatRequest` and expose Deep Analysis toggle in `ChatPage.tsx`**
-  - **State:** `Ready` (`Depends on: CE-1.1-A, CE-1.2-A, CE-2.1-B`)
-  - **Owned Files:** `backend/schemas.py`, `src/app/pages/dashboard/ChatPage.tsx`
-  - **Details:** Add `deep_analysis: bool = False` to `ChatRequest` (`backend/schemas.py`) and expose an optional **Deep Analysis** toggle in the `ChatPage.tsx` composer.
-  - **Acceptance Criteria:** Toggle sends `deep_analysis: true` in chat payloads and `npm run build` passes with 0 errors.
-  - **Verification:** `cmd.exe /c "npm run typecheck && npm run build"`
-
-##### Sprint CE-3.1-B — Guarded 4-Step Agentic State Machine & SSE Telemetry
-- **Owner:** AI/Retrieval & Frontend
-- **Issues:** `CE-I05`, `CE-I14`, `CE-I16`
-- **Dependencies:** `CE-3.1-A`, `CE-1.1-B`, `CE-1.2-A`, `CE-2.1-B`
-
-- [ ] **CE-3.1-B-T01 — Build `HybridAgentOrchestrator` with strict 4-step ReAct loop and 4 typed tools**
-  - **State:** `Blocked` (`Depends on: CE-3.1-A-T01, CE-3.1-A-T02`)
-  - **Owned Files:** `backend/services/hybrid_agent_service.py`
-  - **Details:** Implement `HybridAgentOrchestrator` (`max_steps=4`, `20s` hard wall-clock deadline) with 4 typed tools: `search_knowledge_base`, `query_structured_source` (SQL & Mongo via `SQLAgent`/`mongo_query`), `lookup_glossary_and_joins`, and `check_column_enum_values`.
-  - **Acceptance Criteria:** Typed, bounded multi-hop orchestrator supporting `RAG→SQL` and `SQL→RAG→SQL` chains.
-  - **Verification:** `python -m pytest tests/test_ce3_hybrid_react.py -k orchestrator -v`
-
-- [ ] **CE-3.1-B-T02 — Enforce loop-safety invariants, `UserDatabaseAccess` propagation, and `UsageReservation` budget guard**
-  - **State:** `Blocked` (`Depends on: CE-3.1-B-T01`)
-  - **Owned Files:** `backend/services/hybrid_agent_service.py`, `backend/routers/chat.py`
-  - **Details:** Add canonical `(tool_name, normalized_args)` deduplication (blocking infinite identical retries), propagate `UserDatabaseAccess` & `allowed_tables` into every tool call, and check `UsageReservation` budget guard before each step.
-  - **Acceptance Criteria:** Zero runaway loops, zero RBAC bypasses inside ReAct, and bounded usage reservations.
-  - **Verification:** `python -m pytest tests/test_ce3_hybrid_react.py -k loop_safety -v`
-
-- [ ] **CE-3.1-B-T03 — Emit structured SSE `event: step` progress frames in `chat_stream.py` and run Dual Grounding**
-  - **State:** `Blocked` (`Depends on: CE-3.1-B-T02`)
-  - **Owned Files:** `backend/services/chat_stream.py`, `backend/routers/chat.py`
-  - **Details:** Emit structured SSE `event: step` progress frames (`{step, tool, status, summary}`) while ReAct tools execute, then stream final synthesis tokens and run Dual Grounding on completion.
-  - **Acceptance Criteria:** SSE stream emits live `step` events without dead-air (`CE-I16`).
-  - **Verification:** `python -m pytest tests/test_ce3_hybrid_react.py -k sse_steps -v`
-
-- [ ] **CE-3.1-B-T04 — Render live step badges in `ChatPage.tsx` and persisted `EngineTrace` step timeline in `EvidenceInspector.tsx`**
-  - **State:** `Blocked` (`Depends on: CE-3.1-B-T03, CE-3.1-A-T03`)
-  - **Owned Files:** `src/app/pages/dashboard/ChatPage.tsx`, `src/app/components/EvidenceInspector.tsx`
-  - **Details:** Display live step badges during SSE streaming in `ChatPage.tsx` and render the persisted `EngineTrace` step timeline (tool inputs, timings, SQL/Mongo queries, doc hits) in `EvidenceInspector.tsx`.
-  - **Acceptance Criteria:** Full UI transparency into multi-hop reasoning; `npm run build` and `tests/test_ce3_hybrid_react.py` pass.
-  - **Verification:** `python -m pytest tests/test_ce3_hybrid_react.py -v` and `cmd.exe /c "npm run typecheck && npm run build"`
+- **Planning status:** `Completed & Verified (7/7)` — All 7 tasks across `CE-3.1-A` (3/3) and `CE-3.1-B` (4/4) completed, whole-branch reviewed, and archived in `## 📦 Archived / Completed Tasks`.
+- **Exit criteria (ALL MET):**
+  - `QueryRouteDecision.execution_mode` (`fast_path` | `agentic_react`) achieves `>= 92%` (`97.78%` observed) across `ce_benchmark_v2.json` while keeping single-source SQL/Mongo/RAG/Conversational queries on `fast_path`, and `LLMGateway` intent classification has zero stale model strings.
+  - `HybridAgentOrchestrator` (`max_steps=4`, `20s` deadline, canonical dedup, `UserDatabaseAccess` RBAC, read-only `UsageReservation` quota guard, best-effort partial synthesis) passes `CloudPulse` (`RAG→SQL`), `NorthStar` (`SQL→RAG→SQL`), and `Postgres↔Mongo` multi-DB comparison end-to-end (`tests/test_ce3_hybrid_react.py`: `18/18` passed; CE-0..CE-2 + streaming suites: `60/60` passed).
+  - Live SSE `event: step` frames, Dual Grounding, `EngineTrace.step_trace` persistence, `ChatPage.tsx` Deep Analysis toggle + live step badges, and `EvidenceInspector.tsx` Reasoning Trace tab verified (`npm run typecheck && npm run build`: `0` errors).
 <!-- phase-ce3-plan:end -->
 
 <!-- phase-ce2-plan:start -->
@@ -781,6 +718,15 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **CE-3.1-A-T01..T03 & CE-3.1-B-T01..T04 (Phase CE-3 Complete — 7/7)** — Tiered Hybrid Agentic Loop (`Fast-Path` + `Bounded ReAct`):
+  - [x] **CE-3.1-A-T01** (`backend/services/query_router.py`): Added `execution_mode: Literal["fast_path", "agentic_react"]` to `QueryRouteDecision`, `deep_analysis: bool = False` on `classify_query_route`, and calibrated escalation rules (`97.78%` accuracy on `ce_benchmark_v2.json` with single-source queries on `fast_path`). [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce3_hybrid_react.py -k router_escalation` (2/2 passed).]
+  - [x] **CE-3.1-A-T02** (`backend/services/query_router.py`, `tests/manual/fyp_core_verification.py`): Removed legacy `requests.post` shim and stale `"gemini-3.5-flash-lite"` reference; routed all LLM intent classification through `llm_gateway.generate_sync(..., purpose="intent_classification")`. [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce3_hybrid_react.py -k classifier_gateway` (passed).]
+  - [x] **CE-3.1-A-T03** (`backend/schemas.py`, `backend/routers/chat.py`, `src/app/pages/dashboard/ChatPage.tsx`): Added `deep_analysis: bool = False` to `ChatRequest`, forwarded to `classify_query_route`, and added the **Deep Analysis** toggle button in `ChatPage.tsx` composer. [Completed: 2026-12-06 | Antigravity AI Engineer | `npm run typecheck && npm run build` (0 errors).]
+  - [x] **CE-3.1-B-T01** (`backend/services/hybrid_agent_service.py`): Built `HybridAgentOrchestrator` (`max_steps=4`, `deadline_seconds=20.0`) with 4 Pydantic-validated tools (`search_knowledge_base`, `query_structured_source`, `lookup_glossary_and_joins`, `check_column_enum_values`), JSON planner loop, and graceful malformed-JSON/outage partial synthesis. [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce3_hybrid_react.py -k orchestrator` (passed).]
+  - [x] **CE-3.1-B-T02** (`backend/services/hybrid_agent_service.py`, `backend/routers/chat.py`): Enforced canonical `(tool_name, normalized_args)` deduplication (`duplicate_blocked`), non-admin `UserDatabaseAccess` RBAC + `allowed_tables`, read-only `UsageReservation` / `get_usage_summary` quota guard, and `max_steps`/`deadline` best-effort partial synthesis. [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce3_hybrid_react.py -k loop_safety` (passed).]
+  - [x] **CE-3.1-B-T03** (`backend/services/engine_trace.py`, `backend/services/chat_stream.py`, `backend/routers/chat.py`, `backend/routers/evidence.py`, `backend/schemas.py`): Extended `EngineTrace` with PII-scrubbed `step_trace` & `partial_synthesis`, added `stream_hybrid_agent_response` emitting live SSE `event: step` frames, wired sync + stream `agentic_react` (including `Postgres↔Mongo` multi-DB queries) with Dual Grounding and `sql_data` persistence, and exposed `engine_trace` on `EvidenceDetail`. [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce3_hybrid_react.py` (18/18 passed), CE-0..CE-2 + streaming suites (60/60 passed).]
+  - [x] **CE-3.1-B-T04** (`src/app/pages/dashboard/ChatPage.tsx`, `src/app/components/EvidenceInspector.tsx`): Updated SSE parser for `event: step` frames, added live step progress badges in `ChatPage.tsx`, and added the `"trace"` (`Reasoning Trace`) tab in `EvidenceInspector.tsx`. [Completed: 2026-12-06 | Antigravity AI Engineer | `npm run typecheck && npm run build` (0 errors).]
 
 - [x] **CE-0.1-A-T01..T05 & CE-0.1-B-T01..T04 (Phase CE-0 Complete — 9/9)** — Phase `CE-0` 3-Tenant Enterprise Testbed, `EngineTrace` Telemetry, 120-Case Golden Benchmark v2 & Pre-Hardening Baseline: deterministic 3-tenant SQLite/MongoDB data & schema generators (`tests/fixtures/ce_tenants/schemas_and_data.py`), dev/test-only `localmongo://` adapter (`backend/services/local_mongo.py`, blocked in `production`), 18 multi-format RAG corpus docs + stdlib `.docx` fallback (`tests/fixtures/ce_tenants/corpus_builder.py`, `backend/ingestion/extractors.py`), `enterprise-testbed` Docker Compose profile (`mongo:7`, `mariadb:11`), dual-mode seeder (`backend/scripts/seed_enterprise_tenants.py`, `8.16s` local reset), `EngineTrace` contract + emission across `chat.py` & `widget.py` (`backend/services/engine_trace.py`), 120-case `tests/fixtures/ce_benchmark_v2.json`, and `$0` offline baseline (`backend/scripts/run_ce0_baseline.py`, `docs/reports/ce0_baseline_benchmark.md`: `router=67.0%`, `RAG Recall@5=1.0`, `MRR=0.9659`, `Widget isolation=100%`, `SQL=100%`, `Mongo=86.67%`; live-LLM pass deferred by owner to `CE-5` with `LLM_PROVIDER_ORDER=groq,openrouter,gemini`). [Completed: 2026-12-05 | Antigravity AI Engineer | `tests/test_ce0_enterprise_seed.py` (5/5 passed), `tests/test_ce0_engine_trace.py` (4/4 passed), `docker compose --profile enterprise-testbed config --quiet` (0), `trail.cmd check` (no conflicts).]
 
