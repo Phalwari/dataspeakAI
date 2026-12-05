@@ -239,3 +239,84 @@ def test_embedding_provider_generation_manager_persists_provider_name_and_model_
     assert pointer["active_generation"] == gen_id
     assert pointer["model_name"] == "text-embedding-004"
     assert pointer["provider_name"] == "gemini"
+
+
+# ---------------------------------------------------------------------------
+# Task 4 (CE-2.1-B-T01): Thread-Safe Generation-Keyed TenantIndexCache
+# ---------------------------------------------------------------------------
+
+def test_index_cache_warm_hit_avoids_disk_reload(tmp_path, monkeypatch):
+    from langchain_community.vectorstores import FAISS
+    from search.generation_manager import IndexGenerationManager
+    from search.index_cache import TenantIndexCache
+
+    emb = DeterministicTestEmbeddings()
+    mgr = IndexGenerationManager(tenant_id=101, model_name="all-MiniLM-L6-v2", base_dir=str(tmp_path))
+    gen_id = mgr.build_and_publish_generation(
+        emb,
+        ["SLA uptime 99.9%"],
+        [{"chunk_id": 1, "document_id": 1, "version": 1, "raw_content": "SLA uptime 99.9%"}],
+        [],
+    )
+    index_path, _ = mgr.get_active_generation_path()
+    cache = TenantIndexCache(max_entries=16, enabled=True)
+
+    load_calls = []
+    orig_load = FAISS.load_local
+
+    def counted_load(*args, **kwargs):
+        load_calls.append(args[0])
+        return orig_load(*args, **kwargs)
+
+    monkeypatch.setattr(FAISS, "load_local", counted_load)
+
+    entry1, hit1 = cache.get_or_load(101, "all-MiniLM-L6-v2", gen_id, index_path, emb)
+    entry2, hit2 = cache.get_or_load(101, "all-MiniLM-L6-v2", gen_id, index_path, emb)
+    assert hit1 is False
+    assert hit2 is True
+    assert entry1 is entry2
+    assert len(load_calls) == 1
+
+
+def test_index_cache_tenant_isolation_and_invalidation_on_publish_delete(tmp_path):
+    from search.generation_manager import IndexGenerationManager
+    from search.index_cache import get_tenant_index_cache
+
+    emb = DeterministicTestEmbeddings()
+    cache = get_tenant_index_cache()
+    cache.clear()
+    mgr_a = IndexGenerationManager(101, "all-MiniLM-L6-v2", base_dir=str(tmp_path))
+    mgr_b = IndexGenerationManager(202, "all-MiniLM-L6-v2", base_dir=str(tmp_path))
+    gen_a1 = mgr_a.build_and_publish_generation(
+        emb, ["Tenant A doc"], [{"chunk_id": 1, "document_id": 1, "version": 1, "raw_content": "Tenant A doc"}], []
+    )
+    gen_b1 = mgr_b.build_and_publish_generation(
+        emb, ["Tenant B doc"], [{"chunk_id": 2, "document_id": 2, "version": 1, "raw_content": "Tenant B doc"}], []
+    )
+    path_a, _ = mgr_a.get_active_generation_path()
+    path_b, _ = mgr_b.get_active_generation_path()
+
+    cache.get_or_load(101, "all-MiniLM-L6-v2", gen_a1, path_a, emb)
+    cache.get_or_load(202, "all-MiniLM-L6-v2", gen_b1, path_b, emb)
+
+    gen_a2 = mgr_a.build_and_publish_generation(
+        emb, ["Tenant A doc v2"], [{"chunk_id": 3, "document_id": 1, "version": 2, "raw_content": "Tenant A doc v2"}], []
+    )
+    assert (101, "all-MiniLM-L6-v2", gen_a1) not in cache._entries
+    assert (202, "all-MiniLM-L6-v2", gen_b1) in cache._entries
+    assert gen_a2 != gen_a1
+
+
+def test_index_cache_legacy_dir_mtime_invalidation(tmp_path):
+    import os
+    from langchain_community.vectorstores import FAISS
+    from search.generation_manager import IndexGenerationManager
+
+    emb = DeterministicTestEmbeddings()
+    legacy_dir = tmp_path / "tenant_303_all-MiniLM-L6-v2"
+    FAISS.from_texts(["v1"], emb).save_local(str(legacy_dir))
+    mgr = IndexGenerationManager(303, "all-MiniLM-L6-v2", base_dir=str(tmp_path))
+    fp1 = mgr.get_active_generation_id()
+    os.utime(legacy_dir / "index.faiss", (9999999999, 9999999999))
+    fp2 = mgr.get_active_generation_id()
+    assert fp1 != fp2

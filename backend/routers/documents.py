@@ -728,6 +728,11 @@ def delete_document(
                 )
         except Exception as e:
             print(f"Failed to delete embeddings for document {document_id}: {e}")
+        try:
+            from search.index_cache import get_tenant_index_cache
+            get_tenant_index_cache().invalidate_tenant(current_user.tenant_id)
+        except Exception:
+            pass
 
     return {"message": "Document deleted"}
 
@@ -821,11 +826,20 @@ def search_documents(
                  "results": []
              }
 
-        import numpy as np
-        from langchain_community.vectorstores import FAISS
-        vectorstore = FAISS.load_local(index_path, embeddings_model, allow_dangerous_deserialization=True)
+        from search.generation_manager import IndexGenerationManager
+        from search.index_cache import get_tenant_index_cache
+        active_gen_id = IndexGenerationManager(current_user.tenant_id, active_model_name).get_active_generation_id()
+        cached_entry, _ = get_tenant_index_cache().get_or_load(
+            current_user.tenant_id,
+            active_model_name,
+            active_gen_id,
+            index_path,
+            embeddings_model,
+        )
+        vectorstore = cached_entry.vectorstore
         
         # 1. Dense FAISS Search with Dimension Safety Guard (Task 7.2.4)
+        import numpy as np
         embedding = embeddings_model.embed_query(query.query)
         query_arr = np.array([embedding], dtype=np.float32)
 

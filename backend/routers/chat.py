@@ -134,7 +134,8 @@ def retrieve_rag_chunks(
     tenant_id: int,
     db: Session,
     top_k: int = 5,
-    allowed_document_ids: Optional[Set[int]] = None
+    allowed_document_ids: Optional[Set[int]] = None,
+    trace_builder: Any = None,
 ) -> List[Dict[str, Any]]:
     """
     Executes hybrid dense-sparse search with RRF fusion across tenant documents.
@@ -164,10 +165,22 @@ def retrieve_rag_chunks(
     index_path, exists = resolve_tenant_vector_index_path(tenant_id, active_model_name)
     if not exists or not os.path.exists(index_path):
         return []
-    from langchain_community.vectorstores import FAISS
 
+    from search.generation_manager import IndexGenerationManager
+    from search.index_cache import get_tenant_index_cache
+
+    active_gen_id = IndexGenerationManager(tenant_id, active_model_name).get_active_generation_id()
     try:
-        vectorstore = FAISS.load_local(index_path, emb_model, allow_dangerous_deserialization=True)
+        cached_entry, cache_hit = get_tenant_index_cache().get_or_load(
+            tenant_id=tenant_id,
+            model_name=active_model_name,
+            active_generation_id=active_gen_id,
+            index_path=index_path,
+            embeddings_model=emb_model,
+        )
+        vectorstore = cached_entry.vectorstore
+        if trace_builder is not None:
+            trace_builder.cache_hit = bool(cache_hit)
     except Exception as e:
         print(f"Error loading FAISS index: {e}")
         return []
@@ -214,11 +227,13 @@ def retrieve_rag_chunks(
         except KeyError:
             continue
 
-    # 2. Sparse BM25 search (using active generation path if present - F04)
+    # 2. Sparse BM25 search (using cached BM25IndexManager when available - CE-2.1-B-T01)
     sparse_results = []
     try:
-        active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
-        bm25_manager = BM25IndexManager(tenant_id=tenant_id, index_dir=active_bm25_dir)
+        bm25_manager = cached_entry.bm25_manager
+        if bm25_manager is None:
+            active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
+            bm25_manager = BM25IndexManager(tenant_id=tenant_id, index_dir=active_bm25_dir)
         bm25_hits = bm25_manager.search(query, top_k=40)
         if bm25_hits:
             candidate_chunk_ids = [hit["chunk_id"] for hit in bm25_hits]
@@ -1517,7 +1532,9 @@ def chat_endpoint(
     # ==========================================
     elif route_type == "rag":
         with trace_builder.stage("retrieval_ms"):
-            retrieved_chunks = retrieve_rag_chunks(user_query, tenant_id=tenant_id, db=db, top_k=5)
+            retrieved_chunks = retrieve_rag_chunks(
+                user_query, tenant_id=tenant_id, db=db, top_k=5, trace_builder=trace_builder
+            )
 
         if not retrieved_chunks:
             trace_builder.set_abstained(True)
@@ -1606,7 +1623,9 @@ def chat_endpoint(
     # ==========================================
     elif route_type == "hybrid":
         # 1. RAG Chunks with Parent Context Expansion
-        retrieved_chunks = retrieve_rag_chunks(user_query, tenant_id=tenant_id, db=db, top_k=3)
+        retrieved_chunks = retrieve_rag_chunks(
+            user_query, tenant_id=tenant_id, db=db, top_k=3, trace_builder=trace_builder
+        )
         context_text, citations = build_grounded_rag_context(retrieved_chunks, db)
 
         # 2. SQL Execution

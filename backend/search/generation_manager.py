@@ -241,6 +241,38 @@ class IndexGenerationManager:
             return self.legacy_dir, True
         return self.tenant_dir, False
 
+    def get_active_generation_id(self) -> str:
+        """Return active generation ID, or a file-mtime fingerprint for unversioned legacy directories."""
+        if _is_s3_backend():
+            try:
+                from services.storage import get_storage_service
+                pointer_bytes = get_storage_service().get_bytes(self.s3_pointer_key)
+                if pointer_bytes is not None:
+                    gen_name = json.loads(pointer_bytes.decode("utf-8")).get("active_generation")
+                    if gen_name:
+                        return str(gen_name)
+            except Exception:
+                pass
+
+        if os.path.exists(self.pointer_file):
+            try:
+                with open(self.pointer_file, "r", encoding="utf-8") as f:
+                    gen_name = json.load(f).get("active_generation")
+                    if gen_name:
+                        return str(gen_name)
+            except Exception:
+                pass
+
+        path, exists = self.get_active_generation_path()
+        faiss_file = os.path.join(path, "index.faiss")
+        if exists and os.path.exists(faiss_file):
+            try:
+                mtime_ns = os.stat(faiss_file).st_mtime_ns
+            except OSError:
+                mtime_ns = 0
+            return f"legacy:{os.path.basename(os.path.abspath(path))}:{mtime_ns}"
+        return "none"
+
     def build_and_publish_generation(
         self,
         embeddings_model: Any,
@@ -391,6 +423,12 @@ class IndexGenerationManager:
 
                 if _is_s3_backend():
                     self._prune_old_generations(keep=3, active_gen=gen_id)
+
+                try:
+                    from search.index_cache import get_tenant_index_cache
+                    get_tenant_index_cache().invalidate_tenant(self.tenant_id, self.model_name)
+                except Exception:
+                    pass
 
                 # Readers can have pinned an older generation. Retention/cleanup
                 # is an explicit reconciliation operation, not part of publication.
