@@ -105,10 +105,24 @@ def validate_plan(raw: str | dict, catalog: dict | None = None,
 
 
 def open_database(connection):
-    from pymongo import MongoClient
+    import os
     uri = decrypt_secret(connection.connection_string) if connection.connection_string else None
     if not uri:
         raise ValueError("MongoDB requires a configured connection URI")
+    if uri.startswith("localmongo://"):
+        if os.getenv("ENVIRONMENT", "development").strip().lower() == "production":
+            raise ValueError("localmongo:// URIs are forbidden in production")
+        from services.local_mongo import LocalMongoClient
+        client = LocalMongoClient(uri)
+        try:
+            database = client.get_default_database()
+            if getattr(connection, "database", None):
+                database = client[connection.database]
+            return client, database
+        except Exception:
+            client.close()
+            raise
+    from pymongo import MongoClient
     DatabaseConnectionFactory.validate_connection_string(uri)
     client = MongoClient(uri, serverSelectionTimeoutMS=5000, connectTimeoutMS=5000, socketTimeoutMS=10000)
     try:

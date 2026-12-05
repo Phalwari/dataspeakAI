@@ -568,6 +568,8 @@ def process_widget_chat(
         assistant_answer = ""
         route_type = "rag"
         start_time = time.time()
+        from services.engine_trace import EngineTraceBuilder
+        trace_builder = EngineTraceBuilder()
         gemini_api_key = os.getenv("GEMINI_API_KEY")
         exec_res = None
         rows_summary = ""
@@ -616,7 +618,8 @@ def process_widget_chat(
                         assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
                     elif gen_sql:
                         try:
-                            exec_res = execute_safe_sql(db_conn, gen_sql, max_rows=50)
+                            with trace_builder.stage("sql_ms"):
+                                exec_res = execute_safe_sql(db_conn, gen_sql, max_rows=50)
                             sql_executed = True
                             route_type = "sql"
 
@@ -757,6 +760,11 @@ def process_widget_chat(
                 }
                 if grounding_data:
                     meta_json["grounding"] = grounding_data
+                in_toks = max(1, len(prompt or user_query) // 4)
+                out_toks = max(1, len(full_answer) // 4)
+                trace_builder.set_route(route_type, fast_path=True, react_steps=0)
+                trace_builder.set_tokens(input_tokens=in_toks, output_tokens=out_toks)
+                meta_json["engine_trace"] = trace_builder.to_safe_dict()
 
                 assistant_msg = models.Message(
                     conversation_id=conv_id,
@@ -767,8 +775,6 @@ def process_widget_chat(
                     metadata_json=meta_json
                 )
                 db.add(assistant_msg)
-                in_toks = max(1, len(prompt or user_query) // 4)
-                out_toks = max(1, len(full_answer) // 4)
                 log_entry = models.QueryLog(
                     tenant_id=tenant_id,
                     widget_key_id=widget_key.id,
@@ -892,6 +898,11 @@ def process_widget_chat(
         }
         if grounding_data:
             meta_json["grounding"] = grounding_data
+        in_toks = max(1, len(prompt or user_query) // 4)
+        out_toks = max(1, len(assistant_answer) // 4)
+        trace_builder.set_route(route_type, fast_path=True, react_steps=0)
+        trace_builder.set_tokens(input_tokens=in_toks, output_tokens=out_toks)
+        meta_json["engine_trace"] = trace_builder.to_safe_dict()
 
         assistant_msg = models.Message(
             conversation_id=conv_id,
@@ -902,8 +913,6 @@ def process_widget_chat(
             metadata_json=meta_json
         )
         db.add(assistant_msg)
-        in_toks = max(1, len(prompt or user_query) // 4)
-        out_toks = max(1, len(assistant_answer) // 4)
         log_entry = models.QueryLog(
             tenant_id=tenant_id,
             widget_key_id=widget_key.id,

@@ -10,6 +10,7 @@ import threading
 import requests
 import json
 import datetime
+import time
 import numpy as np
 
 import models
@@ -1188,6 +1189,9 @@ def chat_endpoint(
         if not check_conn:
             raise HTTPException(status_code=404, detail="Database connection not found")
 
+    from services.engine_trace import EngineTraceBuilder
+    trace_builder = EngineTraceBuilder()
+
     # 3.5 Structured Follow-Up Context Resolution & Pre-Execution Revalidation (NR-4.1-C)
     base_context_version = (
         int(req.expected_context_version)
@@ -1225,6 +1229,8 @@ def chat_endpoint(
             "suggestions": context_resolution.clarification_options,
             "sources": [],
         }
+        trace_builder.set_route("clarification", fast_path=True, react_steps=0)
+        clar_metadata["engine_trace"] = trace_builder.to_safe_dict()
         if is_stream:
             from services.chat_stream import stream_chat_response
 
@@ -1311,17 +1317,19 @@ def chat_endpoint(
     elif revalidated_context.get("database_id") is not None:
         effective_prior_db_id = int(revalidated_context["database_id"])
 
-    route_decision = classify_query_route(
-        query=user_query,
-        tenant_id=tenant_id,
-        db=db,
-        source_preference=req.source_preference,
-        explicit_database_id=req.database_id,
-        prior_database_id=effective_prior_db_id,
-        structured_context=revalidated_context,
-    )
+    with trace_builder.stage("router_ms"):
+        route_decision = classify_query_route(
+            query=user_query,
+            tenant_id=tenant_id,
+            db=db,
+            source_preference=req.source_preference,
+            explicit_database_id=req.database_id,
+            prior_database_id=effective_prior_db_id,
+            structured_context=revalidated_context,
+        )
 
     route_type = route_decision.route_type
+    trace_builder.set_route(route_type, fast_path=True, react_steps=0)
     gemini_api_key = os.getenv("GEMINI_API_KEY")
     citations: List[schemas.SourceCitation] = []
     retrieved_chunks: List[Dict[str, Any]] = []
@@ -1393,7 +1401,13 @@ def chat_endpoint(
             else:
                 gen_sql = nl_res["sql"]
                 try:
+                    _sql_t0 = time.monotonic()
                     exec_res = execute_safe_sql(db_conn, gen_sql, max_rows=100)
+                    _sql_elapsed = (time.monotonic() - _sql_t0) * 1000.0
+                    trace_builder.record_stage(
+                        "mongo_ms" if getattr(db_conn, "db_type", "") == "mongodb" else "sql_ms",
+                        _sql_elapsed,
+                    )
                     sql_response_obj = schemas.NLQueryResponse(
                         query=user_query,
                         generated_sql=gen_sql,
@@ -1492,9 +1506,11 @@ def chat_endpoint(
     # BRANCH B: RAG Document Knowledge Base Search
     # ==========================================
     elif route_type == "rag":
-        retrieved_chunks = retrieve_rag_chunks(user_query, tenant_id=tenant_id, db=db, top_k=5)
+        with trace_builder.stage("retrieval_ms"):
+            retrieved_chunks = retrieve_rag_chunks(user_query, tenant_id=tenant_id, db=db, top_k=5)
 
         if not retrieved_chunks:
+            trace_builder.set_abstained(True)
             assistant_answer = (
                 "I searched your Knowledge Base, but found no relevant document chunks matching your question.\n\n"
                 "**Suggestions to get started:**\n"
@@ -1877,11 +1893,12 @@ def chat_endpoint(
             if route_type in ("rag", "hybrid") and retrieved_chunks:
                 try:
                     from services.citation_service import citation_service
-                    grounding_res = citation_service.verify_grounding(
-                        response_text=full_answer,
-                        retrieved_chunks=retrieved_chunks,
-                        embedding_model=get_embeddings()
-                    )
+                    with trace_builder.stage("grounding_ms"):
+                        grounding_res = citation_service.verify_grounding(
+                            response_text=full_answer,
+                            retrieved_chunks=retrieved_chunks,
+                            embedding_model=get_embeddings()
+                        )
                     if grounding_res.get("citations"):
                         msg_metadata["sources"] = [c.model_dump() for c in grounding_res["citations"]]
                     msg_metadata["grounding"] = {
@@ -1911,6 +1928,11 @@ def chat_endpoint(
             msg_metadata["suggestions"] = extracted_stream_suggestions
 
             committed_state, new_ver, conflict = _finalize_context_on_success()
+            trace_builder.set_tokens(
+                input_tokens=max(1, len(synthesis_prompt or user_query) // 4),
+                output_tokens=max(1, len(full_answer) // 4),
+            )
+            msg_metadata["engine_trace"] = trace_builder.to_safe_dict()
 
             assistant_msg = models.Message(
                 conversation_id=conv_id,
@@ -1986,6 +2008,11 @@ def chat_endpoint(
         msg_metadata["suggestions"] = extracted_suggestions
 
     committed_state, new_ver, conflict = _finalize_context_on_success()
+    trace_builder.set_tokens(
+        input_tokens=max(1, len(synthesis_prompt or user_query) // 4),
+        output_tokens=max(1, len(assistant_answer) // 4),
+    )
+    msg_metadata["engine_trace"] = trace_builder.to_safe_dict()
 
     assistant_msg = models.Message(
         conversation_id=conv_id,
