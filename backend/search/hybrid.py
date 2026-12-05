@@ -1,5 +1,6 @@
 from typing import List, Dict, Any, Optional, Tuple
 import hashlib
+import os
 import re
 
 
@@ -59,7 +60,20 @@ def get_cross_encoder():
         _cached_cross_encoder = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
     return _cached_cross_encoder
 
-def cross_encoder_rerank(query: str, candidates: list, top_k: int = 5) -> list:
+def get_rag_rerank_min_score() -> float:
+    raw = (os.getenv("RAG_RERANK_MIN_SCORE", "-4.0") or "-4.0").strip()
+    try:
+        return float(raw)
+    except ValueError:
+        return -4.0
+
+
+def cross_encoder_rerank(
+    query: str,
+    candidates: list,
+    top_k: int = 5,
+    min_score: Optional[float] = None,
+) -> list:
     if not candidates:
         return []
     model = get_cross_encoder()
@@ -67,7 +81,10 @@ def cross_encoder_rerank(query: str, candidates: list, top_k: int = 5) -> list:
     scores = model.predict(pairs)
     for i, c in enumerate(candidates):
         c["rerank_score"] = float(scores[i])
-    return sorted(candidates, key=lambda x: x["rerank_score"], reverse=True)[:top_k]
+    sorted_candidates = sorted(candidates, key=lambda x: x["rerank_score"], reverse=True)
+    if min_score is not None:
+        sorted_candidates = [c for c in sorted_candidates if c["rerank_score"] >= min_score]
+    return sorted_candidates[:top_k]
 
 
 _ANAPHORA_RE = re.compile(

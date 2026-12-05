@@ -273,10 +273,13 @@ def retrieve_rag_chunks(
     else:
         top_results = _run_single_subquery(sub_queries[0])
 
-    # 4. Optional Cross-Encoder Re-ranking
+    # 4. Optional Cross-Encoder Re-ranking with calibrated abstention floor (CE-2.1-B-T04)
     if top_results:
         try:
-            top_results = cross_encoder_rerank(query, top_results, top_k=top_k)
+            from search.hybrid import get_rag_rerank_min_score
+            top_results = cross_encoder_rerank(
+                query, top_results, top_k=top_k, min_score=get_rag_rerank_min_score()
+            )
         except Exception:
             top_results = top_results[:top_k]
 

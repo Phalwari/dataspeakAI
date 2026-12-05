@@ -418,3 +418,151 @@ def test_multi_doc_fanout_balanced_retrieval_prevents_crowding():
     fused = fuse_multi_query_results([doc_a_hits, doc_b_hits], k=60, top_k=6)
     doc_ids = {r["metadata"]["document_id"] for r in fused}
     assert doc_ids == {1, 2}
+
+
+# ---------------------------------------------------------------------------
+# Task 7 (CE-2.1-B-T04): Calibrated CrossEncoder Relevance Floor
+# ---------------------------------------------------------------------------
+
+def test_rerank_floor_abstains_on_irrelevant_query(monkeypatch):
+    from search import hybrid
+
+    class FakeCrossEncoder:
+        def predict(self, pairs):
+            return [-8.5 for _ in pairs]
+
+    monkeypatch.setattr(hybrid, "get_cross_encoder", lambda: FakeCrossEncoder())
+    monkeypatch.delenv("RAG_RERANK_MIN_SCORE", raising=False)
+
+    candidates = [{"content": "Unrelated SLA text", "metadata": {"document_id": 1}}]
+    res = hybrid.cross_encoder_rerank(
+        "Who won the 1998 World Cup?",
+        candidates,
+        top_k=5,
+        min_score=hybrid.get_rag_rerank_min_score(),
+    )
+    assert res == []
+
+
+def test_rerank_floor_rollback_allows_candidates(monkeypatch):
+    from search import hybrid
+
+    class FakeCrossEncoder:
+        def predict(self, pairs):
+            return [-8.5 for _ in pairs]
+
+    monkeypatch.setattr(hybrid, "get_cross_encoder", lambda: FakeCrossEncoder())
+    monkeypatch.setenv("RAG_RERANK_MIN_SCORE", "-999.0")
+
+    candidates = [{"content": "Unrelated SLA text", "metadata": {"document_id": 1}}]
+    res = hybrid.cross_encoder_rerank(
+        "Who won the 1998 World Cup?",
+        candidates,
+        top_k=5,
+        min_score=hybrid.get_rag_rerank_min_score(),
+    )
+    assert len(res) == 1
+
+
+def test_ce2_end_to_end_corpus_recall_and_abstention(tmp_path, monkeypatch):
+    from ingestion.semantic_chunker import SemanticHierarchicalChunker
+    from search import hybrid
+    from search.generation_manager import IndexGenerationManager
+    from search.index_cache import get_tenant_index_cache
+    import routers.chat as chat_router
+
+    monkeypatch.chdir(tmp_path)
+    get_tenant_index_cache().clear()
+    emb = DeterministicTestEmbeddings()
+    monkeypatch.setattr(chat_router, "get_embeddings", lambda: emb)
+
+    class ScoreByOverlapCrossEncoder:
+        def predict(self, pairs):
+            scores = []
+            for q, doc in pairs:
+                q_words = set(q.lower().split())
+                d_words = set(doc.lower().split())
+                overlap = len(q_words & d_words)
+                scores.append(2.0 * overlap if overlap >= 2 else -8.0)
+            return scores
+
+    monkeypatch.setattr(hybrid, "get_cross_encoder", lambda: ScoreByOverlapCrossEncoder())
+    monkeypatch.delenv("RAG_RERANK_MIN_SCORE", raising=False)
+
+    db = SessionLocal()
+    try:
+        tenant = models.Tenant(name="CE2_E2E_Tenant")
+        db.add(tenant)
+        db.flush()
+        doc = models.Document(
+            tenant_id=tenant.id,
+            name="2026_Enterprise_SLA_Policy.pdf",
+            file_type="PDF",
+            size=256,
+            status="Completed",
+            version=1,
+            embedding_model="all-MiniLM-L6-v2",
+            is_deleted=False,
+        )
+        db.add(doc)
+        db.flush()
+
+        chunker = SemanticHierarchicalChunker(target_chunk_size=120, chunk_overlap=20)
+        table_md = "\n".join([
+            "# SLA Response Tiers",
+            "| Severity | Response Time | Credit |",
+            "| --- | --- | --- |",
+            "| P1 Critical | 15 minutes | 25% monthly fee |",
+            "| P2 High | 1 hour | 10% monthly fee |",
+            "| P3 Medium | 4 hours | 5% monthly fee |",
+        ])
+        _, children = chunker.chunk_raw_text(
+            table_md, document_id=doc.id, document_name=doc.name, page_number=4
+        )
+        db_chunks = []
+        all_indexed = []
+        all_metas = []
+        for idx, c in enumerate(children):
+            db_c = models.DocumentChunk(
+                document_id=doc.id,
+                content=c.content,
+                chunk_index=idx,
+                page_number=c.page_number,
+                content_type=c.content_type,
+                section_heading=c.section_heading,
+                hierarchy_level=1,
+            )
+            db.add(db_c)
+            db.flush()
+            db_chunks.append(db_c)
+            all_indexed.append(c.indexed_content or c.content)
+            all_metas.append({
+                "chunk_id": db_c.id,
+                "document_id": doc.id,
+                "version": 1,
+                "raw_content": c.content,
+            })
+        db.commit()
+
+        mgr = IndexGenerationManager(tenant.id, "all-MiniLM-L6-v2", base_dir="vector_store")
+        mgr.build_and_publish_generation(emb, all_indexed, all_metas, [])
+
+        hits = chat_router.retrieve_rag_chunks(
+            "What is the P1 Critical response time and credit?",
+            tenant_id=tenant.id,
+            db=db,
+            top_k=5,
+        )
+        assert len(hits) >= 1
+        assert "15 minutes" in hits[0]["content"]
+        assert not hits[0]["content"].startswith("[Document:")
+
+        abstain_hits = chat_router.retrieve_rag_chunks(
+            "Who won the 1998 World Cup?",
+            tenant_id=tenant.id,
+            db=db,
+            top_k=5,
+        )
+        assert abstain_hits == []
+    finally:
+        db.close()
