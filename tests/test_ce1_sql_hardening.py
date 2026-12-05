@@ -338,3 +338,61 @@ def test_semantic_lint_nullif_date_trunc_and_groupby():
     # 3. Missing GROUP BY column returns error for LLM retry
     _, gb_errs, _ = lint_sql_semantics("SELECT region, SUM(total_amount) FROM orders", "postgres")
     assert len(gb_errs) >= 1 and "GROUP BY" in gb_errs[0]
+
+
+def test_zero_row_repair_recovers_coded_enum_without_probing_pii(isolated_db: Session, tmp_path: Path, monkeypatch):
+    from services.sql_agent import SQLAgent
+    from services.sql_engine import execute_sql_with_zero_row_repair
+
+    _, ns_conn, _ = _create_ce_tenant_with_catalog(isolated_db, tmp_path / "ns", "northstar", "northstar_ops", True)
+    _, mv_conn, _ = _create_ce_tenant_with_catalog(isolated_db, tmp_path / "mv", "medvista", "medvista_clinical_ops", True)
+
+    # 1. NorthStar: initial SQL filters state_code = 'California' (0 rows) -> repair uses 'CA' and returns rows
+    repaired_calls = []
+
+    def fake_gen(**kw):
+        repaired_calls.append(kw["prompt"])
+        return "```sql\nSELECT COUNT(*) AS cnt FROM customers WHERE state_code = 'CA'\n```\nExplanation: Count CA customers."
+
+    monkeypatch.setattr("services.sql_agent.llm_gateway.generate_sync", fake_gen)
+    nl_res = {
+        "sql": "SELECT COUNT(*) AS cnt FROM customers WHERE state_code = 'California'",
+        "explanation": "Initial query",
+        "attempts": 1,
+        "corrections_made": False,
+        "status": "success",
+    }
+    exec_res, updated_nl = execute_sql_with_zero_row_repair(
+        ns_conn,
+        nl_res,
+        "How many customers in California?",
+        db_session=isolated_db,
+        allowed_tables=["customers"],
+    )
+    assert len(repaired_calls) == 1
+    assert "CA" in repaired_calls[0]
+    assert updated_nl["corrections_made"] is True
+    assert exec_res["rows"][0]["cnt"] >= 1
+
+    # 2. Widget allowed_tables guard: if repair attempts an unpermitted table, it is blocked
+    monkeypatch.setattr(
+        "services.sql_agent.SQLAgent.run",
+        lambda self, **kw: {"sql": "SELECT COUNT(*) AS cnt FROM orders", "status": "success", "explanation": ""},
+    )
+    with pytest.raises(ValueError, match="not permitted"):
+        execute_sql_with_zero_row_repair(
+            ns_conn,
+            nl_res,
+            "How many customers in California?",
+            db_session=isolated_db,
+            allowed_tables=["customers"],
+        )
+
+    # 3. MedVista: equality filter on is_pii=True column (ssn) triggers 0 probes and 0 repair attempts
+    agent = SQLAgent()
+    mismatches = agent.diagnose_zero_row_filters(
+        mv_conn,
+        "SELECT id FROM patients WHERE ssn = '000-00-0000'",
+        db_session=isolated_db,
+    )
+    assert mismatches == []

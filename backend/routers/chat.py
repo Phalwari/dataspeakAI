@@ -1402,7 +1402,16 @@ def chat_endpoint(
                 gen_sql = nl_res["sql"]
                 try:
                     _sql_t0 = time.monotonic()
-                    exec_res = execute_safe_sql(db_conn, gen_sql, max_rows=100)
+                    from services.sql_engine import execute_sql_with_zero_row_repair
+                    exec_res, nl_res = execute_sql_with_zero_row_repair(
+                        db_conn, nl_res, user_query, db_session=db, max_rows=100
+                    )
+                    gen_sql = nl_res["sql"]
+                    msg_metadata["sql_agent"] = {
+                        "attempts": nl_res.get("attempts", 1),
+                        "corrections_made": nl_res.get("corrections_made", False),
+                        "database_id": db_conn.id,
+                    }
                     _sql_elapsed = (time.monotonic() - _sql_t0) * 1000.0
                     trace_builder.record_stage(
                         "mongo_ms" if getattr(db_conn, "db_type", "") == "mongodb" else "sql_ms",
@@ -1626,7 +1635,15 @@ def chat_endpoint(
             }
             if not nl_res.get("error"):
                 try:
-                    exec_res = execute_safe_sql(db_conn, nl_res["sql"], max_rows=50)
+                    from services.sql_engine import execute_sql_with_zero_row_repair
+                    exec_res, nl_res = execute_sql_with_zero_row_repair(
+                        db_conn, nl_res, user_query, db_session=db, max_rows=50
+                    )
+                    msg_metadata["sql_agent"] = {
+                        "attempts": nl_res.get("attempts", 1),
+                        "corrections_made": nl_res.get("corrections_made", False),
+                        "database_id": db_conn.id,
+                    }
                     sql_response_obj = schemas.NLQueryResponse(
                         query=user_query,
                         generated_sql=nl_res["sql"],

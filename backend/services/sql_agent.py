@@ -816,6 +816,130 @@ class SQLAgent:
             "error": last_error or "Max correction attempts exceeded."
         }
 
+    def diagnose_zero_row_filters(
+        self,
+        db_conn: models.DatabaseConnection,
+        sql_query: str,
+        db_session: Optional[Session] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Inspect WHERE equality predicates on non-PII columns when a query yields 0 rows.
+        Checks cached ColumnMetadata.sample_data first, or runs at most 1 bounded
+        SELECT DISTINCT probe (LIMIT 25) per uncached non-PII column. Never probes PII columns.
+        """
+        import sqlglot
+        from sqlglot import exp
+        from services.schema_profiler import is_pii_column_name
+        from services.query_builder import quote_ident
+        from services.sql_engine import get_pooled_engine
+
+        if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
+            return []
+
+        dialect = getattr(db_conn, "db_type", None)
+        parsed = None
+        for d in [dialect, "postgres", "mysql", "sqlite", None]:
+            try:
+                parsed = sqlglot.parse_one(sql_query, read=d)
+                if parsed is not None:
+                    break
+            except Exception:
+                continue
+        if parsed is None:
+            return []
+
+        # Build alias -> physical table map
+        aliases: Dict[str, str] = {}
+        from_tables: List[str] = []
+        for tbl in parsed.find_all(exp.Table):
+            t_name = tbl.name.lower().strip().split(".")[-1]
+            if not t_name:
+                continue
+            from_tables.append(t_name)
+            aliases[t_name] = t_name
+            if tbl.alias:
+                aliases[tbl.alias.lower().strip()] = t_name
+
+        # Load catalog metadata for PII checks and cached sample_data
+        col_meta_map: Dict[Tuple[str, str], Any] = {}
+        if db_session and getattr(db_conn, "id", None):
+            schemas = (
+                db_session.query(models.DatabaseSchema)
+                .filter(models.DatabaseSchema.connection_id == db_conn.id)
+                .all()
+            )
+            schema_ids = [s.id for s in schemas]
+            if schema_ids:
+                for t_row in (
+                    db_session.query(models.TableMetadata)
+                    .filter(models.TableMetadata.schema_id.in_(schema_ids))
+                    .all()
+                ):
+                    t_low = t_row.table_name.lower().strip()
+                    for c_row in t_row.columns:
+                        col_meta_map[(t_low, c_row.column_name.lower().strip())] = c_row
+
+        mismatches: List[Dict[str, Any]] = []
+        probes_run = 0
+        for eq in parsed.find_all(exp.EQ):
+            if eq.find_ancestor(exp.Where) is None:
+                continue
+            col_node, lit_node = None, None
+            if isinstance(eq.left, exp.Column) and isinstance(eq.right, exp.Literal):
+                col_node, lit_node = eq.left, eq.right
+            elif isinstance(eq.right, exp.Column) and isinstance(eq.left, exp.Literal):
+                col_node, lit_node = eq.right, eq.left
+            elif isinstance(eq.left, exp.Lower) and isinstance(eq.left.this, exp.Column) and isinstance(eq.right, exp.Literal):
+                col_node, lit_node = eq.left.this, eq.right
+            if col_node is None or lit_node is None or not lit_node.is_string:
+                continue
+
+            col_name = col_node.name.lower().strip()
+            lit_val = str(lit_node.this)
+            qual = (col_node.table or "").lower().strip()
+            tbl_name = aliases.get(qual, qual) if qual else (from_tables[0] if len(from_tables) == 1 else "")
+            if not tbl_name:
+                # Try matching column across referenced tables
+                for candidate_t in from_tables:
+                    if (candidate_t, col_name) in col_meta_map:
+                        tbl_name = candidate_t
+                        break
+            if not tbl_name:
+                continue
+
+            if is_pii_column_name(col_name):
+                continue
+            c_meta = col_meta_map.get((tbl_name, col_name))
+            if c_meta is not None and getattr(c_meta, "is_pii", False):
+                continue
+
+            distinct_vals: List[str] = []
+            if c_meta is not None and isinstance(c_meta.sample_data, list) and len(c_meta.sample_data) > 0:
+                distinct_vals = [str(v) for v in c_meta.sample_data]
+            elif probes_run < 1:
+                probes_run += 1
+                try:
+                    d_low = str(dialect or "").lower()
+                    q_tbl = quote_ident(tbl_name, d_low)
+                    q_col = quote_ident(col_name, d_low)
+                    probe_sql = f"SELECT DISTINCT {q_col} FROM {q_tbl} WHERE {q_col} IS NOT NULL LIMIT 25"
+                    engine = get_pooled_engine(db_conn)
+                    with engine.connect() as conn:
+                        rows = conn.execute(text(probe_sql)).fetchall()
+                        distinct_vals = [str(r[0]).strip() for r in rows if r[0] is not None and str(r[0]).strip()]
+                except Exception:
+                    distinct_vals = []
+
+            if distinct_vals and lit_val not in distinct_vals:
+                mismatches.append({
+                    "table": tbl_name,
+                    "column": col_name,
+                    "queried_value": lit_val,
+                    "actual_values": distinct_vals[:25],
+                })
+
+        return mismatches
+
 
 # Global SQLAgent instance
 sql_agent = SQLAgent(max_attempts=3)

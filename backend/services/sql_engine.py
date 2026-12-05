@@ -820,3 +820,77 @@ def execute_safe_sql(
         raise RuntimeError(
             f"Database execution timeout exceeded (10s dialect statement limit / {int(timeout_ceiling)}s watchdog for {db_type})"
         )
+
+
+def _is_effectively_empty_result(exec_res: Dict[str, Any]) -> bool:
+    if exec_res.get("row_count", 0) == 0:
+        return True
+    rows = exec_res.get("rows") or []
+    if len(rows) == 1 and len(rows[0]) == 1:
+        val = next(iter(rows[0].values()))
+        if val is None or val == 0 or val == 0.0:
+            return True
+    return False
+
+
+def execute_sql_with_zero_row_repair(
+    db_conn: models.DatabaseConnection,
+    nl_res: Dict[str, Any],
+    user_question: str,
+    db_session=None,
+    allowed_tables: Optional[List[str]] = None,
+    max_rows: int = 100,
+    timeout_ceiling: float = 12.0,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """
+    Execute SQL via execute_safe_sql and, if 0 rows (or 0 scalar aggregate) return due to
+    a non-PII filter-value mismatch, run 1 bounded SQLAgent repair attempt and re-execute.
+    Re-validates allowed_tables via validate_widget_sql() when allowed_tables is provided.
+    """
+    gen_sql = nl_res.get("sql", "")
+    exec_res = execute_safe_sql(db_conn, gen_sql, max_rows=max_rows, timeout_ceiling=timeout_ceiling)
+    if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
+        return exec_res, nl_res
+    if not _is_effectively_empty_result(exec_res):
+        return exec_res, nl_res
+
+    from services.sql_agent import SQLAgent
+    agent = SQLAgent(max_attempts=1)
+    mismatches = agent.diagnose_zero_row_filters(db_conn, gen_sql, db_session=db_session)
+    if not mismatches:
+        return exec_res, nl_res
+
+    hint_lines = [
+        f"- {m['table']}.{m['column']} had 0 matches for '{m['queried_value']}'; actual values include {m['actual_values']}"
+        for m in mismatches
+    ]
+    repair_question = (
+        f"{user_question}\n\n"
+        "[ZERO-ROW FILTER REPAIR HINT: Previous SQL returned 0 rows. "
+        "Update the WHERE filter to use the exact database code(s) below:]\n"
+        + "\n".join(hint_lines)
+        + f"\nPrevious SQL: {gen_sql}"
+    )
+    repaired_res = agent.run(
+        db_conn=db_conn,
+        user_question=repair_question,
+        db_session=db_session,
+        tenant_id=getattr(db_conn, "tenant_id", None),
+        allowed_tables=allowed_tables,
+    )
+    repaired_sql = repaired_res.get("sql", "")
+    if repaired_res.get("status") != "success" or not repaired_sql:
+        return exec_res, nl_res
+
+    if allowed_tables is not None:
+        is_valid, err = validate_widget_sql(repaired_sql, allowed_tables=allowed_tables)
+        if not is_valid:
+            raise ValueError(f"Widget SQL Guardrail Violation: {err}")
+
+    repaired_exec = execute_safe_sql(db_conn, repaired_sql, max_rows=max_rows, timeout_ceiling=timeout_ceiling)
+    updated_nl = dict(nl_res)
+    updated_nl["sql"] = repaired_sql
+    updated_nl["explanation"] = repaired_res.get("explanation") or nl_res.get("explanation", "")
+    updated_nl["attempts"] = int(nl_res.get("attempts", 1)) + 1
+    updated_nl["corrections_made"] = True
+    return repaired_exec, updated_nl

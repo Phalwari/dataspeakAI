@@ -619,7 +619,15 @@ def process_widget_chat(
                     elif gen_sql:
                         try:
                             with trace_builder.stage("sql_ms"):
-                                exec_res = execute_safe_sql(db_conn, gen_sql, max_rows=50)
+                                from services.sql_engine import execute_sql_with_zero_row_repair
+                                exec_res, nl_res = execute_sql_with_zero_row_repair(
+                                    db_conn,
+                                    nl_res,
+                                    user_query,
+                                    db_session=db,
+                                    allowed_tables=widget_key.allowed_tables,
+                                    max_rows=50,
+                                )
                             sql_executed = True
                             route_type = "sql"
 
