@@ -549,3 +549,261 @@ def test_orchestrator_enum_check_enforces_allowed_tables(isolated_db, tmp_path: 
     assert len(result.steps) == 1
     assert "not permitted" in result.steps[0].summary.lower()
     assert "DELIVERED" not in result.steps[0].summary
+
+
+def test_loop_safety_canonical_dedup(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-B-T02: Canonical (tool_name, normalized_args) deduplication blocks identical repeat calls."""
+    from services.hybrid_agent_service import HybridAgentOrchestrator
+    from services.llm_generation_service import llm_gateway
+    import routers.chat as chat_router
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    cloudpulse = tenants["cloudpulse"]
+    user = _get_tenant_user(isolated_db, cloudpulse.id)
+
+    planner_responses = iter([
+        json.dumps({
+            "action": "tool",
+            "tool": "search_knowledge_base",
+            "args": {"query": "SLA Policy", "top_k": 4},
+            "thought": "Search SLA Policy",
+        }),
+        json.dumps({
+            "action": "tool",
+            "tool": "search_knowledge_base",
+            "args": {"top_k": 4, "query": "  sla policy  "},
+            "thought": "Repeat with different casing/whitespace/key order",
+        }),
+        json.dumps({
+            "action": "finish",
+            "thought": "Done after dedup",
+        }),
+    ])
+    monkeypatch.setattr(llm_gateway, "generate_sync", lambda *args, **kwargs: next(planner_responses))
+
+    rag_calls = []
+
+    def fake_retrieve(query, tenant_id, db, top_k=5, **kwargs):
+        rag_calls.append((query, top_k))
+        return [
+            {
+                "id": "cp_sla_dedup",
+                "content": "Enterprise SLA Policy: 99.9% uptime guarantee.",
+                "score": 0.9,
+                "metadata": {"source": "Enterprise_SLA_Policy.pdf", "chunk_id": 301},
+            }
+        ]
+
+    monkeypatch.setattr(chat_router, "retrieve_rag_chunks", fake_retrieve)
+
+    orch = HybridAgentOrchestrator(max_steps=4, deadline_seconds=20.0)
+    result = orch.run(
+        query="What is our SLA policy?",
+        tenant_id=cloudpulse.id,
+        db=isolated_db,
+        current_user=user,
+    )
+
+    assert len(rag_calls) == 1
+    assert len(result.steps) == 2
+    assert result.steps[0].status == "completed"
+    assert result.steps[1].status == "duplicate_blocked"
+    assert result.truncated is False
+
+
+def test_loop_safety_user_database_access_rbac(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-B-T02: Non-admin UserDatabaseAccess blocks unauthorized DBs across all DB tools."""
+    from services.hybrid_agent_service import HybridAgentOrchestrator
+    from services.llm_generation_service import llm_gateway
+    import services.sql_engine as sql_engine
+    import services.mongo_query as mongo_query
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    cloudpulse = tenants["cloudpulse"]
+
+    billing_user = (
+        isolated_db.query(models.User)
+        .filter(
+            models.User.tenant_id == cloudpulse.id,
+            models.User.email == "billing@cloudpulse.io",
+        )
+        .first()
+    )
+    assert billing_user is not None
+
+    mongo_conn = (
+        isolated_db.query(models.DatabaseConnection)
+        .filter(
+            models.DatabaseConnection.tenant_id == cloudpulse.id,
+            models.DatabaseConnection.name == "cloudpulse_telemetry",
+        )
+        .first()
+    )
+    assert mongo_conn is not None
+
+    planner_responses = iter([
+        json.dumps({
+            "action": "tool",
+            "tool": "query_structured_source",
+            "args": {"question": "Count error events", "database_id": mongo_conn.id},
+            "thought": "Try unauthorized MongoDB",
+        }),
+        json.dumps({
+            "action": "tool",
+            "tool": "check_column_enum_values",
+            "args": {"table_name": "product_events", "column_name": "event_type", "database_id": mongo_conn.id},
+            "thought": "Try unauthorized enum check",
+        }),
+        json.dumps({
+            "action": "tool",
+            "tool": "lookup_glossary_and_joins",
+            "args": {"terms": ["event"], "database_id": mongo_conn.id},
+            "thought": "Try unauthorized glossary lookup",
+        }),
+        json.dumps({"action": "finish", "thought": "Blocked"}),
+    ])
+    monkeypatch.setattr(llm_gateway, "generate_sync", lambda *args, **kwargs: next(planner_responses))
+
+    mongo_calls = []
+    sql_gen_calls = []
+    monkeypatch.setattr(
+        mongo_query,
+        "execute_mongo_query",
+        lambda *args, **kwargs: mongo_calls.append(args) or {"rows": [], "columns": [], "row_count": 0},
+    )
+    monkeypatch.setattr(
+        sql_engine,
+        "generate_sql_from_nl",
+        lambda *args, **kwargs: sql_gen_calls.append(args) or {"sql": "db.product_events.find({})"},
+    )
+
+    orch = HybridAgentOrchestrator(max_steps=4, deadline_seconds=20.0)
+    result = orch.run(
+        query="Show product_events error counts",
+        tenant_id=cloudpulse.id,
+        db=isolated_db,
+        current_user=billing_user,
+    )
+
+    assert len(mongo_calls) == 0
+    assert len(sql_gen_calls) == 0
+    assert len(result.steps) == 3
+    for step in result.steps:
+        assert step.status in ("error", "blocked")
+        assert "product_events" not in step.summary or "not permitted" in step.summary.lower()
+        assert "sample values" not in step.summary.lower()
+    assert len(result.sql_results) == 0
+
+
+def test_loop_safety_quota_and_step_deadline_partial_synthesis(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-B-T02: Budget guard, max_steps=4, and deadline=0.0 stop safely with partial synthesis."""
+    from services.hybrid_agent_service import HybridAgentOrchestrator, _default_budget_guard
+    from services.llm_generation_service import llm_gateway
+    import routers.chat as chat_router
+    import services.usage_ledger_service as usage_ledger_service
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    cloudpulse = tenants["cloudpulse"]
+    user = _get_tenant_user(isolated_db, cloudpulse.id)
+
+    monkeypatch.setattr(
+        chat_router,
+        "retrieve_rag_chunks",
+        lambda query, tenant_id, db, top_k=5, **kwargs: [
+            {
+                "id": f"chunk_{query}",
+                "content": f"Evidence for {query}",
+                "score": 0.88,
+                "metadata": {"source": "Enterprise_SLA_Policy.pdf", "chunk_id": 401},
+            }
+        ],
+    )
+
+    # (a) budget_guard returns True on step 1, False on step 2
+    planner_a = iter([
+        json.dumps({
+            "action": "tool",
+            "tool": "search_knowledge_base",
+            "args": {"query": "SLA uptime", "top_k": 3},
+            "thought": "Step 1",
+        }),
+        json.dumps({
+            "action": "tool",
+            "tool": "search_knowledge_base",
+            "args": {"query": "SLA credits", "top_k": 3},
+            "thought": "Step 2 should not run",
+        }),
+    ])
+    monkeypatch.setattr(llm_gateway, "generate_sync", lambda *args, **kwargs: next(planner_a))
+
+    guard_calls = iter([True, False])
+    orch = HybridAgentOrchestrator(max_steps=4, deadline_seconds=20.0)
+    res_a = orch.run(
+        query="Summarize SLA uptime and credits",
+        tenant_id=cloudpulse.id,
+        db=isolated_db,
+        current_user=user,
+        budget_guard=lambda: next(guard_calls),
+    )
+    assert len(res_a.steps) == 1
+    assert res_a.truncated is True
+    assert res_a.truncation_reason == "quota_budget_exhausted"
+    assert "partial evidence notice" in res_a.synthesis_prompt.lower()
+    assert "quota_budget_exhausted" in res_a.synthesis_prompt
+
+    # Verify _default_budget_guard read-only checks (unlimited=None, under limit, at limit)
+    monkeypatch.setattr(
+        usage_ledger_service,
+        "get_usage_summary",
+        lambda db, tid, **kw: {"billable_units": 90, "active_reservations": 10},
+    )
+    monkeypatch.setattr(
+        usage_ledger_service,
+        "get_tenant_plan_limits",
+        lambda db, tid: {"billable_units_limit": 100},
+    )
+    assert _default_budget_guard(isolated_db, cloudpulse.id) is False
+
+    monkeypatch.setattr(
+        usage_ledger_service,
+        "get_tenant_plan_limits",
+        lambda db, tid: {"billable_units_limit": None},
+    )
+    assert _default_budget_guard(isolated_db, cloudpulse.id) is True
+
+    # (b) Planner attempts 5 distinct tool calls -> stops at max_steps=4
+    planner_b = iter([
+        json.dumps({
+            "action": "tool",
+            "tool": "search_knowledge_base",
+            "args": {"query": f"query_{i}", "top_k": 2},
+            "thought": f"Step {i}",
+        })
+        for i in range(1, 6)
+    ])
+    monkeypatch.setattr(llm_gateway, "generate_sync", lambda *args, **kwargs: next(planner_b))
+    res_b = orch.run(
+        query="Multi-step query",
+        tenant_id=cloudpulse.id,
+        db=isolated_db,
+        current_user=user,
+        budget_guard=lambda: True,
+    )
+    assert len(res_b.steps) == 4
+    assert res_b.truncated is True
+    assert res_b.truncation_reason == "max_steps_reached"
+    assert "partial evidence notice" in res_b.synthesis_prompt.lower()
+
+    # (c) deadline_seconds=0.0 -> stops immediately with deadline_exceeded
+    orch_zero = HybridAgentOrchestrator(max_steps=4, deadline_seconds=0.0)
+    res_c = orch_zero.run(
+        query="Timed out query",
+        tenant_id=cloudpulse.id,
+        db=isolated_db,
+        current_user=user,
+        budget_guard=lambda: True,
+    )
+    assert len(res_c.steps) == 0
+    assert res_c.truncated is True
+    assert res_c.truncation_reason == "deadline_exceeded"
+

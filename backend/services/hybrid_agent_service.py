@@ -91,6 +91,67 @@ class HybridAgentResult(BaseModel):
 # Helpers
 # ---------------------------------------------------------------------------
 
+def _normalize_tool_args(value: Any) -> Any:
+    if isinstance(value, str):
+        return " ".join(value.split()).lower()
+    if isinstance(value, dict):
+        return {
+            str(k): _normalize_tool_args(v)
+            for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))
+        }
+    if isinstance(value, (list, tuple)):
+        return [_normalize_tool_args(v) for v in value]
+    return value
+
+
+def _canonical_tool_key(tool_name: str, args: Dict[str, Any]) -> str:
+    normalized = _normalize_tool_args(args or {})
+    return f"{(tool_name or '').strip().lower()}:{json.dumps(normalized, sort_keys=True, separators=(',', ':'), default=str)}"
+
+
+def _resolve_authorized_databases(
+    db: Session,
+    current_user: Any,
+    tenant_id: int,
+) -> List[models.DatabaseConnection]:
+    base_q = db.query(models.DatabaseConnection).filter(
+        models.DatabaseConnection.tenant_id == tenant_id
+    )
+    if current_user is None:
+        return base_q.order_by(models.DatabaseConnection.id.asc()).all()
+
+    is_platform_admin = bool(getattr(current_user, "is_platform_admin", False))
+    role = str(getattr(current_user, "role", "") or "").strip().lower()
+    if is_platform_admin or role in ("admin", "superadmin"):
+        return base_q.order_by(models.DatabaseConnection.id.asc()).all()
+
+    return (
+        base_q.join(
+            models.UserDatabaseAccess,
+            models.DatabaseConnection.id == models.UserDatabaseAccess.database_id,
+        )
+        .filter(models.UserDatabaseAccess.user_id == current_user.id)
+        .order_by(models.DatabaseConnection.id.asc())
+        .all()
+    )
+
+
+def _default_budget_guard(db: Session, tenant_id: int) -> bool:
+    """Read-only check of monthly billable_units + active_reservations against tenant limit."""
+    from services import usage_ledger_service
+
+    limits = usage_ledger_service.get_tenant_plan_limits(db, tenant_id)
+    limit = limits.get("billable_units_limit")
+    if limit is None:
+        return True
+    summary = usage_ledger_service.get_usage_summary(db, tenant_id)
+    used = int(summary.get("billable_units") or 0)
+    reserved = int(
+        summary.get("active_reservations", summary.get("active_reserved_units", 0)) or 0
+    )
+    return (used + reserved) < int(limit)
+
+
 def _strip_json_fences(raw: str) -> str:
     text = (raw or "").strip()
     text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
@@ -210,7 +271,7 @@ class HybridAgentOrchestrator:
 
     def __init__(self, max_steps: int = 4, deadline_seconds: float = 20.0):
         self.max_steps = max(1, int(max_steps))
-        self.deadline_seconds = max(1.0, float(deadline_seconds))
+        self.deadline_seconds = max(0.0, float(deadline_seconds))
 
     def _resolve_database_connection(
         self,
@@ -218,11 +279,18 @@ class HybridAgentOrchestrator:
         tenant_id: int,
         database_id: Optional[int],
         question: str,
+        authorized_db_ids: Optional[set] = None,
     ) -> Optional[models.DatabaseConnection]:
+        if authorized_db_ids is not None and not authorized_db_ids:
+            return None
         base_q = db.query(models.DatabaseConnection).filter(
             models.DatabaseConnection.tenant_id == tenant_id
         )
+        if authorized_db_ids is not None:
+            base_q = base_q.filter(models.DatabaseConnection.id.in_(authorized_db_ids))
         if database_id is not None:
+            if authorized_db_ids is not None and database_id not in authorized_db_ids:
+                return None
             return base_q.filter(models.DatabaseConnection.id == database_id).first()
 
         conns = base_q.order_by(models.DatabaseConnection.id.asc()).all()
@@ -288,12 +356,19 @@ class HybridAgentOrchestrator:
         structured_context_text: str,
         sql_results: List[Dict[str, Any]],
         structured_evidence_chunks: List[Dict[str, Any]],
+        authorized_db_ids: Optional[set] = None,
     ) -> Tuple[str, str, Optional[str], Optional[int], Optional[Dict[str, Any]]]:
         from services.sql_engine import generate_sql_from_nl, execute_sql_with_zero_row_repair
         from services.mongo_query import execute_mongo_query
 
         target_db_id = args.database_id if args.database_id is not None else preferred_database_id
-        db_conn = self._resolve_database_connection(db, tenant_id, target_db_id, args.question)
+        db_conn = self._resolve_database_connection(
+            db,
+            tenant_id,
+            target_db_id,
+            args.question,
+            authorized_db_ids=authorized_db_ids,
+        )
         if db_conn is None:
             msg = "No accessible database connection found for this tenant."
             return msg, msg, None, None, None
@@ -374,6 +449,7 @@ class HybridAgentOrchestrator:
         db: Session,
         preferred_database_id: Optional[int],
         glossary_notes: List[str],
+        authorized_db_ids: Optional[set] = None,
     ) -> str:
         target_db_id = args.database_id if args.database_id is not None else preferred_database_id
 
@@ -388,6 +464,16 @@ class HybridAgentOrchestrator:
                     models.GlossaryTerm.connection_id.is_(None),
                 )
             )
+        elif authorized_db_ids is not None:
+            if authorized_db_ids:
+                term_q = term_q.filter(
+                    or_(
+                        models.GlossaryTerm.connection_id.in_(authorized_db_ids),
+                        models.GlossaryTerm.connection_id.is_(None),
+                    )
+                )
+            else:
+                term_q = term_q.filter(models.GlossaryTerm.connection_id.is_(None))
         all_terms = term_q.order_by(models.GlossaryTerm.term.asc()).limit(50).all()
 
         filter_words = [t.strip().lower() for t in (args.terms or []) if t and t.strip()]
@@ -410,7 +496,14 @@ class HybridAgentOrchestrator:
         )
         if target_db_id is not None:
             join_q = join_q.filter(models.ApprovedJoin.connection_id == target_db_id)
-        joins = join_q.limit(30).all()
+            joins = join_q.limit(30).all()
+        elif authorized_db_ids is not None:
+            if authorized_db_ids:
+                joins = join_q.filter(models.ApprovedJoin.connection_id.in_(authorized_db_ids)).limit(30).all()
+            else:
+                joins = []
+        else:
+            joins = join_q.limit(30).all()
 
         parts: List[str] = []
         for gt in matched_terms[:15]:
@@ -435,12 +528,17 @@ class HybridAgentOrchestrator:
         db: Session,
         preferred_database_id: Optional[int],
         allowed_tables: Optional[List[str]] = None,
+        authorized_db_ids: Optional[set] = None,
     ) -> str:
         if allowed_tables is not None:
             allowed_set = {t.strip().lower() for t in allowed_tables if t and t.strip()}
             if args.table_name.strip().lower() not in allowed_set:
                 return f"Access to table '{args.table_name}' is not permitted."
+        if authorized_db_ids is not None and not authorized_db_ids:
+            return "No accessible database connection found for this account."
         target_db_id = args.database_id if args.database_id is not None else preferred_database_id
+        if target_db_id is not None and authorized_db_ids is not None and target_db_id not in authorized_db_ids:
+            return f"Access to database_id={target_db_id} is not permitted for your account."
         q = (
             db.query(models.ColumnMetadata)
             .join(models.TableMetadata, models.ColumnMetadata.table_id == models.TableMetadata.id)
@@ -452,6 +550,8 @@ class HybridAgentOrchestrator:
                 models.ColumnMetadata.column_name == args.column_name,
             )
         )
+        if authorized_db_ids is not None:
+            q = q.filter(models.DatabaseConnection.id.in_(authorized_db_ids))
         if target_db_id is not None:
             q = q.filter(models.DatabaseConnection.id == target_db_id)
 
@@ -510,6 +610,7 @@ class HybridAgentOrchestrator:
         steps: List[HybridAgentStep] = []
         retrieved_chunks: List[Dict[str, Any]] = []
         seen_chunk_keys: set = set()
+        seen_tool_keys: set = set()
         sql_results: List[Dict[str, Any]] = []
         structured_evidence_chunks: List[Dict[str, Any]] = []
         glossary_notes: List[str] = []
@@ -518,13 +619,20 @@ class HybridAgentOrchestrator:
         truncated = False
         truncation_reason: Optional[str] = None
 
-        conns = (
-            db.query(models.DatabaseConnection)
-            .filter(models.DatabaseConnection.tenant_id == tenant_id)
-            .order_by(models.DatabaseConnection.id.asc())
-            .all()
+        conns = _resolve_authorized_databases(db, current_user, tenant_id)
+        authorized_db_ids = {c.id for c in conns}
+        effective_preferred_db_id = (
+            preferred_database_id
+            if (preferred_database_id is None or preferred_database_id in authorized_db_ids)
+            else None
         )
         db_list_summary = ", ".join(f"{c.id}:{c.name}({c.db_type})" for c in conns)
+
+        effective_budget_guard = (
+            budget_guard
+            if budget_guard is not None
+            else (lambda: _default_budget_guard(db, tenant_id))
+        )
 
         finished_cleanly = False
         for step_num in range(1, self.max_steps + 1):
@@ -532,9 +640,9 @@ class HybridAgentOrchestrator:
                 truncated = True
                 truncation_reason = "deadline_exceeded"
                 break
-            if budget_guard is not None and not budget_guard():
+            if not effective_budget_guard():
                 truncated = True
-                truncation_reason = "budget_exhausted"
+                truncation_reason = "quota_budget_exhausted"
                 break
 
             planner_prompt = self._build_planner_prompt(
@@ -597,6 +705,71 @@ class HybridAgentOrchestrator:
                 break
 
             args_dict = parsed_args.model_dump()
+            canon_key = _canonical_tool_key(tool_name, args_dict)
+            if canon_key in seen_tool_keys:
+                dup_summary = (
+                    f"Duplicate tool call blocked for {tool_name}; "
+                    "choose different arguments, another tool, or 'finish'."
+                )
+                steps.append(
+                    HybridAgentStep(
+                        step=step_num,
+                        tool=tool_name,
+                        status="duplicate_blocked",
+                        summary=dup_summary,
+                        duration_ms=0.0,
+                        args=args_dict,
+                    )
+                )
+                observations.append(f"Step {step_num} ({tool_name}): {dup_summary}")
+                _emit_step_event(
+                    on_step,
+                    {
+                        "step": step_num,
+                        "tool": tool_name,
+                        "status": "duplicate_blocked",
+                        "summary": dup_summary,
+                        "duration_ms": 0.0,
+                        "args": args_dict,
+                    },
+                )
+                continue
+            seen_tool_keys.add(canon_key)
+
+            if tool_name in (
+                "query_structured_source",
+                "lookup_glossary_and_joins",
+                "check_column_enum_values",
+            ):
+                requested_db_id = getattr(parsed_args, "database_id", None)
+                if requested_db_id is not None and requested_db_id not in authorized_db_ids:
+                    blocked_summary = (
+                        f"Access to database_id={requested_db_id} is not permitted for your account."
+                    )
+                    steps.append(
+                        HybridAgentStep(
+                            step=step_num,
+                            tool=tool_name,
+                            status="blocked",
+                            summary=blocked_summary,
+                            duration_ms=0.0,
+                            args=args_dict,
+                        )
+                    )
+                    observations.append(f"Step {step_num} ({tool_name}): {blocked_summary}")
+                    _emit_step_event(
+                        on_step,
+                        {
+                            "step": step_num,
+                            "tool": tool_name,
+                            "status": "blocked",
+                            "summary": blocked_summary,
+                            "duration_ms": 0.0,
+                            "args": args_dict,
+                        },
+                    )
+                    continue
+
             _emit_step_event(
                 on_step,
                 {"step": step_num, "tool": tool_name, "status": "running", "args": args_dict},
@@ -620,18 +793,24 @@ class HybridAgentOrchestrator:
                         step_num,
                         tenant_id,
                         db,
-                        preferred_database_id,
+                        effective_preferred_db_id,
                         allowed_tables,
                         history_text,
                         structured_context_text,
                         sql_results,
                         structured_evidence_chunks,
+                        authorized_db_ids=authorized_db_ids,
                     )
                     if sql_entry is not None:
                         last_sql_response = sql_entry
                 elif isinstance(parsed_args, LookupGlossaryAndJoinsArgs):
                     summary = self._exec_lookup_glossary_and_joins(
-                        parsed_args, tenant_id, db, preferred_database_id, glossary_notes
+                        parsed_args,
+                        tenant_id,
+                        db,
+                        effective_preferred_db_id,
+                        glossary_notes,
+                        authorized_db_ids=authorized_db_ids,
                     )
                     observation = summary
                 else:
@@ -639,8 +818,9 @@ class HybridAgentOrchestrator:
                         parsed_args,
                         tenant_id,
                         db,
-                        preferred_database_id,
+                        effective_preferred_db_id,
                         allowed_tables=allowed_tables,
+                        authorized_db_ids=authorized_db_ids,
                     )
                     observation = summary
             except Exception as exc:
