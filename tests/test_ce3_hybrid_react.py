@@ -5,8 +5,6 @@ import json
 from pathlib import Path
 from typing import Dict
 
-import pytest
-
 import models
 from scripts.seed_enterprise_tenants import seed_enterprise_tenants
 from services.query_router import QueryRouteDecision, classify_query_route
@@ -112,6 +110,64 @@ def test_router_escalation_fast_path_vs_agentic(isolated_db, tmp_path: Path, mon
     default_dec = QueryRouteDecision("sql", 0.9, "ok", database_id=1)
     assert default_dec.execution_mode == "fast_path"
     assert default_dec.to_dict()["execution_mode"] == "fast_path"
+
+    # 7. Pure SQL queries containing business nouns ("delay", "fee", "tier") stay on sql + fast_path
+    for pure_sql_query in (
+        "How many shipments had a delay?",
+        "Total fee collected",
+        "Count customers by tier",
+    ):
+        pure_sql_dec = classify_query_route(
+            pure_sql_query,
+            tenant_id=northstar.id,
+            db=isolated_db,
+        )
+        assert pure_sql_dec.route_type == "sql", f"Unexpected route for '{pure_sql_query}': {pure_sql_dec.to_dict()}"
+        assert pure_sql_dec.execution_mode == "fast_path"
+
+    # 8. Shared db_type across multiple connections does not trigger multi-DB hybrid escalation
+    pg_tenant = models.Tenant(name="Dual Postgres Corp")
+    isolated_db.add(pg_tenant)
+    isolated_db.flush()
+    pg_sales = models.DatabaseConnection(
+        tenant_id=pg_tenant.id,
+        name="sales_warehouse",
+        db_type="postgresql",
+        database="sales_db",
+    )
+    pg_hr = models.DatabaseConnection(
+        tenant_id=pg_tenant.id,
+        name="hr_portal",
+        db_type="postgresql",
+        database="hr_db",
+    )
+    doc = models.Document(
+        tenant_id=pg_tenant.id,
+        name="handbook.pdf",
+        size=512,
+        file_type="pdf",
+        status="Completed",
+    )
+    isolated_db.add_all([pg_sales, pg_hr, doc])
+    isolated_db.flush()
+    sales_schema = models.DatabaseSchema(connection_id=pg_sales.id, schema_name="public")
+    hr_schema = models.DatabaseSchema(connection_id=pg_hr.id, schema_name="public")
+    isolated_db.add_all([sales_schema, hr_schema])
+    isolated_db.flush()
+    isolated_db.add_all([
+        models.TableMetadata(schema_id=sales_schema.id, table_name="orders"),
+        models.TableMetadata(schema_id=hr_schema.id, table_name="employees"),
+    ])
+    isolated_db.commit()
+
+    shared_type_dec = classify_query_route(
+        "How many orders are in postgres?",
+        tenant_id=pg_tenant.id,
+        db=isolated_db,
+    )
+    assert shared_type_dec.route_type == "sql"
+    assert shared_type_dec.execution_mode == "fast_path"
+    assert shared_type_dec.database_id == pg_sales.id
 
 
 def test_router_escalation_benchmark_accuracy(isolated_db, tmp_path: Path, monkeypatch):

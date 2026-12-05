@@ -22,13 +22,13 @@ SQL_KEYWORDS = {
 RAG_KEYWORDS = {
     "document", "documents", "doc", "docs", "pdf", "file", "policy", "guideline", "guidelines",
     "manual", "contract", "clause", "section", "paragraph", "article", "report", "overview",
-    "summarize", "summary", "what does", "according to", "explain the", "handbook", "procedure",
-    "notes", "playbook", "sop", "agreement", "schedule", "rate table", "rate tables", "faq",
-    "rule", "rules", "tier", "tiers", "penalty", "penalties", "reimbursement", "prior auth",
-    "uptime", "credit", "threshold", "approval", "approves", "disruption", "hipaa", "soc2",
-    "asc 606", "multiplier", "return window", "operating hours", "support plans",
-    "freight rates", "transit", "shortfall", "delay", "delays", "late delivery",
-    "reschedule", "fee", "port"
+    "summarize", "summary", "what does", "according to", "based on", "explain the", "handbook", "procedure",
+    "notes", "playbook", "sop", "agreement", "rate table", "rate tables", "faq",
+    "reimbursement", "prior auth", "uptime target", "enterprise credit", "penalty tier",
+    "approval limits", "disruption", "hipaa", "soc2", "asc 606", "pay multiplier",
+    "return window", "operating hours", "support plans", "freight rates", "transit sla",
+    "late delivery penalty", "delay penalties", "port disruption", "port delays", "port delay",
+    "policy docs", "explain the shortfall"
 }
 
 POLICY_RULE_REGEX = re.compile(
@@ -141,6 +141,7 @@ def _connection_match_score(
     conn: models.DatabaseConnection,
     query: str,
     ignored_tokens: Optional[Set[str]] = None,
+    ignored_db_types: Optional[Set[str]] = None,
 ) -> int:
     """Score explicit source references without relying on the full display name."""
     q_lower = query.lower()
@@ -158,7 +159,7 @@ def _connection_match_score(
         "mongodb": {"mongodb", "mongo"},
         "sqlite": {"sqlite"},
     }
-    if q_tokens.intersection(type_aliases.get(db_type, {db_type})):
+    if db_type not in (ignored_db_types or set()) and q_tokens.intersection(type_aliases.get(db_type, {db_type})):
         score += 6
     return score
 
@@ -168,8 +169,10 @@ def find_explicit_database_matches(
     connections: List[models.DatabaseConnection]
 ) -> List[models.DatabaseConnection]:
     shared_tokens: Set[str] = set()
+    shared_db_types: Set[str] = set()
     if len(connections) > 1:
         token_counts: Dict[str, int] = {}
+        db_type_counts: Dict[str, int] = {}
         for conn in connections:
             conn_tokens = {
                 t
@@ -178,9 +181,22 @@ def find_explicit_database_matches(
             }
             for token in conn_tokens:
                 token_counts[token] = token_counts.get(token, 0) + 1
-        shared_tokens = {token for token, count in token_counts.items() if count > 1}
 
-    scored = [(conn, _connection_match_score(conn, query, ignored_tokens=shared_tokens)) for conn in connections]
+            canonical_type = str(conn.db_type or "").lower()
+            if canonical_type == "mariadb":
+                canonical_type = "mysql"
+            if canonical_type:
+                db_type_counts[canonical_type] = db_type_counts.get(canonical_type, 0) + 1
+
+        shared_tokens = {token for token, count in token_counts.items() if count > 1}
+        shared_db_types = {dt for dt, count in db_type_counts.items() if count > 1}
+        if "mysql" in shared_db_types:
+            shared_db_types.add("mariadb")
+
+    scored = [
+        (conn, _connection_match_score(conn, query, ignored_tokens=shared_tokens, ignored_db_types=shared_db_types))
+        for conn in connections
+    ]
     return [conn for conn, score in sorted(scored, key=lambda item: item[1], reverse=True) if score > 0]
 
 
@@ -393,14 +409,12 @@ def classify_query_route(
     # Check for operational data queries (requesting specific calculations, metrics, or table data rows)
     has_raw_count_or_agg = bool(re.search(
         r'\b(how\s+many|count|sum|avg|average|min|maximum|max\s+(?:of|is|across|in|from)|'
-        r'total\s+(?:sales|revenue|users|orders|count|records|amount|refunds|payments|mrr|billed|paid|overtime|product_events|eval_count|reply_count)|'
+        r'total\s+(?:sales|revenue|users|orders|count|records|amount|refunds|payments|mrr|billed|paid|overtime)|'
         r'how\s+much\s+(?:was|is|revenue|billed|refunded|paid|spent|earned|in\b)|'
         r'what\s+(?:was|is)\b.*\b(?:revenue|sales|mrr|arr|total\s+paid|billed|refunds?)\b|'
         r'top\s+\d+|bottom\s+\d+|select\s+.+\s+from|from\s+the\s+table|show\s+me\s+the\s+(?:top|all|table)|'
         r'list\s+(?:all|how\s+many)\s+\w+|'
-        r'in\s+the\s+database|logged\s+in\s+\w+|against\s+(?:actual|regional_targets|denied\s+claims|returns|refunds|shipments)|'
-        r'which\s+(?:orgs|organizations|delayed\s+shipments|apac\s+carrier)|'
-        r'delivered\s+revenue|delayed\s+shipments|denied\s+claims)\b',
+        r'in\s+the\s+database|logged\s+in\b)\b',
         q_lower
     ))
     is_normative_time_question = bool(re.search(
@@ -498,15 +512,15 @@ def classify_query_route(
             deep_analysis=deep_analysis,
         )
 
-    cached_tables_by_id: Dict[int, Set[str]] = {}
+    cached_catalog_by_id: Dict[int, Tuple[Set[str], Set[str]]] = {}
     if len(db_connections) > 1:
         table_freq: Dict[str, int] = {}
         for conn in db_connections:
             try:
-                t_set, _ = _get_catalog_table_and_column_names(conn, db)
+                t_set, c_set = _get_catalog_table_and_column_names(conn, db)
             except Exception:
-                t_set = set()
-            cached_tables_by_id[conn.id] = t_set
+                t_set, c_set = set(), set()
+            cached_catalog_by_id[conn.id] = (t_set, c_set)
             for tbl in t_set:
                 table_freq[tbl] = table_freq.get(tbl, 0) + 1
         catalog_matched_dbs = [
@@ -514,7 +528,7 @@ def classify_query_route(
             for conn in db_connections
             if any(
                 re.search(rf"\b{re.escape(t)}\b", q_lower)
-                for t in cached_tables_by_id.get(conn.id, set())
+                for t in cached_catalog_by_id.get(conn.id, (set(), set()))[0]
                 if table_freq.get(t, 0) == 1 and len(t) > 2
             )
         ]
@@ -531,16 +545,35 @@ def classify_query_route(
             )
 
     selected_db = auto_select_database(query, tenant_id, db, fallback_database_id=prior_database_id)
+    catalog_exact_table_hit = False
     if selected_db:
         try:
-            tables = cached_tables_by_id.get(selected_db.id)
-            if tables is None:
-                tables, _ = _get_catalog_table_and_column_names(selected_db, db)
+            catalog_entry = cached_catalog_by_id.get(selected_db.id)
+            if catalog_entry is None:
+                catalog_entry = _get_catalog_table_and_column_names(selected_db, db)
+            tables, columns = catalog_entry
+            catalog_col_hit = False
             for table in tables:
                 if table in q_lower:
                     sql_score += 2
+                    catalog_exact_table_hit = True
                 elif table.endswith("s") and len(table) > 3 and re.search(rf"\b{re.escape(table[:-1])}\b", q_lower):
                     sql_score += 1
+            for col in columns:
+                if len(col) > 2 and re.search(rf"\b{re.escape(col)}\b", q_lower):
+                    catalog_col_hit = True
+                    break
+            if not is_normative_time_question and (catalog_exact_table_hit or catalog_col_hit):
+                has_agg_cue = bool(re.search(
+                    r"\b(total|how\s+many|how\s+much|count|sum|avg|average|min|max|maximum|"
+                    r"against|logged\s+in|list\s+all|actual)\b",
+                    q_lower,
+                ))
+                has_which_table_cue = catalog_exact_table_hit and bool(re.search(r"\bwhich\b", q_lower))
+                if (has_agg_cue or has_which_table_cue) and not is_policy_rule_query:
+                    has_operational_data_intent = True
+                elif has_agg_cue and re.search(r"\b(total|how\s+many|against|in\s+the\s+database)\b", q_lower):
+                    has_operational_data_intent = True
         except Exception:
             pass
 
@@ -548,10 +581,19 @@ def classify_query_route(
         marker in q_lower
         for marker in (
             "policy", "manual", "document", "according to", "based on",
-            "playbook", "sop", "agreement", "schedule", "rate table",
+            "playbook", "sop", "agreement", "rate table", "reimbursement schedule",
             "sla policy", "transit sla", "qualify for", "prior auth",
+            "penalty tier", "approval limits",
         )
     )
+    if (
+        selected_db
+        and catalog_exact_table_hit
+        and has_document_intent
+        and not is_policy_rule_query
+        and not is_normative_time_question
+    ):
+        has_operational_data_intent = True
 
     # If tenant has only DBs and no docs
     if len(db_connections) > 0 and doc_count == 0:
