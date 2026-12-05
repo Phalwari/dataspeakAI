@@ -38,11 +38,12 @@ def get_engine(
     now = time.monotonic()
     stale_engine: Engine | None = None
     with _lock:
-        engine = _engine_cache.get(key)
-        active_key = key
-        if engine is None and url in _engine_cache:
+        if url in _engine_cache:
             engine = _engine_cache[url]
             active_key = url
+        else:
+            engine = _engine_cache.get(key)
+            active_key = key
         if engine is not None:
             created = _engine_created_at.get(active_key, now)
             if ttl_seconds > 0 and (now - created) > ttl_seconds:

@@ -265,6 +265,22 @@ def test_engine_pool_reuses_and_evicts_on_change(isolated_db: Session, tmp_path:
     assert e3 is not e1
 
 
+def test_engine_pool_raw_url_override_wins_over_hashed_cache():
+    from sqlalchemy import create_engine
+    from services import db_pool
+
+    db_pool.clear_engine_cache()
+    try:
+        cached = db_pool.get_engine("sqlite:///:memory:")
+        custom = create_engine("sqlite:///:memory:")
+        db_pool._engine_cache["sqlite:///:memory:"] = custom
+        resolved = db_pool.get_engine("sqlite:///:memory:")
+        assert resolved is custom
+        assert resolved is not cached
+    finally:
+        db_pool.clear_engine_cache()
+
+
 def test_fanout_and_governed_join_validation(isolated_db: Session, tmp_path: Path):
     import sqlglot
     from services.join_service import get_approved_joins_prompt_context, validate_sql_joins_ast
