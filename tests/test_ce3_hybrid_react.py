@@ -1059,3 +1059,59 @@ def test_sse_steps_partial_synthesis_sets_trace_flag(isolated_db, tmp_path: Path
     assert "123-45-6789" not in json.dumps(trace)
 
 
+def test_sse_steps_disconnect_runs_abort_cleanup(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-B-T03: Client disconnect during step streaming invokes on_abort('cancelled') and releases widget lease."""
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from services.chat_stream import stream_hybrid_agent_response
+    from services.hybrid_agent_service import HybridAgentOrchestrator
+    from services.llm_generation_service import llm_gateway
+    from services.widget_rate_limiter import widget_limiter
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    cloudpulse = tenants["cloudpulse"]
+    user = isolated_db.query(models.User).filter(models.User.tenant_id == cloudpulse.id).first()
+    assert user is not None
+
+    monkeypatch.setattr(
+        llm_gateway,
+        "generate_sync",
+        lambda *args, **kwargs: json.dumps({"action": "finish", "thought": "done"}),
+    )
+
+    fake_request = MagicMock()
+    fake_request.is_disconnected = AsyncMock(return_value=True)
+
+    abort_reasons = []
+    released_leases = []
+    monkeypatch.setattr(
+        widget_limiter,
+        "release_stream_lease",
+        lambda pk, lid: released_leases.append((pk, lid)),
+    )
+
+    async def _collect():
+        events = []
+        async for ev in stream_hybrid_agent_response(
+            request=fake_request,
+            conversation_id=1,
+            user_query="Summarize SLA uptime",
+            tenant_id=cloudpulse.id,
+            db=isolated_db,
+            current_user=user,
+            orchestrator=HybridAgentOrchestrator(max_steps=2, deadline_seconds=5.0),
+            gateway=llm_gateway,
+            public_key="pk_live_test1234",
+            stream_lease_id="lease_xyz",
+            on_abort=lambda reason: abort_reasons.append(reason),
+        ):
+            events.append(ev)
+        return events
+
+    events = asyncio.run(_collect())
+    assert events == []
+    assert abort_reasons == ["cancelled"]
+    assert released_leases == [("pk_live_test1234", "lease_xyz")]
+
+
+

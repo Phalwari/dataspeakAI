@@ -394,6 +394,8 @@ async def stream_hybrid_agent_response(
 
     agent_task = asyncio.create_task(asyncio.to_thread(_run_agent))
 
+    handed_off = False
+    abort_reason = "cancelled"
     try:
         while True:
             if await request.is_disconnected():
@@ -405,21 +407,10 @@ async def stream_hybrid_agent_response(
             yield f"event: step\ndata: {json.dumps(payload)}\n\n"
 
         agent_res = await agent_task
+        handed_off = True
     except Exception as ex:
+        abort_reason = "failed"
         logger.error(f"[HybridStream Agent Error] {type(ex).__name__}: {ex}")
-        if on_abort is not None:
-            try:
-                if inspect.iscoroutinefunction(on_abort):
-                    await on_abort("failed")
-                else:
-                    await asyncio.to_thread(on_abort, "failed")
-            except Exception:
-                pass
-        if public_key:
-            if stream_lease_id:
-                widget_limiter.release_stream_lease(public_key, stream_lease_id)
-            else:
-                widget_limiter.release_stream(public_key)
         err_payload = {
             "chunk": "",
             "done": True,
@@ -428,6 +419,23 @@ async def stream_hybrid_agent_response(
         }
         yield f"data: {json.dumps(err_payload)}\n\n"
         return
+    finally:
+        if not handed_off:
+            if not agent_task.done():
+                agent_task.cancel()
+            if on_abort is not None:
+                try:
+                    if inspect.iscoroutinefunction(on_abort):
+                        await on_abort(abort_reason)
+                    else:
+                        await asyncio.to_thread(on_abort, abort_reason)
+                except Exception:
+                    logger.warning("Hybrid stream abort callback failed", exc_info=False)
+            if public_key:
+                if stream_lease_id:
+                    widget_limiter.release_stream_lease(public_key, stream_lease_id)
+                else:
+                    widget_limiter.release_stream(public_key)
 
     sql_data_obj: Optional[Dict[str, Any]] = None
     last_sql = getattr(agent_res, "last_sql_response", None)
