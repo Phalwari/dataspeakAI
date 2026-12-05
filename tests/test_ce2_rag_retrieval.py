@@ -702,12 +702,14 @@ def test_review_search_documents_strips_contextual_header(tmp_path, monkeypatch)
 
 def test_review_model_switch_refreshes_embeddings_and_ignores_mock_model_name(monkeypatch):
     import routers.chat as chat_router
+    from services import embedding_provider
     from unittest.mock import MagicMock
 
     class FakeHF:
         def __init__(self, model_name):
             self.model_name = model_name
 
+    monkeypatch.setattr(embedding_provider, "_local_instances", {})
     monkeypatch.setattr("langchain_huggingface.HuggingFaceEmbeddings", FakeHF, raising=False)
     monkeypatch.setattr("langchain_community.embeddings.HuggingFaceEmbeddings", FakeHF, raising=False)
     monkeypatch.setattr(chat_router, "embeddings_model", None)

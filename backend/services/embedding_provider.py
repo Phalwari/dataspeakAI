@@ -203,8 +203,10 @@ def get_embedding_provider(
     resolved_model = (model_name or get_active_embedding_model_name(prov)).strip()
 
     if prov in ("local", "local_minilm", "huggingface", "minilm"):
+        if force_reload:
+            return LocalMiniLMProvider(model_name=resolved_model)
         with _local_lock:
-            inst = None if force_reload else _local_instances.get(resolved_model)
+            inst = _local_instances.get(resolved_model)
             if inst is None:
                 inst = LocalMiniLMProvider(model_name=resolved_model)
                 _local_instances[resolved_model] = inst
