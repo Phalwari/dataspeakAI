@@ -137,3 +137,58 @@ def test_contextual_headers_reconcile_no_drift(tmp_path, monkeypatch):
         assert report["issues"] == [], f"Unexpected drift: {report}"
     finally:
         db.close()
+
+
+# ---------------------------------------------------------------------------
+# Task 2 (CE-2.1-A-T02): Preserve Markdown Table Header Rows Across Split Child Chunks
+# ---------------------------------------------------------------------------
+
+def test_table_headers_preserved_across_split_children():
+    from ingestion.semantic_chunker import SemanticHierarchicalChunker
+
+    chunker = SemanticHierarchicalChunker(target_chunk_size=140, chunk_overlap=20)
+    table_md = "\n".join([
+        "| CPT Code | Procedure | Reimbursement Rate |",
+        "| --- | --- | --- |",
+        "| 99213 | Office Visit Level 3 | $110.00 |",
+        "| 99214 | Office Visit Level 4 | $165.00 |",
+        "| 99215 | Office Visit Level 5 | $225.00 |",
+        "| 99205 | New Patient Complex | $260.00 |",
+    ])
+    parents, children = chunker.chunk_raw_text(
+        raw_text=f"# 2026 Payer Schedule\n{table_md}",
+        document_id=9,
+        document_name="2026_Payer_Reimbursement_Schedule.pdf",
+        page_number=2,
+    )
+    table_parents = [p for p in parents if p.content_type == "table"]
+    table_children = [c for c in children if c.content_type == "table"]
+    assert len(table_parents) == 1
+    assert "99205" in table_parents[0].content
+    assert len(table_children) >= 2
+    for tc in table_children:
+        lines = tc.content.splitlines()
+        assert lines[0] == "| CPT Code | Procedure | Reimbursement Rate |"
+        assert lines[1] == "| --- | --- | --- |"
+        assert len(lines) >= 3
+        assert tc.indexed_content.startswith("[Document: 2026_Payer_Reimbursement_Schedule.pdf |")
+
+
+def test_table_headers_single_oversized_row_no_drop():
+    from ingestion.semantic_chunker import SemanticHierarchicalChunker
+
+    chunker = SemanticHierarchicalChunker(target_chunk_size=60, chunk_overlap=10)
+    table_md = "\n".join([
+        "| Code | Description |",
+        "| --- | --- |",
+        "| X100 | " + ("VeryLongProcedureDescription" * 4) + " |",
+    ])
+    _, children = chunker.chunk_raw_text(
+        raw_text=table_md,
+        document_id=10,
+        document_name="BigRow.pdf",
+    )
+    table_children = [c for c in children if c.content_type == "table"]
+    assert len(table_children) == 1
+    assert "| Code | Description |" in table_children[0].content
+    assert "VeryLongProcedureDescription" in table_children[0].content
