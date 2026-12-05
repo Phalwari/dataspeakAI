@@ -6,9 +6,11 @@ stages, regex evaluation, or caller-selected database names are accepted.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import re
+import threading
 import time
 from datetime import date, datetime, timezone
 from typing import Any
@@ -144,6 +146,52 @@ def discover_catalog(database):
             for c in catalog.collections if not c.name.startswith("system.")}
 
 
+_MONGO_CATALOG_LOCK = threading.RLock()
+_MONGO_CATALOG_CACHE: dict[tuple[Any, Any, str], tuple[float, dict]] = {}
+
+
+def _mongo_config_hash(connection) -> str:
+    raw = f"{getattr(connection, 'connection_string', '') or ''}:{getattr(connection, 'database', '') or ''}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def get_cached_mongo_catalog(connection, ttl_seconds: float = 120.0) -> dict:
+    """Return cached MongoDB catalog keyed by (tenant_id, connection_id, config_hash)."""
+    t_id = getattr(connection, "tenant_id", None)
+    c_id = getattr(connection, "id", None)
+    cfg_hash = _mongo_config_hash(connection)
+    key = (t_id, c_id, cfg_hash)
+    now = time.monotonic()
+
+    with _MONGO_CATALOG_LOCK:
+        entry = _MONGO_CATALOG_CACHE.get(key)
+        if entry is not None and (now - entry[0]) <= ttl_seconds:
+            return entry[1]
+
+    client, database = open_database(connection)
+    try:
+        catalog = discover_catalog(database)
+    finally:
+        client.close()
+
+    with _MONGO_CATALOG_LOCK:
+        _MONGO_CATALOG_CACHE[key] = (time.monotonic(), catalog)
+    return catalog
+
+
+def evict_mongo_catalog_cache(connection_id: int | None = None) -> int:
+    """Evict cached MongoDB catalogs for a connection_id, or all if None."""
+    with _MONGO_CATALOG_LOCK:
+        if connection_id is None:
+            count = len(_MONGO_CATALOG_CACHE)
+            _MONGO_CATALOG_CACHE.clear()
+            return count
+        keys = [k for k in _MONGO_CATALOG_CACHE if k[1] == connection_id]
+        for k in keys:
+            _MONGO_CATALOG_CACHE.pop(k, None)
+        return len(keys)
+
+
 def _deterministic_fallback_plan(question: str, catalog: dict) -> MongoReadPlan | None:
     """Build a narrow read plan for common count/sum/status questions.
 
@@ -214,10 +262,8 @@ def bind_date_filters(pipeline, columns):
 def generate_mongo_query(connection, question, *, allowed_tables=None, conversation_history=None, tenant_id=None, db_session=None):
     from services.llm_generation_service import llm_gateway
     from services.glossary_service import get_approved_glossary_context
-    client = None
     try:
-        client, database = open_database(connection)
-        catalog = discover_catalog(database)
+        catalog = get_cached_mongo_catalog(connection)
         if allowed_tables is not None:
             catalog = {name:info for name, info in catalog.items() if name in allowed_tables}
         t_id = tenant_id or getattr(connection, "tenant_id", None)
@@ -244,8 +290,7 @@ def generate_mongo_query(connection, question, *, allowed_tables=None, conversat
         # Preserve correctness during provider outages for simple catalog-
         # grounded aggregates; never invent a collection or field name.
         try:
-            client, database = open_database(connection)
-            fallback_catalog = discover_catalog(database)
+            fallback_catalog = get_cached_mongo_catalog(connection)
             fallback_plan = _deterministic_fallback_plan(question, fallback_catalog)
             if fallback_plan is not None:
                 return {
@@ -256,24 +301,15 @@ def generate_mongo_query(connection, question, *, allowed_tables=None, conversat
                 }
         except Exception:
             pass
-        finally:
-            try:
-                if 'client' in locals() and client is not None:
-                    client.close()
-            except Exception:
-                pass
         return {"error":"A safe MongoDB query could not be generated. The provider may be unavailable or the request may require unsupported fields or operations.", "sql":"", "explanation":"No query was executed.","attempts":1,"corrections_made":False}
-    finally:
-        if client is not None:
-            client.close()
 
 
 def execute_mongo_query(connection, query, max_rows=100, timeout_ceiling=10):
     started=time.monotonic()
+    catalog = get_cached_mongo_catalog(connection)
+    plan = validate_plan(query, catalog)
     client, database = open_database(connection)
     try:
-        catalog = discover_catalog(database)
-        plan = validate_plan(query, catalog)
         limit = max(1,min(int(max_rows),100))
         cursor = database[plan.collection].aggregate(
             [*bind_date_filters(plan.pipeline,catalog[plan.collection]['columns']),{"$limit":limit+1}], maxTimeMS=max(1,min(int(timeout_ceiling*1000),10000)), allowDiskUse=False)

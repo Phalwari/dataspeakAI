@@ -245,7 +245,9 @@ def delete_connection(
     if old_url:
         invalidate_engine(old_url)
     from services.sql_engine import evict_engine_pool
+    from services.mongo_query import evict_mongo_catalog_cache
     evict_engine_pool(connection_id)
+    evict_mongo_catalog_cache(connection_id)
     db.delete(c)
     db.commit()
     return {"message": "Database connection deleted successfully", "id": connection_id}
@@ -282,7 +284,9 @@ def update_connection(
     if old_url:
         invalidate_engine(old_url)
     from services.sql_engine import evict_engine_pool
+    from services.mongo_query import evict_mongo_catalog_cache
     evict_engine_pool(connection_id)
+    evict_mongo_catalog_cache(connection_id)
     db.refresh(c)
     return schemas.DatabaseConnectionResponse.model_validate(c)
 
