@@ -757,8 +757,22 @@ def process_widget_chat(
                                 sql_executed = True
                                 route_type = "sql"
 
-                                # Mask PII and defuse indirect injections from rows before LLM synthesis
-                                masked_rows = mask_pii_rows(exec_res.get("rows", []))
+                                # Unconditionally mask PII (metadata + pattern + nested) and defuse indirect injections before LLM synthesis
+                                from services.pii_service import get_pii_columns_for_database, mask_for_display, mask_for_llm_egress
+
+                                pii_cols = get_pii_columns_for_database(db, db_conn.id)
+                                masked_rows = mask_for_llm_egress(
+                                    exec_res.get("rows", []),
+                                    exec_res.get("columns"),
+                                    pii_columns=pii_cols,
+                                )
+                                _ = mask_for_display(
+                                    exec_res.get("rows", []),
+                                    exec_res.get("columns"),
+                                    pii_columns=pii_cols,
+                                    user=None,
+                                    reveal_pii=False,
+                                )
                                 sanitized_rows = sanitize_structured_rows(masked_rows[:10])
                                 rows_summary = json.dumps(sanitized_rows, indent=2)
 

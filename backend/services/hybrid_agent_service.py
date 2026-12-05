@@ -175,11 +175,15 @@ def _format_sql_evidence_summary(
     question: str,
     sql_text: str,
     exec_res: Dict[str, Any],
+    pii_columns: Optional[set] = None,
 ) -> str:
+    from services.pii_service import mask_for_llm_egress
+
     rows = exec_res.get("rows") or []
     columns = exec_res.get("columns") or []
     row_count = exec_res.get("row_count", len(rows))
-    preview_rows = sanitize_structured_rows(rows[:10])
+    egress_rows = mask_for_llm_egress(rows[:10], columns, pii_columns=pii_columns)
+    preview_rows = sanitize_structured_rows(egress_rows)
     lines = [
         f"[Structured Evidence Step {step_num} | Source: {db_name}]",
         f"Question: {question}",
@@ -231,7 +235,10 @@ def build_synthesis_prompt(
             db_name = res.get("database_name") or "database"
             sql_q = res.get("sql") or ""
             cols = res.get("columns") or []
-            rows = sanitize_structured_rows((res.get("rows") or [])[:25])
+            pii_cols = set(res.get("pii_columns") or [])
+            from services.pii_service import mask_for_llm_egress
+            egress_rows = mask_for_llm_egress((res.get("rows") or [])[:25], cols, pii_columns=pii_cols or None)
+            rows = sanitize_structured_rows(egress_rows)
             row_count = res.get("row_count", len(rows))
             sql_blocks.append(
                 f'<structured_evidence id="{idx}" source="{db_name}" row_count="{row_count}">\n'
@@ -388,9 +395,12 @@ class HybridAgentOrchestrator:
             )
             gen_sql = (nl_res or {}).get("sql") or gen_sql
 
+        from services.pii_service import get_pii_columns_for_database
+
         rows = exec_res.get("rows") or []
         cols = exec_res.get("columns") or []
         row_count = int(exec_res.get("row_count", len(rows)))
+        pii_cols = get_pii_columns_for_database(db, db_conn.id)
         result_entry = {
             "step": step_num,
             "database_id": db_conn.id,
@@ -402,6 +412,7 @@ class HybridAgentOrchestrator:
             "columns": cols,
             "rows": rows,
             "row_count": row_count,
+            "pii_columns": sorted(pii_cols),
             "is_truncated": bool(exec_res.get("is_truncated", False)),
             "execution_time_ms": exec_res.get("execution_time_ms"),
             "attempts": int((nl_res or {}).get("attempts", 1)),
@@ -410,7 +421,9 @@ class HybridAgentOrchestrator:
         }
         sql_results.append(result_entry)
 
-        ev_text = _format_sql_evidence_summary(step_num, db_conn.name, args.question, gen_sql, exec_res)
+        ev_text = _format_sql_evidence_summary(
+            step_num, db_conn.name, args.question, gen_sql, exec_res, pii_columns=pii_cols
+        )
         structured_evidence_chunks.append(
             {
                 "id": f"structured_step_{step_num}",

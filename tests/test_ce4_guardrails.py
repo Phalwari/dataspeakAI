@@ -711,3 +711,339 @@ def test_pii_service_combines_metadata_patterns_and_nested_regexes(isolated_db):
     assert "[REDACTED_EMAIL]" in widget_res[0]["notes"]
 
 
+def test_pii_egress_never_leaks_to_llm_and_admin_reveal_is_audited(
+    isolated_app, isolated_db, monkeypatch
+):
+    from services.llm_generation_service import llm_gateway
+    from services.hybrid_agent_service import (
+        HybridAgentOrchestrator,
+        _format_sql_evidence_summary,
+        build_synthesis_prompt,
+    )
+    import routers.chat as chat_router
+    import routers.widget as widget_router
+    import services.sql_engine as sql_engine
+
+    tenant = models.Tenant(name="MedVista Health", industry="Healthcare")
+    isolated_db.add(tenant)
+    isolated_db.flush()
+
+    db_conn = models.DatabaseConnection(
+        tenant_id=tenant.id,
+        name="MedVista",
+        db_type="postgresql",
+        host="10.0.0.10",
+        port=5432,
+        database="medvista",
+        username="reader",
+        password="enc",
+    )
+    isolated_db.add(db_conn)
+    isolated_db.flush()
+
+    schema = models.DatabaseSchema(connection_id=db_conn.id, schema_name="public")
+    isolated_db.add(schema)
+    isolated_db.flush()
+
+    table = models.TableMetadata(schema_id=schema.id, table_name="patients")
+    isolated_db.add(table)
+    isolated_db.flush()
+
+    isolated_db.add_all(
+        [
+            models.ColumnMetadata(table_id=table.id, column_name="id", data_type="integer", is_pii=False),
+            models.ColumnMetadata(table_id=table.id, column_name="full_name", data_type="varchar", is_pii=False),
+            models.ColumnMetadata(table_id=table.id, column_name="national_id", data_type="varchar", is_pii=True),
+            models.ColumnMetadata(table_id=table.id, column_name="ssn", data_type="varchar", is_pii=True),
+            models.ColumnMetadata(table_id=table.id, column_name="email", data_type="varchar", is_pii=True),
+            models.ColumnMetadata(table_id=table.id, column_name="phone", data_type="varchar", is_pii=True),
+            models.ColumnMetadata(table_id=table.id, column_name="notes", data_type="text", is_pii=False),
+        ]
+    )
+
+    admin_user = models.User(
+        email="admin@medvista.io",
+        full_name="MedVista Admin",
+        hashed_password=get_password_hash("Pass123!"),
+        role="Admin",
+        is_active=True,
+        is_verified=True,
+        tenant_id=tenant.id,
+    )
+    developer_user = models.User(
+        email="developer@medvista.io",
+        full_name="MedVista Developer",
+        hashed_password=get_password_hash("Pass123!"),
+        role="Developer",
+        is_active=True,
+        is_verified=True,
+        tenant_id=tenant.id,
+    )
+    biz_owner_user = models.User(
+        email="bizowner@medvista.io",
+        full_name="MedVista Business Owner",
+        hashed_password=get_password_hash("Pass123!"),
+        role="Business Owner",
+        is_active=True,
+        is_verified=True,
+        tenant_id=tenant.id,
+    )
+    viewer_user = models.User(
+        email="viewer@medvista.io",
+        full_name="MedVista Viewer",
+        hashed_password=get_password_hash("Pass123!"),
+        role="Viewer",
+        is_active=True,
+        is_verified=True,
+        tenant_id=tenant.id,
+    )
+    isolated_db.add_all([admin_user, developer_user, biz_owner_user, viewer_user])
+    isolated_db.flush()
+
+    isolated_db.add_all(
+        [
+            models.UserDatabaseAccess(user_id=developer_user.id, database_id=db_conn.id),
+            models.UserDatabaseAccess(user_id=biz_owner_user.id, database_id=db_conn.id),
+        ]
+    )
+
+    wk = models.WidgetKey(
+        tenant_id=tenant.id,
+        public_key="pk_live_medvista_pii",
+        name="MedVista Widget",
+        allowed_origins=["http://localhost:5173"],
+        enabled=True,
+        allow_sql=True,
+        allowed_database_ids=[db_conn.id],
+        allowed_tables=["patients"],
+    )
+    isolated_db.add(wk)
+    isolated_db.commit()
+
+    raw_ssn = "123-45-6789"
+    raw_email = "alice.patient@medvista.org"
+    raw_phone = "(555) 234-5678"
+    raw_note_phone = "555-999-8888"
+    raw_note_email = "backup@medvista.org"
+    raw_nid = "NID-778899"
+
+    sample_rows = [
+        {
+            "id": 1,
+            "full_name": "Alice Patient",
+            "national_id": raw_nid,
+            "ssn": raw_ssn,
+            "email": raw_email,
+            "phone": raw_phone,
+            "notes": f"Call {raw_note_phone} or email {raw_note_email}",
+        }
+    ]
+    sample_cols = ["id", "full_name", "national_id", "ssn", "email", "phone", "notes"]
+
+    def fake_generate_sql(*args, **kwargs):
+        return {
+            "sql": "SELECT id, full_name, national_id, ssn, email, phone, notes FROM patients LIMIT 10",
+            "explanation": "Fetched patient records from MedVista.",
+            "attempts": 1,
+            "corrections_made": False,
+        }
+
+    def fake_execute_repair(*args, **kwargs):
+        return (
+            {
+                "columns": sample_cols,
+                "rows": [dict(r) for r in sample_rows],
+                "row_count": 1,
+                "execution_time_ms": 4.2,
+                "is_truncated": False,
+            },
+            fake_generate_sql(),
+        )
+
+    monkeypatch.setattr(chat_router, "generate_sql_from_nl", fake_generate_sql)
+    monkeypatch.setattr(widget_router, "generate_sql_from_nl", fake_generate_sql)
+    monkeypatch.setattr(sql_engine, "generate_sql_from_nl", fake_generate_sql)
+    monkeypatch.setattr(sql_engine, "execute_sql_with_zero_row_repair", fake_execute_repair)
+    monkeypatch.setattr(chat_router, "retrieve_rag_chunks", lambda *a, **kw: [])
+
+    outbound_prompts: List[str] = []
+
+    def spy_generate_sync(*args, **kwargs):
+        prompt_text = kwargs.get("prompt")
+        if prompt_text is None and args:
+            prompt_text = str(args[0])
+        if prompt_text:
+            outbound_prompts.append(str(prompt_text))
+        purpose = kwargs.get("purpose", "")
+        if "react" in purpose or "planner" in purpose:
+            return json.dumps(
+                {
+                    "thought": "Query MedVista patients",
+                    "action": "query_structured_source",
+                    "action_input": {"database_id": db_conn.id, "question": "List patients"},
+                }
+            )
+        return "Summary of 1 patient record from MedVista."
+
+    monkeypatch.setattr(llm_gateway, "generate_sync", spy_generate_sync)
+    monkeypatch.setattr(
+        widget_router,
+        "call_gemini_api",
+        lambda prompt, *a, **kw: (outbound_prompts.append(str(prompt)), "Widget summary of 1 patient.")[1],
+    )
+
+    def _assert_no_raw_pii(text: str, label: str) -> None:
+        for secret_val in (raw_ssn, raw_email, raw_phone, raw_note_phone, raw_note_email, raw_nid):
+            assert secret_val not in text, f"Raw PII ({secret_val}) leaked into {label}: {text}"
+
+    # 1. Dashboard SQL: Non-admin query executors (Developer, Business Owner) with reveal_pii=True
+    #    must stay masked & write NO pii.admin_reveal audit log
+    for non_admin in (developer_user, biz_owner_user):
+        tok = create_access_token({"sub": non_admin.email, "user_id": non_admin.id, "tenant_id": tenant.id})
+        res = isolated_app.post(
+            "/api/chat",
+            headers={"Authorization": f"Bearer {tok}"},
+            json={
+                "query": "Show patient records from MedVista",
+                "source_preference": "sql",
+                "database_id": db_conn.id,
+                "stream": False,
+                "reveal_pii": True,
+            },
+        )
+        assert res.status_code == 200, res.text
+        rows_out = res.json()["sql_data"]["rows"]
+        assert rows_out[0]["ssn"] == "[REDACTED]"
+        assert rows_out[0]["national_id"] == "[REDACTED]"
+        assert rows_out[0]["email"] == "[REDACTED]"
+        assert rows_out[0]["phone"] == "[REDACTED]"
+        assert raw_note_phone not in rows_out[0]["notes"]
+        assert raw_note_email not in rows_out[0]["notes"]
+
+    reveal_audits_before_admin = (
+        isolated_db.query(models.AuditLog)
+        .filter(models.AuditLog.tenant_id == tenant.id, models.AuditLog.action == "pii.admin_reveal")
+        .all()
+    )
+    assert len(reveal_audits_before_admin) == 0
+
+    # 2. Dashboard SQL: Admin with reveal_pii=False stays masked & no audit log
+    admin_tok = create_access_token({"sub": admin_user.email, "user_id": admin_user.id, "tenant_id": tenant.id})
+    res_admin_masked = isolated_app.post(
+        "/api/chat",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={
+            "query": "Show patient records from MedVista",
+            "source_preference": "sql",
+            "database_id": db_conn.id,
+            "stream": False,
+            "reveal_pii": False,
+        },
+    )
+    assert res_admin_masked.status_code == 200, res_admin_masked.text
+    assert res_admin_masked.json()["sql_data"]["rows"][0]["ssn"] == "[REDACTED]"
+    assert (
+        isolated_db.query(models.AuditLog)
+        .filter(models.AuditLog.tenant_id == tenant.id, models.AuditLog.action == "pii.admin_reveal")
+        .count()
+        == 0
+    )
+
+    # 3. Dashboard SQL: Admin with reveal_pii=True gets unmasked display + AuditLog,
+    #    while outbound LLM prompt STILL receives masked PII
+    prompts_before = len(outbound_prompts)
+    res_admin_reveal = isolated_app.post(
+        "/api/chat",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={
+            "query": "Show patient records from MedVista",
+            "source_preference": "sql",
+            "database_id": db_conn.id,
+            "stream": False,
+            "reveal_pii": True,
+        },
+    )
+    assert res_admin_reveal.status_code == 200, res_admin_reveal.text
+    revealed_row = res_admin_reveal.json()["sql_data"]["rows"][0]
+    assert revealed_row["ssn"] == raw_ssn
+    assert revealed_row["national_id"] == raw_nid
+    assert revealed_row["email"] == raw_email
+    assert len(outbound_prompts) > prompts_before
+    for p in outbound_prompts[prompts_before:]:
+        _assert_no_raw_pii(p, "Dashboard SQL LLM synthesis prompt (Admin reveal_pii=True)")
+
+    reveal_audits = (
+        isolated_db.query(models.AuditLog)
+        .filter(models.AuditLog.tenant_id == tenant.id, models.AuditLog.action == "pii.admin_reveal")
+        .all()
+    )
+    assert len(reveal_audits) == 1
+    assert reveal_audits[0].user_id == admin_user.id
+
+    # 4. Hybrid ReAct: observation + synthesis prompt must never contain raw PII
+    obs = _format_sql_evidence_summary(
+        1,
+        "MedVista",
+        "List patients",
+        "SELECT * FROM patients",
+        {"columns": sample_cols, "rows": sample_rows, "row_count": 1},
+        pii_columns={"national_id", "ssn", "email", "phone"},
+    )
+    _assert_no_raw_pii(obs, "Hybrid ReAct observation")
+
+    react_prompt = build_synthesis_prompt(
+        query="Summarize patients",
+        rag_context_text="",
+        sql_results=[
+            {
+                "database_name": "MedVista",
+                "sql": "SELECT * FROM patients",
+                "columns": sample_cols,
+                "rows": sample_rows,
+                "row_count": 1,
+                "pii_columns": ["national_id", "ssn", "email", "phone"],
+            }
+        ],
+        glossary_notes=[],
+    )
+    _assert_no_raw_pii(react_prompt, "Hybrid ReAct synthesis prompt")
+
+    # Also run HybridAgentOrchestrator.run end-to-end with deep_analysis
+    prompts_before_react = len(outbound_prompts)
+    res_react = isolated_app.post(
+        "/api/chat",
+        headers={"Authorization": f"Bearer {admin_tok}"},
+        json={
+            "query": "Analyze patient records from MedVista",
+            "source_preference": "hybrid",
+            "database_id": db_conn.id,
+            "deep_analysis": True,
+            "stream": False,
+            "reveal_pii": False,
+        },
+    )
+    assert res_react.status_code == 200, res_react.text
+    for p in outbound_prompts[prompts_before_react:]:
+        _assert_no_raw_pii(p, "Hybrid ReAct /api/chat LLM prompt")
+
+    # 5. Widget SQL: outbound LLM prompt must mask metadata-flagged PII (national_id) and values
+    sess_res = isolated_app.post(
+        "/api/widget/session",
+        headers={"Origin": "http://localhost:5173"},
+        json={"public_key": wk.public_key},
+    )
+    assert sess_res.status_code == 200, sess_res.text
+    sess_tok = sess_res.json()["session_token"]
+
+    prompts_before_widget = len(outbound_prompts)
+    w_res = isolated_app.post(
+        "/api/widget/chat",
+        headers={"Origin": "http://localhost:5173", "Authorization": f"Bearer {sess_tok}"},
+        json={"query": "Select records from patients table", "stream": False},
+    )
+    assert w_res.status_code == 200, w_res.text
+    assert len(outbound_prompts) > prompts_before_widget
+    for p in outbound_prompts[prompts_before_widget:]:
+        _assert_no_raw_pii(p, "Widget SQL LLM prompt")
+
+

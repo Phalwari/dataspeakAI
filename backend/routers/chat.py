@@ -343,6 +343,7 @@ def retrieve_rag_chunks(
 
 
 from services.guardrail_service import sanitize_evidence_text, sanitize_structured_rows
+from services.pii_service import get_pii_columns_for_database, mask_for_display, mask_for_llm_egress
 
 
 def build_grounded_rag_context(
@@ -1553,12 +1554,26 @@ def chat_endpoint(
                     "database_id": last_sql.get("database_id"),
                 }
                 if not last_sql.get("error"):
+                    react_db_id = last_sql.get("database_id")
+                    react_pii_cols = set(last_sql.get("pii_columns") or []) or (
+                        get_pii_columns_for_database(db, react_db_id) if react_db_id else None
+                    )
+                    react_display_rows = mask_for_display(
+                        last_sql.get("rows", []),
+                        last_sql.get("columns", []),
+                        pii_columns=react_pii_cols,
+                        user=current_user,
+                        reveal_pii=bool(req.reveal_pii),
+                        db=db,
+                        tenant_id=tenant_id,
+                        database_id=react_db_id,
+                    )
                     sql_response_obj = schemas.NLQueryResponse(
                         query=user_query,
                         generated_sql=last_sql.get("sql", ""),
                         explanation=last_sql.get("explanation", ""),
                         columns=last_sql.get("columns", []),
-                        rows=last_sql.get("rows", []),
+                        rows=react_display_rows,
                         row_count=last_sql.get("row_count", 0),
                         execution_time_ms=last_sql.get("execution_time_ms"),
                         status="success",
@@ -1691,19 +1706,35 @@ def chat_endpoint(
                         "mongo_ms" if getattr(db_conn, "db_type", "") == "mongodb" else "sql_ms",
                         _sql_elapsed,
                     )
+                    pii_cols = get_pii_columns_for_database(db, db_conn.id)
+                    display_rows = mask_for_display(
+                        exec_res["rows"],
+                        exec_res.get("columns"),
+                        pii_columns=pii_cols,
+                        user=current_user,
+                        reveal_pii=bool(req.reveal_pii),
+                        db=db,
+                        tenant_id=tenant_id,
+                        database_id=db_conn.id,
+                    )
                     sql_response_obj = schemas.NLQueryResponse(
                         query=user_query,
                         generated_sql=gen_sql,
                         explanation=nl_res["explanation"],
                         columns=exec_res["columns"],
-                        rows=exec_res["rows"],
+                        rows=display_rows,
                         row_count=exec_res["row_count"],
                         execution_time_ms=exec_res["execution_time_ms"],
                         status="success"
                     )
 
-                    # Synthesize natural response from table results
-                    sanitized_rows = sanitize_structured_rows(exec_res["rows"][:15])
+                    # Synthesize natural response from table results (unconditional PII egress shield)
+                    egress_rows = mask_for_llm_egress(
+                        exec_res["rows"][:15],
+                        exec_res.get("columns"),
+                        pii_columns=pii_cols,
+                    )
+                    sanitized_rows = sanitize_structured_rows(egress_rows)
                     rows_preview = json.dumps(sanitized_rows, indent=2)
                     synthesis_prompt = (
                         "You are DataSpeakAI, an elite enterprise Conversational AI and Business Intelligence assistant.\n"
@@ -1739,11 +1770,11 @@ def chat_endpoint(
                     if not assistant_answer:
                         cols = exec_res.get("columns", [])[:6]
                         table_md = ""
-                        if cols and exec_res.get("rows"):
+                        if cols and display_rows:
                             header = "| " + " | ".join(cols) + " |"
                             sep = "| " + " | ".join(["---"] * len(cols)) + " |"
                             row_lines = []
-                            for r in exec_res["rows"][:5]:
+                            for r in display_rows[:5]:
                                 row_lines.append("| " + " | ".join(str(r.get(c, "")) for c in cols) + " |")
                             table_md = f"\n\n{header}\n{sep}\n" + "\n".join(row_lines)
 
@@ -1958,17 +1989,33 @@ def chat_endpoint(
                         "corrections_made": nl_res.get("corrections_made", False),
                         "database_id": db_conn.id,
                     }
+                    pii_cols = get_pii_columns_for_database(db, db_conn.id)
+                    display_rows = mask_for_display(
+                        exec_res["rows"],
+                        exec_res.get("columns"),
+                        pii_columns=pii_cols,
+                        user=current_user,
+                        reveal_pii=bool(req.reveal_pii),
+                        db=db,
+                        tenant_id=tenant_id,
+                        database_id=db_conn.id,
+                    )
                     sql_response_obj = schemas.NLQueryResponse(
                         query=user_query,
                         generated_sql=nl_res["sql"],
                         explanation=nl_res["explanation"],
                         columns=exec_res["columns"],
-                        rows=exec_res["rows"],
+                        rows=display_rows,
                         row_count=exec_res["row_count"],
                         execution_time_ms=exec_res["execution_time_ms"],
                         status="success"
                     )
-                    sql_rows_text = json.dumps(sanitize_structured_rows(exec_res["rows"][:10]), indent=2)
+                    egress_rows = mask_for_llm_egress(
+                        exec_res["rows"][:10],
+                        exec_res.get("columns"),
+                        pii_columns=pii_cols,
+                    )
+                    sql_rows_text = json.dumps(sanitize_structured_rows(egress_rows), indent=2)
                 except Exception as ex:
                     sql_error = "Internal query execution error"
                     print(f"Hybrid SQL execution note: {ex}")
@@ -2268,12 +2315,27 @@ def chat_endpoint(
                         "database_id": last_sql.get("database_id"),
                     }
                     if not last_sql.get("error"):
+                        react_db_id = last_sql.get("database_id")
+                        react_pii_cols = set(last_sql.get("pii_columns") or []) or (
+                            get_pii_columns_for_database(db, react_db_id) if react_db_id else None
+                        )
+                        react_display_rows = mask_for_display(
+                            last_sql.get("rows", []),
+                            last_sql.get("columns", []),
+                            pii_columns=react_pii_cols,
+                            user=current_user,
+                            reveal_pii=bool(req.reveal_pii),
+                            db=db,
+                            tenant_id=tenant_id,
+                            database_id=react_db_id,
+                            audit_reveal=False,
+                        )
                         sql_obj = schemas.NLQueryResponse(
                             query=user_query,
                             generated_sql=last_sql.get("sql", ""),
                             explanation=last_sql.get("explanation", ""),
                             columns=last_sql.get("columns", []),
-                            rows=last_sql.get("rows", []),
+                            rows=react_display_rows,
                             row_count=last_sql.get("row_count", 0),
                             execution_time_ms=last_sql.get("execution_time_ms"),
                             status="success",
@@ -2365,6 +2427,7 @@ def chat_endpoint(
                     preferred_database_id=hybrid_preferred_db_id,
                     query_type=route_type,
                     on_complete=on_hybrid_stream_complete,
+                    reveal_pii=bool(req.reveal_pii),
                 ),
                 media_type="text/event-stream",
                 headers={"Cache-Control": "no-cache"},

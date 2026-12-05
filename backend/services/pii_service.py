@@ -164,11 +164,37 @@ def mask_for_display(
     db: Optional[Session] = None,
     tenant_id: Optional[int] = None,
     database_id: Optional[int] = None,
+    *,
+    audit_reveal: bool = True,
 ) -> List[Dict[str, Any]]:
     """Mask PII for UI/API display unless ``reveal_pii=True`` for an authorized Admin."""
     if not rows:
         return []
     if reveal_pii and user is not None and auth.can_manage_tenant(user):
+        if db is not None and audit_reveal:
+            resolved_tenant_id = tenant_id if tenant_id is not None else getattr(user, "tenant_id", None)
+            if resolved_tenant_id is not None:
+                try:
+                    audit_entry = models.AuditLog(
+                        tenant_id=int(resolved_tenant_id),
+                        user_id=getattr(user, "id", None),
+                        actor_email=getattr(user, "email", None),
+                        action="pii.admin_reveal",
+                        target_type="database_connection",
+                        target_id=str(database_id) if database_id is not None else None,
+                        details={
+                            "database_id": database_id,
+                            "row_count": len(rows),
+                            "role": getattr(user, "role", None),
+                        },
+                    )
+                    db.add(audit_entry)
+                    db.commit()
+                except Exception:
+                    try:
+                        db.rollback()
+                    except Exception:
+                        pass
         return [dict(r) if isinstance(r, dict) else r for r in rows]
 
     resolved_pii_columns = pii_columns
