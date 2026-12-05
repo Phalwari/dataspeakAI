@@ -29,6 +29,29 @@ def _scrub_text(value: str) -> str:
     return out
 
 
+def _scrub_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return _scrub_text(value)
+    if isinstance(value, dict):
+        return {str(k): _scrub_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_scrub_value(v) for v in value]
+    return value
+
+
+_SAFE_STEP_FIELDS = (
+    "step",
+    "tool",
+    "status",
+    "summary",
+    "duration_ms",
+    "args",
+    "sql_query",
+    "doc_hits",
+    "row_count",
+)
+
+
 class EngineTrace(BaseModel):
     """Structured per-request telemetry persisted in Message.metadata_json['engine_trace']."""
 
@@ -38,6 +61,8 @@ class EngineTrace(BaseModel):
     route_type: str = "conversational"
     fast_path: bool = True
     react_steps: int = 0
+    step_trace: List[Dict[str, Any]] = Field(default_factory=list)
+    partial_synthesis: bool = False
     router_ms: float = 0.0
     retrieval_ms: float = 0.0
     rerank_ms: float = 0.0
@@ -64,6 +89,8 @@ class EngineTraceBuilder:
         self.route_type = route_type
         self.fast_path = True
         self.react_steps = 0
+        self.step_trace: List[Dict[str, Any]] = []
+        self.partial_synthesis: bool = False
         self.timings: Dict[str, float] = {k: 0.0 for k in self._ALLOWED_STAGES}
         self.cache_hit = False
         self.guardrails_triggered: List[str] = []
@@ -78,6 +105,23 @@ class EngineTraceBuilder:
         self.route_type = _scrub_text(str(route_type or "conversational"))
         self.fast_path = bool(fast_path)
         self.react_steps = max(0, int(react_steps))
+
+    def set_step_trace(self, steps: List[Dict[str, Any]], partial_synthesis: bool = False) -> None:
+        sanitized: List[Dict[str, Any]] = []
+        for raw in steps or []:
+            if hasattr(raw, "model_dump"):
+                raw_dict = raw.model_dump()
+            elif isinstance(raw, dict):
+                raw_dict = raw
+            else:
+                continue
+            entry: Dict[str, Any] = {}
+            for field in _SAFE_STEP_FIELDS:
+                if field in raw_dict and raw_dict[field] is not None:
+                    entry[field] = _scrub_value(raw_dict[field])
+            sanitized.append(entry)
+        self.step_trace = sanitized
+        self.partial_synthesis = bool(partial_synthesis)
 
     def record_stage(self, stage_field: str, elapsed_ms: float) -> None:
         if stage_field in self._ALLOWED_STAGES:
@@ -118,6 +162,8 @@ class EngineTraceBuilder:
             route_type=_scrub_text(self.route_type),
             fast_path=self.fast_path,
             react_steps=self.react_steps,
+            step_trace=list(self.step_trace),
+            partial_synthesis=self.partial_synthesis,
             router_ms=self.timings["router_ms"],
             retrieval_ms=self.timings["retrieval_ms"],
             rerank_ms=self.timings["rerank_ms"],

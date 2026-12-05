@@ -1,6 +1,11 @@
 import { useState, useEffect, useRef } from "react";
 import { API_BASE_URL } from "../../config/api";
-import { EvidenceInspector, EvidenceInspectorData } from "../../components/EvidenceInspector";
+import {
+  EvidenceInspector,
+  EvidenceInspectorData,
+  EngineTraceData,
+  EngineTraceStep,
+} from "../../components/EvidenceInspector";
 import {
   MessageSquare,
   Plus,
@@ -256,6 +261,8 @@ interface ChatMessage {
       confidence: number;
       reasoning: string;
     };
+    live_steps?: EngineTraceStep[];
+    engine_trace?: EngineTraceData | null;
   };
   created_at: string;
 }
@@ -280,6 +287,7 @@ export function ChatPage() {
   const [inputText, setInputText] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [sourcePreference, setSourcePreference] = useState<"auto" | "documents" | "database">("auto");
+  const [deepAnalysis, setDeepAnalysis] = useState(false);
   const [searchFilter, setSearchFilter] = useState("");
   const [isChatHistoryOpen, setIsChatHistoryOpen] = useState(false);
   const [activeContext, setActiveContext] = useState<StructuredContextState | null>(null);
@@ -598,6 +606,7 @@ export function ChatPage() {
           conversation_id: activeConvId,
           query: userMessageContent,
           source_preference: sourcePreference,
+          deep_analysis: deepAnalysis,
           stream: true,
           expected_context_version: activeConvId ? contextVersion : undefined,
         })
@@ -639,6 +648,7 @@ export function ChatPage() {
         } else {
           buffer += decoder.decode(value, { stream: true });
         }
+        buffer = buffer.replace(/\r\n/g, "\n");
         const parts = buffer.split("\n\n");
         buffer = parts.pop() || "";
 
@@ -650,13 +660,55 @@ export function ChatPage() {
             return;
           }
 
-          const trimmed = part.trim();
-          if (!trimmed.startsWith("data:")) continue;
-          const jsonStr = trimmed.slice(5).trim();
+          const lines = part.split("\n");
+          let eventType = "message";
+          const dataLines: string[] = [];
+          for (const line of lines) {
+            if (line.startsWith("event:")) {
+              eventType = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              dataLines.push(line.slice(5).trimStart());
+            }
+          }
+          if (dataLines.length === 0) continue;
+          const jsonStr = dataLines.join("\n").trim();
           if (!jsonStr || jsonStr === "[DONE]") continue;
 
           try {
             const parsed = JSON.parse(jsonStr);
+
+            if (eventType === "step" && typeof parsed.step === "number") {
+              setMessages((prev) =>
+                prev.map((m) => {
+                  if (m.id !== assistantPlaceholderId) return m;
+                  const existing = m.metadata_json?.live_steps || [];
+                  const nextStep: EngineTraceStep = {
+                    step: parsed.step,
+                    tool: parsed.tool || "tool",
+                    status: parsed.status || "running",
+                    summary: parsed.summary,
+                    duration_ms: parsed.duration_ms,
+                    args: parsed.args,
+                    sql_query: parsed.sql_query,
+                    doc_hits: parsed.doc_hits,
+                    row_count: parsed.row_count,
+                  };
+                  const idx = existing.findIndex((s) => s.step === nextStep.step);
+                  const updated =
+                    idx >= 0
+                      ? existing.map((s, i) => (i === idx ? { ...s, ...nextStep } : s))
+                      : [...existing, nextStep].sort((a, b) => a.step - b.step);
+                  return {
+                    ...m,
+                    metadata_json: {
+                      ...m.metadata_json,
+                      live_steps: updated,
+                    },
+                  };
+                })
+              );
+              continue;
+            }
 
             if (parsed.error) {
               toast.error(parsed.error);
@@ -688,10 +740,12 @@ export function ChatPage() {
                         id: parsed.message_id || m.id,
                         query_type: parsed.query_type || m.query_type,
                         metadata_json: {
+                          ...m.metadata_json,
                           sources: parsed.sources,
                           sql_data: parsed.sql_data,
                           grounding: parsed.grounding,
                           sql_agent: parsed.sql_agent,
+                          engine_trace: parsed.engine_trace || null,
                           suggestions: parsed.suggestions || parsed.suggested_questions || [],
                           clarification_needed: parsed.clarification_needed,
                           clarification_options: parsed.clarification_options,
@@ -1227,6 +1281,7 @@ export function ChatPage() {
                                   grounding_data: msg.metadata_json?.grounding || (msg as any).grounding_data || null,
                                   sql_data: msg.metadata_json?.sql_data || null,
                                   sql_agent: msg.metadata_json?.sql_agent || null,
+                                  engine_trace: msg.metadata_json?.engine_trace || null,
                                 })
                               }
                               className="text-muted-foreground hover:text-primary px-1.5 py-0.5 rounded text-xs inline-flex items-center gap-1 transition-colors"
@@ -1257,6 +1312,48 @@ export function ChatPage() {
                           </div>
                         </div>
                       )}
+
+                      {/* Live / Persisted ReAct Step Badges */}
+                      {!isUser && (() => {
+                        const stepBadges =
+                          msg.metadata_json?.engine_trace?.step_trace?.length
+                            ? msg.metadata_json.engine_trace.step_trace
+                            : msg.metadata_json?.live_steps || [];
+                        if (stepBadges.length === 0) return null;
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5 mb-2.5" data-testid="react-step-badges">
+                            {stepBadges.map((s) => {
+                              const st = (s.status || "running").toLowerCase();
+                              const pillStyle =
+                                st === "completed"
+                                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                                  : st === "error" || st === "failed"
+                                  ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30"
+                                  : st === "duplicate_blocked" || st === "blocked"
+                                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                                  : "bg-primary/15 text-primary border-primary/30";
+                              return (
+                                <span
+                                  key={s.step}
+                                  title={s.summary || `${s.tool} (${s.status})`}
+                                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium border ${pillStyle}`}
+                                >
+                                  {st === "running" && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+                                  )}
+                                  <span className="font-mono">#{s.step}</span>
+                                  <span>{s.tool}</span>
+                                  {s.duration_ms !== undefined && s.duration_ms !== null && (
+                                    <span className="opacity-75 font-mono">
+                                      {Math.round(s.duration_ms)}ms
+                                    </span>
+                                  )}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
 
                       {/* Natural Language Message Body */}
                       {isUser ? (
@@ -1464,6 +1561,7 @@ export function ChatPage() {
                                         grounding_data: msg.metadata_json?.grounding || null,
                                         sql_data: msg.metadata_json?.sql_data || null,
                                         sql_agent: msg.metadata_json?.sql_agent || null,
+                                        engine_trace: msg.metadata_json?.engine_trace || null,
                                       });
                                     }}
                                     className="underline hover:text-blue-800 mr-2"
@@ -1567,44 +1665,68 @@ export function ChatPage() {
               </span>
             </div>
           ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSendMessage();
-              }}
-              className="relative flex items-center w-full max-w-4xl mx-auto"
-            >
-              <Input
-                ref={inputRef}
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                placeholder="Ask about your documents or databases..."
-                disabled={isLoading}
-                className="pr-12 py-3 h-12 rounded-xl text-xs bg-gray-50 border-border focus:bg-card shadow-xs"
-              />
-              {isLoading ? (
-                <Button
+            <div className="w-full max-w-4xl mx-auto space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <button
                   type="button"
-                  size="sm"
-                  onClick={handleStopGeneration}
-                  title="Stop generation"
-                  className="absolute right-1.5 top-1.5 bottom-1.5 px-3 h-9 rounded-lg bg-red-600 hover:bg-red-700 text-white shadow-xs flex items-center gap-1.5 text-xs font-medium transition-all"
+                  aria-pressed={deepAnalysis}
+                  onClick={() => setDeepAnalysis((prev) => !prev)}
+                  disabled={isLoading}
+                  title="Force multi-step hybrid ReAct analysis across SQL and Knowledge Base sources"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    deepAnalysis
+                      ? "bg-accent text-accent-foreground border-primary/40 shadow-xs"
+                      : "bg-muted/50 text-muted-foreground border-border hover:text-foreground hover:bg-muted"
+                  }`}
                 >
-                  <div className="w-2.5 h-2.5 bg-card rounded-xs" />
-                  <span>Stop</span>
-                </Button>
-              ) : (
-                <Button
-                  type="submit"
-                  size="sm"
-                  aria-label="Send message"
-                  disabled={!inputText.trim()}
-                  className="absolute right-1.5 top-1.5 bottom-1.5 h-9 w-9 p-0 rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-xs"
-                >
-                  <Send className="w-4 h-4" />
-                </Button>
-              )}
-            </form>
+                  <Layers className={`w-3 h-3 ${deepAnalysis ? "text-primary" : "text-muted-foreground"}`} />
+                  <span>Deep Analysis</span>
+                </button>
+                {deepAnalysis && (
+                  <span className="text-[11px] text-muted-foreground">
+                    Multi-step cross-source reasoning enabled
+                  </span>
+                )}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSendMessage();
+                }}
+                className="relative flex items-center w-full"
+              >
+                <Input
+                  ref={inputRef}
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder="Ask about your documents or databases..."
+                  disabled={isLoading}
+                  className="pr-12 py-3 h-12 rounded-xl text-xs bg-gray-50 border-border focus:bg-card shadow-xs"
+                />
+                {isLoading ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleStopGeneration}
+                    title="Stop generation"
+                    className="absolute right-1.5 top-1.5 bottom-1.5 px-3 h-9 rounded-lg bg-red-600 hover:bg-red-700 text-white shadow-xs flex items-center gap-1.5 text-xs font-medium transition-all"
+                  >
+                    <div className="w-2.5 h-2.5 bg-card rounded-xs" />
+                    <span>Stop</span>
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    size="sm"
+                    aria-label="Send message"
+                    disabled={!inputText.trim()}
+                    className="absolute right-1.5 top-1.5 bottom-1.5 h-9 w-9 p-0 rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-xs"
+                  >
+                    <Send className="w-4 h-4" />
+                  </Button>
+                )}
+              </form>
+            </div>
           )}
           <div className="text-center mt-2">
             <span className="text-[10px] text-muted-foreground">

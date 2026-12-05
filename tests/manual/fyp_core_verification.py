@@ -96,9 +96,8 @@ def test_hybrid_classifier_response_reaches_route(fixture_data, monkeypatch):
     f = fixture_data
     add_document(f)
     monkeypatch.setenv("GEMINI_API_KEY", "synthetic-provider-key")
-    fake = SimpleNamespace(status_code=200, json=lambda: {
-        "candidates": [{"content": {"parts": [{"text": "HYBRID"}]}}]})
-    monkeypatch.setattr(query_router.requests, "post", lambda *a, **k: fake)
+    from services.llm_generation_service import llm_gateway
+    monkeypatch.setattr(llm_gateway, "generate_sync", lambda *a, **k: "HYBRID")
     decision = query_router.classify_query_route("Compare total sales with policy", 101, f.db)
     assert decision.route_type == "hybrid"
 

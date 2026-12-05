@@ -1,7 +1,6 @@
 import os
 import re
-import requests
-from typing import Optional, Dict, Any, List, Set, Tuple
+from typing import Optional, Dict, Any, List, Set, Tuple, Literal
 from sqlalchemy.orm import Session
 import models
 from services.connection_factory import DatabaseConnectionFactory
@@ -10,6 +9,7 @@ SQL_KEYWORDS = {
     "count", "how many", "total", "sum", "average", "avg", "min", "max", "top", "bottom",
     "group by", "order by", "table", "rows", "records", "database", "sql", "select",
     "highest", "lowest", "trend", "percentage", "rate", "dataset", "column",
+    "revenue", "sales", "mrr", "arr",
     "filter", "where", "sort", "limit", "filter those", "show those", "filter by",
     "filter these", "show that", "show these", "top 3", "top 5", "top 10",
     "summarize that", "summarize that in a table", "in a table", "break down",
@@ -19,10 +19,46 @@ SQL_KEYWORDS = {
 }
 
 RAG_KEYWORDS = {
-    "document", "documents", "pdf", "file", "policy", "guideline", "manual", "contract",
-    "clause", "section", "paragraph", "article", "report", "overview", "summarize",
-    "summary", "what does", "according to", "explain the", "handbook", "procedure", "notes"
+    "document", "documents", "doc", "docs", "pdf", "file", "policy", "guideline", "guidelines",
+    "manual", "contract", "clause", "section", "paragraph", "article", "report", "overview",
+    "summarize", "summary", "what does", "according to", "based on", "explain the", "handbook", "procedure",
+    "notes", "playbook", "sop", "agreement", "rate table", "rate tables", "faq",
+    "reimbursement", "prior auth", "uptime target", "enterprise credit", "penalty tier",
+    "approval limits", "disruption", "hipaa", "soc2", "asc 606", "pay multiplier",
+    "return window", "operating hours", "support plans", "freight rates", "transit sla",
+    "late delivery penalty", "delay penalties", "port disruption", "port delays", "port delay",
+    "policy docs", "explain the shortfall"
 }
+
+POLICY_RULE_REGEX = re.compile(
+    r"\b(within\s+how\s+many|"
+    r"how\s+many\s+(?:business\s+)?(?:days|hours|weeks|months)\b.*\b(?:before|under|must|to\s+appeal|processed|excluded|inspected)|"
+    r"under\s+(?:asc\s*606|hipaa|soc2|policy|agreement|playbook|sop)|"
+    r"must\s+be\s+(?:masked|inspected|approved)|"
+    r"who\s+approves|auto-approve|allowed\s+amount|"
+    r"uptime\s+target|credit\s+(?:percentage|%)|reimbursement\s+percentage|prior\s+auth\s+threshold|"
+    r"pay\s+multiplier|return\s+window|operating\s+hours|support\s+plans|freight\s+rates|"
+    r"late\s+delivery\s+penalty|delay\s+penalties|reschedule\b.*\bwithout\s+a\s+fee)\b",
+    re.IGNORECASE,
+)
+
+CAUSAL_WHY_REGEX = re.compile(
+    r"\b(why|root\s+cause|reason\s+for|explain\s+why|explain\s+the\s+shortfall|what\s+caused)\b",
+    re.IGNORECASE,
+)
+
+CAUSAL_METRIC_REGEX = re.compile(
+    r"\b(revenue|sales|orders?|shipments?|mrr|arr|claims?|invoices?|refunds?|breach(?:es|ed)?|"
+    r"drop(?:ped)?|shortfall|decline[sd]?|spike[sd]?|increase[sd]?|decrease[sd]?|delay(?:ed|s)?)\b",
+    re.IGNORECASE,
+)
+
+CAUSAL_DOC_DISRUPTION_REGEX = re.compile(
+    r"\b(policy|policies|docs?|documents?|playbook|sop|agreement|schedule|penalty|penalties|"
+    r"disruption|memo|sla|credit|port|supplier|carrier|rule|rules|guideline|manual|reason\s+codes?|"
+    r"drop(?:ped)?|shortfall|decline[sd]?)\b",
+    re.IGNORECASE,
+)
 
 CONVERSATIONAL_KEYWORDS = {
     "hello", "hi", "hey", "greetings", "howdy", "good morning", "good afternoon", "good evening",
@@ -61,30 +97,57 @@ ANAPHORA_PATTERNS = re.compile(
 )
 
 class QueryRouteDecision:
-    def __init__(self, route_type: str, confidence: float, reasoning: str, database_id: Optional[int] = None):
+    def __init__(
+        self,
+        route_type: str,
+        confidence: float,
+        reasoning: str,
+        database_id: Optional[int] = None,
+        execution_mode: Literal["fast_path", "agentic_react"] = "fast_path",
+    ):
         self.route_type = route_type # "rag" | "sql" | "hybrid" | "conversational"
         self.confidence = confidence
         self.reasoning = reasoning
         self.database_id = database_id
+        self.execution_mode: Literal["fast_path", "agentic_react"] = execution_mode
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "route_type": self.route_type,
             "confidence": self.confidence,
             "reasoning": self.reasoning,
-            "database_id": self.database_id
+            "database_id": self.database_id,
+            "execution_mode": self.execution_mode,
         }
+
+
+def _finalize_route_decision(
+    decision: QueryRouteDecision,
+    deep_analysis: bool = False,
+) -> QueryRouteDecision:
+    """Apply calibrated execution_mode escalation while keeping conversational on fast_path."""
+    if decision.route_type == "conversational":
+        decision.execution_mode = "fast_path"
+    elif decision.route_type == "hybrid" or deep_analysis:
+        decision.execution_mode = "agentic_react"
+    return decision
 
 
 _GENERIC_CONNECTION_TOKENS = {"demo", "data", "database", "db"}
 
 
-def _connection_match_score(conn: models.DatabaseConnection, query: str) -> int:
+def _connection_match_score(
+    conn: models.DatabaseConnection,
+    query: str,
+    ignored_tokens: Optional[Set[str]] = None,
+    ignored_db_types: Optional[Set[str]] = None,
+) -> int:
     """Score explicit source references without relying on the full display name."""
     q_lower = query.lower()
     q_tokens = set(re.findall(r"[a-z0-9]+", q_lower))
-    name_tokens = [t for t in re.findall(r"[a-z0-9]+", (conn.name or "").lower()) if t not in _GENERIC_CONNECTION_TOKENS]
-    db_tokens = re.findall(r"[a-z0-9]+", (conn.database or "").lower())
+    ignored = _GENERIC_CONNECTION_TOKENS | (ignored_tokens or set())
+    name_tokens = [t for t in re.findall(r"[a-z0-9]+", (conn.name or "").lower()) if t not in ignored]
+    db_tokens = [t for t in re.findall(r"[a-z0-9]+", (conn.database or "").lower()) if t not in ignored]
     db_type = str(conn.db_type or "").lower()
 
     score = sum(3 for token in set(name_tokens + db_tokens) if len(token) > 2 and token in q_tokens)
@@ -95,7 +158,7 @@ def _connection_match_score(conn: models.DatabaseConnection, query: str) -> int:
         "mongodb": {"mongodb", "mongo"},
         "sqlite": {"sqlite"},
     }
-    if q_tokens.intersection(type_aliases.get(db_type, {db_type})):
+    if db_type not in (ignored_db_types or set()) and q_tokens.intersection(type_aliases.get(db_type, {db_type})):
         score += 6
     return score
 
@@ -104,7 +167,35 @@ def find_explicit_database_matches(
     query: str,
     connections: List[models.DatabaseConnection]
 ) -> List[models.DatabaseConnection]:
-    scored = [(conn, _connection_match_score(conn, query)) for conn in connections]
+    shared_tokens: Set[str] = set()
+    shared_db_types: Set[str] = set()
+    if len(connections) > 1:
+        token_counts: Dict[str, int] = {}
+        db_type_counts: Dict[str, int] = {}
+        for conn in connections:
+            conn_tokens = {
+                t
+                for t in re.findall(r"[a-z0-9]+", f"{conn.name or ''} {conn.database or ''}".lower())
+                if t not in _GENERIC_CONNECTION_TOKENS and len(t) > 2
+            }
+            for token in conn_tokens:
+                token_counts[token] = token_counts.get(token, 0) + 1
+
+            canonical_type = str(conn.db_type or "").lower()
+            if canonical_type == "mariadb":
+                canonical_type = "mysql"
+            if canonical_type:
+                db_type_counts[canonical_type] = db_type_counts.get(canonical_type, 0) + 1
+
+        shared_tokens = {token for token, count in token_counts.items() if count > 1}
+        shared_db_types = {dt for dt, count in db_type_counts.items() if count > 1}
+        if "mysql" in shared_db_types:
+            shared_db_types.add("mariadb")
+
+    scored = [
+        (conn, _connection_match_score(conn, query, ignored_tokens=shared_tokens, ignored_db_types=shared_db_types))
+        for conn in connections
+    ]
     return [conn for conn, score in sorted(scored, key=lambda item: item[1], reverse=True) if score > 0]
 
 
@@ -246,6 +337,7 @@ def classify_query_route(
     explicit_database_id: Optional[int] = None,
     prior_database_id: Optional[int] = None,
     structured_context: Optional[Dict[str, Any]] = None,
+    deep_analysis: bool = False,
 ) -> QueryRouteDecision:
     """
     Classifies whether the user query should route to Conversational (platform help/greetings),
@@ -263,10 +355,16 @@ def classify_query_route(
 
     # 1. User manual override
     if source_preference == "conversational":
-        return QueryRouteDecision("conversational", 1.0, "Manual user preference: Conversational")
+        return _finalize_route_decision(
+            QueryRouteDecision("conversational", 1.0, "Manual user preference: Conversational"),
+            deep_analysis=deep_analysis,
+        )
 
     if source_preference == "documents":
-        return QueryRouteDecision("rag", 1.0, "Manual user preference: Documents (RAG)")
+        return _finalize_route_decision(
+            QueryRouteDecision("rag", 1.0, "Manual user preference: Documents (RAG)"),
+            deep_analysis=deep_analysis,
+        )
 
     if (
         source_preference == "auto"
@@ -274,7 +372,10 @@ def classify_query_route(
         and isinstance(structured_context, dict)
         and structured_context.get("source_mode") == "rag"
     ):
-        return QueryRouteDecision("rag", 0.95, "Structured context mode: Documents (RAG)")
+        return _finalize_route_decision(
+            QueryRouteDecision("rag", 0.95, "Structured context mode: Documents (RAG)"),
+            deep_analysis=deep_analysis,
+        )
     
     if source_preference == "database":
         db_conn = None
@@ -285,9 +386,12 @@ def classify_query_route(
             ).first()
         if not db_conn:
             db_conn = auto_select_database(query, tenant_id, db, fallback_database_id=prior_database_id)
-        return QueryRouteDecision(
-            "sql", 1.0, "Manual user preference: Database (SQL)",
-            database_id=db_conn.id if db_conn else None
+        return _finalize_route_decision(
+            QueryRouteDecision(
+                "sql", 1.0, "Manual user preference: Database (SQL)",
+                database_id=db_conn.id if db_conn else None
+            ),
+            deep_analysis=deep_analysis,
         )
 
     # 2. Fast Conversational Heuristics (Greetings & Platform Help)
@@ -297,26 +401,47 @@ def classify_query_route(
     conv_score = sum(1 for kw in CONVERSATIONAL_KEYWORDS if re.search(r'\b' + re.escape(kw) + r'\b', q_lower))
     sql_score = sum(1 for kw in SQL_KEYWORDS if re.search(r'\b' + re.escape(kw) + r'\b', q_lower))
     rag_score = sum(1 for kw in RAG_KEYWORDS if re.search(r'\b' + re.escape(kw) + r'\b', q_lower))
+    is_policy_rule_query = bool(POLICY_RULE_REGEX.search(q_lower))
+    if is_policy_rule_query:
+        rag_score += 3
 
     # Check for operational data queries (requesting specific calculations, metrics, or table data rows)
-    has_operational_data_intent = bool(re.search(
-        r'\b(how\s+many|count|sum|avg|average|min|max|total\s+(?:sales|revenue|users|orders|count|records|amount)|'
+    has_raw_count_or_agg = bool(re.search(
+        r'\b(how\s+many|count|sum|avg|average|min|maximum|max\s+(?:of|is|across|in|from)|'
+        r'total\s+(?:sales|revenue|users|orders|count|records|amount|refunds|payments|mrr|billed|paid|overtime)|'
+        r'how\s+much\s+(?:was|is|revenue|billed|refunded|paid|spent|earned|in\b)|'
+        r'what\s+(?:was|is)\b.*\b(?:revenue|sales|mrr|arr|total\s+paid|billed|refunds?)\b|'
         r'top\s+\d+|bottom\s+\d+|select\s+.+\s+from|from\s+the\s+table|show\s+me\s+the\s+(?:top|all|table)|'
-        r'list\s+all\s+\w+)\b',
+        r'list\s+(?:all|how\s+many)\s+\w+|'
+        r'in\s+the\s+database|logged\s+in\b)\b',
         q_lower
     ))
+    is_normative_time_question = bool(re.search(
+        r'\b(?:within\s+how\s+many|how\s+many\s+(?:business\s+)?(?:days|hours|weeks|months)\b.*\b(?:before|under|must|to\s+appeal|processed|excluded|inspected))\b',
+        q_lower
+    ))
+    has_operational_data_intent = has_raw_count_or_agg and not is_normative_time_question
 
     # If platform help (e.g. "How do I connect a PostgreSQL database?", "How do I upload a document?", "What can you do?")
     # and no operational calculation is requested, route immediately to conversational
     if is_platform_help and not has_operational_data_intent:
-        return QueryRouteDecision("conversational", 0.95, "Conversational intent matched (platform capability help).")
+        return _finalize_route_decision(
+            QueryRouteDecision("conversational", 0.95, "Conversational intent matched (platform capability help)."),
+            deep_analysis=deep_analysis,
+        )
 
     # If greeting (e.g. "Hello", "Hi there") and no explicit operational calculation, route immediately to conversational
     if is_greeting and not has_operational_data_intent:
-        return QueryRouteDecision("conversational", 0.95, "Conversational intent matched (greeting).")
+        return _finalize_route_decision(
+            QueryRouteDecision("conversational", 0.95, "Conversational intent matched (greeting)."),
+            deep_analysis=deep_analysis,
+        )
 
     if conv_score >= 2 and not has_operational_data_intent:
-        return QueryRouteDecision("conversational", 0.90, "Conversational intent matched (platform capability inquiry).")
+        return _finalize_route_decision(
+            QueryRouteDecision("conversational", 0.90, "Conversational intent matched (platform capability inquiry)."),
+            deep_analysis=deep_analysis,
+        )
 
     # 2.5 Multi-Turn Anaphora & Context Continuity (R2)
     # If the user is in an active database conversation turn and follows up with anaphoric
@@ -335,10 +460,13 @@ def classify_query_route(
                     models.DatabaseConnection.tenant_id == tenant_id
                 ).first()
                 if prior_conn:
-                    return QueryRouteDecision(
-                        "sql", 0.90,
-                        f"Anaphoric follow-up resolving to prior active database '{prior_conn.name}'",
-                        database_id=prior_conn.id
+                    return _finalize_route_decision(
+                        QueryRouteDecision(
+                            "sql", 0.90,
+                            f"Anaphoric follow-up resolving to prior active database '{prior_conn.name}'",
+                            database_id=prior_conn.id
+                        ),
+                        deep_analysis=deep_analysis,
                     )
 
     # Check available tenant assets
@@ -353,81 +481,198 @@ def classify_query_route(
 
     # If neither exists: route to conversational to avoid "no chunks found" dead-end
     if doc_count == 0 and len(db_connections) == 0:
-        return QueryRouteDecision("conversational", 0.95, "No documents or databases configured for tenant; routing to platform assistant.")
+        return _finalize_route_decision(
+            QueryRouteDecision("conversational", 0.95, "No documents or databases configured for tenant; routing to platform assistant."),
+            deep_analysis=deep_analysis,
+        )
 
     # If tenant has only docs and no DBs
     if doc_count > 0 and len(db_connections) == 0:
         if is_greeting or is_platform_help or conv_score >= 1:
-            return QueryRouteDecision("conversational", 0.95, "Conversational intent matched.")
-        return QueryRouteDecision("rag", 0.95, "Tenant has only indexed documents available.")
+            return _finalize_route_decision(
+                QueryRouteDecision("conversational", 0.95, "Conversational intent matched."),
+                deep_analysis=deep_analysis,
+            )
+        return _finalize_route_decision(
+            QueryRouteDecision("rag", 0.95, "Tenant has only indexed documents available."),
+            deep_analysis=deep_analysis,
+        )
+
+    explicit_matches = find_explicit_database_matches(query, db_connections)
+    if len(explicit_matches) > 1:
+        return _finalize_route_decision(
+            QueryRouteDecision(
+                "hybrid",
+                0.95,
+                "Multiple explicit database sources require source-specific execution",
+                database_id=None,
+                execution_mode="agentic_react",
+            ),
+            deep_analysis=deep_analysis,
+        )
+
+    cached_catalog_by_id: Dict[int, Tuple[Set[str], Set[str]]] = {}
+    if len(db_connections) > 1:
+        table_freq: Dict[str, int] = {}
+        for conn in db_connections:
+            try:
+                t_set, c_set = _get_catalog_table_and_column_names(conn, db)
+            except Exception:
+                t_set, c_set = set(), set()
+            cached_catalog_by_id[conn.id] = (t_set, c_set)
+            for tbl in t_set:
+                table_freq[tbl] = table_freq.get(tbl, 0) + 1
+        catalog_matched_dbs = [
+            conn
+            for conn in db_connections
+            if any(
+                re.search(rf"\b{re.escape(t)}\b", q_lower)
+                for t in cached_catalog_by_id.get(conn.id, (set(), set()))[0]
+                if table_freq.get(t, 0) == 1 and len(t) > 2
+            )
+        ]
+        if len(catalog_matched_dbs) > 1:
+            return _finalize_route_decision(
+                QueryRouteDecision(
+                    "hybrid",
+                    0.95,
+                    "Multiple database catalogs matched in query",
+                    database_id=None,
+                    execution_mode="agentic_react",
+                ),
+                deep_analysis=deep_analysis,
+            )
+
+    selected_db = auto_select_database(query, tenant_id, db, fallback_database_id=prior_database_id)
+    catalog_exact_table_hit = False
+    if selected_db:
+        try:
+            catalog_entry = cached_catalog_by_id.get(selected_db.id)
+            if catalog_entry is None:
+                catalog_entry = _get_catalog_table_and_column_names(selected_db, db)
+            tables, columns = catalog_entry
+            catalog_col_hit = False
+            for table in tables:
+                if table in q_lower:
+                    sql_score += 2
+                    catalog_exact_table_hit = True
+                elif table.endswith("s") and len(table) > 3 and re.search(rf"\b{re.escape(table[:-1])}\b", q_lower):
+                    sql_score += 1
+            for col in columns:
+                if len(col) > 2 and re.search(rf"\b{re.escape(col)}\b", q_lower):
+                    catalog_col_hit = True
+                    break
+            if not is_normative_time_question and (catalog_exact_table_hit or catalog_col_hit):
+                has_agg_cue = bool(re.search(
+                    r"\b(total|how\s+many|how\s+much|count|sum|avg|average|min|max|maximum|"
+                    r"against|logged\s+in|list\s+all|actual)\b",
+                    q_lower,
+                ))
+                has_which_table_cue = catalog_exact_table_hit and bool(re.search(r"\bwhich\b", q_lower))
+                if (has_agg_cue or has_which_table_cue) and not is_policy_rule_query:
+                    has_operational_data_intent = True
+                elif has_agg_cue and re.search(r"\b(total|how\s+many|against|in\s+the\s+database)\b", q_lower):
+                    has_operational_data_intent = True
+        except Exception:
+            pass
+
+    has_document_intent = rag_score > 0 or is_policy_rule_query or any(
+        marker in q_lower
+        for marker in (
+            "policy", "manual", "document", "according to", "based on",
+            "playbook", "sop", "agreement", "rate table", "reimbursement schedule",
+            "sla policy", "transit sla", "qualify for", "prior auth",
+            "penalty tier", "approval limits",
+        )
+    )
+    if (
+        selected_db
+        and catalog_exact_table_hit
+        and has_document_intent
+        and not is_policy_rule_query
+        and not is_normative_time_question
+    ):
+        has_operational_data_intent = True
 
     # If tenant has only DBs and no docs
     if len(db_connections) > 0 and doc_count == 0:
         if is_greeting or is_platform_help or conv_score >= 1:
-            return QueryRouteDecision("conversational", 0.95, "Conversational intent matched.")
-        selected_db = auto_select_database(query, tenant_id, db, fallback_database_id=prior_database_id)
-        has_document_intent = rag_score > 0 or any(
-            marker in q_lower for marker in ("policy", "manual", "document", "according to", "shipping", "sla")
-        )
-        if selected_db and has_operational_data_intent and has_document_intent:
-            return QueryRouteDecision(
-                "hybrid", 0.92,
-                "Deterministic mixed data and document intent",
-                database_id=selected_db.id
+            return _finalize_route_decision(
+                QueryRouteDecision("conversational", 0.95, "Conversational intent matched."),
+                deep_analysis=deep_analysis,
             )
-        return QueryRouteDecision(
-            "sql", 0.95, "Tenant has only connected databases available.",
-            database_id=selected_db.id if selected_db else None
+        if selected_db and has_operational_data_intent and has_document_intent:
+            return _finalize_route_decision(
+                QueryRouteDecision(
+                    "hybrid", 0.92,
+                    "Deterministic mixed data and document intent",
+                    database_id=selected_db.id,
+                    execution_mode="agentic_react",
+                ),
+                deep_analysis=deep_analysis,
+            )
+        return _finalize_route_decision(
+            QueryRouteDecision(
+                "sql", 0.95, "Tenant has only connected databases available.",
+                database_id=selected_db.id if selected_db else None
+            ),
+            deep_analysis=deep_analysis,
         )
 
-    # Check if query matches table names in tenant databases
-    selected_db = auto_select_database(query, tenant_id, db, fallback_database_id=prior_database_id)
-    explicit_matches = find_explicit_database_matches(query, db_connections)
-    is_comparison_intent = bool(re.search(r"\b(compare|comparison|versus|vs\.?|between)\b", q_lower))
-    if len(explicit_matches) > 1 and (has_operational_data_intent or is_comparison_intent):
-        return QueryRouteDecision(
-            "hybrid",
-            0.95,
-            "Multiple explicit database sources require source-specific execution",
-            database_id=None
-        )
-    if selected_db:
-        try:
-            tables, _ = _get_catalog_table_and_column_names(selected_db, db)
-            for table in tables:
-                if table in q_lower:
-                    sql_score += 2
-        except Exception:
-            pass
+    # Causal "why" / root-cause escalation when tenant has both docs and DBs
+    if doc_count > 0 and len(db_connections) > 0:
+        has_causal_why = bool(CAUSAL_WHY_REGEX.search(q_lower))
+        has_causal_metric = bool(CAUSAL_METRIC_REGEX.search(q_lower))
+        has_causal_doc_or_disruption = bool(CAUSAL_DOC_DISRUPTION_REGEX.search(q_lower)) or has_document_intent
+        if has_causal_why and has_causal_metric and has_causal_doc_or_disruption:
+            return _finalize_route_decision(
+                QueryRouteDecision(
+                    "hybrid",
+                    0.93,
+                    "Causal root-cause query spanning operational metrics and documents",
+                    database_id=selected_db.id if selected_db else None,
+                    execution_mode="agentic_react",
+                ),
+                deep_analysis=deep_analysis,
+            )
 
     # Provider-independent routing guardrails. A provider outage must not turn
     # an operational database question into a document-only search.
-    has_document_intent = rag_score > 0 or any(
-        marker in q_lower for marker in ("policy", "manual", "document", "according to", "shipping", "sla")
-    )
     if selected_db and has_operational_data_intent and has_document_intent:
-        return QueryRouteDecision(
-            "hybrid", 0.92,
-            "Deterministic mixed data and document intent",
-            database_id=selected_db.id
+        return _finalize_route_decision(
+            QueryRouteDecision(
+                "hybrid", 0.92,
+                "Deterministic mixed data and document intent",
+                database_id=selected_db.id,
+                execution_mode="agentic_react",
+            ),
+            deep_analysis=deep_analysis,
         )
 
     if selected_db and has_operational_data_intent and not has_document_intent:
-        return QueryRouteDecision(
-            "sql", 0.92,
-            "Deterministic operational database intent",
-            database_id=selected_db.id
+        return _finalize_route_decision(
+            QueryRouteDecision(
+                "sql", 0.92,
+                "Deterministic operational database intent",
+                database_id=selected_db.id
+            ),
+            deep_analysis=deep_analysis,
         )
 
     if sql_score >= 2 and rag_score == 0:
-        return QueryRouteDecision("sql", 0.85, f"SQL heuristic matched (score: {sql_score})", database_id=selected_db.id if selected_db else None)
+        return _finalize_route_decision(
+            QueryRouteDecision("sql", 0.85, f"SQL heuristic matched (score: {sql_score})", database_id=selected_db.id if selected_db else None),
+            deep_analysis=deep_analysis,
+        )
 
     if rag_score >= 2 and sql_score == 0:
-        return QueryRouteDecision("rag", 0.85, f"RAG heuristic matched (score: {rag_score})")
+        return _finalize_route_decision(
+            QueryRouteDecision("rag", 0.85, f"RAG heuristic matched (score: {rag_score})"),
+            deep_analysis=deep_analysis,
+        )
 
-    # 3. LLM Intent Classifier Fallback (Gemini Flash)
-    gemini_api_key = os.getenv("GEMINI_API_KEY")
-    if gemini_api_key or os.getenv("GROQ_API_KEY"):
+    # 3. LLM Intent Classifier Fallback
+    if os.getenv("GEMINI_API_KEY") or os.getenv("GROQ_API_KEY"):
         try:
             prompt = (
                 "You are an intent classification engine for a hybrid SaaS platform.\n"
@@ -440,40 +685,54 @@ def classify_query_route(
                 "Respond with EXACTLY one word: 'CONVERSATIONAL', 'SQL', 'RAG', or 'HYBRID'."
             )
             raw_decision = ""
-            # If requests.post was explicitly monkeypatched in test fixtures (e.g. test_hybrid_classifier_response_reaches_route)
-            if getattr(requests.post, "__module__", "") != "requests.api":
-                gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
-                gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={gemini_api_key}"
-                payload = {"contents": [{"parts": [{"text": prompt}]}]}
-                headers = {"Content-Type": "application/json"}
-                res = requests.post(gemini_url, json=payload, headers=headers, timeout=5)
-                if res.status_code == 200:
-                    res_data = res.json()
-                    raw_decision = res_data["candidates"][0]["content"]["parts"][0]["text"].strip().upper()
-            else:
-                from services.llm_generation_service import llm_gateway
-                raw = llm_gateway.generate_sync(
-                    prompt=prompt,
-                    tenant_id=tenant_id,
-                    purpose="intent_classification"
-                )
-                if raw and not raw.startswith("Sorry, all AI providers"):
-                    raw_decision = raw.strip().upper()
+            from services.llm_generation_service import llm_gateway
+            raw = llm_gateway.generate_sync(
+                prompt=prompt,
+                tenant_id=tenant_id,
+                purpose="intent_classification"
+            )
+            if raw and not raw.startswith("Sorry, all AI providers"):
+                raw_decision = raw.strip().upper()
 
             if "CONVERSATIONAL" in raw_decision:
-                return QueryRouteDecision("conversational", 0.9, "LLM classifier routed to Conversational")
+                return _finalize_route_decision(
+                    QueryRouteDecision("conversational", 0.9, "LLM classifier routed to Conversational"),
+                    deep_analysis=deep_analysis,
+                )
             elif "SQL" in raw_decision:
-                return QueryRouteDecision("sql", 0.9, "LLM classifier routed to SQL", database_id=selected_db.id if selected_db else None)
+                return _finalize_route_decision(
+                    QueryRouteDecision("sql", 0.9, "LLM classifier routed to SQL", database_id=selected_db.id if selected_db else None),
+                    deep_analysis=deep_analysis,
+                )
             elif "RAG" in raw_decision:
-                return QueryRouteDecision("rag", 0.9, "LLM classifier routed to RAG")
+                return _finalize_route_decision(
+                    QueryRouteDecision("rag", 0.9, "LLM classifier routed to RAG"),
+                    deep_analysis=deep_analysis,
+                )
             elif "HYBRID" in raw_decision:
-                return QueryRouteDecision("hybrid", 0.85, "LLM classifier routed to Hybrid", database_id=selected_db.id if selected_db else None)
+                return _finalize_route_decision(
+                    QueryRouteDecision(
+                        "hybrid", 0.85, "LLM classifier routed to Hybrid",
+                        database_id=selected_db.id if selected_db else None,
+                        execution_mode="agentic_react",
+                    ),
+                    deep_analysis=deep_analysis,
+                )
         except Exception as e:
             print(f"LLM classifier exception: {e}")
 
     # Default fallback based on highest score or conversational/RAG default
     if (is_platform_help or is_greeting or (conv_score > 0 and conv_score >= sql_score and conv_score >= rag_score)) and not has_operational_data_intent:
-        return QueryRouteDecision("conversational", 0.85, "Heuristic matched Conversational intent")
+        return _finalize_route_decision(
+            QueryRouteDecision("conversational", 0.85, "Heuristic matched Conversational intent"),
+            deep_analysis=deep_analysis,
+        )
     if sql_score > rag_score:
-        return QueryRouteDecision("sql", 0.7, "Heuristic majority to SQL", database_id=selected_db.id if selected_db else None)
-    return QueryRouteDecision("rag", 0.7, "Default fallback to RAG Knowledge Base")
+        return _finalize_route_decision(
+            QueryRouteDecision("sql", 0.7, "Heuristic majority to SQL", database_id=selected_db.id if selected_db else None),
+            deep_analysis=deep_analysis,
+        )
+    return _finalize_route_decision(
+        QueryRouteDecision("rag", 0.7, "Default fallback to RAG Knowledge Base"),
+        deep_analysis=deep_analysis,
+    )

@@ -15,6 +15,7 @@ import asyncio
 import inspect
 import json
 import logging
+import threading
 from typing import AsyncGenerator, Optional, List, Dict, Any, Callable
 from starlette.requests import Request
 from services.widget_rate_limiter import widget_limiter
@@ -101,6 +102,7 @@ async def stream_chat_response(
             "clarification_needed",
             "clarification_options",
             "revalidation_notices",
+            "engine_trace",
         )
         if not prompt and static_fallback:
             chunk_payload = json.dumps({"chunk": static_fallback, "done": False})
@@ -328,3 +330,177 @@ async def stream_chat_response(
             else:
                 widget_limiter.release_stream(public_key)
             slot_released = True
+
+
+async def stream_hybrid_agent_response(
+    request: Request,
+    conversation_id: int,
+    user_query: str,
+    tenant_id: int,
+    db: Any,
+    current_user: Any,
+    orchestrator: Any = None,
+    gateway: Any = None,
+    history_text: str = "",
+    structured_context_text: str = "",
+    preferred_database_id: Optional[int] = None,
+    allowed_tables: Optional[List[str]] = None,
+    query_type: str = "hybrid",
+    on_complete: Optional[Callable[[str, Any], Any]] = None,
+    public_key: Optional[str] = None,
+    message_id: Optional[int] = None,
+    stream_lease_id: Optional[str] = None,
+    on_abort: Optional[Callable[[str], Any]] = None,
+    provider: str = "auto",
+    model: Optional[str] = None,
+    budget_guard: Optional[Callable[[], bool]] = None,
+) -> AsyncGenerator[str, None]:
+    """
+    Runs HybridAgentOrchestrator in a worker thread while streaming live
+    `event: step` SSE frames via an asyncio.Queue, then streams synthesis
+    tokens via stream_chat_response.
+    """
+    if orchestrator is None:
+        from services.hybrid_agent_service import HybridAgentOrchestrator
+        orchestrator = HybridAgentOrchestrator()
+
+    step_queue: asyncio.Queue = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+    cancel_event = threading.Event()
+
+    def _on_step(payload: Dict[str, Any]) -> None:
+        try:
+            loop.call_soon_threadsafe(step_queue.put_nowait, payload)
+        except RuntimeError:
+            pass
+
+    def _run_agent() -> Any:
+        try:
+            run_kwargs: Dict[str, Any] = {
+                "query": user_query,
+                "tenant_id": tenant_id,
+                "db": db,
+                "current_user": current_user,
+                "history_text": history_text,
+                "structured_context_text": structured_context_text,
+                "preferred_database_id": preferred_database_id,
+                "allowed_tables": allowed_tables,
+                "on_step": _on_step,
+                "budget_guard": budget_guard,
+            }
+            try:
+                sig = inspect.signature(orchestrator.run)
+                if "cancel_event" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                ):
+                    run_kwargs["cancel_event"] = cancel_event
+            except (TypeError, ValueError):
+                pass
+            return orchestrator.run(**run_kwargs)
+        finally:
+            try:
+                loop.call_soon_threadsafe(step_queue.put_nowait, None)
+            except RuntimeError:
+                pass
+
+    agent_task = asyncio.create_task(asyncio.to_thread(_run_agent))
+
+    handed_off = False
+    abort_reason = "cancelled"
+    try:
+        while True:
+            if await request.is_disconnected():
+                logger.info(f"[HybridStream Cancelled] Client disconnected during steps (conv {conversation_id})")
+                cancel_event.set()
+                return
+            try:
+                payload = await asyncio.wait_for(step_queue.get(), timeout=0.5)
+            except asyncio.TimeoutError:
+                continue
+            if payload is None:
+                break
+            yield f"event: step\ndata: {json.dumps(payload)}\n\n"
+
+        agent_res = await agent_task
+        handed_off = True
+    except Exception as ex:
+        abort_reason = "failed"
+        logger.error(f"[HybridStream Agent Error] {type(ex).__name__}: {ex}")
+        err_payload = {
+            "chunk": "",
+            "done": True,
+            "error": "Unable to gather evidence for this question right now. Please try again.",
+            "conversation_id": conversation_id,
+        }
+        yield f"data: {json.dumps(err_payload)}\n\n"
+        return
+    finally:
+        if not handed_off:
+            cancel_event.set()
+            if not agent_task.done():
+                try:
+                    await asyncio.wait_for(asyncio.shield(agent_task), timeout=2.0)
+                except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
+                    pass
+                if not agent_task.done():
+                    agent_task.cancel()
+            if on_abort is not None:
+                try:
+                    if inspect.iscoroutinefunction(on_abort):
+                        await on_abort(abort_reason)
+                    else:
+                        await asyncio.to_thread(on_abort, abort_reason)
+                except Exception:
+                    logger.warning("Hybrid stream abort callback failed", exc_info=False)
+            if public_key:
+                if stream_lease_id:
+                    widget_limiter.release_stream_lease(public_key, stream_lease_id)
+                else:
+                    widget_limiter.release_stream(public_key)
+
+    sql_data_obj: Optional[Dict[str, Any]] = None
+    last_sql = getattr(agent_res, "last_sql_response", None)
+    if isinstance(last_sql, dict) and not last_sql.get("error"):
+        sql_data_obj = {
+            "query": user_query,
+            "generated_sql": last_sql.get("sql", ""),
+            "explanation": last_sql.get("explanation", ""),
+            "columns": last_sql.get("columns", []),
+            "rows": last_sql.get("rows", []),
+            "row_count": last_sql.get("row_count", 0),
+            "execution_time_ms": last_sql.get("execution_time_ms"),
+            "status": "success",
+        }
+
+    async def _wrapped_on_complete(full_answer: str) -> Any:
+        if on_complete is None:
+            return None
+        if inspect.iscoroutinefunction(on_complete):
+            return await on_complete(full_answer, agent_res)
+        return await asyncio.to_thread(on_complete, full_answer, agent_res)
+
+    prompt = agent_res.synthesis_prompt if not agent_res.fallback_answer else ""
+    static_fallback = agent_res.fallback_answer
+    if not prompt and not static_fallback:
+        static_fallback = "Unable to gather sufficient evidence to answer this question."
+
+    async for event in stream_chat_response(
+        request=request,
+        conversation_id=conversation_id,
+        user_query=user_query,
+        prompt=prompt,
+        tenant_id=tenant_id,
+        gateway=gateway,
+        public_key=public_key,
+        citations=agent_res.citations,
+        sql_data=sql_data_obj,
+        query_type=query_type,
+        on_complete=_wrapped_on_complete if on_complete is not None else None,
+        message_id=message_id,
+        static_fallback=static_fallback,
+        stream_lease_id=stream_lease_id,
+        on_abort=on_abort,
+        provider=provider,
+        model=model,
+    ):
+        yield event

@@ -167,4 +167,5 @@ def get_evidence_detail(
         grounding_data=grounding if grounding else None,
         sql_data=meta.get("sql_data") if isinstance(meta.get("sql_data"), dict) else None,
         sql_agent=meta.get("sql_agent") if isinstance(meta.get("sql_agent"), dict) else None,
+        engine_trace=meta.get("engine_trace") if isinstance(meta.get("engine_trace"), dict) else None,
     )

@@ -770,6 +770,7 @@ class ChatRequest(BaseModel):
     database_id: Optional[int] = None
     stream: Optional[bool] = False
     expected_context_version: Optional[int] = None
+    deep_analysis: bool = False
 
 class SourceCitation(BaseModel):
     document_name: str
@@ -1608,6 +1609,7 @@ class EvidenceDetail(EvidenceItemSummary):
     grounding_data: Optional[Dict[str, Any]] = None
     sql_data: Optional[Dict[str, Any]] = None
     sql_agent: Optional[Dict[str, Any]] = None
+    engine_trace: Optional[Dict[str, Any]] = None
 
 
 class EvidenceListResponse(BaseModel):
