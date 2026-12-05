@@ -659,17 +659,32 @@ def process_widget_chat(
             ).all()
             allowed_doc_ids = {r[0] for r in published_doc_rows}
 
-            rag_hits = retrieve_rag_chunks(
+            from search.hybrid import rewrite_rag_query
+            widget_turns = [
+                {"role": getattr(pm, "sender_role", "user"), "content": getattr(pm, "content", "")}
+                for pm in past_messages[-4:]
+            ]
+            rag_query, _ = rewrite_rag_query(
                 user_query,
+                recent_turns=widget_turns,
                 tenant_id=tenant_id,
-                db=db,
-                top_k=4,
-                allowed_document_ids=allowed_doc_ids
+                use_llm=True,
             )
+            with trace_builder.stage("retrieval_ms"):
+                rag_hits = retrieve_rag_chunks(
+                    rag_query,
+                    tenant_id=tenant_id,
+                    db=db,
+                    top_k=4,
+                    allowed_document_ids=allowed_doc_ids,
+                    trace_builder=trace_builder,
+                )
 
             if rag_hits:
                 from routers.chat import build_grounded_rag_context
                 context_text, citations = build_grounded_rag_context(rag_hits, db)
+            else:
+                trace_builder.set_abstained(True)
 
         exec_duration_ms = round((time.time() - start_time) * 1000, 2)
 

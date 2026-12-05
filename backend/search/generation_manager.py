@@ -117,9 +117,20 @@ class IndexGenerationManager:
     Manages immutable index generations for FAISS and BM25 per tenant and embedding model.
     Enforces atomic publication, integrity verification, and zero-downtime pointer swaps (NR-2.2-B-T07).
     """
-    def __init__(self, tenant_id: int, model_name: str = "all-MiniLM-L6-v2", base_dir: str = "vector_store"):
+    def __init__(
+        self,
+        tenant_id: int,
+        model_name: str = "all-MiniLM-L6-v2",
+        base_dir: str = "vector_store",
+        provider_name: Optional[str] = None,
+    ):
         self.tenant_id = tenant_id
         self.model_name = model_name or "all-MiniLM-L6-v2"
+        self.provider_name = (
+            provider_name
+            or os.getenv("EMBEDDING_PROVIDER", "local_minilm").strip().lower()
+            or "local_minilm"
+        )
         clean_model = "".join(c if (c.isalnum() or c in "_-.") else "_" for c in self.model_name).strip("._")
         self.model_slug = clean_model or "all-MiniLM-L6-v2"
         self.base_dir = base_dir
@@ -230,6 +241,43 @@ class IndexGenerationManager:
             return self.legacy_dir, True
         return self.tenant_dir, False
 
+    def get_active_generation_id(self) -> str:
+        """Return active generation ID, or a file-mtime fingerprint for unversioned legacy directories."""
+        if _is_s3_backend():
+            try:
+                from services.storage import get_storage_service
+                pointer_bytes = get_storage_service().get_bytes(self.s3_pointer_key)
+                if pointer_bytes is not None:
+                    gen_name = json.loads(pointer_bytes.decode("utf-8")).get("active_generation")
+                    if gen_name:
+                        return str(gen_name)
+            except Exception:
+                pass
+
+        if os.path.exists(self.pointer_file):
+            try:
+                with open(self.pointer_file, "r", encoding="utf-8") as f:
+                    gen_name = json.load(f).get("active_generation")
+                    if gen_name:
+                        return str(gen_name)
+            except Exception:
+                pass
+
+        path, exists = self.get_active_generation_path()
+        if exists:
+            parts = [os.path.basename(os.path.abspath(path))]
+            for fname in ("index.faiss", "index.pkl", "bm25.pkl"):
+                fpath = os.path.join(path, fname)
+                if os.path.exists(fpath):
+                    try:
+                        st = os.stat(fpath)
+                        parts.append(f"{fname}:{st.st_mtime_ns}:{st.st_size}")
+                    except OSError:
+                        parts.append(f"{fname}:err")
+            if len(parts) > 1:
+                return f"legacy:{':'.join(parts)}"
+        return "none"
+
     def build_and_publish_generation(
         self,
         embeddings_model: Any,
@@ -326,7 +374,7 @@ class IndexGenerationManager:
                 # Compare SQL/index state without deserializing a vector-store pickle.
                 manifest = [{"chunk_id": chunk["id"], "document_id": chunk["metadata"].get("document_id"),
                              "version": chunk["metadata"].get("version", 1),
-                             "sha256": hashlib.sha256(chunk["content"].encode("utf-8")).hexdigest()}
+                             "sha256": hashlib.sha256((chunk["metadata"].get("raw_content") or chunk["content"]).encode("utf-8")).hexdigest()}
                             for chunk in generation_chunks]
                 with open(os.path.join(staging_gen_dir, "manifest.json"), "w", encoding="utf-8") as handle:
                     json.dump(manifest, handle)
@@ -346,6 +394,7 @@ class IndexGenerationManager:
                 pointer_data = {
                     "active_generation": gen_id,
                     "model_name": self.model_name,
+                    "provider_name": self.provider_name,
                     "model_slug": self.model_slug,
                     "published_at": time.time(),
                     "chunk_count": len(generation_chunks)
@@ -379,6 +428,12 @@ class IndexGenerationManager:
 
                 if _is_s3_backend():
                     self._prune_old_generations(keep=3, active_gen=gen_id)
+
+                try:
+                    from search.index_cache import get_tenant_index_cache
+                    get_tenant_index_cache().invalidate_tenant(self.tenant_id, self.model_name)
+                except Exception:
+                    pass
 
                 # Readers can have pinned an older generation. Retention/cleanup
                 # is an explicit reconciliation operation, not part of publication.

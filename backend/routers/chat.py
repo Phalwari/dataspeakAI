@@ -59,12 +59,27 @@ def _should_warmup_embeddings() -> bool:
 
 def get_embeddings():
     global embeddings_model
+    from services.embedding_provider import (
+        EmbeddingProvider,
+        LocalMiniLMProvider,
+        get_active_embedding_model_name,
+        get_active_embedding_provider_name,
+        get_embedding_provider,
+    )
+
+    desired_key = (get_active_embedding_provider_name(), get_active_embedding_model_name())
     if embeddings_model is None:
-        try:
-            from langchain_huggingface import HuggingFaceEmbeddings
-        except ImportError:
-            from langchain_community.embeddings import HuggingFaceEmbeddings
-        embeddings_model = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+        provider = get_embedding_provider(force_reload=True)
+        if isinstance(provider, LocalMiniLMProvider):
+            provider._get_model()
+        embeddings_model = provider
+    elif isinstance(embeddings_model, EmbeddingProvider):
+        current_key = (embeddings_model.provider_name, embeddings_model.model_name)
+        if current_key != desired_key:
+            provider = get_embedding_provider(force_reload=True)
+            if isinstance(provider, LocalMiniLMProvider):
+                provider._get_model()
+            embeddings_model = provider
     return embeddings_model
 
 
@@ -137,7 +152,8 @@ def retrieve_rag_chunks(
     tenant_id: int,
     db: Session,
     top_k: int = 5,
-    allowed_document_ids: Optional[Set[int]] = None
+    allowed_document_ids: Optional[Set[int]] = None,
+    trace_builder: Any = None,
 ) -> List[Dict[str, Any]]:
     """
     Executes hybrid dense-sparse search with RRF fusion across tenant documents.
@@ -159,99 +175,144 @@ def retrieve_rag_chunks(
     if not active_doc_ids:
         return []
 
+    emb_model = get_embeddings()
+    from services.embedding_provider import get_active_embedding_model_name
+    raw_model = getattr(emb_model, "model_name", None)
+    active_model_name = (
+        raw_model.strip()
+        if isinstance(raw_model, str) and raw_model.strip()
+        else get_active_embedding_model_name()
+    )
+
     from routers.documents import resolve_tenant_vector_index_path
-    index_path, exists = resolve_tenant_vector_index_path(tenant_id, "all-MiniLM-L6-v2")
+    index_path, exists = resolve_tenant_vector_index_path(tenant_id, active_model_name)
     if not exists or not os.path.exists(index_path):
         return []
 
-    emb_model = get_embeddings()
-    from langchain_community.vectorstores import FAISS
+    from search.generation_manager import IndexGenerationManager
+    from search.index_cache import get_tenant_index_cache
 
+    active_gen_id = IndexGenerationManager(tenant_id, active_model_name).get_active_generation_id()
     try:
-        vectorstore = FAISS.load_local(index_path, emb_model, allow_dangerous_deserialization=True)
+        cached_entry, cache_hit = get_tenant_index_cache().get_or_load(
+            tenant_id=tenant_id,
+            model_name=active_model_name,
+            active_generation_id=active_gen_id,
+            index_path=index_path,
+            embeddings_model=emb_model,
+        )
+        vectorstore = cached_entry.vectorstore
+        if trace_builder is not None:
+            trace_builder.cache_hit = bool(cache_hit)
     except Exception as e:
         print(f"Error loading FAISS index: {e}")
         return []
 
-    # 1. Dense search
-    embedding = emb_model.embed_query(query)
-    query_vec = np.array([embedding], dtype=np.float32)
+    from search.hybrid import decompose_comparison_query, fuse_multi_query_results
+    sub_queries = decompose_comparison_query(query)
 
-    # Dimension mismatch guard (Task 7.2.4)
-    if hasattr(vectorstore, "index") and hasattr(vectorstore.index, "d"):
-        if vectorstore.index.d != query_vec.shape[1]:
-            print(f"[RAG] Dimension mismatch in tenant {tenant_id} index: expected {vectorstore.index.d}, got {query_vec.shape[1]}")
-            return []
+    def _run_single_subquery(sub_q: str) -> List[Dict[str, Any]]:
+        # 1. Dense search
+        embedding = emb_model.embed_query(sub_q)
+        query_vec = np.array([embedding], dtype=np.float32)
 
-    scores, indices = vectorstore.index.search(query_vec, 40)
+        # Dimension mismatch guard (Task 7.2.4)
+        if hasattr(vectorstore, "index") and hasattr(vectorstore.index, "d"):
+            if vectorstore.index.d != query_vec.shape[1]:
+                print(f"[RAG] Dimension mismatch in tenant {tenant_id} index: expected {vectorstore.index.d}, got {query_vec.shape[1]}")
+                return []
 
-    dense_results = []
-    for score, i in zip(scores[0], indices[0]):
-        if i == -1:
-            continue
-        try:
-            _id = vectorstore.index_to_docstore_id[int(i)]
-            doc = vectorstore.docstore.search(_id)
-            if hasattr(doc, "page_content"):
-                meta = getattr(doc, "metadata", {}) or {}
-                content_str = str(doc.page_content)
-            elif isinstance(doc, str):
-                meta = {}
-                content_str = doc
-            else:
+        scores, indices = vectorstore.index.search(query_vec, 40)
+
+        dense_results = []
+        for score, i in zip(scores[0], indices[0]):
+            if i == -1:
                 continue
-
-            doc_id = meta.get("document_id")
-            if doc_id is None or int(doc_id) not in active_doc_ids:
-                continue
-
-            dense_results.append({
-                "content": content_str,
-                "metadata": meta,
-                "score": float(score)
-            })
-        except KeyError:
-            continue
-
-    # 2. Sparse BM25 search (using active generation path if present - F04)
-    sparse_results = []
-    try:
-        active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
-        bm25_manager = BM25IndexManager(tenant_id=tenant_id, index_dir=active_bm25_dir)
-        bm25_hits = bm25_manager.search(query, top_k=40)
-        if bm25_hits:
-            candidate_chunk_ids = [hit["chunk_id"] for hit in bm25_hits]
-            chunk_map = {
-                c.id: c for c in db.query(models.DocumentChunk).filter(
-                    models.DocumentChunk.id.in_(candidate_chunk_ids),
-                    models.DocumentChunk.document_id.in_(active_doc_ids)
-                ).all()
-            }
-            for hit in bm25_hits:
-                chunk_obj = chunk_map.get(hit["chunk_id"])
-                if not chunk_obj:
+            try:
+                _id = vectorstore.index_to_docstore_id[int(i)]
+                doc = vectorstore.docstore.search(_id)
+                if hasattr(doc, "page_content"):
+                    meta = getattr(doc, "metadata", {}) or {}
+                    content_str = str(doc.page_content)
+                elif isinstance(doc, str):
+                    meta = {}
+                    content_str = doc
+                else:
                     continue
-                meta = dict(hit.get("metadata") or {})
-                meta["chunk_id"] = chunk_obj.id
-                meta["document_id"] = chunk_obj.document_id
-                meta["parent_chunk_id"] = chunk_obj.parent_chunk_id
-                meta["hierarchy_level"] = chunk_obj.hierarchy_level
-                sparse_results.append({
-                    "content": chunk_obj.content,
+
+                doc_id = meta.get("document_id")
+                if doc_id is None or int(doc_id) not in active_doc_ids:
+                    continue
+
+                from ingestion.semantic_chunker import strip_contextual_header
+                clean_content = meta.get("raw_content") or strip_contextual_header(content_str)
+                dense_results.append({
+                    "content": clean_content,
                     "metadata": meta,
-                    "score": hit["score"]
+                    "score": float(score)
                 })
-    except Exception as e:
-        print(f"BM25 search note: {e}")
+            except KeyError:
+                continue
 
-    # 3. Reciprocal Rank Fusion
-    top_results = reciprocal_rank_fusion(dense_results, sparse_results, k=60, top_k=top_k * 2)
-
-    # 4. Optional Cross-Encoder Re-ranking
-    if top_results:
+        # 2. Sparse BM25 search (using cached BM25IndexManager when available - CE-2.1-B-T01)
+        sparse_results = []
         try:
-            top_results = cross_encoder_rerank(query, top_results, top_k=top_k)
-        except Exception:
+            bm25_manager = cached_entry.bm25_manager
+            if bm25_manager is None:
+                active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
+                bm25_manager = BM25IndexManager(tenant_id=tenant_id, index_dir=active_bm25_dir)
+            bm25_hits = bm25_manager.search(sub_q, top_k=40)
+            if bm25_hits:
+                candidate_chunk_ids = [hit["chunk_id"] for hit in bm25_hits]
+                chunk_map = {
+                    c.id: c for c in db.query(models.DocumentChunk).filter(
+                        models.DocumentChunk.id.in_(candidate_chunk_ids),
+                        models.DocumentChunk.document_id.in_(active_doc_ids)
+                    ).all()
+                }
+                for hit in bm25_hits:
+                    chunk_obj = chunk_map.get(hit["chunk_id"])
+                    if not chunk_obj:
+                        continue
+                    meta = dict(hit.get("metadata") or {})
+                    meta["chunk_id"] = chunk_obj.id
+                    meta["document_id"] = chunk_obj.document_id
+                    meta["parent_chunk_id"] = chunk_obj.parent_chunk_id
+                    meta["hierarchy_level"] = chunk_obj.hierarchy_level
+                    sparse_results.append({
+                        "content": chunk_obj.content,
+                        "metadata": meta,
+                        "score": hit["score"]
+                    })
+        except Exception as e:
+            print(f"BM25 search note: {e}")
+
+        # 3. Reciprocal Rank Fusion
+        return reciprocal_rank_fusion(dense_results, sparse_results, k=60, top_k=top_k * 2)
+
+    if len(sub_queries) > 1:
+        per_sub_results = [_run_single_subquery(sq) for sq in sub_queries]
+        top_results = fuse_multi_query_results(per_sub_results, k=60, top_k=top_k * 2)
+    else:
+        top_results = _run_single_subquery(sub_queries[0])
+
+    # 4. Optional Cross-Encoder Re-ranking with calibrated abstention floor (CE-2.1-B-T04)
+    if top_results:
+        import inspect
+        from search.hybrid import get_rag_rerank_min_score
+        min_score = get_rag_rerank_min_score()
+        try:
+            sig = inspect.signature(cross_encoder_rerank)
+            if "min_score" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+            ):
+                top_results = cross_encoder_rerank(
+                    query, top_results, top_k=top_k, min_score=min_score
+                )
+            else:
+                top_results = cross_encoder_rerank(query, top_results, top_k=top_k)
+        except Exception as rerank_err:
+            print(f"[RAG] CrossEncoder rerank fallback ({rerank_err}); returning unreranked candidates")
             top_results = top_results[:top_k]
 
     # 5. Live DB record & status revalidation (NR-1.1-B-T06 / Defect I-13 / F09)
@@ -1515,8 +1576,22 @@ def chat_endpoint(
     # BRANCH B: RAG Document Knowledge Base Search
     # ==========================================
     elif route_type == "rag":
+        from search.hybrid import rewrite_rag_query
+        recent_turn_dicts = [
+            {"role": getattr(pm, "sender_role", "user"), "content": getattr(pm, "content", "")}
+            for pm in past_messages[-4:]
+        ]
+        rag_query, _ = rewrite_rag_query(
+            user_query,
+            structured_context_text=structured_ctx_text,
+            recent_turns=recent_turn_dicts,
+            tenant_id=tenant_id,
+            use_llm=True,
+        )
         with trace_builder.stage("retrieval_ms"):
-            retrieved_chunks = retrieve_rag_chunks(user_query, tenant_id=tenant_id, db=db, top_k=5)
+            retrieved_chunks = retrieve_rag_chunks(
+                rag_query, tenant_id=tenant_id, db=db, top_k=5, trace_builder=trace_builder
+            )
 
         if not retrieved_chunks:
             trace_builder.set_abstained(True)
@@ -1605,7 +1680,21 @@ def chat_endpoint(
     # ==========================================
     elif route_type == "hybrid":
         # 1. RAG Chunks with Parent Context Expansion
-        retrieved_chunks = retrieve_rag_chunks(user_query, tenant_id=tenant_id, db=db, top_k=3)
+        from search.hybrid import rewrite_rag_query
+        recent_turn_dicts = [
+            {"role": getattr(pm, "sender_role", "user"), "content": getattr(pm, "content", "")}
+            for pm in past_messages[-4:]
+        ]
+        rag_query, _ = rewrite_rag_query(
+            user_query,
+            structured_context_text=structured_ctx_text,
+            recent_turns=recent_turn_dicts,
+            tenant_id=tenant_id,
+            use_llm=True,
+        )
+        retrieved_chunks = retrieve_rag_chunks(
+            rag_query, tenant_id=tenant_id, db=db, top_k=3, trace_builder=trace_builder
+        )
         context_text, citations = build_grounded_rag_context(retrieved_chunks, db)
 
         # 2. SQL Execution

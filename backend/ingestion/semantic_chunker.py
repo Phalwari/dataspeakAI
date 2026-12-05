@@ -12,6 +12,29 @@ from typing import List, Dict, Any, Optional, Tuple
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 
+_CONTEXTUAL_HEADER_RE = re.compile(r"^\[Document:\s*[^\n]+\]\r?\n")
+
+
+def format_contextual_header(
+    doc_name: str,
+    section_heading: Optional[str] = None,
+    page_number: Optional[int] = None,
+) -> str:
+    """Build a deterministic contextual breadcrumb header for FAISS/BM25 indexing."""
+    clean_doc = (doc_name or "document").strip()
+    clean_section = (section_heading or "Overview").strip() or "Overview"
+    if page_number is not None:
+        return f"[Document: {clean_doc} | Section: {clean_section} | Page: {page_number}]"
+    return f"[Document: {clean_doc} | Section: {clean_section}]"
+
+
+def strip_contextual_header(text: str) -> str:
+    """Remove a leading contextual breadcrumb header when hydrating clean display snippets."""
+    if not text:
+        return ""
+    return _CONTEXTUAL_HEADER_RE.sub("", text, count=1)
+
+
 @dataclass
 class SemanticChunkSpec:
     content: str
@@ -22,6 +45,7 @@ class SemanticChunkSpec:
     reference_id: Optional[str] = None
     parent_local_index: Optional[int] = None
     metadata: Dict[str, Any] = field(default_factory=dict)
+    indexed_content: Optional[str] = None
 
 
 class SemanticHierarchicalChunker:
@@ -75,6 +99,38 @@ class SemanticHierarchicalChunker:
 
         return result
 
+    @staticmethod
+    def _split_markdown_table(table_text: str, max_chunk_size: int) -> List[str]:
+        """Split a markdown pipe table into row-batched slices preserving header + separator."""
+        stripped = (table_text or "").strip()
+        if not stripped or len(stripped) <= max_chunk_size:
+            return [stripped] if stripped else []
+
+        lines = [line.strip() for line in stripped.splitlines() if line.strip()]
+        if len(lines) < 3 or not (lines[0].startswith("|") and lines[1].startswith("|") and "---" in lines[1]):
+            return [stripped]
+
+        header_block = f"{lines[0]}\n{lines[1]}"
+        data_rows = lines[2:]
+        slices: List[str] = []
+        current_rows: List[str] = []
+        current_len = len(header_block)
+
+        for row in data_rows:
+            row_cost = len(row) + 1
+            if current_rows and current_len + row_cost > max_chunk_size:
+                slices.append(header_block + "\n" + "\n".join(current_rows))
+                current_rows = [row]
+                current_len = len(header_block) + row_cost
+            else:
+                current_rows.append(row)
+                current_len += row_cost
+
+        if current_rows:
+            slices.append(header_block + "\n" + "\n".join(current_rows))
+
+        return slices or [stripped]
+
     def chunk_extracted_content(
         self,
         extracted_content: Any,
@@ -125,6 +181,7 @@ class SemanticHierarchicalChunker:
                     sub_texts = [sec_body]
 
                 for sub in sub_texts:
+                    header = format_contextual_header(document_name, effective_heading, page_num)
                     child_chunk = SemanticChunkSpec(
                         content=sub,
                         hierarchy_level=1,
@@ -139,21 +196,25 @@ class SemanticHierarchicalChunker:
                             "content_type": "text",
                             "section_heading": effective_heading,
                             "hierarchy_level": 1
-                        }
+                        },
+                        indexed_content=f"{header}\n{sub}",
                     )
                     children.append(child_chunk)
 
         # 2. Process Tables (Preserve table structure as Level 0 parent)
         table_blocks = getattr(extracted_content, "table_chunks", [])
         for tbl in table_blocks:
-            tbl_html = getattr(tbl, "html_content", "") or getattr(tbl, "markdown", "") or ""
+            tbl_html = getattr(tbl, "html_content", "") or ""
+            tbl_md = getattr(tbl, "raw_markdown", None) or getattr(tbl, "markdown", None) or ""
+            parent_tbl_content = tbl_html or tbl_md
+            child_tbl_source = tbl_md or tbl_html
             p_num = getattr(tbl, "page_number", None)
             ref_id = getattr(tbl, "reference_id", None)
             tbl_heading = f"Table {ref_id}" if ref_id else "Extracted Table"
 
             p_idx = len(parents)
             parent_table = SemanticChunkSpec(
-                content=tbl_html,
+                content=parent_tbl_content,
                 hierarchy_level=0,
                 content_type="table",
                 section_heading=tbl_heading,
@@ -170,25 +231,29 @@ class SemanticHierarchicalChunker:
             )
             parents.append(parent_table)
 
-            # Tables can also be indexed as child chunks
-            child_table = SemanticChunkSpec(
-                content=tbl_html,
-                hierarchy_level=1,
-                content_type="table",
-                section_heading=tbl_heading,
-                page_number=p_num,
-                reference_id=ref_id,
-                parent_local_index=p_idx,
-                metadata={
-                    "document_id": document_id,
-                    "source": document_name,
-                    "page_number": p_num,
-                    "content_type": "table",
-                    "reference_id": ref_id,
-                    "hierarchy_level": 1
-                }
-            )
-            children.append(child_table)
+            # Tables can also be indexed as header-preserved child slices
+            tbl_slices = self._split_markdown_table(child_tbl_source, self.chunk_size)
+            tbl_header = format_contextual_header(document_name, tbl_heading, p_num)
+            for tbl_slice in tbl_slices:
+                child_table = SemanticChunkSpec(
+                    content=tbl_slice,
+                    hierarchy_level=1,
+                    content_type="table",
+                    section_heading=tbl_heading,
+                    page_number=p_num,
+                    reference_id=ref_id,
+                    parent_local_index=p_idx,
+                    metadata={
+                        "document_id": document_id,
+                        "source": document_name,
+                        "page_number": p_num,
+                        "content_type": "table",
+                        "reference_id": ref_id,
+                        "hierarchy_level": 1
+                    },
+                    indexed_content=f"{tbl_header}\n{tbl_slice}",
+                )
+                children.append(child_table)
 
         # 3. Process Visual Blocks (OCR & diagrams)
         visual_blocks = getattr(extracted_content, "visual_chunks", [])
@@ -215,6 +280,8 @@ class SemanticHierarchicalChunker:
             )
             parents.append(parent_vis)
 
+            vis_heading = f"Visual {ref_id}" if ref_id else "Visual Figure"
+            vis_header = format_contextual_header(document_name, vis_heading, p_num)
             child_vis = SemanticChunkSpec(
                 content=desc,
                 hierarchy_level=1,
@@ -229,7 +296,8 @@ class SemanticHierarchicalChunker:
                     "content_type": "image",
                     "reference_id": ref_id,
                     "hierarchy_level": 1
-                }
+                },
+                indexed_content=f"{vis_header}\n{desc}",
             )
             children.append(child_vis)
 
@@ -281,23 +349,26 @@ class SemanticHierarchicalChunker:
                     }
                 )
                 parents.append(parent_tbl)
-                child_tbl = SemanticChunkSpec(
-                    content=table_content,
-                    hierarchy_level=1,
-                    content_type="table",
-                    section_heading=f"{effective_heading} Table",
-                    page_number=page_number,
-                    parent_local_index=p_idx,
-                    metadata={
-                        "document_id": document_id,
-                        "source": doc_name,
-                        "page_number": page_number,
-                        "content_type": "table",
-                        "section_heading": f"{effective_heading} Table",
-                        "hierarchy_level": 1
-                    }
-                )
-                children.append(child_tbl)
+                tbl_header = format_contextual_header(doc_name, f"{effective_heading} Table", page_number)
+                for tbl_slice in self._split_markdown_table(table_content, self.chunk_size):
+                    child_tbl = SemanticChunkSpec(
+                        content=tbl_slice,
+                        hierarchy_level=1,
+                        content_type="table",
+                        section_heading=f"{effective_heading} Table",
+                        page_number=page_number,
+                        parent_local_index=p_idx,
+                        metadata={
+                            "document_id": document_id,
+                            "source": doc_name,
+                            "page_number": page_number,
+                            "content_type": "table",
+                            "section_heading": f"{effective_heading} Table",
+                            "hierarchy_level": 1
+                        },
+                        indexed_content=f"{tbl_header}\n{tbl_slice}",
+                    )
+                    children.append(child_tbl)
 
             narrative_body = "\n".join(non_table_lines).strip()
             if narrative_body:
@@ -324,6 +395,7 @@ class SemanticHierarchicalChunker:
                     sub_texts = [narrative_body]
 
                 for sub in sub_texts:
+                    header = format_contextual_header(doc_name, effective_heading, page_number)
                     child_chunk = SemanticChunkSpec(
                         content=sub,
                         hierarchy_level=1,
@@ -338,7 +410,8 @@ class SemanticHierarchicalChunker:
                             "content_type": "text",
                             "section_heading": effective_heading,
                             "hierarchy_level": 1
-                        }
+                        },
+                        indexed_content=f"{header}\n{sub}",
                     )
                     children.append(child_chunk)
 

@@ -97,9 +97,27 @@ def _reconcile_generation(db, tenant_id, model_name, dry_run):
         result["issues"].append("missing_or_invalid_generation")
     if result["issues"] and not dry_run:
         try:
+            from ingestion.semantic_chunker import format_contextual_header
             from routers.documents import _document_embeddings
+
+            def _contextual_snapshot():
+                raw_texts, meta_list = _source_snapshot(db, tenant_id, model_name)
+                contextual_texts = []
+                contextual_metas = []
+                for raw_text, meta in zip(raw_texts, meta_list):
+                    header = format_contextual_header(
+                        meta.get("source") or "document",
+                        meta.get("section_heading"),
+                        meta.get("page_number"),
+                    )
+                    contextual_texts.append(f"{header}\n{raw_text}")
+                    meta_copy = dict(meta)
+                    meta_copy["raw_content"] = raw_text
+                    contextual_metas.append(meta_copy)
+                return contextual_texts, contextual_metas
+
             manager.build_and_publish_generation(_document_embeddings(model_name), [], [], [],
-                source_snapshot=lambda: _source_snapshot(db, tenant_id, model_name),
+                source_snapshot=_contextual_snapshot,
                 live_document_ids=lambda: {row.id for row in db.query(models.Document.id).filter(
                     models.Document.tenant_id == tenant_id, models.Document.is_deleted == False).all()})
             result["repaired"] = True
