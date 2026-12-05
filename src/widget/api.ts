@@ -190,6 +190,8 @@ export interface SseEventPayload {
   message_id?: number;
   sources?: SourceCitation[];
   sql_data?: any;
+  replaced_answer?: string;
+  guardrail_blocked?: boolean;
 }
 
 export function parseSseBlock(block: string): SseEventPayload | null {
@@ -238,7 +240,13 @@ export async function streamWidgetChat(
   query: string,
   conversationId: number,
   onChunk: (chunk: string) => void,
-  onDone: (meta: { conversationId: number; messageId?: number; sources?: SourceCitation[] }) => void,
+  onDone: (meta: {
+    conversationId: number;
+    messageId?: number;
+    sources?: SourceCitation[];
+    replacedAnswer?: string;
+    guardrailBlocked?: boolean;
+  }) => void,
   onError: (errorMsg: string, retryAfter?: number) => void,
   signal?: AbortSignal
 ): Promise<void> {
@@ -328,6 +336,8 @@ export async function streamWidgetChat(
             conversationId: ev.conversation_id || conversationId,
             messageId: ev.message_id,
             sources: ev.sources || [],
+            replacedAnswer: typeof ev.replaced_answer === 'string' ? ev.replaced_answer : undefined,
+            guardrailBlocked: ev.guardrail_blocked,
           });
         }
       }

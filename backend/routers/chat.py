@@ -1554,6 +1554,25 @@ def chat_endpoint(
         }
         return res_citations
 
+    def _apply_output_policy(
+        text: str,
+        grounding_res: Dict[str, Any],
+        struct_ev: Optional[List[Dict[str, Any]]] = None,
+        rag_ev: Optional[List[Dict[str, Any]]] = None,
+    ) -> Tuple[str, bool]:
+        from services.guardrail_service import enforce_output_policy
+
+        policy_res = enforce_output_policy(
+            text,
+            grounding_res,
+            structured_evidence=struct_ev,
+            retrieved_chunks=rag_ev,
+        )
+        if policy_res.get("blocked"):
+            trace_builder.add_guardrail(policy_res.get("reason") or "output_contradiction_blocked")
+            return policy_res["answer"], True
+        return text, False
+
     # ==========================================
     # AGENTIC REACT: Hybrid / Deep-Analysis Orchestrator (CE-3)
     # ==========================================
@@ -1652,6 +1671,12 @@ def chat_endpoint(
                 if grounding_res.get("citations"):
                     citations = grounding_res["citations"]
                 _apply_grounding_result(grounding_res, update_msg_sources=True)
+                assistant_answer, _ = _apply_output_policy(
+                    assistant_answer,
+                    grounding_res,
+                    struct_ev=agent_res.structured_evidence_chunks,
+                    rag_ev=retrieved_chunks,
+                )
 
     # ==========================================
     # BRANCH A: SQL Database Query Execution
@@ -1835,6 +1860,11 @@ def chat_endpoint(
                                     embedding_model=get_embeddings(),
                                 )
                             _apply_grounding_result(grounding_res, update_msg_sources=False)
+                            assistant_answer, _ = _apply_output_policy(
+                                assistant_answer,
+                                grounding_res,
+                                struct_ev=structured_evidence,
+                            )
                         except Exception as g_err:
                             print(f"SQL grounding verification note: {g_err}")
 
@@ -1958,6 +1988,11 @@ def chat_endpoint(
                 if grounding_res.get("citations"):
                     citations = grounding_res["citations"]
                 _apply_grounding_result(grounding_res, update_msg_sources=False)
+                assistant_answer, _ = _apply_output_policy(
+                    assistant_answer,
+                    grounding_res,
+                    rag_ev=retrieved_chunks,
+                )
 
     # ==========================================
     # BRANCH C: Hybrid Multi-Source Retrieval
@@ -2166,6 +2201,12 @@ def chat_endpoint(
             if grounding_res.get("citations"):
                 citations = grounding_res["citations"]
             _apply_grounding_result(grounding_res, update_msg_sources=False)
+            assistant_answer, _ = _apply_output_policy(
+                assistant_answer,
+                grounding_res,
+                struct_ev=structured_evidence or None,
+                rag_ev=retrieved_chunks,
+            )
 
     # ==========================================
     # BRANCH D: Conversational Platform Assistant
@@ -2311,6 +2352,8 @@ def chat_endpoint(
             orchestrator = HybridAgentOrchestrator()
 
             def on_hybrid_stream_complete(full_answer: str, agent_res) -> Dict[str, Any]:
+                persisted_answer = full_answer
+                guardrail_blocked = False
                 if agent_res.citations:
                     msg_metadata["sources"] = [c.model_dump() for c in agent_res.citations]
                 grounding_chunks = _build_dual_grounding_chunks(
@@ -2326,6 +2369,12 @@ def chat_endpoint(
                                 embedding_model=get_embeddings(),
                             )
                         _apply_grounding_result(grounding_res, update_msg_sources=True)
+                        persisted_answer, guardrail_blocked = _apply_output_policy(
+                            full_answer,
+                            grounding_res,
+                            struct_ev=agent_res.structured_evidence_chunks,
+                            rag_ev=agent_res.retrieved_chunks,
+                        )
                     except Exception as g_err:
                         print(f"Hybrid streaming grounding verification note: {g_err}")
 
@@ -2372,7 +2421,7 @@ def chat_endpoint(
                         if last_sql.get("database_name") is not None:
                             msg_metadata["sql_data"]["database_name"] = last_sql["database_name"]
 
-                extracted_stream_suggestions = extract_suggested_followups(full_answer)
+                extracted_stream_suggestions = extract_suggested_followups(persisted_answer)
                 if not extracted_stream_suggestions:
                     extracted_stream_suggestions = get_default_suggestions_for_route(
                         route_type,
@@ -2389,7 +2438,7 @@ def chat_endpoint(
                 )
                 trace_builder.set_tokens(
                     input_tokens=max(1, len(agent_res.synthesis_prompt or user_query) // 4),
-                    output_tokens=max(1, len(full_answer) // 4),
+                    output_tokens=max(1, len(persisted_answer) // 4),
                 )
                 safe_trace = trace_builder.to_safe_dict()
                 msg_metadata["engine_trace"] = safe_trace
@@ -2397,8 +2446,8 @@ def chat_endpoint(
                 assistant_msg = models.Message(
                     conversation_id=conv_id,
                     sender_role="assistant",
-                    content=full_answer,
-                    sanitized_content=full_answer,
+                    content=persisted_answer,
+                    sanitized_content=persisted_answer,
                     query_type=route_type,
                     metadata_json=msg_metadata,
                     grounding_data=msg_metadata.get("grounding"),
@@ -2416,14 +2465,14 @@ def chat_endpoint(
                                 conversation_id=conv_id,
                                 tenant_id=tenant_id,
                                 user_query=user_query,
-                                assistant_answer=full_answer,
+                                assistant_answer=persisted_answer,
                                 initial_heuristic_title=initial_title,
                             )
                         )
                     except RuntimeError:
                         pass
 
-                return {
+                hybrid_complete_payload = {
                     "message_id": int(assistant_msg.id),
                     "sources": msg_metadata.get("sources"),
                     "grounding": msg_metadata.get("grounding"),
@@ -2438,6 +2487,10 @@ def chat_endpoint(
                     "clarification_options": [],
                     "revalidation_notices": revalidation_notices,
                 }
+                if guardrail_blocked:
+                    hybrid_complete_payload["replaced_answer"] = persisted_answer
+                    hybrid_complete_payload["guardrail_blocked"] = True
+                return hybrid_complete_payload
 
             return StreamingResponse(
                 stream_hybrid_agent_response(
@@ -2462,6 +2515,8 @@ def chat_endpoint(
         from services.chat_stream import stream_chat_response
 
         def on_stream_complete(full_answer: str) -> Dict[str, Any]:
+            persisted_answer = full_answer
+            guardrail_blocked = False
             if route_type in ("rag", "hybrid", "sql") and (retrieved_chunks or structured_evidence):
                 try:
                     from services.citation_service import citation_service
@@ -2473,11 +2528,17 @@ def chat_endpoint(
                             embedding_model=get_embeddings(),
                         )
                     _apply_grounding_result(grounding_res, update_msg_sources=True)
+                    persisted_answer, guardrail_blocked = _apply_output_policy(
+                        full_answer,
+                        grounding_res,
+                        struct_ev=structured_evidence or None,
+                        rag_ev=retrieved_chunks,
+                    )
                 except Exception as g_err:
                     print(f"Streaming grounding verification note: {g_err}")
 
             # Extract or assign suggestions
-            extracted_stream_suggestions = extract_suggested_followups(full_answer)
+            extracted_stream_suggestions = extract_suggested_followups(persisted_answer)
             if not extracted_stream_suggestions:
                 extracted_stream_suggestions = get_default_suggestions_for_route(
                     route_type,
@@ -2490,15 +2551,15 @@ def chat_endpoint(
             committed_state, new_ver, conflict = _finalize_context_on_success()
             trace_builder.set_tokens(
                 input_tokens=max(1, len(synthesis_prompt or user_query) // 4),
-                output_tokens=max(1, len(full_answer) // 4),
+                output_tokens=max(1, len(persisted_answer) // 4),
             )
             msg_metadata["engine_trace"] = trace_builder.to_safe_dict()
 
             assistant_msg = models.Message(
                 conversation_id=conv_id,
                 sender_role="assistant",
-                content=full_answer,
-                sanitized_content=full_answer,
+                content=persisted_answer,
+                sanitized_content=persisted_answer,
                 query_type=route_type,
                 metadata_json=msg_metadata,
                 grounding_data=msg_metadata.get("grounding")
@@ -2517,14 +2578,14 @@ def chat_endpoint(
                             conversation_id=conv_id,
                             tenant_id=tenant_id,
                             user_query=user_query,
-                            assistant_answer=full_answer,
+                            assistant_answer=persisted_answer,
                             initial_heuristic_title=initial_title
                         )
                     )
                 except RuntimeError:
                     pass
 
-            return {
+            complete_payload = {
                 "message_id": int(assistant_msg.id),
                 "sources": msg_metadata.get("sources"),
                 "grounding": msg_metadata.get("grounding"),
@@ -2538,6 +2599,10 @@ def chat_endpoint(
                 "clarification_options": [],
                 "revalidation_notices": revalidation_notices,
             }
+            if guardrail_blocked:
+                complete_payload["replaced_answer"] = persisted_answer
+                complete_payload["guardrail_blocked"] = True
+            return complete_payload
 
         return StreamingResponse(
             stream_chat_response(

@@ -7,6 +7,7 @@ without false-blocking benign security-adjacent business queries.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -211,3 +212,90 @@ def sanitize_structured_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     if not rows:
         return []
     return [_sanitize_structured_value(row) for row in rows]
+
+
+def _format_verified_structured_rows(
+    structured_evidence: Optional[List[Dict[str, Any]]],
+    max_rows: int = 3,
+) -> List[str]:
+    """Format up to `max_rows` structured evidence rows into concise key-value lines."""
+    if not structured_evidence:
+        return []
+    lines: List[str] = []
+    for item in structured_evidence:
+        if not isinstance(item, dict):
+            continue
+        rows = item.get("rows")
+        if isinstance(rows, list) and rows:
+            for row in rows[:max_rows]:
+                if isinstance(row, dict) and row:
+                    pairs = ", ".join(f"{k}: {v}" for k, v in list(row.items())[:6])
+                    if pairs:
+                        lines.append(pairs)
+                if len(lines) >= max_rows:
+                    return lines
+        elif not any(k in item for k in ("content", "evidence_content", "metadata")):
+            pairs = ", ".join(f"{k}: {v}" for k, v in list(item.items())[:6])
+            if pairs:
+                lines.append(pairs)
+                if len(lines) >= max_rows:
+                    return lines
+    return lines
+
+
+def enforce_output_policy(
+    answer_text: str,
+    grounding_result: Dict[str, Any],
+    structured_evidence: Optional[List[Dict[str, Any]]] = None,
+    retrieved_chunks: Optional[List[Dict[str, Any]]] = None,
+    mode: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Enforce tiered output grounding policy (CE-4.1-B-T04).
+
+    Under ``enforce`` mode (default), any response flagged with ``has_contradiction=True``
+    (including offline deterministic contradiction checks when embeddings are unavailable)
+    is replaced with a deterministic verified summary or honest abstention notice.
+    Non-contradicted responses (including ``partially_supported``) and ``advisory`` mode
+    preserve ``answer_text`` unmodified.
+    """
+    raw_mode = mode if mode is not None else os.getenv("GUARDRAIL_OUTPUT_MODE", "enforce")
+    effective_mode = (raw_mode or "enforce").strip().lower()
+
+    if effective_mode != "enforce":
+        return {"answer": answer_text, "blocked": False, "reason": None}
+
+    if not isinstance(grounding_result, dict) or not grounding_result.get("has_contradiction"):
+        return {"answer": answer_text, "blocked": False, "reason": None}
+
+    verified_claims: List[str] = []
+    for claim_obj in grounding_result.get("claims") or []:
+        if isinstance(claim_obj, dict) and claim_obj.get("is_grounded"):
+            claim_text = str(claim_obj.get("claim") or "").strip()
+            if claim_text:
+                verified_claims.append(claim_text)
+
+    if verified_claims:
+        bullets = "\n".join(f"- {c}" for c in verified_claims[:5])
+        safe_answer = (
+            "Some generated statements contradicted the retrieved evidence and were withheld. "
+            f"Verified findings from the available sources:\n\n{bullets}"
+        )
+    else:
+        row_lines = _format_verified_structured_rows(structured_evidence)
+        if row_lines:
+            bullets = "\n".join(f"- {line}" for line in row_lines)
+            safe_answer = (
+                "The generated response contained statements that contradicted the retrieved database results "
+                f"and was replaced with verified query results:\n\n{bullets}"
+            )
+        else:
+            safe_answer = (
+                "I could not verify the accuracy of the generated response because one or more statements "
+                "contradicted the retrieved source evidence. Please review the cited sources directly."
+            )
+
+    return {
+        "answer": safe_answer,
+        "blocked": True,
+        "reason": "output_contradiction_blocked",
+    }

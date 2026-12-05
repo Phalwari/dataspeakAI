@@ -902,13 +902,16 @@ def process_widget_chat(
                     "contradicted_claims": grounding_res.get("contradicted_claims", []),
                 }
 
-            def on_stream_complete(full_answer: str) -> int:
+            def on_stream_complete(full_answer: str) -> Dict[str, Any]:
                 exec_duration_ms = round((time.time() - start_time) * 1000, 2)
                 verified_citations = citations
                 grounding_data = None
+                persisted_answer = full_answer
+                guardrail_blocked = False
                 if (route_type == "rag" and rag_hits) or (route_type == "sql" and structured_evidence):
                     try:
                         from services.citation_service import citation_service
+                        from services.guardrail_service import enforce_output_policy
                         from routers.chat import get_embeddings
                         grounding_res = citation_service.verify_grounding(
                             response_text=full_answer,
@@ -919,11 +922,21 @@ def process_widget_chat(
                         if route_type == "rag" and grounding_res.get("citations"):
                             verified_citations = grounding_res["citations"]
                         grounding_data = _format_widget_grounding(grounding_res)
+                        policy_res = enforce_output_policy(
+                            full_answer,
+                            grounding_res,
+                            structured_evidence=structured_evidence or None,
+                            retrieved_chunks=rag_hits,
+                        )
+                        if policy_res.get("blocked"):
+                            persisted_answer = policy_res["answer"]
+                            guardrail_blocked = True
+                            trace_builder.add_guardrail(policy_res.get("reason") or "output_contradiction_blocked")
                     except Exception as g_err:
                         print(f"Widget stream grounding error: {g_err}")
 
                 from routers.chat import extract_suggested_followups
-                stream_sugg = extract_suggested_followups(full_answer)
+                stream_sugg = extract_suggested_followups(persisted_answer)
                 if not stream_sugg:
                     stream_sugg = [
                         "Can you tell me more about this?",
@@ -939,7 +952,7 @@ def process_widget_chat(
                 if grounding_data:
                     meta_json["grounding"] = grounding_data
                 in_toks = max(1, len(prompt or user_query) // 4)
-                out_toks = max(1, len(full_answer) // 4)
+                out_toks = max(1, len(persisted_answer) // 4)
                 trace_builder.set_route(route_type, fast_path=True, react_steps=0)
                 trace_builder.set_tokens(input_tokens=in_toks, output_tokens=out_toks)
                 meta_json["engine_trace"] = trace_builder.to_safe_dict()
@@ -947,8 +960,8 @@ def process_widget_chat(
                 assistant_msg = models.Message(
                     conversation_id=conv_id,
                     sender_role="assistant",
-                    content=full_answer,
-                    sanitized_content=full_answer,
+                    content=persisted_answer,
+                    sanitized_content=persisted_answer,
                     query_type=route_type,
                     metadata_json=meta_json
                 )
@@ -975,12 +988,17 @@ def process_widget_chat(
                     input_tokens=in_toks,
                     output_tokens=out_toks,
                 )
-                return {
+                res_payload: Dict[str, Any] = {
                     "message_id": int(assistant_msg.id),
                     "sources": meta_json.get("citations"),
                     "grounding": meta_json.get("grounding"),
-                    "suggestions": stream_sugg
+                    "suggestions": stream_sugg,
+                    "engine_trace": meta_json.get("engine_trace"),
                 }
+                if guardrail_blocked:
+                    res_payload["replaced_answer"] = persisted_answer
+                    res_payload["guardrail_blocked"] = True
+                return res_payload
 
             def on_stream_abort(_reason: str) -> None:
                 _safe_settle("cancelled", 0, provider="llm_gateway")
@@ -1059,6 +1077,16 @@ def process_widget_chat(
                     "has_contradiction": grounding_res.get("has_contradiction", False),
                     "contradicted_claims": grounding_res.get("contradicted_claims", []),
                 }
+                from services.guardrail_service import enforce_output_policy
+                policy_res = enforce_output_policy(
+                    assistant_answer,
+                    grounding_res,
+                    structured_evidence=structured_evidence or None,
+                    retrieved_chunks=rag_hits,
+                )
+                if policy_res.get("blocked"):
+                    assistant_answer = policy_res["answer"]
+                    trace_builder.add_guardrail(policy_res.get("reason") or "output_contradiction_blocked")
             except Exception as g_err:
                 print(f"Widget sync grounding error: {g_err}")
 

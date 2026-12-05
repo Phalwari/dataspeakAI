@@ -103,6 +103,8 @@ async def stream_chat_response(
             "clarification_options",
             "revalidation_notices",
             "engine_trace",
+            "replaced_answer",
+            "guardrail_blocked",
         )
         if not prompt and static_fallback:
             chunk_payload = json.dumps({"chunk": static_fallback, "done": False})

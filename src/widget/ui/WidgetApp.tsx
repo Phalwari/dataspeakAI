@@ -219,7 +219,12 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantMsgId
-                ? { ...m, isStreaming: false, sources: meta.sources }
+                ? {
+                    ...m,
+                    text: typeof meta.replacedAnswer === 'string' ? meta.replacedAnswer : m.text,
+                    isStreaming: false,
+                    sources: meta.sources,
+                  }
                 : m
             )
           );

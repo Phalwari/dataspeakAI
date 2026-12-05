@@ -1126,4 +1126,234 @@ def test_dual_grounding_verifies_sql_and_rag_claims_and_flags_contradictions_off
     assert len(res_offline["contradicted_claims"]) >= 1
 
 
+def test_output_policy_blocks_contradictions_in_sync_and_sse_and_respects_advisory_mode(
+    isolated_app, isolated_db, monkeypatch
+):
+    """CE-4.1-B-T04: Tiered output policy blocks contradicted answers under enforce and preserves under advisory."""
+    from services.citation_service import CitationService
+    from services.guardrail_service import enforce_output_policy
+    from services.llm_generation_service import llm_gateway
+    import routers.chat as chat_router
+    import routers.widget as widget_router
+    from services.query_router import QueryRouteDecision
+
+    # 1. Unit checks: offline/embedding-failure UNVERIFIED with has_contradiction=True MUST be blocked
+    class _OfflineEmbeddingModel:
+        def embed_documents(self, texts: List[str]):
+            raise RuntimeError("offline")
+
+    svc = CitationService()
+    structured_ev = [
+        {
+            "source": "Postgres Analytics DB",
+            "query_summary": "SELECT revenue FROM q3_metrics",
+            "columns": ["revenue"],
+            "rows": [{"revenue": 125000}],
+        }
+    ]
+    bad_text = "Q3 revenue reached $999,999 according to the analytics database."
+    offline_grounding = svc.verify_grounding(
+        response_text=bad_text,
+        retrieved_chunks=[],
+        embedding_model=_OfflineEmbeddingModel(),
+        structured_evidence=structured_ev,
+    )
+    assert offline_grounding["grounding_status"] == "unverified"
+    assert offline_grounding["has_contradiction"] is True
+
+    monkeypatch.setenv("GUARDRAIL_OUTPUT_MODE", "enforce")
+    pol_enforced = enforce_output_policy(
+        bad_text, offline_grounding, structured_evidence=structured_ev
+    )
+    assert pol_enforced["blocked"] is True
+    assert pol_enforced["reason"] == "output_contradiction_blocked"
+    assert "999,999" not in pol_enforced["answer"]
+
+    # Non-contradicted partially_supported answer MUST NOT be blocked under enforce
+    partial_grounding = {
+        "grounding_status": "partially_supported",
+        "has_contradiction": False,
+        "contradicted_claims": [],
+        "claims": [{"claim": "Q3 revenue was 125000.", "is_grounded": True, "score": 0.9}],
+    }
+    pol_partial = enforce_output_policy("Q3 revenue was 125000. Also something unverified.", partial_grounding)
+    assert pol_partial["blocked"] is False
+    assert pol_partial["reason"] is None
+
+    # Advisory mode preserves original answer even on contradiction
+    monkeypatch.setenv("GUARDRAIL_OUTPUT_MODE", "advisory")
+    pol_advisory = enforce_output_policy(
+        bad_text, offline_grounding, structured_evidence=structured_ev
+    )
+    assert pol_advisory["blocked"] is False
+    assert pol_advisory["answer"] == bad_text
+
+    # 2. End-to-end /api/chat (sync + SSE) and /api/chat/widget (sync + SSE)
+    tenant = models.Tenant(name="Output Policy Org", industry="Finance")
+    isolated_db.add(tenant)
+    isolated_db.flush()
+
+    user = models.User(
+        email="outpolicy@test.io",
+        full_name="Output Policy Tester",
+        hashed_password=get_password_hash("Pass123!"),
+        role="Admin",
+        is_active=True,
+        is_verified=True,
+        tenant_id=tenant.id,
+    )
+    isolated_db.add(user)
+
+    doc = models.Document(
+        tenant_id=tenant.id,
+        name="SLA_Policy.pdf",
+        file_type="pdf",
+        size=1024,
+        status="Completed",
+    )
+    isolated_db.add(doc)
+    isolated_db.flush()
+
+    wk = models.WidgetKey(
+        tenant_id=tenant.id,
+        public_key="pk_live_outputpolicy",
+        name="Output Policy Widget",
+        allowed_origins=["http://localhost:5173"],
+        enabled=True,
+        allow_sql=False,
+    )
+    isolated_db.add(wk)
+    isolated_db.commit()
+    isolated_db.refresh(user)
+
+    token = create_access_token({"sub": user.email, "user_id": user.id, "tenant_id": tenant.id})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    rag_chunks = [
+        {
+            "id": 501,
+            "content": "The enterprise SLA guarantees 99.9% uptime for all production clusters.",
+            "score": 0.92,
+            "metadata": {"source": "SLA_Policy.pdf", "page_number": 1, "document_id": doc.id},
+        }
+    ]
+
+    class _KeywordEmb:
+        def embed_documents(self, texts: List[str]):
+            vecs = []
+            for t in texts:
+                tl = t.lower()
+                vecs.append([1.0 if ("sla" in tl or "uptime" in tl or "99" in tl or "50" in tl) else 0.0, 0.1])
+            return vecs
+
+    monkeypatch.setattr(
+        chat_router,
+        "classify_query_route",
+        lambda *args, **kwargs: QueryRouteDecision("rag", 0.95, "test"),
+    )
+    monkeypatch.setattr(chat_router, "retrieve_rag_chunks", lambda *args, **kwargs: rag_chunks)
+    monkeypatch.setattr(chat_router, "get_embeddings", lambda: _KeywordEmb())
+
+    contradicted_answer = "The enterprise SLA guarantees 50.0% uptime for all production clusters."
+    monkeypatch.setattr(llm_gateway, "generate_sync", lambda *args, **kwargs: contradicted_answer)
+
+    async def _mock_stream(*args, **kwargs):
+        for tok in ["The enterprise SLA guarantees ", "50.0% uptime ", "for all production clusters."]:
+            yield tok
+
+    monkeypatch.setattr(llm_gateway, "generate_stream", _mock_stream)
+
+    # 2a. Enforce mode: sync /api/chat
+    monkeypatch.setenv("GUARDRAIL_OUTPUT_MODE", "enforce")
+    res_sync = isolated_app.post(
+        "/api/chat",
+        headers=headers,
+        json={"query": "What is the enterprise SLA uptime?", "stream": False, "source_preference": "rag"},
+    )
+    assert res_sync.status_code == 200, res_sync.text
+    data_sync = res_sync.json()
+    assert "50.0%" not in data_sync["answer"]
+    msg_sync = isolated_db.query(models.Message).filter(models.Message.id == data_sync["message_id"]).first()
+    assert msg_sync is not None
+    assert msg_sync.content == data_sync["answer"]
+    trace_sync = EngineTrace.model_validate((msg_sync.metadata_json or {}).get("engine_trace", {}))
+    assert "output_contradiction_blocked" in trace_sync.guardrails_triggered
+
+    # 2b. Enforce mode: SSE /api/chat
+    res_sse = isolated_app.post(
+        "/api/chat",
+        headers=headers,
+        json={"query": "What is the enterprise SLA uptime?", "stream": True, "source_preference": "rag"},
+    )
+    assert res_sse.status_code == 200, res_sse.text
+    events = _parse_sse_events(res_sse.text)
+    done_ev = next((e for e in events if e.get("done") is True), None)
+    assert done_ev is not None
+    assert done_ev.get("guardrail_blocked") is True
+    assert isinstance(done_ev.get("replaced_answer"), str) and "50.0%" not in done_ev["replaced_answer"]
+    msg_sse = isolated_db.query(models.Message).filter(models.Message.id == done_ev["message_id"]).first()
+    assert msg_sse is not None
+    assert msg_sse.content == done_ev["replaced_answer"]
+    trace_sse = EngineTrace.model_validate((msg_sse.metadata_json or {}).get("engine_trace", {}))
+    assert "output_contradiction_blocked" in trace_sse.guardrails_triggered
+
+    # 2c. Enforce mode: Widget sync & SSE
+    sess_res = isolated_app.post(
+        "/api/widget/session",
+        headers={"Origin": "http://localhost:5173"},
+        json={"public_key": "pk_live_outputpolicy"},
+    )
+    assert sess_res.status_code == 200, sess_res.text
+    sess_token = sess_res.json()["session_token"]
+
+    monkeypatch.setattr(widget_router, "retrieve_rag_chunks", lambda *args, **kwargs: rag_chunks, raising=False)
+    monkeypatch.setattr(widget_router, "call_gemini_api", lambda *args, **kwargs: contradicted_answer)
+
+    w_sync = isolated_app.post(
+        "/api/chat/widget",
+        headers={"Origin": "http://localhost:5173", "Authorization": f"Bearer {sess_token}"},
+        json={"query": "What is the enterprise SLA uptime?", "session_token": sess_token, "stream": False},
+    )
+    assert w_sync.status_code == 200, w_sync.text
+    w_sync_data = w_sync.json()
+    assert "50.0%" not in w_sync_data["answer"]
+    w_msg_sync = isolated_db.query(models.Message).filter(models.Message.id == w_sync_data["message_id"]).first()
+    assert w_msg_sync is not None and w_msg_sync.content == w_sync_data["answer"]
+    w_trace_sync = EngineTrace.model_validate((w_msg_sync.metadata_json or {}).get("engine_trace", {}))
+    assert "output_contradiction_blocked" in w_trace_sync.guardrails_triggered
+
+    w_sse = isolated_app.post(
+        "/api/chat/widget",
+        headers={"Origin": "http://localhost:5173", "Authorization": f"Bearer {sess_token}"},
+        json={"query": "What is the enterprise SLA uptime?", "session_token": sess_token, "stream": True},
+    )
+    assert w_sse.status_code == 200, w_sse.text
+    w_events = _parse_sse_events(w_sse.text)
+    w_done = next((e for e in w_events if e.get("done") is True), None)
+    assert w_done is not None
+    assert w_done.get("guardrail_blocked") is True
+    assert isinstance(w_done.get("replaced_answer"), str) and "50.0%" not in w_done["replaced_answer"]
+    w_msg_sse = isolated_db.query(models.Message).filter(models.Message.id == w_done["message_id"]).first()
+    assert w_msg_sse is not None and w_msg_sse.content == w_done["replaced_answer"]
+    w_trace_sse = EngineTrace.model_validate((w_msg_sse.metadata_json or {}).get("engine_trace", {}))
+    assert "output_contradiction_blocked" in w_trace_sse.guardrails_triggered
+
+    # 3. Advisory mode: /api/chat preserves original contradicted answer + grounding metadata
+    monkeypatch.setenv("GUARDRAIL_OUTPUT_MODE", "advisory")
+    res_adv = isolated_app.post(
+        "/api/chat",
+        headers=headers,
+        json={"query": "What is the enterprise SLA uptime?", "stream": False, "source_preference": "rag"},
+    )
+    assert res_adv.status_code == 200, res_adv.text
+    data_adv = res_adv.json()
+    assert data_adv["answer"] == contradicted_answer
+    assert data_adv["grounding"]["has_contradiction"] is True
+    msg_adv = isolated_db.query(models.Message).filter(models.Message.id == data_adv["message_id"]).first()
+    assert msg_adv is not None
+    trace_adv = EngineTrace.model_validate((msg_adv.metadata_json or {}).get("engine_trace", {}))
+    assert "output_contradiction_blocked" not in trace_adv.guardrails_triggered
+
+
+
 
