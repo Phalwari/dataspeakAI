@@ -185,83 +185,93 @@ def retrieve_rag_chunks(
         print(f"Error loading FAISS index: {e}")
         return []
 
-    # 1. Dense search
-    embedding = emb_model.embed_query(query)
-    query_vec = np.array([embedding], dtype=np.float32)
+    from search.hybrid import decompose_comparison_query, fuse_multi_query_results
+    sub_queries = decompose_comparison_query(query)
 
-    # Dimension mismatch guard (Task 7.2.4)
-    if hasattr(vectorstore, "index") and hasattr(vectorstore.index, "d"):
-        if vectorstore.index.d != query_vec.shape[1]:
-            print(f"[RAG] Dimension mismatch in tenant {tenant_id} index: expected {vectorstore.index.d}, got {query_vec.shape[1]}")
-            return []
+    def _run_single_subquery(sub_q: str) -> List[Dict[str, Any]]:
+        # 1. Dense search
+        embedding = emb_model.embed_query(sub_q)
+        query_vec = np.array([embedding], dtype=np.float32)
 
-    scores, indices = vectorstore.index.search(query_vec, 40)
+        # Dimension mismatch guard (Task 7.2.4)
+        if hasattr(vectorstore, "index") and hasattr(vectorstore.index, "d"):
+            if vectorstore.index.d != query_vec.shape[1]:
+                print(f"[RAG] Dimension mismatch in tenant {tenant_id} index: expected {vectorstore.index.d}, got {query_vec.shape[1]}")
+                return []
 
-    dense_results = []
-    for score, i in zip(scores[0], indices[0]):
-        if i == -1:
-            continue
-        try:
-            _id = vectorstore.index_to_docstore_id[int(i)]
-            doc = vectorstore.docstore.search(_id)
-            if hasattr(doc, "page_content"):
-                meta = getattr(doc, "metadata", {}) or {}
-                content_str = str(doc.page_content)
-            elif isinstance(doc, str):
-                meta = {}
-                content_str = doc
-            else:
+        scores, indices = vectorstore.index.search(query_vec, 40)
+
+        dense_results = []
+        for score, i in zip(scores[0], indices[0]):
+            if i == -1:
                 continue
-
-            doc_id = meta.get("document_id")
-            if doc_id is None or int(doc_id) not in active_doc_ids:
-                continue
-
-            from ingestion.semantic_chunker import strip_contextual_header
-            clean_content = meta.get("raw_content") or strip_contextual_header(content_str)
-            dense_results.append({
-                "content": clean_content,
-                "metadata": meta,
-                "score": float(score)
-            })
-        except KeyError:
-            continue
-
-    # 2. Sparse BM25 search (using cached BM25IndexManager when available - CE-2.1-B-T01)
-    sparse_results = []
-    try:
-        bm25_manager = cached_entry.bm25_manager
-        if bm25_manager is None:
-            active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
-            bm25_manager = BM25IndexManager(tenant_id=tenant_id, index_dir=active_bm25_dir)
-        bm25_hits = bm25_manager.search(query, top_k=40)
-        if bm25_hits:
-            candidate_chunk_ids = [hit["chunk_id"] for hit in bm25_hits]
-            chunk_map = {
-                c.id: c for c in db.query(models.DocumentChunk).filter(
-                    models.DocumentChunk.id.in_(candidate_chunk_ids),
-                    models.DocumentChunk.document_id.in_(active_doc_ids)
-                ).all()
-            }
-            for hit in bm25_hits:
-                chunk_obj = chunk_map.get(hit["chunk_id"])
-                if not chunk_obj:
+            try:
+                _id = vectorstore.index_to_docstore_id[int(i)]
+                doc = vectorstore.docstore.search(_id)
+                if hasattr(doc, "page_content"):
+                    meta = getattr(doc, "metadata", {}) or {}
+                    content_str = str(doc.page_content)
+                elif isinstance(doc, str):
+                    meta = {}
+                    content_str = doc
+                else:
                     continue
-                meta = dict(hit.get("metadata") or {})
-                meta["chunk_id"] = chunk_obj.id
-                meta["document_id"] = chunk_obj.document_id
-                meta["parent_chunk_id"] = chunk_obj.parent_chunk_id
-                meta["hierarchy_level"] = chunk_obj.hierarchy_level
-                sparse_results.append({
-                    "content": chunk_obj.content,
-                    "metadata": meta,
-                    "score": hit["score"]
-                })
-    except Exception as e:
-        print(f"BM25 search note: {e}")
 
-    # 3. Reciprocal Rank Fusion
-    top_results = reciprocal_rank_fusion(dense_results, sparse_results, k=60, top_k=top_k * 2)
+                doc_id = meta.get("document_id")
+                if doc_id is None or int(doc_id) not in active_doc_ids:
+                    continue
+
+                from ingestion.semantic_chunker import strip_contextual_header
+                clean_content = meta.get("raw_content") or strip_contextual_header(content_str)
+                dense_results.append({
+                    "content": clean_content,
+                    "metadata": meta,
+                    "score": float(score)
+                })
+            except KeyError:
+                continue
+
+        # 2. Sparse BM25 search (using cached BM25IndexManager when available - CE-2.1-B-T01)
+        sparse_results = []
+        try:
+            bm25_manager = cached_entry.bm25_manager
+            if bm25_manager is None:
+                active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
+                bm25_manager = BM25IndexManager(tenant_id=tenant_id, index_dir=active_bm25_dir)
+            bm25_hits = bm25_manager.search(sub_q, top_k=40)
+            if bm25_hits:
+                candidate_chunk_ids = [hit["chunk_id"] for hit in bm25_hits]
+                chunk_map = {
+                    c.id: c for c in db.query(models.DocumentChunk).filter(
+                        models.DocumentChunk.id.in_(candidate_chunk_ids),
+                        models.DocumentChunk.document_id.in_(active_doc_ids)
+                    ).all()
+                }
+                for hit in bm25_hits:
+                    chunk_obj = chunk_map.get(hit["chunk_id"])
+                    if not chunk_obj:
+                        continue
+                    meta = dict(hit.get("metadata") or {})
+                    meta["chunk_id"] = chunk_obj.id
+                    meta["document_id"] = chunk_obj.document_id
+                    meta["parent_chunk_id"] = chunk_obj.parent_chunk_id
+                    meta["hierarchy_level"] = chunk_obj.hierarchy_level
+                    sparse_results.append({
+                        "content": chunk_obj.content,
+                        "metadata": meta,
+                        "score": hit["score"]
+                    })
+        except Exception as e:
+            print(f"BM25 search note: {e}")
+
+        # 3. Reciprocal Rank Fusion
+        return reciprocal_rank_fusion(dense_results, sparse_results, k=60, top_k=top_k * 2)
+
+    if len(sub_queries) > 1:
+        per_sub_results = [_run_single_subquery(sq) for sq in sub_queries]
+        top_results = fuse_multi_query_results(per_sub_results, k=60, top_k=top_k * 2)
+    else:
+        top_results = _run_single_subquery(sub_queries[0])
 
     # 4. Optional Cross-Encoder Re-ranking
     if top_results:

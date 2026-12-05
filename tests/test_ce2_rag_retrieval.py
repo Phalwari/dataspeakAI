@@ -386,3 +386,35 @@ def test_query_rewrite_uses_llm_when_available_and_falls_back_on_error(monkeypat
     )
     assert did_fb is True
     assert "APAC" in rewritten_fb
+
+
+# ---------------------------------------------------------------------------
+# Task 6 (CE-2.1-B-T03): Multi-Document Sub-Query Fan-Out for Comparisons
+# ---------------------------------------------------------------------------
+
+def test_multi_doc_fanout_decomposes_comparisons():
+    from search.hybrid import decompose_comparison_query
+
+    sub = decompose_comparison_query("Compare Enterprise SLA Policy vs Customer Refund Playbook")
+    assert len(sub) == 2
+    assert "Enterprise SLA Policy" in sub[0]
+    assert "Customer Refund Playbook" in sub[1]
+
+    single = decompose_comparison_query("What is the Enterprise SLA uptime target?")
+    assert single == ["What is the Enterprise SLA uptime target?"]
+
+
+def test_multi_doc_fanout_balanced_retrieval_prevents_crowding():
+    from search.hybrid import fuse_multi_query_results
+
+    doc_a_hits = [
+        {"content": f"Doc A chunk {i}", "metadata": {"document_id": 1, "chunk_id": 100 + i}, "score": 0.9 - i * 0.05}
+        for i in range(5)
+    ]
+    doc_b_hits = [
+        {"content": f"Doc B chunk {i}", "metadata": {"document_id": 2, "chunk_id": 200 + i}, "score": 0.85 - i * 0.05}
+        for i in range(5)
+    ]
+    fused = fuse_multi_query_results([doc_a_hits, doc_b_hits], k=60, top_k=6)
+    doc_ids = {r["metadata"]["document_id"] for r in fused}
+    assert doc_ids == {1, 2}

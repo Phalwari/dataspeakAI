@@ -180,3 +180,60 @@ def rewrite_rag_query(
     det = _deterministic_query_rewrite(query, structured_context_text or "", turns)
     return det, det != query
 
+
+_COMPARISON_RE = re.compile(
+    r"(?:compare|difference\s+between|contrast)\s+(.+?)\s+(?:vs\.?|versus|and|with)\s+(.+?)(?:\?|$)",
+    re.IGNORECASE,
+)
+_VS_RE = re.compile(
+    r"^\s*(?:what\s+is\s+the\s+difference\s+between\s+)?(.+?)\s+(?:vs\.?|versus)\s+(.+?)(?:\?|$)",
+    re.IGNORECASE,
+)
+
+
+def decompose_comparison_query(query: str, max_subqueries: int = 3) -> List[str]:
+    """Split multi-document comparison queries into balanced per-entity sub-queries."""
+    text = (query or "").strip()
+    if not text:
+        return [query]
+
+    match = _COMPARISON_RE.search(text) or _VS_RE.search(text)
+    if not match:
+        return [query]
+
+    prefix = text[: match.start()].strip()
+    left = match.group(1).strip(" .,:;\"'")
+    right = match.group(2).strip(" .,:;\"'")
+    if not left or not right or left.lower() == right.lower():
+        return [query]
+
+    entities = [left, right][: max(2, int(max_subqueries))]
+    if prefix and len(prefix.split()) <= 6:
+        return [f"{prefix} {ent}".strip() for ent in entities]
+    return entities
+
+
+def fuse_multi_query_results(
+    per_query_results: List[List[Dict[str, Any]]],
+    k: int = 60,
+    top_k: int = 10,
+) -> List[Dict[str, Any]]:
+    """Generalized N-way Reciprocal Rank Fusion across multiple sub-query result lists."""
+    rrf_scores: Dict[str, float] = {}
+    doc_map: Dict[str, Dict[str, Any]] = {}
+
+    for result_list in per_query_results:
+        for rank, doc in enumerate(result_list or [], 1):
+            doc_key = _chunk_key(doc)
+            if doc_key not in doc_map:
+                doc_map[doc_key] = doc
+            rrf_scores[doc_key] = rrf_scores.get(doc_key, 0.0) + (1.0 / (k + rank))
+
+    sorted_docs = sorted(rrf_scores.items(), key=lambda item: item[1], reverse=True)
+    fused: List[Dict[str, Any]] = []
+    for doc_key, score in sorted_docs[:top_k]:
+        res = doc_map[doc_key].copy()
+        res["score"] = float(score)
+        fused.append(res)
+    return fused
+
