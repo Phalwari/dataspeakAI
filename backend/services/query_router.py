@@ -1,6 +1,5 @@
 import os
 import re
-import requests
 from typing import Optional, Dict, Any, List, Set, Tuple, Literal
 from sqlalchemy.orm import Session
 import models
@@ -672,9 +671,8 @@ def classify_query_route(
             deep_analysis=deep_analysis,
         )
 
-    # 3. LLM Intent Classifier Fallback (Gemini Flash)
-    gemini_api_key = os.getenv("GEMINI_API_KEY")
-    if gemini_api_key or os.getenv("GROQ_API_KEY"):
+    # 3. LLM Intent Classifier Fallback
+    if os.getenv("GEMINI_API_KEY") or os.getenv("GROQ_API_KEY"):
         try:
             prompt = (
                 "You are an intent classification engine for a hybrid SaaS platform.\n"
@@ -687,25 +685,14 @@ def classify_query_route(
                 "Respond with EXACTLY one word: 'CONVERSATIONAL', 'SQL', 'RAG', or 'HYBRID'."
             )
             raw_decision = ""
-            # If requests.post was explicitly monkeypatched in test fixtures (e.g. test_hybrid_classifier_response_reaches_route)
-            if getattr(requests.post, "__module__", "") != "requests.api":
-                gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
-                gemini_url = f"https://generativelanguage.googleapis.com/v1beta/models/{gemini_model}:generateContent?key={gemini_api_key}"
-                payload = {"contents": [{"parts": [{"text": prompt}]}]}
-                headers = {"Content-Type": "application/json"}
-                res = requests.post(gemini_url, json=payload, headers=headers, timeout=5)
-                if res.status_code == 200:
-                    res_data = res.json()
-                    raw_decision = res_data["candidates"][0]["content"]["parts"][0]["text"].strip().upper()
-            else:
-                from services.llm_generation_service import llm_gateway
-                raw = llm_gateway.generate_sync(
-                    prompt=prompt,
-                    tenant_id=tenant_id,
-                    purpose="intent_classification"
-                )
-                if raw and not raw.startswith("Sorry, all AI providers"):
-                    raw_decision = raw.strip().upper()
+            from services.llm_generation_service import llm_gateway
+            raw = llm_gateway.generate_sync(
+                prompt=prompt,
+                tenant_id=tenant_id,
+                purpose="intent_classification"
+            )
+            if raw and not raw.startswith("Sorry, all AI providers"):
+                raw_decision = raw.strip().upper()
 
             if "CONVERSATIONAL" in raw_decision:
                 return _finalize_route_decision(

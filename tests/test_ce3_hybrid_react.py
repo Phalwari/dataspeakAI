@@ -203,3 +203,35 @@ def test_router_escalation_benchmark_accuracy(isolated_db, tmp_path: Path, monke
     accuracy = correct / len(eval_cases)
     assert accuracy >= 0.92, f"Router accuracy {accuracy:.3f} < 0.92; mismatches={mismatches}"
     assert not single_source_agentic, f"Single-source cases escalated unexpectedly: {single_source_agentic}"
+
+
+def test_classifier_gateway_no_stale_models(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-A-T02: Intent classification routes exclusively through LLMGateway with no stale model strings."""
+    router_source = (
+        Path(__file__).resolve().parent.parent / "backend" / "services" / "query_router.py"
+    ).read_text(encoding="utf-8")
+    assert "gemini-3.5-flash-lite" not in router_source
+    assert "generativelanguage.googleapis.com" not in router_source
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    cloudpulse = tenants["cloudpulse"]
+    monkeypatch.setenv("GEMINI_API_KEY", "synthetic-provider-key")
+
+    captured = {}
+
+    def fake_generate_sync(*args, **kwargs):
+        captured["purpose"] = kwargs.get("purpose")
+        captured["tenant_id"] = kwargs.get("tenant_id")
+        return "HYBRID"
+
+    from services.llm_generation_service import llm_gateway
+    monkeypatch.setattr(llm_gateway, "generate_sync", fake_generate_sync)
+
+    decision = classify_query_route(
+        "Compare our SLA terms with invoice credits",
+        cloudpulse.id,
+        isolated_db,
+    )
+    assert captured.get("purpose") == "intent_classification"
+    assert decision.route_type == "hybrid"
+    assert decision.execution_mode == "agentic_react"
