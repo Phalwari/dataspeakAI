@@ -284,3 +284,287 @@ def validate_join_path(
         requires_pre_aggregation=requires_pre_agg,
         has_fan_out_risk=requires_pre_agg,
     )
+
+
+def get_approved_joins_prompt_context(
+    db_session: Optional[Session],
+    tenant_id: Optional[int],
+    connection_id: Optional[int],
+) -> str:
+    """Format tenant ApprovedJoin policies and 1:N CTE guidance for SQLAgent prompts."""
+    if not db_session or not connection_id:
+        return ""
+    q = db_session.query(models.ApprovedJoin).filter(
+        models.ApprovedJoin.connection_id == connection_id,
+        models.ApprovedJoin.status == "approved",
+    )
+    if tenant_id is not None:
+        q = q.filter(models.ApprovedJoin.tenant_id == tenant_id)
+    joins = q.order_by(models.ApprovedJoin.id.asc()).all()
+    if not joins:
+        return ""
+
+    lines = [
+        "GOVERNED JOIN POLICIES (USE ONLY APPROVED JOIN EDGES):",
+    ]
+    for j in joins:
+        src_cols = ", ".join(j.source_columns or [])
+        tgt_cols = ", ".join(j.target_columns or [])
+        lines.append(
+            f"  - {j.source_table}({src_cols}) <-> {j.target_table}({tgt_cols}) "
+            f"[cardinality={j.cardinality}, direction={j.direction}]"
+        )
+    lines.append(
+        "FAN-OUT RULE: When joining a one_to_many parent table to a child table, NEVER compute SUM/AVG on "
+        "parent-side columns directly in the joined SELECT; pre-aggregate in a CTE (WITH ... AS (...)) first."
+    )
+    return "\n".join(lines)
+
+
+def _load_fk_fallback_edges(
+    db_session: Optional[Session],
+    connection_id: Optional[int],
+) -> list[dict[str, Any]]:
+    """Build synthetic join edges from TableRelationship & ColumnMetadata when no ApprovedJoin rows exist."""
+    if not db_session or not connection_id:
+        return []
+    schemas = (
+        db_session.query(models.DatabaseSchema)
+        .filter(models.DatabaseSchema.connection_id == connection_id)
+        .all()
+    )
+    schema_ids = [s.id for s in schemas]
+    if not schema_ids:
+        return []
+
+    tbl_rows = (
+        db_session.query(models.TableMetadata)
+        .filter(models.TableMetadata.schema_id.in_(schema_ids))
+        .all()
+    )
+    unique_cols: set[tuple[str, str]] = set()
+    edges: list[dict[str, Any]] = []
+    seen_pairs: set[tuple[str, tuple[str, ...], str, tuple[str, ...]]] = set()
+
+    for tbl in tbl_rows:
+        t_low = tbl.table_name.lower().strip()
+        for col in tbl.columns:
+            c_low = col.column_name.lower().strip()
+            if getattr(col, "is_primary_key", False) or getattr(col, "is_unique", False):
+                unique_cols.add((t_low, c_low))
+            fk_target = getattr(col, "foreign_key_target", None)
+            if fk_target and "." in fk_target:
+                ref_tbl, ref_col = [p.strip().lower() for p in fk_target.split(".", 1)]
+                card = "one_to_one" if (t_low, c_low) in unique_cols else "one_to_many"
+                key = (ref_tbl, (ref_col,), t_low, (c_low,))
+                if key not in seen_pairs:
+                    seen_pairs.add(key)
+                    edges.append({
+                        "source_table": ref_tbl,
+                        "source_columns": [ref_col],
+                        "target_table": t_low,
+                        "target_columns": [c_low],
+                        "cardinality": card,
+                    })
+
+    for rel in (
+        db_session.query(models.TableRelationship)
+        .filter(models.TableRelationship.schema_id.in_(schema_ids))
+        .all()
+    ):
+        src_t = (rel.source_table or "").lower().strip()
+        tgt_t = (rel.target_table or "").lower().strip()
+        src_c = [c.lower().strip() for c in (rel.source_columns or [])]
+        tgt_c = [c.lower().strip() for c in (rel.target_columns or [])]
+        if not src_t or not tgt_t or not src_c or not tgt_c:
+            continue
+        card = "one_to_one" if len(src_c) == 1 and (src_t, src_c[0]) in unique_cols else "one_to_many"
+        key = (tgt_t, tuple(tgt_c), src_t, tuple(src_c))
+        if key not in seen_pairs:
+            seen_pairs.add(key)
+            edges.append({
+                "source_table": tgt_t,
+                "source_columns": tgt_c,
+                "target_table": src_t,
+                "target_columns": src_c,
+                "cardinality": card,
+            })
+    return edges
+
+
+def validate_sql_joins_ast(
+    parsed_ast: Any,
+    db_conn: models.DatabaseConnection,
+    db_session: Optional[Session],
+    tenant_id: Optional[int],
+) -> tuple[bool, Optional[str]]:
+    """
+    Validate SQL JOIN edges and 1:N fan-out safety using Option A:
+    - Always block CROSS JOIN / unkeyed joins and many_to_many joins.
+    - Enforce ApprovedJoin policies when configured; fall back to declared FK edges when unconfigured.
+    - Block SUM/AVG on parent-side columns joined directly to a 1:N child table unless pre-aggregated.
+    """
+    if parsed_ast is None:
+        return True, None
+    from sqlglot import exp
+
+    if not list(parsed_ast.find_all(exp.Join)):
+        return True, None
+
+    cte_names: set[str] = {
+        cte.alias_or_name.lower().strip()
+        for cte in parsed_ast.find_all(exp.CTE)
+        if cte.alias_or_name
+    }
+
+    conn_id = getattr(db_conn, "id", None)
+    eff_tenant = tenant_id if tenant_id is not None else getattr(db_conn, "tenant_id", None)
+    all_policies: list[models.ApprovedJoin] = []
+    if db_session and conn_id:
+        q = db_session.query(models.ApprovedJoin).filter(models.ApprovedJoin.connection_id == conn_id)
+        if eff_tenant is not None:
+            q = q.filter(models.ApprovedJoin.tenant_id == eff_tenant)
+        all_policies = q.all()
+
+    has_configured_policies = len(all_policies) > 0
+    if has_configured_policies:
+        allowed_edges = [
+            {
+                "source_table": (j.source_table or "").lower().strip(),
+                "source_columns": [c.lower().strip() for c in (j.source_columns or [])],
+                "target_table": (j.target_table or "").lower().strip(),
+                "target_columns": [c.lower().strip() for c in (j.target_columns or [])],
+                "cardinality": str(j.cardinality or "one_to_many").lower().strip(),
+            }
+            for j in all_policies
+            if j.status == "approved"
+        ]
+    else:
+        allowed_edges = _load_fk_fallback_edges(db_session, conn_id)
+
+    for select_node in parsed_ast.find_all(exp.Select):
+        joins = list(select_node.args.get("joins") or [])
+        if not joins:
+            continue
+
+        # Map alias -> physical table (None if CTE/subquery) in this SELECT block
+        alias_to_table: dict[str, Optional[str]] = {}
+        from_clause = select_node.args.get("from_")
+        if from_clause and isinstance(from_clause.this, exp.Table):
+            t_name = from_clause.this.name.lower().strip().split(".")[-1]
+            alias = (from_clause.this.alias or t_name).lower().strip()
+            alias_to_table[alias] = None if t_name in cte_names else t_name
+            alias_to_table[t_name] = None if t_name in cte_names else t_name
+        elif from_clause and isinstance(from_clause.this, exp.Subquery):
+            sub_alias = (from_clause.this.alias or "").lower().strip()
+            if sub_alias:
+                alias_to_table[sub_alias] = None
+
+        for j in joins:
+            if isinstance(j.this, exp.Table):
+                t_name = j.this.name.lower().strip().split(".")[-1]
+                alias = (j.this.alias or t_name).lower().strip()
+                alias_to_table[alias] = None if t_name in cte_names else t_name
+                alias_to_table[t_name] = None if t_name in cte_names else t_name
+            elif isinstance(j.this, exp.Subquery):
+                sub_alias = (j.this.alias or "").lower().strip()
+                if sub_alias:
+                    alias_to_table[sub_alias] = None
+
+        fanout_parent_tables: set[str] = set()
+        one_to_many_adj: dict[str, set[str]] = {}
+
+        for j in joins:
+            kind = str(j.kind or "").upper().strip()
+            on_expr = j.args.get("on")
+            using_expr = j.args.get("using")
+            if kind == "CROSS" or (on_expr is None and using_expr is None):
+                return False, "Cartesian / unkeyed JOIN is not permitted; specify an explicit ON equality condition."
+
+            joined_tbl_node = j.this
+            if isinstance(joined_tbl_node, exp.Table):
+                joined_raw = joined_tbl_node.name.lower().strip().split(".")[-1]
+                if joined_raw in cte_names:
+                    continue
+                joined_table = joined_raw
+            else:
+                continue  # Subquery join (already pre-aggregated or derived)
+
+            if on_expr is None:
+                continue
+
+            eq_pairs: list[tuple[Optional[str], str, Optional[str], str]] = []
+            for eq in on_expr.find_all(exp.EQ):
+                if isinstance(eq.left, exp.Column) and isinstance(eq.right, exp.Column):
+                    l_alias = (eq.left.table or "").lower().strip()
+                    r_alias = (eq.right.table or "").lower().strip()
+                    l_tbl = alias_to_table.get(l_alias, l_alias) if l_alias else None
+                    r_tbl = alias_to_table.get(r_alias, r_alias) if r_alias else None
+                    eq_pairs.append((l_tbl, eq.left.name.lower().strip(), r_tbl, eq.right.name.lower().strip()))
+
+            if not eq_pairs:
+                return False, f"JOIN onto '{joined_table}' must include an equality ON predicate."
+
+            # If joining against a CTE/subquery, no base-table edge check needed
+            if any(lt is None or rt is None for lt, _, rt, _ in eq_pairs):
+                continue
+
+            if not allowed_edges and not has_configured_policies:
+                continue
+
+            matched_edge = None
+            for l_tbl, l_col, r_tbl, r_col in eq_pairs:
+                for edge in allowed_edges:
+                    s_t, s_cs = edge["source_table"], edge["source_columns"]
+                    t_t, t_cs = edge["target_table"], edge["target_columns"]
+                    if l_tbl == s_t and r_tbl == t_t and l_col in s_cs and r_col in t_cs:
+                        matched_edge = (edge["cardinality"], s_t, t_t)
+                        break
+                    if r_tbl == s_t and l_tbl == t_t and r_col in s_cs and l_col in t_cs:
+                        matched_edge = (edge["cardinality"], s_t, t_t)
+                        break
+                if matched_edge:
+                    break
+
+            if not matched_edge:
+                return (
+                    False,
+                    f"JOIN onto '{joined_table}' is not in the approved join policies or declared foreign keys.",
+                )
+
+            card, parent_t, child_t = matched_edge
+            if card == "many_to_many":
+                return False, f"JOIN between '{parent_t}' and '{child_t}' is many_to_many and blocked to prevent fan-out."
+            if card == "one_to_many":
+                fanout_parent_tables.add(parent_t)
+                one_to_many_adj.setdefault(child_t, set()).add(parent_t)
+
+        # Propagate transitive 1:N parent risk within the same SELECT block
+        changed = True
+        while changed:
+            changed = False
+            for child_t, parents in one_to_many_adj.items():
+                if child_t in fanout_parent_tables:
+                    for p in parents:
+                        if p not in fanout_parent_tables:
+                            fanout_parent_tables.add(p)
+                            changed = True
+
+        if fanout_parent_tables:
+            for agg_cls in (exp.Sum, exp.Avg):
+                for agg_node in select_node.find_all(agg_cls):
+                    # Ignore aggregations inside nested subqueries; they are checked in their own SELECT
+                    parent_sel = agg_node.find_ancestor(exp.Select)
+                    if parent_sel is not select_node:
+                        continue
+                    for col in agg_node.find_all(exp.Column):
+                        qual = (col.table or "").lower().strip()
+                        resolved = alias_to_table.get(qual, qual) if qual else None
+                        if resolved and resolved in fanout_parent_tables:
+                            return (
+                                False,
+                                f"1:N fan-out risk: {agg_cls.__name__.upper()}({resolved}.{col.name}) over a direct "
+                                "one-to-many join inflates totals. Pre-aggregate the child table in a CTE (WITH ... AS (...)) first.",
+                            )
+
+    return True, None

@@ -263,3 +263,46 @@ def test_engine_pool_reuses_and_evicts_on_change(isolated_db: Session, tmp_path:
 
     e3 = get_pooled_engine(ns_conn)
     assert e3 is not e1
+
+
+def test_fanout_and_governed_join_validation(isolated_db: Session, tmp_path: Path):
+    import sqlglot
+    from services.join_service import get_approved_joins_prompt_context, validate_sql_joins_ast
+
+    tenant, ns_conn, _ = _create_ce_tenant_with_catalog(isolated_db, tmp_path / "ns", "northstar", "northstar_ops", True)
+    prompt_ctx = get_approved_joins_prompt_context(isolated_db, tenant.id, ns_conn.id)
+    assert "orders" in prompt_ctx and "order_items" in prompt_ctx
+
+    # 1. Direct SUM(orders.total_amount) joined to 1:N order_items without CTE is blocked
+    bad_sql = "SELECT SUM(o.total_amount) FROM orders o JOIN order_items oi ON o.id = oi.order_id"
+    ok, err = validate_sql_joins_ast(sqlglot.parse_one(bad_sql), ns_conn, isolated_db, tenant.id)
+    assert not ok and err is not None and "fan-out" in err.lower()
+
+    # 2. CTE pre-aggregated query is allowed
+    good_sql = (
+        "WITH line_totals AS (SELECT order_id, SUM(line_total) AS items_total FROM order_items GROUP BY order_id) "
+        "SELECT SUM(o.total_amount) FROM orders o JOIN line_totals lt ON o.id = lt.order_id"
+    )
+    ok2, err2 = validate_sql_joins_ast(sqlglot.parse_one(good_sql), ns_conn, isolated_db, tenant.id)
+    assert ok2 and err2 is None
+
+    # 3. COUNT(DISTINCT ...) across 1:N is allowed
+    cnt_sql = "SELECT COUNT(DISTINCT o.id) FROM orders o JOIN order_items oi ON o.id = oi.order_id"
+    ok_cnt, err_cnt = validate_sql_joins_ast(sqlglot.parse_one(cnt_sql), ns_conn, isolated_db, tenant.id)
+    assert ok_cnt and err_cnt is None
+
+    # 4. CROSS JOIN / cartesian join is always blocked
+    cross_sql = "SELECT o.id FROM orders o CROSS JOIN customers c"
+    ok3, _ = validate_sql_joins_ast(sqlglot.parse_one(cross_sql), ns_conn, isolated_db, tenant.id)
+    assert not ok3
+
+    # 5. Option A: unapproved edge blocked when ApprovedJoin rows exist, FK fallback allowed when 0 ApprovedJoin rows exist
+    unapproved_sql = "SELECT o.id FROM orders o JOIN products p ON o.id = p.id"
+    ok4, _ = validate_sql_joins_ast(sqlglot.parse_one(unapproved_sql), ns_conn, isolated_db, tenant.id)
+    assert not ok4
+
+    isolated_db.query(models.ApprovedJoin).filter(models.ApprovedJoin.connection_id == ns_conn.id).delete()
+    isolated_db.commit()
+    fk_sql = "SELECT o.id, c.state_code FROM orders o JOIN customers c ON o.customer_id = c.id"
+    ok5, err5 = validate_sql_joins_ast(sqlglot.parse_one(fk_sql), ns_conn, isolated_db, tenant.id)
+    assert ok5 and err5 is None

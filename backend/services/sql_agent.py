@@ -512,6 +512,11 @@ class SQLAgent:
             if enum_hints:
                 schema_ctx = f"{schema_ctx}\n\n{enum_hints}"
 
+        from services.join_service import get_approved_joins_prompt_context, validate_sql_joins_ast
+        joins_ctx = get_approved_joins_prompt_context(db_session, t_id, getattr(db_conn, "id", None))
+        if joins_ctx:
+            schema_ctx = f"{schema_ctx}\n\n{joins_ctx}"
+
         base_prompt = (
             f"You are a Senior SQL & Database Engineer. Given the following database schema context and user question, "
             f"generate a valid, read-only SQL query ({dialect} dialect) and a short explanation.\n\n"
@@ -605,6 +610,28 @@ class SQLAgent:
                     f"[Attempt {attempt} Error]: {ast_err}\nAttempted SQL was: {candidate_sql}"
                 )
                 continue
+
+            # 2b. Governed Join & 1:N Fan-Out AST Validation (Option A)
+            try:
+                import sqlglot
+                parsed_for_joins = None
+                for d in [dialect, "postgres", "mysql", "sqlite", None]:
+                    try:
+                        parsed_for_joins = sqlglot.parse_one(candidate_sql, read=d)
+                        if parsed_for_joins is not None:
+                            break
+                    except Exception:
+                        continue
+                join_ok, join_err = validate_sql_joins_ast(parsed_for_joins, db_conn, db_session, t_id)
+                if not join_ok:
+                    logger.info(f"[SQLAgent] Join/Fan-out check failed on attempt {attempt}: {join_err}")
+                    last_error = join_err
+                    feedback_history.append(
+                        f"[Attempt {attempt} Join Error]: {join_err}\nAttempted SQL was: {candidate_sql}"
+                    )
+                    continue
+            except Exception as join_exc:
+                logger.debug(f"Join validation skipped: {join_exc}")
 
             # 3. SAVEPOINT Rollback Dry-Run
             dry_run_ok, dry_err = self.execute_dry_run_rollback(db_conn, candidate_sql, allowed_tables=allowed_tables)
