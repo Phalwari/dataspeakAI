@@ -272,12 +272,16 @@ def lint_sql_semantics(
         col_node = fn.this
         unit = str(unit_node.this if isinstance(unit_node, exp.Literal) else (unit_node or "month")).lower().strip("'\"")
         if "sqlite" in d_norm and col_node is not None:
-            fmt = _FMT_SQLITE.get(unit, "%Y-%m-%d")
-            fn.replace(exp.Anonymous(this="strftime", expressions=[exp.Literal.string(fmt), col_node.copy()]))
+            if unit not in _FMT_SQLITE:
+                errors.append(f"Unsupported DATE_TRUNC unit '{unit}' for {d_norm} dialect.")
+                continue
+            fn.replace(exp.Anonymous(this="strftime", expressions=[exp.Literal.string(_FMT_SQLITE[unit]), col_node.copy()]))
             rewritten = True
         elif d_norm in ("mysql", "mariadb") and col_node is not None:
-            fmt = _FMT_MYSQL.get(unit, "%Y-%m-%d")
-            fn.replace(exp.Anonymous(this="DATE_FORMAT", expressions=[col_node.copy(), exp.Literal.string(fmt)]))
+            if unit not in _FMT_MYSQL:
+                errors.append(f"Unsupported DATE_TRUNC unit '{unit}' for {d_norm} dialect.")
+                continue
+            fn.replace(exp.Anonymous(this="DATE_FORMAT", expressions=[col_node.copy(), exp.Literal.string(_FMT_MYSQL[unit])]))
             rewritten = True
 
     # 3. GROUP BY completeness
@@ -315,6 +319,8 @@ def lint_sql_semantics(
             if target.find(exp.AggFunc) is not None or target.find(exp.Window) is not None:
                 continue
             if isinstance(target, exp.Literal):
+                continue
+            if target.sql().lower().strip() in grouped_exprs:
                 continue
             for col in target.find_all(exp.Column):
                 col_sql = col.sql().lower().strip()
@@ -620,17 +626,18 @@ class SQLAgent:
             structured_context_text=structured_context_text,
         )
         from services.schema_profiler import get_enum_prompt_hints
+        effective_tables = selected_tables if allowed_tables is None else (selected_tables or allowed_tables)
         enum_hints = get_enum_prompt_hints(
             user_question,
             db_conn,
             db_session,
-            table_names=selected_tables or None,
+            table_names=effective_tables or None,
         )
         if selected_tables:
             schema_ctx = linker.format_pruned_schema_context(db_conn, db_session, selected_tables, enum_hints=enum_hints)
         else:
             schema_ctx = get_db_schema_context(db_conn, db_session, allowed_tables=allowed_tables)
-            if enum_hints:
+            if enum_hints and allowed_tables != []:
                 schema_ctx = f"{schema_ctx}\n\n{enum_hints}"
 
         from services.join_service import get_approved_joins_prompt_context, validate_sql_joins_ast

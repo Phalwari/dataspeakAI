@@ -478,7 +478,7 @@ def profile_non_pii_enums(
     dialect = str(getattr(db_conn, "db_type", "") or "").lower()
     results: dict[str, list[str]] = {}
     try:
-        engine = get_engine(conn_url)
+        engine = get_engine(conn_url, connection_id=getattr(db_conn, "id", None))
         with engine.connect() as conn:
             if "sqlite" in dialect:
                 conn.execute(text("PRAGMA query_only = ON;"))
@@ -495,7 +495,8 @@ def profile_non_pii_enums(
                     f"WHERE {q_col} IS NOT NULL LIMIT {int(max_distinct) + 1}"
                 )
                 try:
-                    rows = conn.execute(text(sql)).fetchall()
+                    with conn.begin_nested():
+                        rows = conn.execute(text(sql)).fetchall()
                     vals = sorted({str(r[0]).strip() for r in rows if r[0] is not None and str(r[0]).strip()})
                     if 1 <= len(vals) <= max_distinct:
                         col.sample_data = vals

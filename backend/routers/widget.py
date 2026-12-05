@@ -617,8 +617,8 @@ def process_widget_chat(
                         if "not permitted" in err_lower:
                             assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
                         else:
-                            assistant_answer = nl_res.get("explanation") or (
-                                "I could not generate a verified query for that request. Please rephrase with specific table or metric names."
+                            assistant_answer = (
+                                "I could not generate a verified query for that request. Please rephrase with different terms."
                             )
                     else:
                         is_valid, validation_err = validate_widget_sql(gen_sql, allowed_tables=widget_key.allowed_tables)
@@ -636,6 +636,7 @@ def process_widget_chat(
                                         db_session=db,
                                         allowed_tables=widget_key.allowed_tables,
                                         max_rows=50,
+                                        executor=execute_safe_sql,
                                     )
                                 sql_executed = True
                                 route_type = "sql"

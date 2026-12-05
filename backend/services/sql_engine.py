@@ -845,14 +845,16 @@ def execute_sql_with_zero_row_repair(
     allowed_tables: Optional[List[str]] = None,
     max_rows: int = 100,
     timeout_ceiling: float = 12.0,
+    executor=None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """
-    Execute SQL via execute_safe_sql and, if 0 rows (or 0 scalar aggregate) return due to
+    Execute SQL via execute_safe_sql (or injected executor) and, if 0 rows (or 0 scalar aggregate) return due to
     a non-PII filter-value mismatch, run 1 bounded SQLAgent repair attempt and re-execute.
     Re-validates allowed_tables via validate_widget_sql() when allowed_tables is provided.
     """
+    exec_fn = executor or execute_safe_sql
     gen_sql = nl_res.get("sql", "")
-    exec_res = execute_safe_sql(db_conn, gen_sql, max_rows=max_rows, timeout_ceiling=timeout_ceiling)
+    exec_res = exec_fn(db_conn, gen_sql, max_rows=max_rows, timeout_ceiling=timeout_ceiling)
     if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
         return exec_res, nl_res
     if not _is_effectively_empty_result(exec_res):
@@ -891,7 +893,7 @@ def execute_sql_with_zero_row_repair(
         if not is_valid:
             raise ValueError(f"Widget SQL Guardrail Violation: {err}")
 
-    repaired_exec = execute_safe_sql(db_conn, repaired_sql, max_rows=max_rows, timeout_ceiling=timeout_ceiling)
+    repaired_exec = exec_fn(db_conn, repaired_sql, max_rows=max_rows, timeout_ceiling=timeout_ceiling)
     updated_nl = dict(nl_res)
     updated_nl["sql"] = repaired_sql
     updated_nl["explanation"] = repaired_res.get("explanation") or nl_res.get("explanation", "")

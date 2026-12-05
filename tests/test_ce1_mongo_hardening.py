@@ -184,3 +184,43 @@ def test_unwind_validation_and_cloudpulse_multidb_routing(isolated_db: Session, 
     # 4. CloudPulse multi-DB disambiguation: product_events -> MongoDB, invoices -> Postgres
     assert auto_select_database("Count product_events by event_type", tenant.id, isolated_db).id == mongo_conn.id
     assert auto_select_database("Sum invoices total_amount", tenant.id, isolated_db).id == pg_conn.id
+
+
+def test_review_fixes_mongo_allowed_tables_and_unwind_subfields(isolated_db: Session, tmp_path: Path, monkeypatch):
+    from services.mongo_query import generate_mongo_query, validate_plan
+
+    _, _, mongo_conn = _create_cloudpulse_dual_db(isolated_db, tmp_path)
+
+    # Important #3: Fallback during provider outage must respect allowed_tables
+    monkeypatch.setattr(
+        "services.llm_generation_service.llm_gateway.generate_sync",
+        lambda **kw: "Sorry, all AI providers are in cooldown",
+    )
+    res = generate_mongo_query(
+        mongo_conn,
+        "Count product_events",
+        allowed_tables=["feature_flag_evaluations"],
+    )
+    assert res.get("sql") == "" or "product_events" not in res.get("sql", "")
+
+    # Important #7: $unwind registers sub-fields of array-of-objects (items[].sku -> $items.sku)
+    cat_with_subdocs = {
+        "order_docs": {
+            "columns": {
+                "_id": ["string"],
+                "items[].sku": ["string"],
+                "items[].qty": ["number"],
+            }
+        }
+    }
+    plan = validate_plan(
+        {
+            "collection": "order_docs",
+            "pipeline": [
+                {"$unwind": "$items"},
+                {"$group": {"_id": "$items.sku", "total_qty": {"$sum": "$items.qty"}}},
+            ],
+        },
+        cat_with_subdocs,
+    )
+    assert plan.collection == "order_docs"

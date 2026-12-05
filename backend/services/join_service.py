@@ -477,9 +477,8 @@ def validate_sql_joins_ast(
         for j in joins:
             kind = str(j.kind or "").upper().strip()
             on_expr = j.args.get("on")
-            using_expr = j.args.get("using")
-            if kind == "CROSS" or (on_expr is None and using_expr is None):
-                return False, "Cartesian / unkeyed JOIN is not permitted; specify an explicit ON equality condition."
+            if kind == "CROSS" or on_expr is None:
+                return False, "Cartesian / unkeyed / USING JOIN is not permitted; specify an explicit qualified ON equality condition."
 
             joined_tbl_node = j.this
             if isinstance(joined_tbl_node, exp.Table):
@@ -490,24 +489,27 @@ def validate_sql_joins_ast(
             else:
                 continue  # Subquery join (already pre-aggregated or derived)
 
-            if on_expr is None:
-                continue
-
+            # If either joined side in this SELECT is a CTE/subquery, skip base-table edge check
             eq_pairs: list[tuple[Optional[str], str, Optional[str], str]] = []
+            has_derived_ref = False
             for eq in on_expr.find_all(exp.EQ):
                 if isinstance(eq.left, exp.Column) and isinstance(eq.right, exp.Column):
                     l_alias = (eq.left.table or "").lower().strip()
                     r_alias = (eq.right.table or "").lower().strip()
+                    if (l_alias and alias_to_table.get(l_alias, l_alias) is None) or (
+                        r_alias and alias_to_table.get(r_alias, r_alias) is None
+                    ):
+                        has_derived_ref = True
                     l_tbl = alias_to_table.get(l_alias, l_alias) if l_alias else None
                     r_tbl = alias_to_table.get(r_alias, r_alias) if r_alias else None
                     eq_pairs.append((l_tbl, eq.left.name.lower().strip(), r_tbl, eq.right.name.lower().strip()))
 
+            if has_derived_ref:
+                continue
             if not eq_pairs:
                 return False, f"JOIN onto '{joined_table}' must include an equality ON predicate."
-
-            # If joining against a CTE/subquery, no base-table edge check needed
             if any(lt is None or rt is None for lt, _, rt, _ in eq_pairs):
-                continue
+                return False, f"JOIN ON columns for '{joined_table}' must be table-qualified."
 
             if not allowed_edges and not has_configured_policies:
                 continue
@@ -532,12 +534,15 @@ def validate_sql_joins_ast(
                     f"JOIN onto '{joined_table}' is not in the approved join policies or declared foreign keys.",
                 )
 
-            card, parent_t, child_t = matched_edge
+            card, src_t, tgt_t = matched_edge
             if card == "many_to_many":
-                return False, f"JOIN between '{parent_t}' and '{child_t}' is many_to_many and blocked to prevent fan-out."
+                return False, f"JOIN between '{src_t}' and '{tgt_t}' is many_to_many and blocked to prevent fan-out."
             if card == "one_to_many":
-                fanout_parent_tables.add(parent_t)
-                one_to_many_adj.setdefault(child_t, set()).add(parent_t)
+                fanout_parent_tables.add(src_t)
+                one_to_many_adj.setdefault(tgt_t, set()).add(src_t)
+            elif card == "many_to_one":
+                fanout_parent_tables.add(tgt_t)
+                one_to_many_adj.setdefault(src_t, set()).add(tgt_t)
 
         # Propagate transitive 1:N parent risk within the same SELECT block
         changed = True
@@ -551,20 +556,44 @@ def validate_sql_joins_ast(
                             changed = True
 
         if fanout_parent_tables:
+            # Build column -> set(table) map for unqualified column resolution
+            col_owners: dict[str, set[str]] = {}
+            if db_session and conn_id:
+                schemas = db_session.query(models.DatabaseSchema).filter(models.DatabaseSchema.connection_id == conn_id).all()
+                s_ids = [s.id for s in schemas]
+                if s_ids:
+                    physical_tables = {t for t in alias_to_table.values() if t}
+                    for t_row in db_session.query(models.TableMetadata).filter(models.TableMetadata.schema_id.in_(s_ids)).all():
+                        t_low = t_row.table_name.lower().strip()
+                        if t_low in physical_tables:
+                            for c_row in t_row.columns:
+                                col_owners.setdefault(c_row.column_name.lower().strip(), set()).add(t_low)
+
             for agg_cls in (exp.Sum, exp.Avg):
                 for agg_node in select_node.find_all(agg_cls):
-                    # Ignore aggregations inside nested subqueries; they are checked in their own SELECT
                     parent_sel = agg_node.find_ancestor(exp.Select)
                     if parent_sel is not select_node:
                         continue
                     for col in agg_node.find_all(exp.Column):
                         qual = (col.table or "").lower().strip()
-                        resolved = alias_to_table.get(qual, qual) if qual else None
-                        if resolved and resolved in fanout_parent_tables:
-                            return (
-                                False,
-                                f"1:N fan-out risk: {agg_cls.__name__.upper()}({resolved}.{col.name}) over a direct "
-                                "one-to-many join inflates totals. Pre-aggregate the child table in a CTE (WITH ... AS (...)) first.",
-                            )
+                        c_name = col.name.lower().strip()
+                        if qual:
+                            resolved = alias_to_table.get(qual, qual)
+                            if resolved and resolved in fanout_parent_tables:
+                                return (
+                                    False,
+                                    f"1:N fan-out risk: {agg_cls.__name__.upper()}({resolved}.{col.name}) over a direct "
+                                    "one-to-many join inflates totals. Pre-aggregate the child table in a CTE (WITH ... AS (...)) first.",
+                                )
+                        else:
+                            owners = col_owners.get(c_name, set())
+                            parent_owners = owners & fanout_parent_tables
+                            if parent_owners or not owners:
+                                p_label = next(iter(parent_owners), next(iter(fanout_parent_tables)))
+                                return (
+                                    False,
+                                    f"1:N fan-out risk: unqualified {agg_cls.__name__.upper()}({col.name}) over a direct "
+                                    f"one-to-many join involving '{p_label}' may inflate totals. Qualify or pre-aggregate in a CTE.",
+                                )
 
     return True, None

@@ -1404,7 +1404,7 @@ def chat_endpoint(
                     _sql_t0 = time.monotonic()
                     from services.sql_engine import execute_sql_with_zero_row_repair
                     exec_res, nl_res = execute_sql_with_zero_row_repair(
-                        db_conn, nl_res, user_query, db_session=db, max_rows=100
+                        db_conn, nl_res, user_query, db_session=db, max_rows=100, executor=execute_safe_sql
                     )
                     gen_sql = nl_res["sql"]
                     msg_metadata["sql_agent"] = {
@@ -1643,7 +1643,7 @@ def chat_endpoint(
                 try:
                     from services.sql_engine import execute_sql_with_zero_row_repair
                     exec_res, nl_res = execute_sql_with_zero_row_repair(
-                        db_conn, nl_res, user_query, db_session=db, max_rows=50
+                        db_conn, nl_res, user_query, db_session=db, max_rows=50, executor=execute_safe_sql
                     )
                     msg_metadata["sql_agent"] = {
                         "attempts": nl_res.get("attempts", 1),

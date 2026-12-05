@@ -111,6 +111,13 @@ def validate_plan(raw: str | dict, catalog: dict | None = None,
                 if not (is_direct_array or is_walked_array):
                     raise ValueError("Mongo $unwind target must be a known array field in the catalog")
             aliases.add(field_path)
+            if catalog is not None:
+                prefix = f"{field_path}[]."
+                for col_key in catalog.get(plan.collection, {}).get("columns", {}):
+                    if col_key.startswith(prefix):
+                        sub_field = col_key[len(prefix):]
+                        if sub_field:
+                            aliases.add(f"{field_path}.{sub_field}")
         else:
             if not isinstance(spec, dict):
                 raise ValueError("Mongo stage requires an object")
@@ -341,6 +348,8 @@ def generate_mongo_query(connection, question, *, allowed_tables=None, conversat
         # grounded aggregates; never invent a collection or field name.
         try:
             fallback_catalog = get_cached_mongo_catalog(connection)
+            if allowed_tables is not None:
+                fallback_catalog = {name: info for name, info in fallback_catalog.items() if name in allowed_tables}
             fallback_plan = _deterministic_fallback_plan(question, fallback_catalog)
             if fallback_plan is not None:
                 return {

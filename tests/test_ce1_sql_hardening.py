@@ -416,3 +416,55 @@ def test_honest_abstention_never_runs_select_star(isolated_db: Session, tmp_path
     assert res_engine["status"] == "failed"
     assert res_engine["sql"] == ""
     assert "SELECT *" not in res_engine["sql"]
+
+
+def test_review_fixes_sql_joins_lints_and_allowlists(isolated_db: Session, tmp_path: Path, monkeypatch):
+    import sqlglot
+    from services.join_service import validate_sql_joins_ast
+    from services.sql_agent import SQLAgent, lint_sql_semantics
+
+    tenant, ns_conn, _ = _create_ce_tenant_with_catalog(isolated_db, tmp_path / "ns", "northstar", "northstar_ops", True)
+    _, cp_conn, _ = _create_ce_tenant_with_catalog(isolated_db, tmp_path / "cp", "cloudpulse", "cloudpulse_billing", True)
+
+    # Important #1a: Unqualified SUM(total_amount) across 1:N join is blocked
+    ok, err = validate_sql_joins_ast(
+        sqlglot.parse_one("SELECT SUM(total_amount) FROM orders o JOIN order_items oi ON o.id = oi.order_id"),
+        ns_conn, isolated_db, tenant.id,
+    )
+    assert not ok and "fan-out" in (err or "").lower()
+
+    # Important #1b: JOIN ... USING (...) on unapproved edge is blocked
+    ok_u, _ = validate_sql_joins_ast(
+        sqlglot.parse_one("SELECT o.id FROM orders o JOIN products p USING (id)"),
+        ns_conn, isolated_db, tenant.id,
+    )
+    assert not ok_u
+
+    # Important #1c: many_to_one edge (subscriptions -> plan_catalog) still guards parent plan_catalog fan-out
+    ok_m2o, err_m2o = validate_sql_joins_ast(
+        sqlglot.parse_one("SELECT SUM(pc.monthly_price) FROM plan_catalog pc JOIN subscriptions s ON pc.id = s.plan_id"),
+        cp_conn, isolated_db, cp_conn.tenant_id,
+    )
+    assert not ok_m2o and "fan-out" in (err_m2o or "").lower()
+
+    # Important #4: Empty/disjoint allowed_tables must not leak enum hints from other tables
+    monkeypatch.setattr("services.sql_agent.llm_gateway.generate_sync", lambda **kw: "SELECT 1")
+    res_empty = SQLAgent(max_attempts=1).run(
+        ns_conn, "Show orders", db_session=isolated_db, allowed_tables=["nonexistent_table"]
+    )
+    assert "KNOWN NON-PII ENUM" not in res_empty["schema_context"]
+    assert "state_code" not in res_empty["schema_context"]
+
+    # Important #5: Valid GROUP BY <expression> is not falsely rejected
+    _, gb_expr_errs, _ = lint_sql_semantics(
+        "SELECT DATE_TRUNC('month', created_at) AS m, COUNT(*) FROM orders GROUP BY DATE_TRUNC('month', created_at)",
+        "postgres",
+    )
+    assert gb_expr_errs == []
+
+    # Important #6: Unsupported DATE_TRUNC unit ('quarter') on sqlite returns error instead of silent day rewrite
+    _, q_errs, _ = lint_sql_semantics(
+        "SELECT DATE_TRUNC('quarter', created_at) AS q, COUNT(*) FROM orders GROUP BY 1",
+        "sqlite",
+    )
+    assert len(q_errs) >= 1
