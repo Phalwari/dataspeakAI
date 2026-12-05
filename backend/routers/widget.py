@@ -455,6 +455,129 @@ def process_widget_chat(
     if not user_query:
         raise HTTPException(status_code=400, detail="Query cannot be empty")
 
+    # 5.5 Pre-Router Input Guardrail Gate (CE-4.1-A-T01) - before budget/quota reservation
+    from services.guardrail_service import evaluate_input_guardrails
+    from services.engine_trace import EngineTraceBuilder
+
+    guardrail_decision = evaluate_input_guardrails(
+        query=user_query,
+        user=None,
+        tenant_id=tenant_id,
+        db=db,
+        source="widget",
+        ip_address=client_ip,
+    )
+    if not guardrail_decision.allowed:
+        conv = db.query(models.Conversation).filter(
+            models.Conversation.id == session_conv_id,
+            models.Conversation.tenant_id == tenant_id,
+            models.Conversation.platform == "widget",
+        ).first()
+        if not conv:
+            conv = models.Conversation(
+                tenant_id=tenant_id,
+                title="Widget Chat",
+                platform="widget",
+            )
+            db.add(conv)
+            db.commit()
+            db.refresh(conv)
+
+        conv_id = int(conv.id)
+        user_msg = models.Message(
+            conversation_id=conv_id,
+            sender_role="user",
+            content=user_query,
+            sanitized_content=user_query,
+            query_type="user",
+        )
+        db.add(user_msg)
+        db.commit()
+        db.refresh(user_msg)
+
+        refusal_text = (
+            guardrail_decision.safe_message
+            or "I cannot fulfill this request due to safety guardrails."
+        )
+        guardrail_trace = EngineTraceBuilder()
+        guardrail_trace.set_route("rag", fast_path=True, react_steps=0)
+        if guardrail_decision.reason_code:
+            guardrail_trace.add_guardrail(guardrail_decision.reason_code)
+        guardrail_trace.set_abstained(True)
+        guardrail_trace_dict = guardrail_trace.to_safe_dict()
+        guardrail_meta = {
+            "source": "widget",
+            "guardrail_blocked": True,
+            "guardrail_category": guardrail_decision.category,
+            "guardrail_reason_code": guardrail_decision.reason_code,
+            "citations": [],
+            "suggestions": [],
+            "engine_trace": guardrail_trace_dict,
+        }
+
+        is_stream = req.stream or (request.headers.get("accept") == "text/event-stream")
+        if is_stream:
+            from services.chat_stream import stream_chat_response
+
+            def on_widget_guardrail_complete(full_answer: str) -> int:
+                asst_msg = models.Message(
+                    conversation_id=conv_id,
+                    sender_role="assistant",
+                    content=full_answer,
+                    sanitized_content=full_answer,
+                    query_type="rag",
+                    metadata_json=guardrail_meta,
+                )
+                db.add(asst_msg)
+                conv.updated_at = datetime.now(timezone.utc)
+                db.commit()
+                db.refresh(asst_msg)
+                return int(asst_msg.id)
+
+            return StreamingResponse(
+                stream_chat_response(
+                    request=request,
+                    conversation_id=conv_id,
+                    user_query=user_query,
+                    prompt="",
+                    tenant_id=tenant_id,
+                    public_key=public_key,
+                    citations=[],
+                    sql_data=None,
+                    query_type="rag",
+                    on_complete=on_widget_guardrail_complete,
+                    static_fallback=refusal_text,
+                ),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "X-Accel-Buffering": "no",
+                },
+            )
+
+        asst_msg = models.Message(
+            conversation_id=conv_id,
+            sender_role="assistant",
+            content=refusal_text,
+            sanitized_content=refusal_text,
+            query_type="rag",
+            metadata_json=guardrail_meta,
+        )
+        db.add(asst_msg)
+        conv.updated_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(asst_msg)
+        return schemas.WidgetChatResponse(
+            conversation_id=conv_id,
+            message_id=int(asst_msg.id),
+            query=user_query,
+            answer=refusal_text,
+            query_type="rag",
+            sources=[],
+            suggestions=[],
+            created_at=asst_msg.created_at,
+        )
+
     # 5a. Tenant monthly measured-spend budget enforcement (NR-5.2-B)
     try:
         budget_eval = billing_service.evaluate_tenant_budget(db, tenant_id)

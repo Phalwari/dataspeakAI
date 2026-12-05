@@ -1194,6 +1194,103 @@ def chat_endpoint(
     db.commit()
     db.refresh(user_msg)
 
+    # 2.5 Pre-Router Input Guardrail Gate (CE-4.1-A-T01)
+    from services.guardrail_service import evaluate_input_guardrails
+    from services.engine_trace import EngineTraceBuilder
+
+    client_ip = request.client.host if request and getattr(request, "client", None) else None
+    guardrail_decision = evaluate_input_guardrails(
+        query=user_query,
+        user=current_user,
+        tenant_id=tenant_id,
+        db=db,
+        source="dashboard",
+        ip_address=client_ip,
+    )
+    if not guardrail_decision.allowed:
+        refusal_text = (
+            guardrail_decision.safe_message
+            or "I cannot fulfill this request due to safety guardrails."
+        )
+        guardrail_trace = EngineTraceBuilder()
+        guardrail_trace.set_route("guardrail", fast_path=True, react_steps=0)
+        if guardrail_decision.reason_code:
+            guardrail_trace.add_guardrail(guardrail_decision.reason_code)
+        guardrail_trace.set_abstained(True)
+        guardrail_trace_dict = guardrail_trace.to_safe_dict()
+        guardrail_meta: Dict[str, Any] = {
+            "guardrail_blocked": True,
+            "guardrail_category": guardrail_decision.category,
+            "guardrail_reason_code": guardrail_decision.reason_code,
+            "sources": [],
+            "suggestions": [],
+            "engine_trace": guardrail_trace_dict,
+        }
+        if is_stream:
+            from services.chat_stream import stream_chat_response
+
+            def on_guardrail_complete(full_answer: str) -> Dict[str, Any]:
+                asst_msg = models.Message(
+                    conversation_id=conv_id,
+                    sender_role="assistant",
+                    content=full_answer,
+                    sanitized_content=full_answer,
+                    query_type="guardrail",
+                    metadata_json=guardrail_meta,
+                )
+                db.add(asst_msg)
+                conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
+                db.commit()
+                db.refresh(asst_msg)
+                return {
+                    "message_id": int(asst_msg.id),
+                    "sources": [],
+                    "suggestions": [],
+                    "engine_trace": guardrail_trace_dict,
+                }
+
+            return StreamingResponse(
+                stream_chat_response(
+                    request=request,
+                    conversation_id=conv_id,
+                    user_query=user_query,
+                    prompt="",
+                    tenant_id=tenant_id,
+                    citations=[],
+                    sql_data=None,
+                    query_type="guardrail",
+                    on_complete=on_guardrail_complete,
+                    static_fallback=refusal_text,
+                ),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache"},
+            )
+
+        asst_msg = models.Message(
+            conversation_id=conv_id,
+            sender_role="assistant",
+            content=refusal_text,
+            sanitized_content=refusal_text,
+            query_type="guardrail",
+            metadata_json=guardrail_meta,
+        )
+        db.add(asst_msg)
+        conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
+        db.commit()
+        db.refresh(asst_msg)
+        return schemas.ChatResponse(
+            conversation_id=conv_id,
+            message_id=int(asst_msg.id),
+            user_message_id=int(user_msg.id),
+            query=user_query,
+            answer=refusal_text,
+            query_type="guardrail",
+            sources=[],
+            suggestions=[],
+            suggested_questions=[],
+            created_at=asst_msg.created_at,
+        )
+
     # 3. Load Recent Conversation History (ConversationMemoryManager: Task 7.1.4)
     past_messages = db.query(models.Message).filter(
         models.Message.conversation_id == conv_id,
