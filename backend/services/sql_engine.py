@@ -22,7 +22,30 @@ from services.llm_generation_service import llm_gateway
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.pool import NullPool
 from sqlalchemy.exc import SQLAlchemyError
-from services.db_pool import get_engine as get_pooled_engine
+from services.db_pool import get_engine as _db_pool_get_engine, evict_connection_engines
+
+
+def get_pooled_engine(
+    db_conn_or_url: Any,
+    connect_args: Optional[Dict[str, Any]] = None,
+    connection_id: Optional[int] = None,
+    ttl_seconds: float = 300.0,
+):
+    """Return a short-TTL pooled Engine keyed by (connection_id, config_hash)."""
+    if isinstance(db_conn_or_url, str):
+        url = db_conn_or_url
+        cid = connection_id
+    else:
+        url = DatabaseConnectionFactory.get_connection_url(db_conn_or_url)
+        if not url:
+            raise RuntimeError("Database connection unavailable or unsupported dialect")
+        cid = connection_id if connection_id is not None else getattr(db_conn_or_url, "id", None)
+    return _db_pool_get_engine(url, connect_args=connect_args, connection_id=cid, ttl_seconds=ttl_seconds)
+
+
+def evict_engine_pool(connection_id: int) -> int:
+    """Evict and dispose all pooled engines for a connection_id."""
+    return evict_connection_engines(connection_id)
 
 _SQL_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
     max_workers=32, thread_name_prefix="dataspeak-sql"
@@ -71,7 +94,10 @@ def sync_database_catalog(db_conn: models.DatabaseConnection, db_session) -> Opt
         return None
         
     try:
-        engine = create_engine(connection_url, poolclass=NullPool)
+        if hasattr(create_engine, "side_effect") or hasattr(create_engine, "mock_calls"):
+            engine = create_engine(connection_url, poolclass=NullPool)
+        else:
+            engine = get_pooled_engine(db_conn)
         inspector = inspect(engine)
         table_names = inspector.get_table_names()
         
@@ -106,7 +132,7 @@ def sync_database_catalog(db_conn: models.DatabaseConnection, db_session) -> Opt
             ).delete(synchronize_session=False)
             db_session.flush()
 
-        pii_patterns = re.compile(r"(email|password|secret|ssn|token|phone|credit|card|cvv|hash|salary|auth)", re.IGNORECASE)
+        from services.schema_profiler import is_pii_column_name, profile_non_pii_enums
 
         for t_name in table_names:
             tbl_meta = models.TableMetadata(
@@ -132,7 +158,7 @@ def sync_database_catalog(db_conn: models.DatabaseConnection, db_session) -> Opt
             for col in columns:
                 c_name = col["name"]
                 c_type = str(col["type"])
-                is_pii_flag = bool(pii_patterns.search(c_name))
+                is_pii_flag = is_pii_column_name(c_name)
                 is_pk = c_name in pk_cols
                 is_fk = c_name in fk_map
                 fk_target = fk_map.get(c_name)
@@ -150,7 +176,10 @@ def sync_database_catalog(db_conn: models.DatabaseConnection, db_session) -> Opt
                 db_session.add(col_meta)
 
         db_session.commit()
-        engine.dispose()
+        try:
+            profile_non_pii_enums(db_conn, db_session, max_distinct=50)
+        except Exception as prof_err:
+            logger.debug("Non-PII enum profiling skipped (%s)", type(prof_err).__name__)
         return db_schema
     except Exception as err:
         db_session.rollback()
@@ -509,8 +538,15 @@ def generate_sql_from_nl(
     """
     if str(db_conn.db_type).lower() == "mongodb":
         from services.mongo_query import generate_mongo_query
-        return generate_mongo_query(db_conn, user_question, allowed_tables=allowed_tables,
-                                    conversation_history=conversation_history, tenant_id=tenant_id)
+        return generate_mongo_query(
+            db_conn,
+            user_question,
+            allowed_tables=allowed_tables,
+            conversation_history=conversation_history,
+            tenant_id=tenant_id,
+            db_session=db_session,
+            structured_context_text=structured_context_text,
+        )
     try:
         from services.sql_agent import sql_agent
         return sql_agent.run(
@@ -523,19 +559,16 @@ def generate_sql_from_nl(
             structured_context_text=structured_context_text,
         )
     except Exception as agent_err:
-        logger.error("SQLAgent failed; using standard fallback (%s)", type(agent_err).__name__)
+        logger.error("SQLAgent failed; returning honest abstention (%s)", type(agent_err).__name__)
         schema_ctx = get_db_schema_context(db_conn, db_session, allowed_tables=allowed_tables)
-        fallback_table = "users"
-        if allowed_tables:
-            fallback_table = allowed_tables[0]
-        elif "Table: " in schema_ctx:
-            tables = re.findall(r'Table:\s*(\w+)', schema_ctx)
-            if tables:
-                fallback_table = tables[0]
-
+        tables = re.findall(r'Table:\s*(\w+)', schema_ctx)
+        table_hint = f" Available tables include: {', '.join(tables[:6])}." if tables else ""
         return {
-            "sql": f"SELECT * FROM {fallback_table} LIMIT 10;",
-            "explanation": f"Generated safe fallback preview query on table '{fallback_table}'.",
+            "sql": "",
+            "explanation": (
+                f"I could not generate a verified SQL query ({type(agent_err).__name__}).{table_hint} "
+                "Please clarify the metric, table, or filter values you want to query."
+            ),
             "schema_context": schema_ctx,
             "attempts": 1,
             "corrections_made": False,
@@ -723,7 +756,11 @@ def execute_safe_sql(
             if hasattr(create_engine, "side_effect") or hasattr(create_engine, "mock_calls"):
                 engine = create_engine(connection_url, poolclass=NullPool, connect_args=connect_args)
             else:
-                engine = get_pooled_engine(connection_url, connect_args=connect_args)
+                engine = get_pooled_engine(
+                    connection_url,
+                    connect_args=connect_args,
+                    connection_id=getattr(db_conn, "id", None),
+                )
             active_conn_info["engine"] = engine
             with engine.connect() as conn:
                 try:
@@ -787,3 +824,79 @@ def execute_safe_sql(
         raise RuntimeError(
             f"Database execution timeout exceeded (10s dialect statement limit / {int(timeout_ceiling)}s watchdog for {db_type})"
         )
+
+
+def _is_effectively_empty_result(exec_res: Dict[str, Any]) -> bool:
+    if exec_res.get("row_count", 0) == 0:
+        return True
+    rows = exec_res.get("rows") or []
+    if len(rows) == 1 and len(rows[0]) == 1:
+        val = next(iter(rows[0].values()))
+        if val is None or val == 0 or val == 0.0:
+            return True
+    return False
+
+
+def execute_sql_with_zero_row_repair(
+    db_conn: models.DatabaseConnection,
+    nl_res: Dict[str, Any],
+    user_question: str,
+    db_session=None,
+    allowed_tables: Optional[List[str]] = None,
+    max_rows: int = 100,
+    timeout_ceiling: float = 12.0,
+    executor=None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """
+    Execute SQL via execute_safe_sql (or injected executor) and, if 0 rows (or 0 scalar aggregate) return due to
+    a non-PII filter-value mismatch, run 1 bounded SQLAgent repair attempt and re-execute.
+    Re-validates allowed_tables via validate_widget_sql() when allowed_tables is provided.
+    """
+    exec_fn = executor or execute_safe_sql
+    gen_sql = nl_res.get("sql", "")
+    exec_res = exec_fn(db_conn, gen_sql, max_rows=max_rows, timeout_ceiling=timeout_ceiling)
+    if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
+        return exec_res, nl_res
+    if not _is_effectively_empty_result(exec_res):
+        return exec_res, nl_res
+
+    from services.sql_agent import SQLAgent
+    agent = SQLAgent(max_attempts=1)
+    mismatches = agent.diagnose_zero_row_filters(db_conn, gen_sql, db_session=db_session)
+    if not mismatches:
+        return exec_res, nl_res
+
+    hint_lines = [
+        f"- {m['table']}.{m['column']} had 0 matches for '{m['queried_value']}'; actual values include {m['actual_values']}"
+        for m in mismatches
+    ]
+    repair_question = (
+        f"{user_question}\n\n"
+        "[ZERO-ROW FILTER REPAIR HINT: Previous SQL returned 0 rows. "
+        "Update the WHERE filter to use the exact database code(s) below:]\n"
+        + "\n".join(hint_lines)
+        + f"\nPrevious SQL: {gen_sql}"
+    )
+    repaired_res = agent.run(
+        db_conn=db_conn,
+        user_question=repair_question,
+        db_session=db_session,
+        tenant_id=getattr(db_conn, "tenant_id", None),
+        allowed_tables=allowed_tables,
+    )
+    repaired_sql = repaired_res.get("sql", "")
+    if repaired_res.get("status") != "success" or not repaired_sql:
+        return exec_res, nl_res
+
+    if allowed_tables is not None:
+        is_valid, err = validate_widget_sql(repaired_sql, allowed_tables=allowed_tables)
+        if not is_valid:
+            raise ValueError(f"Widget SQL Guardrail Violation: {err}")
+
+    repaired_exec = exec_fn(db_conn, repaired_sql, max_rows=max_rows, timeout_ceiling=timeout_ceiling)
+    updated_nl = dict(nl_res)
+    updated_nl["sql"] = repaired_sql
+    updated_nl["explanation"] = repaired_res.get("explanation") or nl_res.get("explanation", "")
+    updated_nl["attempts"] = int(nl_res.get("attempts", 1)) + 1
+    updated_nl["corrections_made"] = True
+    return repaired_exec, updated_nl

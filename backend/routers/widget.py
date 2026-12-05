@@ -611,26 +611,44 @@ def process_widget_chat(
                         conversation_history=history_text
                     )
                     gen_sql = nl_res.get("sql", "")
-                    is_valid, validation_err = validate_widget_sql(gen_sql, allowed_tables=widget_key.allowed_tables)
-
-                    if not is_valid:
+                    if nl_res.get("status") == "failed" or not gen_sql:
                         route_type = "sql"
-                        assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
-                    elif gen_sql:
-                        try:
-                            with trace_builder.stage("sql_ms"):
-                                exec_res = execute_safe_sql(db_conn, gen_sql, max_rows=50)
-                            sql_executed = True
+                        err_lower = str(nl_res.get("error") or "").lower()
+                        if "not permitted" in err_lower:
+                            assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
+                        else:
+                            assistant_answer = (
+                                "I could not generate a verified query for that request. Please rephrase with different terms."
+                            )
+                    else:
+                        is_valid, validation_err = validate_widget_sql(gen_sql, allowed_tables=widget_key.allowed_tables)
+                        if not is_valid:
                             route_type = "sql"
+                            assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
+                        else:
+                            try:
+                                with trace_builder.stage("sql_ms"):
+                                    from services.sql_engine import execute_sql_with_zero_row_repair
+                                    exec_res, nl_res = execute_sql_with_zero_row_repair(
+                                        db_conn,
+                                        nl_res,
+                                        user_query,
+                                        db_session=db,
+                                        allowed_tables=widget_key.allowed_tables,
+                                        max_rows=50,
+                                        executor=execute_safe_sql,
+                                    )
+                                sql_executed = True
+                                route_type = "sql"
 
-                            # Mask PII from rows before LLM synthesis
-                            masked_rows = mask_pii_rows(exec_res.get("rows", []))
-                            rows_summary = json.dumps(masked_rows[:10], indent=2)
+                                # Mask PII from rows before LLM synthesis
+                                masked_rows = mask_pii_rows(exec_res.get("rows", []))
+                                rows_summary = json.dumps(masked_rows[:10], indent=2)
 
-                        except Exception as ex:
-                            print(f"Widget SQL execution error: {ex}")
-                            route_type = "sql"
-                            assistant_answer = "An error occurred while executing the query. Please try again or rephrase your request."
+                            except Exception as ex:
+                                print(f"Widget SQL execution error: {ex}")
+                                route_type = "sql"
+                                assistant_answer = "An error occurred while executing the query. Please try again or rephrase your request."
 
         # Fallback to RAG if SQL was not executed and no answer set
         if not sql_executed and not assistant_answer:

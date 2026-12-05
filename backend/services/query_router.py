@@ -1,13 +1,10 @@
 import os
 import re
 import requests
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Set, Tuple
 from sqlalchemy.orm import Session
-from sqlalchemy import create_engine, inspect
-from sqlalchemy.pool import NullPool
 import models
 from services.connection_factory import DatabaseConnectionFactory
-from services.sql_engine import get_connection_url
 
 SQL_KEYWORDS = {
     "count", "how many", "total", "sum", "average", "avg", "min", "max", "top", "bottom",
@@ -111,6 +108,72 @@ def find_explicit_database_matches(
     return [conn for conn, score in sorted(scored, key=lambda item: item[1], reverse=True) if score > 0]
 
 
+def _get_catalog_table_and_column_names(
+    conn: models.DatabaseConnection,
+    db: Session,
+) -> Tuple[Set[str], Set[str]]:
+    """Read table and column names from persisted catalog, lazy-syncing once if empty."""
+    tables: Set[str] = set()
+    columns: Set[str] = set()
+    if str(getattr(conn, "db_type", "") or "").lower() == "mongodb":
+        try:
+            from services.mongo_query import get_cached_mongo_catalog
+            cat = get_cached_mongo_catalog(conn)
+        except ImportError:
+            from services.mongo_query import open_database, discover_catalog
+            client, mongo_db = open_database(conn)
+            try:
+                cat = discover_catalog(mongo_db)
+            finally:
+                client.close()
+        for coll_name, coll_info in (cat or {}).items():
+            tables.add(str(coll_name).lower().strip())
+            for col_name in (coll_info or {}).get("columns", {}):
+                columns.add(str(col_name).lower().strip())
+        return tables, columns
+
+    def _read_relational_catalog() -> Tuple[Set[str], Set[str]]:
+        t_set: Set[str] = set()
+        c_set: Set[str] = set()
+        schemas = (
+            db.query(models.DatabaseSchema)
+            .filter(models.DatabaseSchema.connection_id == conn.id)
+            .all()
+        )
+        schema_ids = [s.id for s in schemas]
+        if not schema_ids:
+            return t_set, c_set
+        tbl_rows = (
+            db.query(models.TableMetadata)
+            .filter(models.TableMetadata.schema_id.in_(schema_ids))
+            .all()
+        )
+        tbl_ids = [t.id for t in tbl_rows]
+        for t in tbl_rows:
+            if t.table_name:
+                t_set.add(t.table_name.lower().strip())
+        if tbl_ids:
+            col_rows = (
+                db.query(models.ColumnMetadata.column_name)
+                .filter(models.ColumnMetadata.table_id.in_(tbl_ids))
+                .all()
+            )
+            for (c_name,) in col_rows:
+                if c_name:
+                    c_set.add(c_name.lower().strip())
+        return t_set, c_set
+
+    tables, columns = _read_relational_catalog()
+    if not tables:
+        try:
+            from services.sql_engine import sync_database_catalog
+            sync_database_catalog(conn, db)
+            tables, columns = _read_relational_catalog()
+        except Exception:
+            pass
+    return tables, columns
+
+
 def auto_select_database(
     query: str,
     tenant_id: int,
@@ -119,7 +182,7 @@ def auto_select_database(
 ) -> Optional[models.DatabaseConnection]:
     """
     Intelligently select the best matching database connection for the tenant (Option C).
-    Inspects connection names and table names against keywords in the query.
+    Inspects connection names and cached catalog table/column/collection names against keywords in the query.
     Falls back to prior active database connection if available for multi-turn continuity.
     """
     connections = db.query(models.DatabaseConnection).filter(
@@ -132,45 +195,31 @@ def auto_select_database(
     if len(connections) == 1:
         return connections[0]
 
-    q_lower = query.lower()
-
-    # 1. Match explicit connection labels and dialect aliases. Display names
-    # contain separators such as "Demo | ... | MySQL", so matching the full
-    # string misses valid source references in natural-language questions.
+    # 1. Match explicit connection labels and dialect aliases.
     explicit_matches = find_explicit_database_matches(query, connections)
     if explicit_matches:
         return explicit_matches[0]
 
-    # 2. Match by introspected table names
+    q_lower = query.lower()
+    q_tokens = set(re.findall(r"[a-z0-9_]+", q_lower))
+
+    # 2. Match by cached catalog table/collection & column/field names (zero live NullPool reflection)
     best_conn = None
     best_score = 0
 
     for conn in connections:
-        conn_url = DatabaseConnectionFactory.get_connection_url(conn)
-        if not conn_url:
-            continue
         try:
-            if str(conn.db_type or "").lower() == "mongodb":
-                # SQLAlchemy cannot introspect MongoDB. Use the bounded Mongo
-                # catalog path so collection names can select the right source
-                # instead of falling back to the previous relational database.
-                from services.mongo_query import open_database
-                client, mongo_db = open_database(conn)
-                try:
-                    collections = mongo_db.list_collection_names()
-                    score = sum(1 for name in collections if name.lower() in q_lower)
-                finally:
-                    client.close()
-                if score > best_score:
-                    best_score = score
-                    best_conn = conn
-                continue
-            engine = create_engine(conn_url, poolclass=NullPool)
-            inspector = inspect(engine)
-            tables = inspector.get_table_names()
-            engine.dispose()
-            
-            score = sum(1 for t in tables if t.lower() in q_lower)
+            tables, columns = _get_catalog_table_and_column_names(conn, db)
+            score = 0
+            for t in tables:
+                if t in q_lower:
+                    score += 3
+                else:
+                    t_parts = {p for p in t.split("_") if len(p) > 2}
+                    score += len(t_parts & q_tokens)
+            for c in columns:
+                if len(c) > 2 and c in q_lower:
+                    score += 1
             if score > best_score:
                 best_score = score
                 best_conn = conn
@@ -343,18 +392,13 @@ def classify_query_route(
             database_id=None
         )
     if selected_db:
-        conn_url = DatabaseConnectionFactory.get_connection_url(selected_db)
-        if conn_url:
-            try:
-                engine = create_engine(conn_url, poolclass=NullPool)
-                inspector = inspect(engine)
-                tables = inspector.get_table_names()
-                engine.dispose()
-                for table in tables:
-                    if table.lower() in q_lower:
-                        sql_score += 2
-            except Exception:
-                pass
+        try:
+            tables, _ = _get_catalog_table_and_column_names(selected_db, db)
+            for table in tables:
+                if table in q_lower:
+                    sql_score += 2
+        except Exception:
+            pass
 
     # Provider-independent routing guardrails. A provider outage must not turn
     # an operational database question into a document-only search.

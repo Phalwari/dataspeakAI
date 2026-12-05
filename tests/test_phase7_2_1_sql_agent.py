@@ -152,7 +152,7 @@ def test_sql_agent_blocks_multi_statement_and_ddl(mock_db_conn):
 
 
 def test_sql_agent_exhausted_retries_returns_safe_fallback(mock_db_conn):
-    """When all 3 attempts fail validation, agent returns safe preview fallback."""
+    """When all 3 attempts fail validation, agent returns honest abstention without SELECT * LIMIT 10."""
     agent = SQLAgent(max_attempts=3)
 
     persistent_error = "```sql\nSELECT * FROM nonexistent_table\n```\nExplanation: Broken query"
@@ -163,5 +163,6 @@ def test_sql_agent_exhausted_retries_returns_safe_fallback(mock_db_conn):
     assert result["status"] == "failed"
     assert result["attempts"] == 3
     assert result["corrections_made"] is True
-    assert "SELECT * FROM users LIMIT 10;" in result["sql"]
-    assert "safe fallback" in result["explanation"].lower()
+    assert result["sql"] == ""
+    assert "SELECT *" not in result["sql"]
+    assert "could not generate a verified sql query" in result["explanation"].lower()

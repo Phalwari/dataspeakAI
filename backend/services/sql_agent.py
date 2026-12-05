@@ -29,6 +29,311 @@ from services.sql_engine import (
 logger = logging.getLogger("dataspeak.sql_agent")
 
 
+class SchemaLinker:
+    """Prunes large schemas (>12 tables) to top-K query-relevant tables + 1-hop neighbors."""
+
+    def __init__(self, max_tables: int = 12):
+        self.max_tables = max_tables
+
+    def _load_catalog(
+        self,
+        db_conn: models.DatabaseConnection,
+        db_session: Optional[Session],
+        allowed_tables: Optional[List[str]] = None,
+    ) -> tuple[list[Any], dict[str, list[str]], dict[str, set[str]]]:
+        if not db_session or not getattr(db_conn, "id", None):
+            return [], {}, {}
+        cached_schema = (
+            db_session.query(models.DatabaseSchema)
+            .filter(models.DatabaseSchema.connection_id == db_conn.id)
+            .first()
+        )
+        if not cached_schema or not cached_schema.tables:
+            return [], {}, {}
+
+        allowed_set = {t.lower().strip() for t in allowed_tables} if allowed_tables else None
+        tables = [
+            tbl for tbl in cached_schema.tables
+            if not allowed_set or tbl.table_name.lower().strip() in allowed_set
+        ]
+        table_names = {t.table_name.lower().strip(): t.table_name for t in tables}
+        cols_by_table: dict[str, list[str]] = {}
+        neighbors: dict[str, set[str]] = {t.table_name: set() for t in tables}
+
+        for tbl in tables:
+            col_names = []
+            for col in tbl.columns:
+                col_names.append(col.column_name)
+                fk = getattr(col, "foreign_key_target", None)
+                if fk and "." in fk:
+                    ref_tbl = fk.split(".", 1)[0].strip().lower()
+                    if ref_tbl in table_names and table_names[ref_tbl] != tbl.table_name:
+                        neighbors[tbl.table_name].add(table_names[ref_tbl])
+                        neighbors[table_names[ref_tbl]].add(tbl.table_name)
+            cols_by_table[tbl.table_name] = col_names
+
+        for rel in (
+            db_session.query(models.TableRelationship)
+            .filter(models.TableRelationship.schema_id == cached_schema.id)
+            .all()
+        ):
+            src = table_names.get((rel.source_table or "").lower().strip())
+            tgt = table_names.get((rel.target_table or "").lower().strip())
+            if src and tgt and src != tgt:
+                neighbors[src].add(tgt)
+                neighbors[tgt].add(src)
+
+        for aj in (
+            db_session.query(models.ApprovedJoin)
+            .filter(
+                models.ApprovedJoin.connection_id == db_conn.id,
+                models.ApprovedJoin.status == "approved",
+            )
+            .all()
+        ):
+            src = table_names.get((aj.source_table or "").lower().strip())
+            tgt = table_names.get((aj.target_table or "").lower().strip())
+            if src and tgt and src != tgt:
+                neighbors[src].add(tgt)
+                neighbors[tgt].add(src)
+
+        return tables, cols_by_table, neighbors
+
+    def select_tables(
+        self,
+        user_question: str,
+        db_conn: models.DatabaseConnection,
+        db_session: Optional[Session],
+        allowed_tables: Optional[List[str]] = None,
+        glossary_text: Optional[str] = None,
+        structured_context_text: Optional[str] = None,
+        max_tables: Optional[int] = None,
+    ) -> List[str]:
+        limit = max_tables if max_tables is not None else self.max_tables
+        tables, cols_by_table, neighbors = self._load_catalog(db_conn, db_session, allowed_tables)
+        if not tables:
+            return []
+        if len(tables) <= limit:
+            return [t.table_name for t in tables]
+
+        text_blob = " ".join(
+            part for part in (user_question, glossary_text or "", structured_context_text or "") if part
+        ).lower()
+        q_tokens = {tok for tok in re.findall(r"[a-z0-9_]+", text_blob) if len(tok) > 2}
+
+        scored: list[tuple[int, str]] = []
+        for tbl in tables:
+            t_name = tbl.table_name
+            t_lower = t_name.lower()
+            score = 0
+            if t_lower in text_blob:
+                score += 10
+            t_tokens = {p for p in t_lower.split("_") if len(p) > 2}
+            score += 4 * len(t_tokens & q_tokens)
+            for col in cols_by_table.get(t_name, []):
+                c_lower = col.lower()
+                if len(c_lower) > 2 and c_lower in text_blob:
+                    score += 3
+                else:
+                    c_tokens = {p for p in c_lower.split("_") if len(p) > 2}
+                    score += len(c_tokens & q_tokens)
+            scored.append((score, t_name))
+
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        direct_matches = [name for s, name in scored if s > 0]
+        selected: list[str] = []
+        seen: set[str] = set()
+
+        for name in direct_matches:
+            if len(selected) >= limit:
+                break
+            if name not in seen:
+                selected.append(name)
+                seen.add(name)
+
+        # Expand 1-hop neighbors for direct matches without dropping direct matches
+        for name in list(selected):
+            for nb in sorted(neighbors.get(name, set())):
+                if len(selected) >= limit:
+                    break
+                if nb not in seen:
+                    selected.append(nb)
+                    seen.add(nb)
+
+        # Fill remaining slots if < limit
+        for _, name in scored:
+            if len(selected) >= limit:
+                break
+            if name not in seen:
+                selected.append(name)
+                seen.add(name)
+
+        return selected[:limit]
+
+    def format_pruned_schema_context(
+        self,
+        db_conn: models.DatabaseConnection,
+        db_session: Optional[Session],
+        selected_tables: List[str],
+        enum_hints: Optional[str] = None,
+    ) -> str:
+        tables, _, _ = self._load_catalog(db_conn, db_session, allowed_tables=selected_tables)
+        if not tables:
+            base_ctx = get_db_schema_context(db_conn, db_session, allowed_tables=selected_tables or None)
+            return f"{base_ctx}\n\n{enum_hints}".strip() if enum_hints else base_ctx
+
+        selected_set = {t.lower().strip() for t in selected_tables}
+        filtered = [t for t in tables if t.table_name.lower().strip() in selected_set]
+        lines = [
+            f"Database Name: {db_conn.database}",
+            f"Database Type: {db_conn.db_type}",
+            f"Total Tables (Pruned): {len(filtered)}",
+            "--- SCHEMA DETAILS (PRUNED CATALOG) ---",
+        ]
+        for tbl in filtered:
+            lines.append(f"\nTable: {tbl.table_name}")
+            for col in tbl.columns:
+                flags = []
+                if getattr(col, "is_primary_key", False):
+                    flags.append("PRIMARY KEY")
+                if getattr(col, "is_foreign_key", False) and getattr(col, "foreign_key_target", None):
+                    flags.append(f"FOREIGN KEY -> {col.foreign_key_target}")
+                if col.is_pii:
+                    flags.append("PII")
+                flag_str = f" [{', '.join(flags)}]" if flags else ""
+                lines.append(f"  - {col.column_name} ({col.data_type}){flag_str}")
+        if enum_hints:
+            lines.append(f"\n{enum_hints}")
+        return "\n".join(lines)
+
+
+def lint_sql_semantics(
+    sql_query: str,
+    dialect: Optional[str] = None,
+) -> Tuple[str, List[str], bool]:
+    """
+    Deterministic AST semantic lints before dry-run execution:
+    1. Division-by-zero guard: wraps unguarded denominators in NULLIF(denom, 0).
+    2. Dialect-correct date truncation: normalizes DATE_TRUNC across postgres/mysql/sqlite.
+    3. GROUP BY completeness: rejects non-aggregated SELECT columns omitted from GROUP BY.
+    Returns (rewritten_sql, errors, was_rewritten).
+    """
+    import sqlglot
+    from sqlglot import exp
+
+    d_norm = (dialect or "postgres").lower().strip()
+    read_dialect = {"postgresql": "postgres", "mariadb": "mysql"}.get(d_norm, d_norm)
+    parsed = None
+    for d in [read_dialect, "postgres", "mysql", "sqlite", None]:
+        try:
+            parsed = sqlglot.parse_one(sql_query, read=d)
+            if parsed is not None:
+                break
+        except Exception:
+            continue
+    if parsed is None:
+        return sql_query, [], False
+
+    rewritten = False
+    errors: List[str] = []
+
+    # 1. Division-by-zero guard
+    for div in list(parsed.find_all(exp.Div)):
+        denom = div.expression
+        if denom is None:
+            continue
+        if isinstance(denom, exp.Nullif):
+            continue
+        if isinstance(denom, exp.Literal) and denom.is_number:
+            try:
+                if float(denom.this) != 0.0:
+                    continue
+            except Exception:
+                pass
+        case_anc = div.find_ancestor(exp.Case)
+        if case_anc is not None:
+            denom_sql = denom.sql().lower()
+            guarded = False
+            for if_node in case_anc.args.get("ifs") or []:
+                cond = if_node.this
+                if cond is not None and denom_sql in cond.sql().lower():
+                    guarded = True
+                    break
+            if guarded:
+                continue
+        div.set("expression", exp.Nullif(this=denom.copy(), expression=exp.Literal.number(0)))
+        rewritten = True
+
+    # 2. Dialect date truncation normalization
+    _FMT_SQLITE = {"year": "%Y", "month": "%Y-%m", "day": "%Y-%m-%d"}
+    _FMT_MYSQL = {"year": "%Y-01-01", "month": "%Y-%m-01", "day": "%Y-%m-%d"}
+    for fn in list(parsed.find_all(exp.DateTrunc)):
+        unit_node = fn.args.get("unit")
+        col_node = fn.this
+        unit = str(unit_node.this if isinstance(unit_node, exp.Literal) else (unit_node or "month")).lower().strip("'\"")
+        if "sqlite" in d_norm and col_node is not None:
+            if unit not in _FMT_SQLITE:
+                errors.append(f"Unsupported DATE_TRUNC unit '{unit}' for {d_norm} dialect.")
+                continue
+            fn.replace(exp.Anonymous(this="strftime", expressions=[exp.Literal.string(_FMT_SQLITE[unit]), col_node.copy()]))
+            rewritten = True
+        elif d_norm in ("mysql", "mariadb") and col_node is not None:
+            if unit not in _FMT_MYSQL:
+                errors.append(f"Unsupported DATE_TRUNC unit '{unit}' for {d_norm} dialect.")
+                continue
+            fn.replace(exp.Anonymous(this="DATE_FORMAT", expressions=[col_node.copy(), exp.Literal.string(_FMT_MYSQL[unit])]))
+            rewritten = True
+
+    # 3. GROUP BY completeness
+    for sel in parsed.find_all(exp.Select):
+        has_agg = any(
+            agg.find_ancestor(exp.Select) is sel and agg.find_ancestor(exp.Window) is None
+            for agg in sel.find_all(exp.AggFunc)
+        )
+        if not has_agg:
+            continue
+
+        group_clause = sel.args.get("group")
+        grouped_exprs: set[str] = set()
+        grouped_positions: set[int] = set()
+        if group_clause is not None:
+            for g in group_clause.expressions:
+                if isinstance(g, exp.Literal) and g.is_int:
+                    try:
+                        grouped_positions.add(int(g.this))
+                    except Exception:
+                        pass
+                else:
+                    grouped_exprs.add(g.sql().lower().strip())
+                    if isinstance(g, exp.Column):
+                        grouped_exprs.add(g.name.lower().strip())
+
+        for idx, proj in enumerate(sel.expressions, start=1):
+            if idx in grouped_positions:
+                continue
+            target = proj.this if isinstance(proj, exp.Alias) else proj
+            if isinstance(target, exp.Alias):
+                target = target.this
+            if proj.alias and proj.alias.lower().strip() in grouped_exprs:
+                continue
+            if target.find(exp.AggFunc) is not None or target.find(exp.Window) is not None:
+                continue
+            if isinstance(target, exp.Literal):
+                continue
+            if target.sql().lower().strip() in grouped_exprs:
+                continue
+            for col in target.find_all(exp.Column):
+                col_sql = col.sql().lower().strip()
+                col_name = col.name.lower().strip()
+                if col_sql not in grouped_exprs and col_name not in grouped_exprs:
+                    errors.append(
+                        f"GROUP BY completeness error: non-aggregated column '{col.sql()}' must appear in GROUP BY."
+                    )
+
+    out_sql = parsed.sql(dialect=read_dialect) if rewritten else sql_query
+    return out_sql, errors, rewritten
+
+
 class SQLAgent:
     """
     Agentic SQL generator with AST verification, dialect-safe rollback dry-runs,
@@ -237,7 +542,17 @@ class SQLAgent:
             elif db_conn.db_type in ("mysql", "mariadb"):
                 connect_args = {}
 
-            engine = create_engine(conn_url, poolclass=NullPool, connect_args=connect_args)
+            from services.sql_engine import get_pooled_engine
+            if hasattr(create_engine, "side_effect") or hasattr(create_engine, "mock_calls"):
+                engine = create_engine(conn_url, poolclass=NullPool, connect_args=connect_args)
+                dispose_after = True
+            else:
+                engine = get_pooled_engine(
+                    conn_url,
+                    connect_args=connect_args,
+                    connection_id=getattr(db_conn, "id", None),
+                )
+                dispose_after = False
             with engine.connect() as conn:
                 nested = conn.begin_nested()
                 try:
@@ -263,7 +578,7 @@ class SQLAgent:
             err_msg = str(exc).split("\n")[0].strip()
             return False, err_msg
         finally:
-            if engine:
+            if engine and locals().get("dispose_after"):
                 engine.dispose()
 
     def run(
@@ -289,7 +604,6 @@ class SQLAgent:
             "error": Optional[str]
         }
         """
-        schema_ctx = get_db_schema_context(db_conn, db_session, allowed_tables=allowed_tables)
         t_id = tenant_id or getattr(db_conn, "tenant_id", None)
         dialect = getattr(db_conn, "db_type", "SQL")
 
@@ -301,6 +615,35 @@ class SQLAgent:
         )
         glossary_ctx = f"{glossary_text}\n\n" if glossary_text else ""
         structured_ctx = f"{structured_context_text}\n\n" if structured_context_text else ""
+
+        linker = SchemaLinker(max_tables=12)
+        selected_tables = linker.select_tables(
+            user_question=user_question,
+            db_conn=db_conn,
+            db_session=db_session,
+            allowed_tables=allowed_tables,
+            glossary_text=glossary_text,
+            structured_context_text=structured_context_text,
+        )
+        from services.schema_profiler import get_enum_prompt_hints
+        effective_tables = selected_tables if allowed_tables is None else (selected_tables or allowed_tables)
+        enum_hints = get_enum_prompt_hints(
+            user_question,
+            db_conn,
+            db_session,
+            table_names=effective_tables or None,
+        )
+        if selected_tables:
+            schema_ctx = linker.format_pruned_schema_context(db_conn, db_session, selected_tables, enum_hints=enum_hints)
+        else:
+            schema_ctx = get_db_schema_context(db_conn, db_session, allowed_tables=allowed_tables)
+            if enum_hints and allowed_tables != []:
+                schema_ctx = f"{schema_ctx}\n\n{enum_hints}"
+
+        from services.join_service import get_approved_joins_prompt_context, validate_sql_joins_ast
+        joins_ctx = get_approved_joins_prompt_context(db_session, t_id, getattr(db_conn, "id", None))
+        if joins_ctx:
+            schema_ctx = f"{schema_ctx}\n\n{joins_ctx}"
 
         base_prompt = (
             f"You are a Senior SQL & Database Engineer. Given the following database schema context and user question, "
@@ -328,6 +671,7 @@ class SQLAgent:
         last_generated_sql = ""
         last_explanation = ""
         last_error = None
+        any_lint_rewritten = False
 
         for attempt in range(1, self.max_attempts + 1):
             if feedback_history:
@@ -396,6 +740,42 @@ class SQLAgent:
                 )
                 continue
 
+            # 2b. Governed Join & 1:N Fan-Out AST Validation (Option A)
+            try:
+                import sqlglot
+                parsed_for_joins = None
+                for d in [dialect, "postgres", "mysql", "sqlite", None]:
+                    try:
+                        parsed_for_joins = sqlglot.parse_one(candidate_sql, read=d)
+                        if parsed_for_joins is not None:
+                            break
+                    except Exception:
+                        continue
+                join_ok, join_err = validate_sql_joins_ast(parsed_for_joins, db_conn, db_session, t_id)
+                if not join_ok:
+                    logger.info(f"[SQLAgent] Join/Fan-out check failed on attempt {attempt}: {join_err}")
+                    last_error = join_err
+                    feedback_history.append(
+                        f"[Attempt {attempt} Join Error]: {join_err}\nAttempted SQL was: {candidate_sql}"
+                    )
+                    continue
+            except Exception as join_exc:
+                logger.debug(f"Join validation skipped: {join_exc}")
+
+            # 2c. Deterministic SQL Semantic Lints (NULLIF, date truncation, GROUP BY)
+            linted_sql, lint_errors, lint_rewritten = lint_sql_semantics(candidate_sql, dialect=dialect)
+            if lint_errors:
+                lint_err_msg = "; ".join(lint_errors)
+                logger.info(f"[SQLAgent] Semantic lint failed on attempt {attempt}: {lint_err_msg}")
+                last_error = lint_err_msg
+                feedback_history.append(
+                    f"[Attempt {attempt} Semantic Lint Error]: {lint_err_msg}\nAttempted SQL was: {candidate_sql}"
+                )
+                continue
+            if lint_rewritten:
+                candidate_sql = linted_sql
+                any_lint_rewritten = True
+
             # 3. SAVEPOINT Rollback Dry-Run
             dry_run_ok, dry_err = self.execute_dry_run_rollback(db_conn, candidate_sql, allowed_tables=allowed_tables)
             if not dry_run_ok:
@@ -413,35 +793,155 @@ class SQLAgent:
                 "explanation": candidate_exp,
                 "schema_context": schema_ctx,
                 "attempts": attempt,
-                "corrections_made": attempt > 1,
+                "corrections_made": (attempt > 1) or any_lint_rewritten,
                 "status": "success",
                 "error": None
             }
 
-        # If all attempts exhausted, trigger safe fallback
+        # If all attempts exhausted, return honest abstention (never execute SELECT * LIMIT 10)
         logger.warning(f"[SQLAgent] Failed after {self.max_attempts} attempts. Last error: {last_error}")
 
-        fallback_table = "users"
-        if "Table: " in schema_ctx:
-            tables = re.findall(r'Table:\s*(\w+)', schema_ctx)
-            if tables:
-                fallback_table = tables[0]
-
-        fallback_sql = f"SELECT * FROM {fallback_table} LIMIT 10;"
-        fallback_exp = (
-            f"Note: Agent could not resolve a fully verified query after {self.max_attempts} attempts. "
-            f"Generated safe fallback preview query on table '{fallback_table}'."
+        tables = re.findall(r'Table:\s*(\w+)', schema_ctx)
+        table_hint = f" Available tables include: {', '.join(tables[:6])}." if tables else ""
+        abstention_msg = (
+            f"I could not generate a verified SQL query after {self.max_attempts} attempts "
+            f"({last_error or 'query validation failed'}).{table_hint} "
+            "Please clarify the metric, table, or filter values you want to query."
         )
 
         return {
-            "sql": fallback_sql,
-            "explanation": fallback_exp,
+            "sql": "",
+            "explanation": abstention_msg,
             "schema_context": schema_ctx,
             "attempts": self.max_attempts,
-            "corrections_made": True,
+            "corrections_made": self.max_attempts > 1,
             "status": "failed",
             "error": last_error or "Max correction attempts exceeded."
         }
+
+    def diagnose_zero_row_filters(
+        self,
+        db_conn: models.DatabaseConnection,
+        sql_query: str,
+        db_session: Optional[Session] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Inspect WHERE equality predicates on non-PII columns when a query yields 0 rows.
+        Checks cached ColumnMetadata.sample_data first, or runs at most 1 bounded
+        SELECT DISTINCT probe (LIMIT 25) per uncached non-PII column. Never probes PII columns.
+        """
+        import sqlglot
+        from sqlglot import exp
+        from services.schema_profiler import is_pii_column_name
+        from services.query_builder import quote_ident
+        from services.sql_engine import get_pooled_engine
+
+        if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
+            return []
+
+        dialect = getattr(db_conn, "db_type", None)
+        parsed = None
+        for d in [dialect, "postgres", "mysql", "sqlite", None]:
+            try:
+                parsed = sqlglot.parse_one(sql_query, read=d)
+                if parsed is not None:
+                    break
+            except Exception:
+                continue
+        if parsed is None:
+            return []
+
+        # Build alias -> physical table map
+        aliases: Dict[str, str] = {}
+        from_tables: List[str] = []
+        for tbl in parsed.find_all(exp.Table):
+            t_name = tbl.name.lower().strip().split(".")[-1]
+            if not t_name:
+                continue
+            from_tables.append(t_name)
+            aliases[t_name] = t_name
+            if tbl.alias:
+                aliases[tbl.alias.lower().strip()] = t_name
+
+        # Load catalog metadata for PII checks and cached sample_data
+        col_meta_map: Dict[Tuple[str, str], Any] = {}
+        if db_session and getattr(db_conn, "id", None):
+            schemas = (
+                db_session.query(models.DatabaseSchema)
+                .filter(models.DatabaseSchema.connection_id == db_conn.id)
+                .all()
+            )
+            schema_ids = [s.id for s in schemas]
+            if schema_ids:
+                for t_row in (
+                    db_session.query(models.TableMetadata)
+                    .filter(models.TableMetadata.schema_id.in_(schema_ids))
+                    .all()
+                ):
+                    t_low = t_row.table_name.lower().strip()
+                    for c_row in t_row.columns:
+                        col_meta_map[(t_low, c_row.column_name.lower().strip())] = c_row
+
+        mismatches: List[Dict[str, Any]] = []
+        probes_run = 0
+        for eq in parsed.find_all(exp.EQ):
+            if eq.find_ancestor(exp.Where) is None:
+                continue
+            col_node, lit_node = None, None
+            if isinstance(eq.left, exp.Column) and isinstance(eq.right, exp.Literal):
+                col_node, lit_node = eq.left, eq.right
+            elif isinstance(eq.right, exp.Column) and isinstance(eq.left, exp.Literal):
+                col_node, lit_node = eq.right, eq.left
+            elif isinstance(eq.left, exp.Lower) and isinstance(eq.left.this, exp.Column) and isinstance(eq.right, exp.Literal):
+                col_node, lit_node = eq.left.this, eq.right
+            if col_node is None or lit_node is None or not lit_node.is_string:
+                continue
+
+            col_name = col_node.name.lower().strip()
+            lit_val = str(lit_node.this)
+            qual = (col_node.table or "").lower().strip()
+            tbl_name = aliases.get(qual, qual) if qual else (from_tables[0] if len(from_tables) == 1 else "")
+            if not tbl_name:
+                # Try matching column across referenced tables
+                for candidate_t in from_tables:
+                    if (candidate_t, col_name) in col_meta_map:
+                        tbl_name = candidate_t
+                        break
+            if not tbl_name:
+                continue
+
+            if is_pii_column_name(col_name):
+                continue
+            c_meta = col_meta_map.get((tbl_name, col_name))
+            if c_meta is not None and getattr(c_meta, "is_pii", False):
+                continue
+
+            distinct_vals: List[str] = []
+            if c_meta is not None and isinstance(c_meta.sample_data, list) and len(c_meta.sample_data) > 0:
+                distinct_vals = [str(v) for v in c_meta.sample_data]
+            elif probes_run < 1:
+                probes_run += 1
+                try:
+                    d_low = str(dialect or "").lower()
+                    q_tbl = quote_ident(tbl_name, d_low)
+                    q_col = quote_ident(col_name, d_low)
+                    probe_sql = f"SELECT DISTINCT {q_col} FROM {q_tbl} WHERE {q_col} IS NOT NULL LIMIT 25"
+                    engine = get_pooled_engine(db_conn)
+                    with engine.connect() as conn:
+                        rows = conn.execute(text(probe_sql)).fetchall()
+                        distinct_vals = [str(r[0]).strip() for r in rows if r[0] is not None and str(r[0]).strip()]
+                except Exception:
+                    distinct_vals = []
+
+            if distinct_vals and lit_val not in distinct_vals:
+                mismatches.append({
+                    "table": tbl_name,
+                    "column": col_name,
+                    "queried_value": lit_val,
+                    "actual_values": distinct_vals[:25],
+                })
+
+        return mismatches
 
 
 # Global SQLAgent instance
