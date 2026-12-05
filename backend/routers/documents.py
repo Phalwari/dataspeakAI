@@ -890,11 +890,13 @@ def search_documents(
             except KeyError:
                 continue
 
-        # 2. Sparse BM25 Search (using active generation path if present - F04)
+        # 2. Sparse BM25 Search (reuse cached BM25IndexManager when available)
         sparse_results = []
         if query.search_mode != "semantic":
-            active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
-            bm25_manager = BM25IndexManager(tenant_id=current_user.tenant_id, index_dir=active_bm25_dir)
+            bm25_manager = cached_entry.bm25_manager
+            if bm25_manager is None:
+                active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
+                bm25_manager = BM25IndexManager(tenant_id=current_user.tenant_id, index_dir=active_bm25_dir)
             bm25_hits = bm25_manager.search(query.query, top_k=50)
             
             if bm25_hits:

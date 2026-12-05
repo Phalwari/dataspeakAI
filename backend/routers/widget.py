@@ -670,17 +670,21 @@ def process_widget_chat(
                 tenant_id=tenant_id,
                 use_llm=True,
             )
-            rag_hits = retrieve_rag_chunks(
-                rag_query,
-                tenant_id=tenant_id,
-                db=db,
-                top_k=4,
-                allowed_document_ids=allowed_doc_ids
-            )
+            with trace_builder.stage("retrieval_ms"):
+                rag_hits = retrieve_rag_chunks(
+                    rag_query,
+                    tenant_id=tenant_id,
+                    db=db,
+                    top_k=4,
+                    allowed_document_ids=allowed_doc_ids,
+                    trace_builder=trace_builder,
+                )
 
             if rag_hits:
                 from routers.chat import build_grounded_rag_context
                 context_text, citations = build_grounded_rag_context(rag_hits, db)
+            else:
+                trace_builder.set_abstained(True)
 
         exec_duration_ms = round((time.time() - start_time) * 1000, 2)
 

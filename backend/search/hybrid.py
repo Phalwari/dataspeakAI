@@ -2,6 +2,7 @@ from typing import List, Dict, Any, Optional, Tuple
 import hashlib
 import os
 import re
+import time
 
 
 def _chunk_key(doc: Dict[str, Any]) -> str:
@@ -88,7 +89,9 @@ def cross_encoder_rerank(
 
 
 _ANAPHORA_RE = re.compile(
-    r"\b(it|its|they|them|their|theirs|this|that|these|those|former|latter|same|above|previous)\b",
+    r"(?:\b(?:it|its|they|them|their|theirs|this|these|those|former|latter)\b"
+    r"|\bthat\s+(?:policy|tier|tiers|doc|document|plan|schedule|agreement|clause|rule|table|one|report|notice|playbook|sop)\b"
+    r"|\bthe\s+(?:same|above|previous)\b)",
     re.IGNORECASE,
 )
 _ELLIPTICAL_PREFIX_RE = re.compile(
@@ -101,6 +104,8 @@ _STOPWORDS = {
     "explain", "show", "give", "does", "do", "did", "can", "could", "would",
     "should", "how", "when", "where", "which", "who", "its", "it", "they",
     "them", "their", "this", "that", "these", "those", "active", "topic",
+    "structured", "analysis", "context", "source", "mode", "rag", "sql",
+    "hybrid", "none", "entity",
 }
 
 
@@ -116,18 +121,34 @@ def needs_query_rewrite(query: str) -> bool:
     return False
 
 
+def _clean_structured_context_for_rewrite(structured_context_text: str) -> str:
+    if not structured_context_text:
+        return ""
+    lines = []
+    for raw_line in structured_context_text.splitlines():
+        line = raw_line.strip()
+        if not line or (line.startswith("[") and line.endswith("]")):
+            continue
+        line = re.sub(r"^-\s*[^:]+:\s*", "", line)
+        line = re.sub(r"^Active topic:\s*", "", line, flags=re.IGNORECASE)
+        if line:
+            lines.append(line)
+    return " ".join(lines)
+
+
 def _deterministic_query_rewrite(
     query: str,
     structured_context_text: str,
     recent_turns: List[Dict[str, str]],
 ) -> str:
     context_sources: List[str] = []
-    if structured_context_text:
-        context_sources.append(structured_context_text)
     for turn in reversed(recent_turns[-4:]):
         if (turn.get("role") or "").lower() == "user" and turn.get("content"):
             context_sources.append(turn["content"])
             break
+    cleaned_ctx = _clean_structured_context_for_rewrite(structured_context_text)
+    if cleaned_ctx:
+        context_sources.append(cleaned_ctx)
 
     keywords: List[str] = []
     seen = set()
@@ -183,6 +204,7 @@ def rewrite_rag_query(
                 prompt=prompt,
                 tenant_id=tenant_id,
                 purpose="rag_query_rewrite",
+                deadline=time.monotonic() + 3.0,
             )
             if (
                 rewritten
@@ -198,12 +220,16 @@ def rewrite_rag_query(
     return det, det != query
 
 
-_COMPARISON_RE = re.compile(
-    r"(?:compare|difference\s+between|contrast)\s+(.+?)\s+(?:vs\.?|versus|and|with)\s+(.+?)(?:\?|$)",
+_VS_SPLIT_RE = re.compile(
+    r"^(?P<prefix>.*?)\s+(?:vs\.?|versus)\s+(?P<right>.+?)(?:\?|$)",
     re.IGNORECASE,
 )
-_VS_RE = re.compile(
-    r"^\s*(?:what\s+is\s+the\s+difference\s+between\s+)?(.+?)\s+(?:vs\.?|versus)\s+(.+?)(?:\?|$)",
+_COMPARE_AND_RE = re.compile(
+    r"(?:compare|difference\s+between|contrast)\s+(?P<left>.+?)\s+(?:and|with)\s+(?P<right>.+?)(?:\?|$)",
+    re.IGNORECASE,
+)
+_METRIC_SPLIT_RE = re.compile(
+    r"^(?P<metric>.+?\b(?:for|between|of|in|on)\b)\s+(?P<left>.+)$",
     re.IGNORECASE,
 )
 
@@ -214,19 +240,40 @@ def decompose_comparison_query(query: str, max_subqueries: int = 3) -> List[str]
     if not text:
         return [query]
 
-    match = _COMPARISON_RE.search(text) or _VS_RE.search(text)
-    if not match:
-        return [query]
+    shared_prefix = ""
+    left = ""
+    right = ""
 
-    prefix = text[: match.start()].strip()
-    left = match.group(1).strip(" .,:;\"'")
-    right = match.group(2).strip(" .,:;\"'")
+    vs_match = _VS_SPLIT_RE.search(text)
+    if vs_match:
+        raw_left = vs_match.group("prefix").strip()
+        right = vs_match.group("right").strip(" .,:;\"'")
+        # Strip leading comparison verb if present, or preserve shared metric prefix
+        metric_match = _METRIC_SPLIT_RE.match(raw_left)
+        if metric_match:
+            shared_prefix = metric_match.group("metric").strip()
+            left = metric_match.group("left").strip(" .,:;\"'")
+        else:
+            left = re.sub(
+                r"^(?:compare|contrast|what\s+is\s+the\s+difference\s+between|difference\s+between)\s+",
+                "",
+                raw_left,
+                flags=re.IGNORECASE,
+            ).strip(" .,:;\"'")
+    else:
+        and_match = _COMPARE_AND_RE.search(text)
+        if not and_match:
+            return [query]
+        shared_prefix = text[: and_match.start()].strip()
+        left = and_match.group("left").strip(" .,:;\"'")
+        right = and_match.group("right").strip(" .,:;\"'")
+
     if not left or not right or left.lower() == right.lower():
         return [query]
 
     entities = [left, right][: max(2, int(max_subqueries))]
-    if prefix and len(prefix.split()) <= 6:
-        return [f"{prefix} {ent}".strip() for ent in entities]
+    if shared_prefix:
+        return [f"{shared_prefix} {ent}".strip() for ent in entities]
     return entities
 
 

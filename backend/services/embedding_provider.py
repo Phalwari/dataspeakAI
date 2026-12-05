@@ -117,26 +117,30 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
             f"{self.model_name}:batchEmbedContents"
         )
         model_ref = f"models/{self.model_name}"
-        requests_body = [
-            {"model": model_ref, "content": {"parts": [{"text": t or ""}]}}
-            for t in texts
-        ]
-        try:
-            resp = requests.post(
-                url,
-                json={"requests": requests_body},
-                headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-                timeout=60,
-            )
-            resp.raise_for_status()
-        except requests.RequestException as exc:
-            status_code = getattr(getattr(exc, "response", None), "status_code", None)
-            raise RuntimeError(
-                f"Gemini batchEmbedContents request failed (status={status_code or 'error'})"
-            ) from None
-        data = resp.json()
-        embeddings = data.get("embeddings") or []
-        return [[float(x) for x in item.get("values", [])] for item in embeddings]
+        all_vectors: List[List[float]] = []
+        for start in range(0, len(texts), 100):
+            batch = texts[start : start + 100]
+            requests_body = [
+                {"model": model_ref, "content": {"parts": [{"text": t or ""}]}}
+                for t in batch
+            ]
+            try:
+                resp = requests.post(
+                    url,
+                    json={"requests": requests_body},
+                    headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                    timeout=60,
+                )
+                resp.raise_for_status()
+            except requests.RequestException as exc:
+                status_code = getattr(getattr(exc, "response", None), "status_code", None)
+                raise RuntimeError(
+                    f"Gemini batchEmbedContents request failed (status={status_code or 'error'})"
+                ) from None
+            data = resp.json()
+            embeddings = data.get("embeddings") or []
+            all_vectors.extend([[float(x) for x in item.get("values", [])] for item in embeddings])
+        return all_vectors
 
 
 class OpenAIEmbeddingProvider(EmbeddingProvider):

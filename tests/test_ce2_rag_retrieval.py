@@ -793,3 +793,242 @@ def test_review_retrieve_rag_chunks_floor_and_3arg_compat(tmp_path, monkeypatch)
         assert len(hits_3arg) == 1
     finally:
         db.close()
+
+
+# ---------------------------------------------------------------------------
+# Phase CE-2 Review Minor Fixes
+# ---------------------------------------------------------------------------
+
+def test_minor_query_rewrite_tight_anaphora_and_boilerplate_stripping():
+    from search.hybrid import needs_query_rewrite, rewrite_rag_query
+
+    assert needs_query_rewrite("What is the SLA that guarantees 99.9%?") is False
+    assert needs_query_rewrite("Do you offer same-day shipping?") is False
+    assert needs_query_rewrite("What about that policy?") is True
+
+    rewritten, did_rewrite = rewrite_rag_query(
+        "What about its penalty?",
+        structured_context_text=(
+            "[ACTIVE STRUCTURED ANALYSIS CONTEXT]\n"
+            "- Source Mode: rag\n"
+            "- Entity: NorthStar"
+        ),
+        recent_turns=[{"role": "user", "content": "Explain the APAC Port Disruption Notice"}],
+        use_llm=False,
+    )
+    assert did_rewrite is True
+    assert "APAC" in rewritten and "Disruption" in rewritten
+    assert "STRUCTURED" not in rewritten
+    assert "CONTEXT" not in rewritten
+
+
+def test_minor_query_rewrite_passes_short_monotonic_deadline(monkeypatch):
+    import time
+    from search.hybrid import rewrite_rag_query
+    from services import llm_generation_service
+
+    captured = {}
+
+    def fake_generate_sync(**kwargs):
+        captured["deadline"] = kwargs.get("deadline")
+        return "What is the APAC Port Disruption penalty?"
+
+    monkeypatch.setattr(llm_generation_service.llm_gateway, "generate_sync", fake_generate_sync)
+    now = time.monotonic()
+    rewritten, did_rewrite = rewrite_rag_query(
+        "What about its penalty?",
+        recent_turns=[{"role": "user", "content": "Summarize APAC Port Disruption"}],
+        tenant_id=1,
+        use_llm=True,
+    )
+    assert did_rewrite is True
+    assert rewritten == "What is the APAC Port Disruption penalty?"
+    assert isinstance(captured["deadline"], float)
+    assert now < captured["deadline"] <= now + 5.0
+
+
+def test_minor_comparison_preserves_shared_metric_and_vs_precedence():
+    from search.hybrid import decompose_comparison_query
+
+    sub_metric = decompose_comparison_query(
+        "What is the SEV1 response time for Growth Pro vs Enterprise Gold?"
+    )
+    assert len(sub_metric) == 2
+    assert "SEV1 response time" in sub_metric[0] and "Growth Pro" in sub_metric[0]
+    assert "SEV1 response time" in sub_metric[1] and "Enterprise Gold" in sub_metric[1]
+
+    sub_vs = decompose_comparison_query("Compare Alpha and Beta vs Gamma")
+    assert len(sub_vs) == 2
+    assert "Alpha and Beta" in sub_vs[0]
+    assert "Gamma" in sub_vs[1]
+
+
+def test_minor_gemini_embed_documents_batches_by_100(monkeypatch):
+    from services.embedding_provider import GeminiEmbeddingProvider
+    import requests
+
+    batch_sizes = []
+
+    class FakeResp:
+        def __init__(self, count):
+            self._count = count
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"embeddings": [{"values": [0.1, 0.2]} for _ in range(self._count)]}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        reqs = (json or {}).get("requests", [])
+        batch_sizes.append(len(reqs))
+        return FakeResp(len(reqs))
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    prov = GeminiEmbeddingProvider(api_key="test-key")
+    vectors = prov.embed_documents([f"doc {i}" for i in range(250)])
+    assert batch_sizes == [100, 100, 50]
+    assert len(vectors) == 250
+
+
+def test_minor_legacy_fingerprint_stats_bm25_and_widget_trace_records_abstention(tmp_path, monkeypatch):
+    import os
+    from fastapi.testclient import TestClient
+    from langchain_community.vectorstores import FAISS
+    from main import app
+    from auth import create_access_token
+    from search.bm25_index import BM25IndexManager
+    from search.generation_manager import IndexGenerationManager
+    from search.index_cache import get_tenant_index_cache
+    import routers.documents as docs_router
+    import routers.chat as chat_router
+
+    monkeypatch.chdir(tmp_path)
+    get_tenant_index_cache().clear()
+    emb = DeterministicTestEmbeddings()
+
+    # 1. Legacy directory fingerprint changes when bm25.pkl changes
+    legacy_dir = tmp_path / "vector_store" / "tenant_404_all-MiniLM-L6-v2"
+    FAISS.from_texts(["v1"], emb).save_local(str(legacy_dir))
+    bm25_mgr = BM25IndexManager(tenant_id=404, index_dir=str(legacy_dir))
+    bm25_mgr.build_index([{"id": 1, "content": "v1", "metadata": {"document_id": 1}}])
+    mgr = IndexGenerationManager(404, "all-MiniLM-L6-v2", base_dir=str(tmp_path / "vector_store"))
+    fp1 = mgr.get_active_generation_id()
+    (legacy_dir / "bm25.pkl").write_bytes((legacy_dir / "bm25.pkl").read_bytes() + b" ")
+    fp2 = mgr.get_active_generation_id()
+    assert fp1 != fp2
+
+    # 2. search_documents() reuses cached_entry.bm25_manager on warm search
+    monkeypatch.setattr(docs_router, "embeddings_model", emb)
+    db = SessionLocal()
+    try:
+        tenant = models.Tenant(name="CE2_Minor_Tenant")
+        db.add(tenant)
+        db.flush()
+        user = models.User(
+            email="minor@ce2.test",
+            hashed_password="x",
+            role="Admin",
+            tenant_id=tenant.id,
+            is_verified=True,
+        )
+        db.add(user)
+        db.flush()
+        doc = models.Document(
+            tenant_id=tenant.id,
+            name="Doc.pdf",
+            file_type="PDF",
+            size=50,
+            status="Completed",
+            version=1,
+            embedding_model="all-MiniLM-L6-v2",
+            is_deleted=False,
+        )
+        db.add(doc)
+        db.flush()
+        chunk = models.DocumentChunk(
+            document_id=doc.id,
+            content="SLA uptime 99.9%",
+            chunk_index=0,
+            page_number=1,
+            content_type="text",
+            hierarchy_level=1,
+        )
+        db.add(chunk)
+        db.flush()
+        wk = models.WidgetKey(
+            tenant_id=tenant.id,
+            name="Minor Widget",
+            public_key="pk_live_minor_widget_test",
+            allowed_origins=["https://example.com"],
+            allow_sql=False,
+        )
+        db.add(wk)
+        db.commit()
+
+        pub_mgr = IndexGenerationManager(tenant.id, "all-MiniLM-L6-v2", base_dir="vector_store")
+        pub_mgr.build_and_publish_generation(
+            emb,
+            ["SLA uptime 99.9%"],
+            [{"chunk_id": chunk.id, "document_id": doc.id, "version": 1, "raw_content": chunk.content}],
+            [],
+        )
+
+        token = create_access_token({"sub": user.email, "tenant_id": tenant.id, "role": "Admin"})
+        client = TestClient(app)
+        # First search warms TenantIndexCache
+        r1 = client.post(
+            "/api/documents/search",
+            json={"query": "SLA uptime", "top_k": 5},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert r1.status_code == 200
+
+        # Second search must not construct a new BM25IndexManager from disk
+        bm25_inits = []
+        monkeypatch.setattr(docs_router, "BM25IndexManager", lambda *a, **kw: bm25_inits.append(1))
+        r2 = client.post(
+            "/api/documents/search",
+            json={"query": "SLA uptime", "top_k": 5},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert r2.status_code == 200
+        assert bm25_inits == []
+
+        # 3. Widget RAG abstention sets engine_trace["abstained"] == True
+        monkeypatch.setattr(chat_router, "get_embeddings", lambda: emb)
+        sess = client.post(
+            "/api/widget/session",
+            json={"public_key": "pk_live_minor_widget_test"},
+            headers={"Origin": "https://example.com"},
+        )
+        assert sess.status_code == 200
+        sess_data = sess.json()
+        session_token = sess_data["session_token"]
+        conv_id = sess_data["conversation_id"]
+
+        chat_resp = client.post(
+            "/api/widget/chat",
+            json={
+                "query": "What is the SLA uptime?",
+                "session_token": session_token,
+                "conversation_id": conv_id,
+                "stream": False,
+            },
+            headers={"Origin": "https://example.com"},
+        )
+        assert chat_resp.status_code == 200, chat_resp.text
+        msg = (
+            db.query(models.Message)
+            .filter(
+                models.Message.conversation_id == conv_id,
+                models.Message.sender_role == "assistant",
+            )
+            .order_by(models.Message.id.desc())
+            .first()
+        )
+        assert msg is not None
+        meta = json.loads(msg.metadata_json) if isinstance(msg.metadata_json, str) else msg.metadata_json
+        assert meta["engine_trace"]["abstained"] is True
+    finally:
+        db.close()

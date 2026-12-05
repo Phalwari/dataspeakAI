@@ -264,13 +264,18 @@ class IndexGenerationManager:
                 pass
 
         path, exists = self.get_active_generation_path()
-        faiss_file = os.path.join(path, "index.faiss")
-        if exists and os.path.exists(faiss_file):
-            try:
-                mtime_ns = os.stat(faiss_file).st_mtime_ns
-            except OSError:
-                mtime_ns = 0
-            return f"legacy:{os.path.basename(os.path.abspath(path))}:{mtime_ns}"
+        if exists:
+            parts = [os.path.basename(os.path.abspath(path))]
+            for fname in ("index.faiss", "index.pkl", "bm25.pkl"):
+                fpath = os.path.join(path, fname)
+                if os.path.exists(fpath):
+                    try:
+                        st = os.stat(fpath)
+                        parts.append(f"{fname}:{st.st_mtime_ns}:{st.st_size}")
+                    except OSError:
+                        parts.append(f"{fname}:err")
+            if len(parts) > 1:
+                return f"legacy:{':'.join(parts)}"
         return "none"
 
     def build_and_publish_generation(
