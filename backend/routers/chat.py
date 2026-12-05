@@ -1531,9 +1531,21 @@ def chat_endpoint(
     # BRANCH B: RAG Document Knowledge Base Search
     # ==========================================
     elif route_type == "rag":
+        from search.hybrid import rewrite_rag_query
+        recent_turn_dicts = [
+            {"role": getattr(pm, "sender_role", "user"), "content": getattr(pm, "content", "")}
+            for pm in past_messages[-4:]
+        ]
+        rag_query, _ = rewrite_rag_query(
+            user_query,
+            structured_context_text=structured_ctx_text,
+            recent_turns=recent_turn_dicts,
+            tenant_id=tenant_id,
+            use_llm=True,
+        )
         with trace_builder.stage("retrieval_ms"):
             retrieved_chunks = retrieve_rag_chunks(
-                user_query, tenant_id=tenant_id, db=db, top_k=5, trace_builder=trace_builder
+                rag_query, tenant_id=tenant_id, db=db, top_k=5, trace_builder=trace_builder
             )
 
         if not retrieved_chunks:
@@ -1623,8 +1635,20 @@ def chat_endpoint(
     # ==========================================
     elif route_type == "hybrid":
         # 1. RAG Chunks with Parent Context Expansion
+        from search.hybrid import rewrite_rag_query
+        recent_turn_dicts = [
+            {"role": getattr(pm, "sender_role", "user"), "content": getattr(pm, "content", "")}
+            for pm in past_messages[-4:]
+        ]
+        rag_query, _ = rewrite_rag_query(
+            user_query,
+            structured_context_text=structured_ctx_text,
+            recent_turns=recent_turn_dicts,
+            tenant_id=tenant_id,
+            use_llm=True,
+        )
         retrieved_chunks = retrieve_rag_chunks(
-            user_query, tenant_id=tenant_id, db=db, top_k=3, trace_builder=trace_builder
+            rag_query, tenant_id=tenant_id, db=db, top_k=3, trace_builder=trace_builder
         )
         context_text, citations = build_grounded_rag_context(retrieved_chunks, db)
 

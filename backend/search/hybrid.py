@@ -1,5 +1,6 @@
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 import hashlib
+import re
 
 
 def _chunk_key(doc: Dict[str, Any]) -> str:
@@ -67,4 +68,115 @@ def cross_encoder_rerank(query: str, candidates: list, top_k: int = 5) -> list:
     for i, c in enumerate(candidates):
         c["rerank_score"] = float(scores[i])
     return sorted(candidates, key=lambda x: x["rerank_score"], reverse=True)[:top_k]
+
+
+_ANAPHORA_RE = re.compile(
+    r"\b(it|its|they|them|their|theirs|this|that|these|those|former|latter|same|above|previous)\b",
+    re.IGNORECASE,
+)
+_ELLIPTICAL_PREFIX_RE = re.compile(
+    r"^\s*(what about|how about|and for|and what|what if|what else)\b",
+    re.IGNORECASE,
+)
+_STOPWORDS = {
+    "what", "is", "are", "the", "a", "an", "of", "for", "in", "on", "to", "and",
+    "or", "about", "with", "from", "by", "as", "at", "summarize", "tell", "me",
+    "explain", "show", "give", "does", "do", "did", "can", "could", "would",
+    "should", "how", "when", "where", "which", "who", "its", "it", "they",
+    "them", "their", "this", "that", "these", "those", "active", "topic",
+}
+
+
+def needs_query_rewrite(query: str) -> bool:
+    """Return True when a query contains anaphoric or elliptical follow-up cues."""
+    text = (query or "").strip()
+    if not text:
+        return False
+    if _ANAPHORA_RE.search(text):
+        return True
+    if _ELLIPTICAL_PREFIX_RE.search(text):
+        return True
+    return False
+
+
+def _deterministic_query_rewrite(
+    query: str,
+    structured_context_text: str,
+    recent_turns: List[Dict[str, str]],
+) -> str:
+    context_sources: List[str] = []
+    if structured_context_text:
+        context_sources.append(structured_context_text)
+    for turn in reversed(recent_turns[-4:]):
+        if (turn.get("role") or "").lower() == "user" and turn.get("content"):
+            context_sources.append(turn["content"])
+            break
+
+    keywords: List[str] = []
+    seen = set()
+    query_lower = {w.lower() for w in re.findall(r"[A-Za-z0-9_]+", query)}
+    for src in context_sources:
+        for tok in re.findall(r"[A-Za-z0-9_\-\.]+", src):
+            low = tok.lower()
+            if len(low) < 2 or low in _STOPWORDS or low in query_lower or low in seen:
+                continue
+            seen.add(low)
+            keywords.append(tok)
+            if len(keywords) >= 8:
+                break
+        if len(keywords) >= 8:
+            break
+
+    if not keywords:
+        return query
+    return f"{query.strip()} ({' '.join(keywords)})"
+
+
+def rewrite_rag_query(
+    query: str,
+    structured_context_text: str = "",
+    recent_turns: Optional[List[Dict[str, str]]] = None,
+    tenant_id: Optional[int] = None,
+    use_llm: bool = True,
+) -> Tuple[str, bool]:
+    """Option A Gated Hybrid: rewrite only anaphoric/elliptical queries with prior context."""
+    turns = [t for t in (recent_turns or []) if (t.get("content") or "").strip()]
+    has_context = bool((structured_context_text or "").strip() or turns)
+    if not has_context or not needs_query_rewrite(query):
+        return query, False
+
+    if use_llm:
+        try:
+            from services.llm_generation_service import llm_gateway
+
+            turn_lines = "\n".join(
+                f"{t.get('role', 'user')}: {t.get('content', '').strip()[:300]}"
+                for t in turns[-4:]
+            )
+            prompt = (
+                "Rewrite the follow-up search query into a single standalone search query "
+                "by resolving pronouns/references from the conversation context. "
+                "Return ONLY the rewritten query text, nothing else.\n\n"
+                f"Structured Context: {structured_context_text or 'None'}\n"
+                f"Recent Conversation:\n{turn_lines or 'None'}\n\n"
+                f"Follow-up Query: {query}\n"
+                "Standalone Query:"
+            )
+            rewritten = llm_gateway.generate_sync(
+                prompt=prompt,
+                tenant_id=tenant_id,
+                purpose="rag_query_rewrite",
+            )
+            if (
+                rewritten
+                and isinstance(rewritten, str)
+                and not rewritten.startswith("Sorry, all AI providers")
+                and len(rewritten.strip()) >= 3
+            ):
+                return rewritten.strip().splitlines()[0].strip(), True
+        except Exception:
+            pass
+
+    det = _deterministic_query_rewrite(query, structured_context_text or "", turns)
+    return det, det != query
 

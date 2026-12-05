@@ -659,8 +659,19 @@ def process_widget_chat(
             ).all()
             allowed_doc_ids = {r[0] for r in published_doc_rows}
 
-            rag_hits = retrieve_rag_chunks(
+            from search.hybrid import rewrite_rag_query
+            widget_turns = [
+                {"role": getattr(pm, "sender_role", "user"), "content": getattr(pm, "content", "")}
+                for pm in past_messages[-4:]
+            ]
+            rag_query, _ = rewrite_rag_query(
                 user_query,
+                recent_turns=widget_turns,
+                tenant_id=tenant_id,
+                use_llm=True,
+            )
+            rag_hits = retrieve_rag_chunks(
+                rag_query,
                 tenant_id=tenant_id,
                 db=db,
                 top_k=4,

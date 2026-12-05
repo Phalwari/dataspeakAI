@@ -320,3 +320,69 @@ def test_index_cache_legacy_dir_mtime_invalidation(tmp_path):
     os.utime(legacy_dir / "index.faiss", (9999999999, 9999999999))
     fp2 = mgr.get_active_generation_id()
     assert fp1 != fp2
+
+
+# ---------------------------------------------------------------------------
+# Task 5 (CE-2.1-B-T02): Multi-Turn Query De-Contextualization (Gated Hybrid)
+# ---------------------------------------------------------------------------
+
+def test_query_rewrite_skips_standalone_queries():
+    from search.hybrid import needs_query_rewrite, rewrite_rag_query
+
+    assert needs_query_rewrite("What is the Enterprise SLA uptime target?") is False
+    rewritten, did_rewrite = rewrite_rag_query(
+        "What is the Enterprise SLA uptime target?",
+        structured_context_text="topic: billing",
+        recent_turns=[{"role": "user", "content": "Tell me about invoices"}],
+        use_llm=True,
+    )
+    assert did_rewrite is False
+    assert rewritten == "What is the Enterprise SLA uptime target?"
+
+
+def test_query_rewrite_deterministic_fallback_resolves_pronouns():
+    from search.hybrid import needs_query_rewrite, rewrite_rag_query
+
+    assert needs_query_rewrite("What about its penalty?") is True
+    rewritten, did_rewrite = rewrite_rag_query(
+        "What about its penalty?",
+        structured_context_text="Active topic: APAC Port Disruption Notice",
+        recent_turns=[{"role": "user", "content": "Summarize the APAC Port Disruption Notice supplier SLA."}],
+        use_llm=False,
+    )
+    assert did_rewrite is True
+    assert "APAC" in rewritten or "Port Disruption" in rewritten
+    assert "penalty" in rewritten.lower()
+
+
+def test_query_rewrite_uses_llm_when_available_and_falls_back_on_error(monkeypatch):
+    from search.hybrid import rewrite_rag_query
+    from services import llm_generation_service
+
+    monkeypatch.setattr(
+        llm_generation_service.llm_gateway,
+        "generate_sync",
+        lambda **kwargs: "What is the APAC Port Disruption supplier penalty?",
+    )
+    rewritten, did_rewrite = rewrite_rag_query(
+        "What about its penalty?",
+        recent_turns=[{"role": "user", "content": "Tell me about APAC Port Disruption"}],
+        tenant_id=1,
+        use_llm=True,
+    )
+    assert did_rewrite is True
+    assert rewritten == "What is the APAC Port Disruption supplier penalty?"
+
+    monkeypatch.setattr(
+        llm_generation_service.llm_gateway,
+        "generate_sync",
+        lambda **kwargs: "Sorry, all AI providers are temporarily unavailable.",
+    )
+    rewritten_fb, did_fb = rewrite_rag_query(
+        "What about its penalty?",
+        recent_turns=[{"role": "user", "content": "Tell me about APAC Port Disruption"}],
+        tenant_id=1,
+        use_llm=True,
+    )
+    assert did_fb is True
+    assert "APAC" in rewritten_fb
