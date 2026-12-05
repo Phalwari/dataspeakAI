@@ -336,6 +336,16 @@ def test_orchestrator_cloudpulse_rag_to_sql(isolated_db, tmp_path: Path, monkeyp
     assert result.truncated is False
     assert any(ev.get("status") == "running" for ev in events)
     assert any(ev.get("status") == "completed" for ev in events)
+    # Step summary and on_step events must not leak raw SQL sample rows
+    sql_step = result.steps[1]
+    assert "Sample rows:" not in sql_step.summary
+    assert "downtime_minutes" not in sql_step.summary
+    assert "Queried " in sql_step.summary
+    sql_completed_ev = [
+        ev for ev in events if ev.get("tool") == "query_structured_source" and ev.get("status") == "completed"
+    ]
+    assert len(sql_completed_ev) == 1
+    assert "Sample rows:" not in sql_completed_ev[0]["summary"]
 
 
 def test_orchestrator_northstar_sql_to_rag_to_sql(isolated_db, tmp_path: Path, monkeypatch):
@@ -487,3 +497,55 @@ def test_orchestrator_malformed_json_graceful_partial(isolated_db, tmp_path: Pat
     assert result.truncated is True
     assert "Enterprise SLA Policy" in result.synthesis_prompt
     assert "partial" in result.synthesis_prompt.lower()
+
+
+def test_orchestrator_enum_check_enforces_allowed_tables(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-B-T01: check_column_enum_values enforces allowed_tables and never leaks non-allowlisted sample_data."""
+    from services.hybrid_agent_service import HybridAgentOrchestrator
+    from services.llm_generation_service import llm_gateway
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    northstar = tenants["northstar"]
+    user = _get_tenant_user(isolated_db, northstar.id)
+
+    # Ensure orders.status has sample_data in ColumnMetadata
+    col = (
+        isolated_db.query(models.ColumnMetadata)
+        .join(models.TableMetadata, models.ColumnMetadata.table_id == models.TableMetadata.id)
+        .join(models.DatabaseSchema, models.TableMetadata.schema_id == models.DatabaseSchema.id)
+        .join(models.DatabaseConnection, models.DatabaseSchema.connection_id == models.DatabaseConnection.id)
+        .filter(
+            models.DatabaseConnection.tenant_id == northstar.id,
+            models.TableMetadata.table_name == "orders",
+            models.ColumnMetadata.column_name == "status",
+        )
+        .first()
+    )
+    assert col is not None
+    col.is_pii = False
+    col.sample_data = ["DELIVERED", "PENDING"]
+    isolated_db.commit()
+
+    planner_responses = iter([
+        json.dumps({
+            "action": "tool",
+            "tool": "check_column_enum_values",
+            "args": {"table_name": "orders", "column_name": "status"},
+            "thought": "Try to inspect orders.status even though only shipments is allowed",
+        }),
+        json.dumps({"action": "finish", "thought": "Done"}),
+    ])
+    monkeypatch.setattr(llm_gateway, "generate_sync", lambda *args, **kwargs: next(planner_responses))
+
+    orch = HybridAgentOrchestrator(max_steps=4, deadline_seconds=20.0)
+    result = orch.run(
+        query="Check order status values",
+        tenant_id=northstar.id,
+        db=isolated_db,
+        current_user=user,
+        allowed_tables=["shipments"],
+    )
+
+    assert len(result.steps) == 1
+    assert "not permitted" in result.steps[0].summary.lower()
+    assert "DELIVERED" not in result.steps[0].summary

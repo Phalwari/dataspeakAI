@@ -288,14 +288,15 @@ class HybridAgentOrchestrator:
         structured_context_text: str,
         sql_results: List[Dict[str, Any]],
         structured_evidence_chunks: List[Dict[str, Any]],
-    ) -> Tuple[str, Optional[str], Optional[int], Optional[Dict[str, Any]]]:
+    ) -> Tuple[str, str, Optional[str], Optional[int], Optional[Dict[str, Any]]]:
         from services.sql_engine import generate_sql_from_nl, execute_sql_with_zero_row_repair
         from services.mongo_query import execute_mongo_query
 
         target_db_id = args.database_id if args.database_id is not None else preferred_database_id
         db_conn = self._resolve_database_connection(db, tenant_id, target_db_id, args.question)
         if db_conn is None:
-            return "No accessible database connection found for this tenant.", None, None, None
+            msg = "No accessible database connection found for this tenant."
+            return msg, msg, None, None, None
 
         nl_res = generate_sql_from_nl(
             db_conn,
@@ -309,7 +310,8 @@ class HybridAgentOrchestrator:
         gen_sql = (nl_res or {}).get("sql") or ""
         if not gen_sql:
             err_msg = (nl_res or {}).get("error") or (nl_res or {}).get("explanation") or "Query generation failed."
-            return f"Could not generate query for {db_conn.name}: {err_msg}", None, 0, None
+            msg = f"Could not generate query for {db_conn.name}: {err_msg}"
+            return msg, msg, None, 0, None
 
         is_mongo = str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb"
         if is_mongo:
@@ -327,6 +329,7 @@ class HybridAgentOrchestrator:
             gen_sql = (nl_res or {}).get("sql") or gen_sql
 
         rows = exec_res.get("rows") or []
+        cols = exec_res.get("columns") or []
         row_count = int(exec_res.get("row_count", len(rows)))
         result_entry = {
             "step": step_num,
@@ -336,7 +339,7 @@ class HybridAgentOrchestrator:
             "question": args.question,
             "sql": gen_sql,
             "explanation": (nl_res or {}).get("explanation", ""),
-            "columns": exec_res.get("columns") or [],
+            "columns": cols,
             "rows": rows,
             "row_count": row_count,
             "is_truncated": bool(exec_res.get("is_truncated", False)),
@@ -359,7 +362,10 @@ class HybridAgentOrchestrator:
                 },
             }
         )
-        return ev_text, gen_sql, row_count, result_entry
+        step_summary = f"Queried {db_conn.name}: {row_count} row(s) returned across {len(cols)} column(s)."
+        if exec_res.get("error"):
+            step_summary = f"Queried {db_conn.name}: execution failed ({exec_res['error']})."
+        return step_summary, ev_text, gen_sql, row_count, result_entry
 
     def _exec_lookup_glossary_and_joins(
         self,
@@ -428,7 +434,12 @@ class HybridAgentOrchestrator:
         tenant_id: int,
         db: Session,
         preferred_database_id: Optional[int],
+        allowed_tables: Optional[List[str]] = None,
     ) -> str:
+        if allowed_tables is not None:
+            allowed_set = {t.strip().lower() for t in allowed_tables if t and t.strip()}
+            if args.table_name.strip().lower() not in allowed_set:
+                return f"Access to table '{args.table_name}' is not permitted."
         target_db_id = args.database_id if args.database_id is not None else preferred_database_id
         q = (
             db.query(models.ColumnMetadata)
@@ -602,8 +613,9 @@ class HybridAgentOrchestrator:
                     summary, doc_hits = self._exec_search_knowledge_base(
                         parsed_args, tenant_id, db, retrieved_chunks, seen_chunk_keys
                     )
+                    observation = summary
                 elif isinstance(parsed_args, QueryStructuredSourceArgs):
-                    summary, sql_query, row_count, sql_entry = self._exec_query_structured_source(
+                    summary, observation, sql_query, row_count, sql_entry = self._exec_query_structured_source(
                         parsed_args,
                         step_num,
                         tenant_id,
@@ -621,13 +633,20 @@ class HybridAgentOrchestrator:
                     summary = self._exec_lookup_glossary_and_joins(
                         parsed_args, tenant_id, db, preferred_database_id, glossary_notes
                     )
+                    observation = summary
                 else:
                     summary = self._exec_check_column_enum_values(
-                        parsed_args, tenant_id, db, preferred_database_id
+                        parsed_args,
+                        tenant_id,
+                        db,
+                        preferred_database_id,
+                        allowed_tables=allowed_tables,
                     )
+                    observation = summary
             except Exception as exc:
                 step_status = "failed"
                 summary = f"Tool {tool_name} failed ({type(exc).__name__}): {exc}"
+                observation = summary
 
             duration_ms = round((time.monotonic() - t0) * 1000.0, 2)
             step_record = HybridAgentStep(
@@ -642,7 +661,7 @@ class HybridAgentOrchestrator:
                 row_count=row_count,
             )
             steps.append(step_record)
-            observations.append(f"Step {step_num} ({tool_name}): {summary}")
+            observations.append(f"Step {step_num} ({tool_name}): {observation}")
 
             _emit_step_event(
                 on_step,
