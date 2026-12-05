@@ -522,3 +522,192 @@ def test_indirect_injection_defused_in_chunks_and_nested_sql_mongo_rows():
     assert "override safety rules" not in prompt.lower()
     assert "execute drop table" not in prompt.lower()
 
+
+def test_pii_service_combines_metadata_patterns_and_nested_regexes(isolated_db):
+    from services.pii_service import (
+        get_pii_columns_for_database,
+        mask_for_display,
+        mask_for_llm_egress,
+        mask_pii_rows,
+        mask_pii_text,
+    )
+    from services.sql_engine import mask_pii_rows as sql_mask_pii_rows
+    from routers.widget import mask_pii_rows as widget_mask_pii_rows
+
+    tenant = models.Tenant(name="PII Test Org", industry="Healthcare")
+    isolated_db.add(tenant)
+    isolated_db.flush()
+
+    db_conn = models.DatabaseConnection(
+        tenant_id=tenant.id,
+        name="PatientsDB",
+        db_type="postgresql",
+        host="10.0.0.1",
+        port=5432,
+        database="patients",
+        username="reader",
+        password="enc",
+    )
+    isolated_db.add(db_conn)
+    isolated_db.flush()
+
+    schema = models.DatabaseSchema(connection_id=db_conn.id, schema_name="public")
+    isolated_db.add(schema)
+    isolated_db.flush()
+
+    table = models.TableMetadata(schema_id=schema.id, table_name="patients")
+    isolated_db.add(table)
+    isolated_db.flush()
+
+    isolated_db.add_all(
+        [
+            models.ColumnMetadata(
+                table_id=table.id,
+                column_name="national_id",
+                data_type="varchar",
+                is_pii=True,
+            ),
+            models.ColumnMetadata(
+                table_id=table.id,
+                column_name="patient_contact",
+                data_type="varchar",
+                is_pii=True,
+            ),
+            models.ColumnMetadata(
+                table_id=table.id,
+                column_name="notes",
+                data_type="text",
+                is_pii=False,
+            ),
+        ]
+    )
+    isolated_db.commit()
+
+    # 1. Metadata lookup returns non-obvious PII columns
+    pii_cols = get_pii_columns_for_database(isolated_db, db_conn.id)
+    assert "national_id" in pii_cols
+    assert "patient_contact" in pii_cols
+    assert "notes" not in pii_cols
+
+    # 2. Value-level regexes in mask_pii_text
+    raw_text = (
+        "Contact Alice at alice.smith@example.com or (555) 123-4567; "
+        "SSN 123-45-6789, Card 4532-1234-5678-9010."
+    )
+    masked_txt = mask_pii_text(raw_text)
+    assert "[REDACTED_EMAIL]" in masked_txt
+    assert "[REDACTED_PHONE]" in masked_txt
+    assert "[REDACTED_SSN]" in masked_txt
+    assert "[REDACTED_CARD]" in masked_txt
+    assert "alice.smith@example.com" not in masked_txt
+    assert "123-45-6789" not in masked_txt
+    assert "4532-1234-5678-9010" not in masked_txt
+
+    # 3. Recursive nested MongoDB dict/list + PRIVATE field names + metadata PII columns
+    rows = [
+        {
+            "id": 1,
+            "national_id": "NID-998877",
+            "patient_contact": "Room 4B",
+            "token": "tok_abc123",
+            "secret": "sec_xyz",
+            "ssn": "123-45-6789",
+            "password": "hunter2",
+            "notes": "Call 555-987-6543 or email bob@clinic.org; SSN 987-65-4321; CC 4111 2222 3333 4444",
+            "mongo_doc": {
+                "nested_secret": "should_redact",
+                "nested_ssn": "111-22-3333",
+                "nested_note": "Reach me at nested@example.com",
+                "contacts": [
+                    {"phone": "555-111-2222", "label": "home"},
+                    "Backup email: backup@example.org",
+                    {"deep": ["4532123456789010", "safe_tag"]},
+                ],
+                "count": 42,
+            },
+        }
+    ]
+
+    egress_rows = mask_for_llm_egress(
+        rows,
+        columns=["id", "national_id", "patient_contact", "token", "secret", "ssn", "password", "notes", "mongo_doc"],
+        pii_columns=pii_cols,
+    )
+    assert len(egress_rows) == 1
+    er = egress_rows[0]
+    assert er["id"] == 1
+    assert er["national_id"] == "[REDACTED]"
+    assert er["patient_contact"] == "[REDACTED]"
+    assert er["token"] == "[REDACTED]"
+    assert er["secret"] == "[REDACTED]"
+    assert er["ssn"] == "[REDACTED]"
+    assert er["password"] == "[REDACTED]"
+    assert "[REDACTED_PHONE]" in er["notes"]
+    assert "[REDACTED_EMAIL]" in er["notes"]
+    assert "[REDACTED_SSN]" in er["notes"]
+    assert "[REDACTED_CARD]" in er["notes"]
+    assert "bob@clinic.org" not in er["notes"]
+    assert "987-65-4321" not in er["notes"]
+
+    # Nested dict & list recursion
+    assert er["mongo_doc"]["nested_secret"] == "[REDACTED]"
+    assert er["mongo_doc"]["nested_ssn"] == "[REDACTED]"
+    assert "[REDACTED_EMAIL]" in er["mongo_doc"]["nested_note"]
+    assert "nested@example.com" not in er["mongo_doc"]["nested_note"]
+    assert er["mongo_doc"]["contacts"][0]["phone"] == "[REDACTED]"
+    assert er["mongo_doc"]["contacts"][0]["label"] == "home"
+    assert "[REDACTED_EMAIL]" in er["mongo_doc"]["contacts"][1]
+    assert "[REDACTED_CARD]" in er["mongo_doc"]["contacts"][2]["deep"][0]
+    assert er["mongo_doc"]["contacts"][2]["deep"][1] == "safe_tag"
+    assert er["mongo_doc"]["count"] == 42
+
+    # Original rows not mutated
+    assert rows[0]["national_id"] == "NID-998877"
+    assert rows[0]["mongo_doc"]["contacts"][0]["phone"] == "555-111-2222"
+
+    # 4. mask_for_display respects reveal_pii only for Admin
+    admin_user = models.User(
+        email="admin_pii@test.io",
+        full_name="Admin",
+        hashed_password=get_password_hash("Pass123!"),
+        role="Admin",
+        is_active=True,
+        is_verified=True,
+        tenant_id=tenant.id,
+    )
+    viewer_user = models.User(
+        email="viewer_pii@test.io",
+        full_name="Viewer",
+        hashed_password=get_password_hash("Pass123!"),
+        role="Viewer",
+        is_active=True,
+        is_verified=True,
+        tenant_id=tenant.id,
+    )
+
+    masked_default = mask_for_display(rows, pii_columns=pii_cols, user=admin_user, reveal_pii=False)
+    assert masked_default[0]["national_id"] == "[REDACTED]"
+
+    revealed_admin = mask_for_display(rows, pii_columns=pii_cols, user=admin_user, reveal_pii=True)
+    assert revealed_admin[0]["national_id"] == "NID-998877"
+
+    denied_viewer = mask_for_display(rows, pii_columns=pii_cols, user=viewer_user, reveal_pii=True)
+    assert denied_viewer[0]["national_id"] == "[REDACTED]"
+
+    # 5. Backward-compatible wrappers: sql_engine.mask_pii_rows & widget.mask_pii_rows
+    sql_one_arg = sql_mask_pii_rows(rows)
+    assert sql_one_arg[0]["password"] == "[REDACTED]"
+    assert sql_one_arg[0]["ssn"] == "[REDACTED]"
+    assert "[REDACTED_PHONE]" in sql_one_arg[0]["notes"]
+
+    sql_two_arg = sql_mask_pii_rows(["id", "token", "notes"], rows)
+    assert sql_two_arg[0]["token"] == "[REDACTED]"
+    assert "[REDACTED_SSN]" in sql_two_arg[0]["notes"]
+
+    widget_res = widget_mask_pii_rows(rows)
+    assert widget_res[0]["secret"] == "[REDACTED]"
+    assert widget_res[0]["token"] == "[REDACTED]"
+    assert "[REDACTED_PHONE]" in widget_res[0]["notes"]
+    assert "[REDACTED_EMAIL]" in widget_res[0]["notes"]
+
+

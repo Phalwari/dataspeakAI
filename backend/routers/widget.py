@@ -95,17 +95,10 @@ def extract_client_ip(request: Request, trusted_proxies_cfg: Optional[str] = Non
 # PII Column Masking Helper
 # -------------------------------------------------------------
 def mask_pii_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    sensitive_keys = {"password", "hashed_password", "secret", "token", "api_key", "ssn", "salt"}
-    sanitized = []
-    for row in rows:
-        masked_row = {}
-        for k, v in row.items():
-            if any(s in k.lower() for s in sensitive_keys):
-                masked_row[k] = "[REDACTED]"
-            else:
-                masked_row[k] = v
-        sanitized.append(masked_row)
-    return sanitized
+    """Backward-compatible wrapper delegating to ``services.pii_service.mask_pii_rows``."""
+    from services.pii_service import mask_pii_rows as _unified_mask_pii_rows
+
+    return _unified_mask_pii_rows(rows)
 
 
 def call_gemini_api(
