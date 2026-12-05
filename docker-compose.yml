@@ -113,7 +113,40 @@ services:
     volumes:
       - hf_cache:/home/appuser/.cache/huggingface
 
+  mongo:
+    image: mongo:7
+    profiles: ["enterprise-testbed"]
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mariadb:
+    image: mariadb:11
+    profiles: ["enterprise-testbed"]
+    ports:
+      - "3306:3306"
+    environment:
+      MARIADB_ROOT_PASSWORD: ${MARIADB_ROOT_PASSWORD:-dataspeak_root}
+      MARIADB_DATABASE: ${MARIADB_DATABASE:-northstar_ops}
+      MARIADB_USER: ${MARIADB_USER:-dataspeak}
+      MARIADB_PASSWORD: ${MARIADB_PASSWORD:-dataspeak}
+    volumes:
+      - mariadb_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
 volumes:
   postgres_data:
   minio_data:
   hf_cache:
+  mongo_data:
+  mariadb_data:

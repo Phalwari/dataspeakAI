@@ -815,6 +815,8 @@ class ChatResponse(BaseModel):
     revalidation_notices: List[str] = []
     created_at: datetime
 
+from services.engine_trace import EngineTrace  # noqa: E402, F401
+
 class WidgetChatRequest(BaseModel):
     query: str
     session_token: Optional[str] = None

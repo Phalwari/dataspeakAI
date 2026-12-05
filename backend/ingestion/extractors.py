@@ -185,8 +185,79 @@ def extract_pdf_split_router(file_path: str, gemini_api_key: Optional[str] = Non
     doc_pdf.close()
     return content
 
+def _extract_docx_stdlib(file_path: str) -> ExtractedContent:
+    """Stdlib OOXML fallback when python-docx is not installed."""
+    import zipfile
+    import xml.etree.ElementTree as ET
+
+    ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+    content = ExtractedContent()
+    full_text: List[str] = []
+    current_heading: Optional[str] = None
+    table_ref_counter = 1
+
+    with zipfile.ZipFile(file_path, "r") as zf:
+        xml_bytes = zf.read("word/document.xml")
+    root = ET.fromstring(xml_bytes)
+    body = root.find("w:body", ns)
+    if body is None:
+        return content
+
+    for child in body:
+        tag = child.tag.split("}")[-1]
+        if tag == "p":
+            texts = [t.text for t in child.findall(".//w:t", ns) if t.text]
+            para_text = "".join(texts).strip()
+            if not para_text:
+                continue
+            p_style = child.find("./w:pPr/w:pStyle", ns)
+            style_val = p_style.attrib.get(f"{{{ns['w']}}}val", "") if p_style is not None else ""
+            if style_val.lower().startswith("heading"):
+                current_heading = para_text
+                full_text.append(f"\n# {para_text}\n")
+            else:
+                full_text.append(para_text)
+        elif tag == "tbl":
+            raw_table: List[List[str]] = []
+            for tr in child.findall("./w:tr", ns):
+                row_cells: List[str] = []
+                for tc in tr.findall("./w:tc", ns):
+                    cell_texts = [t.text for t in tc.findall(".//w:t", ns) if t.text]
+                    row_cells.append("".join(cell_texts).strip())
+                if row_cells:
+                    raw_table.append(row_cells)
+            html_tbl = table_to_html(raw_table)
+            md_tbl = table_to_markdown(raw_table)
+            if html_tbl:
+                ref_id = f"TABLE_REF_{table_ref_counter:03d}"
+                table_ref_counter += 1
+                content.table_chunks.append(TableBlock(
+                    html_content=html_tbl,
+                    reference_id=ref_id,
+                    page_number=1,
+                    table_index=table_ref_counter - 1,
+                    raw_markdown=md_tbl,
+                ))
+                content.placeholders[ref_id] = html_tbl
+                content.stats.table_count += 1
+                full_text.append(f"\n[[{ref_id}]]\n")
+
+    content.narrative_chunks.append(NarrativeBlock(
+        text="\n".join(full_text),
+        page_number=1,
+        section_heading=current_heading,
+    ))
+    content.stats.total_pages = 1
+    content.stats.pages_processed = 1
+    return content
+
+
 def extract_docx(file_path: str) -> ExtractedContent:
-    import docx
+    try:
+        import docx
+    except ImportError:
+        return _extract_docx_stdlib(file_path)
+
     content = ExtractedContent()
     doc = docx.Document(file_path)
     

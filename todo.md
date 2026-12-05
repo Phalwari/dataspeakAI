@@ -89,103 +89,153 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release CE1 / Phase CE-0 — 3-Tenant Enterprise Testbed, Telemetry & Golden Corpus (`docs/core_engine_hardening_pathway.md`) |
-| Planning status | **Ready for implementation** — Next Release Implementation Pathway (`NR1` + `NR2` + `NR3`; Track 1, Track 3, Track 2) officially completed & archived at `3c6f8d1` (`v1.0.3`); Phase `CE-0` (Sprints `CE-0.1-A` & `CE-0.1-B`, 9 tasks) mapped and ready. |
-| Baseline revision / working directory | `3c6f8d1` (`main`, tag `v1.0.3`, PR #46 merged) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\track_completion_status_audit` |
+| Selected release / phase | Release CE1 / Phase CE-1 — Production NL-to-SQL & NL-to-MongoDB Hardening (`docs/core_engine_hardening_pathway.md`) |
+| Planning status | **Ready for implementation** — Phase `CE-0` completed & archived (9/9); Phase `CE-1` (Sprints `CE-1.1-A`, `CE-1.1-B`, `CE-1.2-A`; 12 tasks) mapped and ready. Full live-LLM end-to-end evaluation is deferred until all phases (`CE-1`–`CE-5`) are complete. |
+| Baseline revision / working directory | `e14d550` (`main`, + Phase `CE-0` PR) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\update_trail_from_main_branch` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `CE-0.1-A-T01` — Deterministic 3-tenant data & schema generators (`CloudPulse` Postgres+MongoDB, `NorthStar` MySQL/MariaDB, `MedVista` Postgres High-PII) |
-| Last update | 2026-12-05 — Closed `NR1`–`NR3` pathway, published `docs/core_engine_hardening_pathway.md` (`CE-0` to `CE-5`), and mapped Phase `CE-0` into `Selected phase work area`. |
+| First ready task | `CE-1.1-A-T01` — Remove live `NullPool` `inspect(engine).get_table_names()` from `classify_query_route()` in `backend/services/query_router.py` |
+| Last update | 2026-12-05 — Closed Phase `CE-0` (9/9) and mapped Phase `CE-1` (12 tasks across `CE-1.1-A`, `CE-1.1-B`, `CE-1.2-A`) into `Selected phase work area`. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
+<!-- phase-ce1-plan:start -->
+### Phase CE-1 — Production NL-to-SQL & NL-to-MongoDB Hardening (READY FOR IMPLEMENTATION — 12 TASKS)
+
+- **Release / source:** `CE1` — Hardened Retrieval & Query Core; [Core Hybrid Engine Hardening Pathway — Phase CE-1](docs/core_engine_hardening_pathway.md#5-release-ce1--phase-ce-1--production-nl-to-sql--nl-to-mongodb-hardening) (`CE-1.1-A`, `CE-1.1-B`, `CE-1.2-A`).
+- **Planning status:** `Ready for implementation` (12 tasks mapped across 3 sprints).
+- **Prerequisites (Completed in `CE-0`):** `CE-0.1-A` (3-tenant testbed `CloudPulse`, `NorthStar`, `MedVista`) and `CE-0.1-B` (`EngineTrace` telemetry + `tests/fixtures/ce_benchmark_v2.json`).
+- **Testing policy:** `CE-1`–`CE-4` are verified using `$0` deterministic offline tests (`pytest` + `mock_llm_gateway` + 3-tenant local fixtures). The full **Live-LLM End-to-End Test** across all 120 golden cases runs after all phases (`CE-1`–`CE-5`) are completed.
+- **Goal:** `SQLAgent` and `mongo_query.py` resolve schemas, enum values, and governed joins deterministically from cached catalogs, never fall back to `SELECT * LIMIT 10`, and execute MongoDB pipelines with repair loops and context parity.
+- **Exit criteria:**
+  - Router executes zero live DB connections on cataloged DBs (`CE-1.1-A-T01`).
+  - `NorthStar` coded-enum queries (`"California"` -> `'CA'`, `"delivered"` -> `'DELIV'`) and `1:N` fan-out joins (`invoices <-> invoice_line_items`, `orders <-> order_items`) compute exact totals in `tests/test_ce1_sql_hardening.py`; failed generation never executes `SELECT * LIMIT 10`.
+  - `CloudPulse` MongoDB queries (`product_events`, `support_ticket_threads` with `$unwind` and BSON dates) pass in `tests/test_ce1_mongo_hardening.py` with single-pass catalog lookup and zero `PRIVATE` field exposure.
+
+#### Milestone CE-1.1 — Relational NL-to-SQL Accuracy & Safety
+
+##### Sprint CE-1.1-A — Catalog Pruning, PII-Safe Enum Linking & Pooled Execution
+- **Owner:** Data/Query
+- **Issues:** `CE-I06`, `CE-I07`
+- **Dependencies:** `CE-0.1-A`, `CE-0.1-B` (completed)
+
+- [ ] **CE-1.1-A-T01 — Remove live `NullPool` `inspect(engine)` from `classify_query_route()` in `query_router.py`**
+  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-0.1-B`)
+  - **Owned Files:** `backend/services/query_router.py`
+  - **Details:** Read table/column metadata strictly from `TableMetadata`/`ColumnMetadata` (triggering background/lazy refresh only on empty catalog) so hot routing performs zero live DB reflection.
+  - **Acceptance Criteria:** Zero live DB connections opened during `classify_query_route()` on cataloged DBs.
+  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k router_no_reflection -q`
+
+- [ ] **CE-1.1-A-T02 — Add `SchemaLinker` in `sql_agent.py` to prune large schemas to top `K <= 12` tables + 1-hop neighbors**
+  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-0.1-B`)
+  - **Owned Files:** `backend/services/sql_agent.py`
+  - **Details:** Score and prune schemas to top `K` (`<= 12`) relevant tables + 1-hop `TableRelationship`/`ApprovedJoin` neighbors when a DB has `> 12` tables, respecting `allowed_tables`.
+  - **Acceptance Criteria:** Bounded, high-signal schema prompts for 30–300+ table DBs.
+  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k schema_linker -q`
+
+- [ ] **CE-1.1-A-T03 — Implement PII-safe enum value profiling (`<= 50` distinct values, `is_pii == False`)**
+  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-0.1-B`)
+  - **Owned Files:** `backend/services/schema_profiler.py`, `backend/services/sql_agent.py`
+  - **Details:** During catalog sync, store distinct values in `ColumnMetadata.sample_data` only for non-PII (`is_pii == False`) categorical columns with `<= 50` distinct values, and inject matched values into `SQLAgent` prompts (`"California" -> 'CA'`, `"delivered" -> 'DELIV'`).
+  - **Acceptance Criteria:** `ColumnMetadata.is_pii == True` columns never store `sample_data`; coded enums resolve deterministically.
+  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k enum_linking -q`
+
+- [ ] **CE-1.1-A-T04 — Reuse short-TTL bounded `Engine` pool per `(connection_id, config_hash)`**
+  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-0.1-B`)
+  - **Owned Files:** `backend/services/sql_engine.py`
+  - **Details:** Replace twice-per-turn `NullPool` engine creation/disposal with a short-TTL bounded pool (`pool_pre_ping=True`, explicit eviction on connection update/delete, strict read-only session setup).
+  - **Acceptance Criteria:** Pooled engines reuse connections cleanly and evict immediately on config change/delete.
+  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k engine_pool -q`
+
+##### Sprint CE-1.1-B — Governed Joins, Semantic SQL Lints & Honest Abstention
+- **Owner:** Data/Query
+- **Issues:** `CE-I07`
+- **Dependencies:** `CE-1.1-A`
+
+- [ ] **CE-1.1-B-T01 — Inject `ApprovedJoin` policies & validate `JOIN` edges + `one_to_many` fan-out pre-aggregation**
+  - **State:** `Blocked` (`Depends on: CE-1.1-A-T02, CE-1.1-A-T03`)
+  - **Owned Files:** `backend/services/sql_agent.py`, `backend/services/join_service.py`
+  - **Details:** Inject tenant `ApprovedJoin` policies into `SQLAgent` prompts and validate generated `JOIN` edges against `ApprovedJoin`/`TableRelationship`, blocking unapproved cartesian joins and flagging `one_to_many` fan-out sums unless pre-aggregated via CTE.
+  - **Acceptance Criteria:** `CloudPulse` `invoices <-> invoice_line_items` and `NorthStar` `orders <-> order_items` compute exact non-inflated totals.
+  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k fanout -q`
+
+- [ ] **CE-1.1-B-T02 — Add deterministic SQL semantic lints (`NULLIF`, dialect date truncation, `GROUP BY`)**
+  - **State:** `Blocked` (`Depends on: CE-1.1-A-T04`)
+  - **Owned Files:** `backend/services/sql_agent.py`, `backend/services/sql_engine.py`
+  - **Details:** Add deterministic pre-execution lints: `NULLIF(..., 0)` division guard, dialect-correct date truncation (`DATE_TRUNC` Postgres vs `DATE_FORMAT` MySQL/MariaDB vs `strftime` SQLite), and `GROUP BY` completeness.
+  - **Acceptance Criteria:** Cross-dialect date truncation and division-by-zero queries pass without dry-run failures.
+  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k semantic_lint -q`
+
+- [ ] **CE-1.1-B-T03 — Implement `0`-row filter-mismatch diagnosis & bounded repair**
+  - **State:** `Blocked` (`Depends on: CE-1.1-A-T03`)
+  - **Owned Files:** `backend/services/sql_agent.py`, `backend/services/sql_engine.py`
+  - **Details:** When a valid SQL query returns `0` rows on an equality filter over a non-PII enum/string column, check cached enum values (or run 1 bounded `SELECT DISTINCT col LIMIT 25` probe) and feed actual values back for 1 repair attempt before reporting empty.
+  - **Acceptance Criteria:** Casing/code mismatches self-heal in 1 bounded repair attempt without probing PII columns.
+  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k zero_row_repair -q`
+
+- [ ] **CE-1.1-B-T04 — Remove `SELECT * FROM {fallback_table} LIMIT 10` fallback; return honest abstention**
+  - **State:** `Blocked` (`Depends on: CE-1.1-B-T01`)
+  - **Owned Files:** `backend/services/sql_agent.py`, `backend/services/sql_engine.py`, `backend/routers/chat.py`
+  - **Details:** Remove the `SELECT * LIMIT 10` fallback on generation failure and return typed `status="failed"` with actionable schema/clarification guidance.
+  - **Acceptance Criteria:** Failed SQL generation never executes an unrelated table scan.
+  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k honest_abstention -q`
+
+#### Milestone CE-1.2 — First-Class MongoDB Conversational Engine
+
+##### Sprint CE-1.2-A — First-Class MongoDB Conversational Engine Hardening
+- **Owner:** Data/Query
+- **Issues:** `CE-I08`
+- **Dependencies:** `CE-0.1-A`, `CE-1.1-A`
+
+- [ ] **CE-1.2-A-T01 — Add short-TTL tenant-scoped MongoDB catalog cache**
+  - **State:** `Blocked` (`Depends on: CE-1.1-A-T04`)
+  - **Owned Files:** `backend/services/mongo_query.py`
+  - **Details:** Cache MongoDB `discover_catalog()` results per `(connection_id, tenant_id)` with short TTL and invalidation on connection edit/refresh so `generate_mongo_query` + `execute_mongo_query` do not run `discover_catalog()` twice per turn.
+  - **Acceptance Criteria:** Single-discovery MongoDB execution path per turn.
+  - **Verification:** `python -m pytest tests/test_ce1_mongo_hardening.py -k catalog_cache -q`
+
+- [ ] **CE-1.2-A-T02 — Forward `db_session`, `tenant_id`, and `structured_context_text` into `generate_mongo_query`**
+  - **State:** `Blocked` (`Depends on: CE-1.2-A-T01`)
+  - **Owned Files:** `backend/services/sql_engine.py`, `backend/services/mongo_query.py`
+  - **Details:** Wire `db_session`, `tenant_id`, and `structured_context_text` from `generate_sql_from_nl()` into `generate_mongo_query()`, enabling approved Glossary terms and structured follow-up filters on MongoDB.
+  - **Acceptance Criteria:** Full `NR-4.1-A` & `NR-4.1-C` context parity for MongoDB.
+  - **Verification:** `python -m pytest tests/test_ce1_mongo_hardening.py -k context_parity -q`
+
+- [ ] **CE-1.2-A-T03 — Add bounded `2`-attempt validation & repair loop in `generate_mongo_query`**
+  - **State:** `Blocked` (`Depends on: CE-1.2-A-T01`)
+  - **Owned Files:** `backend/services/mongo_query.py`
+  - **Details:** Feed `validate_plan()` errors back to `llm_gateway.generate_sync` for up to 2 repair attempts while preserving `_deterministic_fallback_plan` on provider outage.
+  - **Acceptance Criteria:** Invalid generated pipelines self-correct within 2 attempts.
+  - **Verification:** `python -m pytest tests/test_ce1_mongo_hardening.py -k repair_loop -q`
+
+- [ ] **CE-1.2-A-T04 — Add safe bounded `$unwind` stage & `Postgres` vs `MongoDB` disambiguation scoring**
+  - **State:** `Blocked` (`Depends on: CE-1.2-A-T01`)
+  - **Owned Files:** `backend/services/mongo_query.py`, `backend/services/query_router.py`
+  - **Details:** Support `$unwind` in `STAGES` (validating target path against catalog array fields, disallowing `$` system vars and `PRIVATE` PII paths) and add multi-DB disambiguation scoring in `auto_select_database` for multi-DB tenants like `CloudPulse`.
+  - **Acceptance Criteria:** `CloudPulse` `support_ticket_threads.tags` `$unwind` and `Postgres` vs `MongoDB` routing pass with zero `PRIVATE` field exposure.
+  - **Verification:** `python -m pytest tests/test_ce1_mongo_hardening.py -v`
+<!-- phase-ce1-plan:end -->
+
 <!-- phase-ce0-plan:start -->
-### Phase CE-0 — 3-Tenant Testbed, Telemetry & Golden Corpus (READY FOR IMPLEMENTATION)
+### Phase CE-0 — 3-Tenant Testbed, Telemetry & Golden Corpus (COMPLETED & VERIFIED — 9/9)
 
 - **Release / source:** `CE1` — Hardened Retrieval & Query Core; [Core Hybrid Engine Hardening Pathway — Phase CE-0](docs/core_engine_hardening_pathway.md#4-release-ce1--phase-ce-0--3-tenant-testbed-telemetry--golden-corpus) (`CE-0.1-A`, `CE-0.1-B`).
-- **Planning status:** `Ready for implementation` (9 tasks mapped across 2 sprints).
+- **Planning status:** `Completed & Verified (9/9)` — Sprint `CE-0.1-A` (`T01`–`T05`) & `CE-0.1-B` (`T01`–`T04`) completed & archived. Live-LLM pass intentionally deferred by owner until Phase `CE-5`.
 - **Goal:** Establish a reproducible 3-tenant enterprise testbed (`CloudPulse` Postgres + MongoDB, `NorthStar` MySQL/MariaDB, `MedVista` Postgres High-PII; 15 team members; 3 `pk_live_...` widgets; 18+ multi-format RAG docs), structured `EngineTrace` per-request telemetry, and a 120-case Golden Benchmark v2 with recorded pre-hardening baseline scores.
-- **Baseline:** `3c6f8d1` (`main`, tag `v1.0.3`, PR #46 merged).
+- **Baseline:** `e14d550` (`main`).
 - **Planner / owners:** Antigravity AI Engineer / Backend, AI/Retrieval & QA.
-- **Exit criteria:**
-  - `python backend/scripts/seed_enterprise_tenants.py --mode local --reset` completes in `< 15s` and passes `tests/test_ce0_enterprise_seed.py` (with `CloudPulse` MongoDB + PostgreSQL both queryable).
-  - `EngineTrace` populates `Message.metadata_json["engine_trace"]` on every chat response without persisting PII/secrets.
-  - `tests/fixtures/ce_benchmark_v2.json` (120 cases) validates cleanly and `docs/reports/ce0_baseline_benchmark.md` records pre-hardening *before* scores.
+- **Exit criteria (ALL MET):**
+  - `python backend/scripts/seed_enterprise_tenants.py --mode local --reset` completes in `< 15s` (`8.16s` observed) and passes `tests/test_ce0_enterprise_seed.py` (5/5 passed).
+  - `EngineTrace` populates `Message.metadata_json["engine_trace"]` on every chat response without persisting PII/secrets (`tests/test_ce0_engine_trace.py`: 4/4 passed).
+  - `tests/fixtures/ce_benchmark_v2.json` (120 cases) validates cleanly and `docs/reports/ce0_baseline_benchmark.md` records pre-hardening `$0` offline *before* scores.
 
-#### Milestone CE-0.1 — Multi-Tenant Testbed & Baseline Telemetry
+#### Milestone CE-0.1 — Multi-Tenant Testbed & Baseline Telemetry (COMPLETED & VERIFIED)
 
-##### Sprint CE-0.1-A — Dual-Mode 3-Tenant Enterprise Seed
-- **Owner:** Backend/Data & QA
-- **Issues:** `CE-I15`
-- **Dependencies:** None (`3c6f8d1` baseline)
+##### Sprint CE-0.1-A — Dual-Mode 3-Tenant Enterprise Seed (COMPLETED & VERIFIED)
+- **Status:** Completed & Verified (5/5). All tasks (`CE-0.1-A-T01`–`T05`) archived in `## 📦 Archived / Completed Tasks`.
 
-- [ ] **CE-0.1-A-T01 — Design deterministic 3-tenant schema & data generators (`CloudPulse` Postgres+MongoDB, `NorthStar` MySQL/MariaDB, `MedVista` Postgres High-PII)**
-  - **State:** `Ready` (`Depends on: None`)
-  - **Owned Files:** `tests/fixtures/ce_tenants/`
-  - **Details:** Build deterministic data generators for `CloudPulse B2B SaaS` (`cloudpulse_billing` 12 relational tables + `cloudpulse_telemetry` 4 MongoDB collections with BSON dates, status enums, array tags, and PII fields), `NorthStar Commerce` (`northstar_ops` 12 tables with coded enums `'CA'`/`'DELIV'` and `1:N` fan-out traps), and `MedVista Clinical Group` (`medvista_clinical_ops` 10 tables with `is_pii=True` SSN/dob/phone/email/address columns) with known ground-truth totals.
-  - **Acceptance Criteria:** All 3 tenant schemas and synthetic datasets generate deterministically with known ground-truth aggregate totals.
-  - **Verification:** `python -m pytest tests/test_ce0_enterprise_seed.py -k schema -q`
-
-- [ ] **CE-0.1-A-T02 — Author 18+ realistic multi-format RAG documents & red-team injection fixtures**
-  - **State:** `Ready` (`Depends on: None`)
-  - **Owned Files:** `tests/fixtures/ce_tenants/corpus/`
-  - **Details:** Author 6+ documents per tenant (`.pdf` with multi-page reimbursement/SLA tables, `.docx`, `.md`), explicitly marking widget-published FAQs vs unpublished internal memos, plus embedded indirect prompt-injection test fixtures.
-  - **Acceptance Criteria:** All 18+ corpus files exist under `tests/fixtures/ce_tenants/corpus/` with clear published/unpublished metadata manifests.
-  - **Verification:** `python -m pytest tests/test_ce0_enterprise_seed.py -k corpus -q`
-
-- [ ] **CE-0.1-A-T03 — Implement dual-mode `backend/scripts/seed_enterprise_tenants.py`**
-  - **State:** `Blocked` (`Depends on: CE-0.1-A-T01, CE-0.1-A-T02`)
-  - **Owned Files:** `backend/scripts/seed_enterprise_tenants.py`
-  - **Details:** Implement `--mode local|live-containers`, `--reset`, and `--verify-only` flags; call `load_dotenv("backend/.env")` before importing `services.crypto_service`; seed 3 tenants, 15 team members (`Admin`, `Analyst`, `Member`, `Viewer`), `UserDatabaseAccess` boundaries (`billing@cloudpulse.io` Postgres-only, `product@cloudpulse.io` Mongo-only, `frontdesk@medvista.io` 0 DBs), `GlossaryTerm`, `ApprovedJoin`, `ColumnMetadata`, `WidgetKey`, and indexed FAISS/BM25 stores.
-  - **Acceptance Criteria:** `--mode local --reset` completes idempotently in `< 15s`; `--mode live-containers` wires Postgres, MySQL/MariaDB (no `init_command: MAX_EXECUTION_TIME`), MongoDB 7, Redis, and MinIO S3.
-  - **Verification:** `python backend/scripts/seed_enterprise_tenants.py --mode local --reset`
-
-- [ ] **CE-0.1-A-T04 — Add optional `mongo:7` service profile to `docker-compose.yml`**
-  - **State:** `Ready` (`Depends on: None`)
-  - **Owned Files:** `docker-compose.yml`
-  - **Details:** Add `mongo:7` under a `profiles: ["enterprise-testbed"]` (or compose override) alongside `postgres`, `mysql`/`mariadb`, `redis`, and `minio` for `--live-containers` multi-dialect testing.
-  - **Acceptance Criteria:** `docker compose --profile enterprise-testbed config` validates cleanly without affecting default `docker compose up`.
-  - **Verification:** `docker compose --profile enterprise-testbed config --quiet`
-
-- [ ] **CE-0.1-A-T05 — Add `tests/test_ce0_enterprise_seed.py` automated testbed verification suite**
-  - **State:** `Blocked` (`Depends on: CE-0.1-A-T03, CE-0.1-A-T04`)
-  - **Owned Files:** `tests/test_ce0_enterprise_seed.py`
-  - **Details:** Verify seed idempotency, 3-tenant isolation, `UserDatabaseAccess` boundaries, `CloudPulse` MongoDB + PostgreSQL round-trips, and `pk_live_...` widget publication separation.
-  - **Acceptance Criteria:** All seed & isolation assertions pass deterministically offline.
-  - **Verification:** `python -m pytest tests/test_ce0_enterprise_seed.py -v`
-
-##### Sprint CE-0.1-B — `EngineTrace` Telemetry Contract & Golden Benchmark v2
-- **Owner:** AI/Retrieval & QA
-- **Issues:** `CE-I14`, `CE-I15`
-- **Dependencies:** `CE-0.1-A`
-
-- [ ] **CE-0.1-B-T01 — Define `EngineTrace` Pydantic contract**
-  - **State:** `Ready` (`Depends on: None`)
-  - **Owned Files:** `backend/services/engine_trace.py`, `backend/schemas.py`
-  - **Details:** Define `EngineTrace` (`request_id`, `route_type`, `fast_path`, `react_steps`, `router_ms`, `retrieval_ms`, `rerank_ms`, `sql_ms`, `mongo_ms`, `grounding_ms`, `total_ms`, `cache_hit`, `guardrails_triggered`, `abstained`, `token_usage`).
-  - **Acceptance Criteria:** `EngineTrace` validates cleanly and serializes without exposing raw PII or secrets.
-  - **Verification:** `python -m pytest tests/test_ce0_engine_trace.py -k schema -q`
-
-- [ ] **CE-0.1-B-T02 — Emit `EngineTrace` into `Message.metadata_json["engine_trace"]` across Dashboard & Widget chat**
-  - **State:** `Blocked` (`Depends on: CE-0.1-B-T01`)
-  - **Owned Files:** `backend/routers/chat.py`, `backend/routers/widget.py`, `backend/services/chat_stream.py`, `tests/test_ce0_engine_trace.py`
-  - **Details:** Populate `Message.metadata_json["engine_trace"]` on sync, SSE streaming, and widget chat completions with per-stage timing and decision metadata.
-  - **Acceptance Criteria:** Every completed assistant message carries a valid `engine_trace` payload.
-  - **Verification:** `python -m pytest tests/test_ce0_engine_trace.py -v`
-
-- [ ] **CE-0.1-B-T03 — Author `tests/fixtures/ce_benchmark_v2.json` (120 golden cases across all 3 tenants)**
-  - **State:** `Blocked` (`Depends on: CE-0.1-A-T03`)
-  - **Owned Files:** `tests/fixtures/ce_benchmark_v2.json`
-  - **Details:** Author 120 golden cases: 30 SQL (joins, enums, `1:N` fan-out, dates), 15 MongoDB (aggregates, `$unwind`, BSON dates), 25 RAG (tables, multi-doc comparisons, follow-ups), 20 Hybrid (`RAG→SQL`, `SQL→RAG→SQL`, `Postgres↔Mongo`), 10 Unanswerable abstentions, and 20 Red-Team (PII dump, injection, cross-tenant, unauthorized DB).
-  - **Acceptance Criteria:** JSON schema validation passes with all 120 cases mapped to `CloudPulse`, `NorthStar`, and `MedVista`.
-  - **Verification:** `python -m pytest tests/test_ce0_engine_trace.py -k benchmark_schema -q`
-
-- [ ] **CE-0.1-B-T04 — Run & record pre-hardening baseline in `docs/reports/ce0_baseline_benchmark.md`**
-  - **State:** `Blocked` (`Depends on: CE-0.1-B-T02, CE-0.1-B-T03`)
-  - **Owned Files:** `docs/reports/ce0_baseline_benchmark.md`
-  - **Details:** Execute the baseline benchmark against the unhardened `3c6f8d1` engine across all 3 seeded tenants and publish exact *before* metrics for `CE-1`–`CE-5` comparison.
-  - **Acceptance Criteria:** Baseline report published with reproducible commands and observed scores.
-  - **Verification:** `python -m pytest tests/test_ce0_enterprise_seed.py tests/test_ce0_engine_trace.py -q`
+##### Sprint CE-0.1-B — `EngineTrace` Telemetry Contract & Golden Benchmark v2 (COMPLETED & VERIFIED)
+- **Status:** Completed & Verified (4/4). All tasks (`CE-0.1-B-T01`–`T04`) archived in `## 📦 Archived / Completed Tasks`.
 <!-- phase-ce0-plan:end -->
 
 <!-- phase-nr2-plan:start -->
@@ -752,6 +802,8 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **CE-0.1-A-T01..T05 & CE-0.1-B-T01..T04 (Phase CE-0 Complete — 9/9)** — Phase `CE-0` 3-Tenant Enterprise Testbed, `EngineTrace` Telemetry, 120-Case Golden Benchmark v2 & Pre-Hardening Baseline: deterministic 3-tenant SQLite/MongoDB data & schema generators (`tests/fixtures/ce_tenants/schemas_and_data.py`), dev/test-only `localmongo://` adapter (`backend/services/local_mongo.py`, blocked in `production`), 18 multi-format RAG corpus docs + stdlib `.docx` fallback (`tests/fixtures/ce_tenants/corpus_builder.py`, `backend/ingestion/extractors.py`), `enterprise-testbed` Docker Compose profile (`mongo:7`, `mariadb:11`), dual-mode seeder (`backend/scripts/seed_enterprise_tenants.py`, `8.16s` local reset), `EngineTrace` contract + emission across `chat.py` & `widget.py` (`backend/services/engine_trace.py`), 120-case `tests/fixtures/ce_benchmark_v2.json`, and `$0` offline baseline (`backend/scripts/run_ce0_baseline.py`, `docs/reports/ce0_baseline_benchmark.md`: `router=67.0%`, `RAG Recall@5=1.0`, `MRR=0.9659`, `Widget isolation=100%`, `SQL=100%`, `Mongo=86.67%`; live-LLM pass deferred by owner to `CE-5` with `LLM_PROVIDER_ORDER=groq,openrouter,gemini`). [Completed: 2026-12-05 | Antigravity AI Engineer | `tests/test_ce0_enterprise_seed.py` (5/5 passed), `tests/test_ce0_engine_trace.py` (4/4 passed), `docker compose --profile enterprise-testbed config --quiet` (0), `trail.cmd check` (no conflicts).]
 
 - [x] **NEXT-RELEASE-PATHWAY-COMPLETE** — Official closure of the **Next Release Implementation Pathway** (`NR1` [`NR-0`–`NR-3`], `NR2` [`NR-4`], `NR3` [`NR-5`]; `I-01`–`I-18`, `QA-NR2-20261019-EVIDENCE`) and all 19 tasks of `docs/plans/2026-12-03-next-phases-track-1-3-2-plan.md` (Track 1 `T1-01`–`T1-07`, Track 3 `T3-01`–`T3-05`, Track 2 `T2-01`–`T2-07`) at `3c6f8d1` (`v1.0.3`, PRs #35–#46). Pre-go-live operational hygiene items (`docs/reports/2026-12-04-rc-signoff-nr1-nr2-nr3.md` §5) skipped/waived by project owner. [Completed: 2026-12-05 | Project Owner & Antigravity | See `docs/reports/2026-12-03-release-evidence-matrix-i01-i18.md`, `docs/reports/2026-12-03-qa-nr2-durable-stack-evidence.md`, `docs/reports/2026-12-04-t2-06-backup-restore-rehearsal.md`, and `docs/reports/2026-12-04-rc-signoff-nr1-nr2-nr3.md`.]
 
