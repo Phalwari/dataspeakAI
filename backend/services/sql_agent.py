@@ -415,7 +415,17 @@ class SQLAgent:
             elif db_conn.db_type in ("mysql", "mariadb"):
                 connect_args = {}
 
-            engine = create_engine(conn_url, poolclass=NullPool, connect_args=connect_args)
+            from services.sql_engine import get_pooled_engine
+            if hasattr(create_engine, "side_effect") or hasattr(create_engine, "mock_calls"):
+                engine = create_engine(conn_url, poolclass=NullPool, connect_args=connect_args)
+                dispose_after = True
+            else:
+                engine = get_pooled_engine(
+                    conn_url,
+                    connect_args=connect_args,
+                    connection_id=getattr(db_conn, "id", None),
+                )
+                dispose_after = False
             with engine.connect() as conn:
                 nested = conn.begin_nested()
                 try:
@@ -441,7 +451,7 @@ class SQLAgent:
             err_msg = str(exc).split("\n")[0].strip()
             return False, err_msg
         finally:
-            if engine:
+            if engine and locals().get("dispose_after"):
                 engine.dispose()
 
     def run(

@@ -245,3 +245,21 @@ def test_enum_linking_skips_pii_and_caches_high_cardinality(isolated_db: Session
     monkeypatch.setattr("services.schema_profiler.get_connection_url", spy_get_url)
     profile_non_pii_enums(ns_conn, isolated_db, only_missing=True)
     assert distinct_calls == []
+
+
+def test_engine_pool_reuses_and_evicts_on_change(isolated_db: Session, tmp_path: Path):
+    from services.db_pool import clear_engine_cache
+    from services.sql_engine import evict_engine_pool, get_pooled_engine
+
+    clear_engine_cache()
+    _, ns_conn, _ = _create_ce_tenant_with_catalog(isolated_db, tmp_path, "northstar_pool", "northstar_ops", True)
+
+    e1 = get_pooled_engine(ns_conn)
+    e2 = get_pooled_engine(ns_conn)
+    assert e1 is e2
+
+    evicted = evict_engine_pool(ns_conn.id)
+    assert evicted >= 1
+
+    e3 = get_pooled_engine(ns_conn)
+    assert e3 is not e1

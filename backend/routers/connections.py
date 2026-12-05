@@ -244,6 +244,8 @@ def delete_connection(
     old_url = DatabaseConnectionFactory.get_connection_url(c)
     if old_url:
         invalidate_engine(old_url)
+    from services.sql_engine import evict_engine_pool
+    evict_engine_pool(connection_id)
     db.delete(c)
     db.commit()
     return {"message": "Database connection deleted successfully", "id": connection_id}
@@ -279,6 +281,8 @@ def update_connection(
     db.commit()
     if old_url:
         invalidate_engine(old_url)
+    from services.sql_engine import evict_engine_pool
+    evict_engine_pool(connection_id)
     db.refresh(c)
     return schemas.DatabaseConnectionResponse.model_validate(c)
 

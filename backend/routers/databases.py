@@ -193,6 +193,8 @@ def delete_database(
     old_url = DatabaseConnectionFactory.get_connection_url(db_conn)
     if old_url:
         invalidate_engine(old_url)
+    from services.sql_engine import evict_engine_pool
+    evict_engine_pool(db_id)
     db.delete(db_conn)
     db.commit()
     return {"message": "Database deleted successfully"}

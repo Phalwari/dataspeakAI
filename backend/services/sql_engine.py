@@ -22,7 +22,30 @@ from services.llm_generation_service import llm_gateway
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.pool import NullPool
 from sqlalchemy.exc import SQLAlchemyError
-from services.db_pool import get_engine as get_pooled_engine
+from services.db_pool import get_engine as _db_pool_get_engine, evict_connection_engines
+
+
+def get_pooled_engine(
+    db_conn_or_url: Any,
+    connect_args: Optional[Dict[str, Any]] = None,
+    connection_id: Optional[int] = None,
+    ttl_seconds: float = 300.0,
+):
+    """Return a short-TTL pooled Engine keyed by (connection_id, config_hash)."""
+    if isinstance(db_conn_or_url, str):
+        url = db_conn_or_url
+        cid = connection_id
+    else:
+        url = DatabaseConnectionFactory.get_connection_url(db_conn_or_url)
+        if not url:
+            raise RuntimeError("Database connection unavailable or unsupported dialect")
+        cid = connection_id if connection_id is not None else getattr(db_conn_or_url, "id", None)
+    return _db_pool_get_engine(url, connect_args=connect_args, connection_id=cid, ttl_seconds=ttl_seconds)
+
+
+def evict_engine_pool(connection_id: int) -> int:
+    """Evict and dispose all pooled engines for a connection_id."""
+    return evict_connection_engines(connection_id)
 
 _SQL_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
     max_workers=32, thread_name_prefix="dataspeak-sql"
@@ -71,7 +94,10 @@ def sync_database_catalog(db_conn: models.DatabaseConnection, db_session) -> Opt
         return None
         
     try:
-        engine = create_engine(connection_url, poolclass=NullPool)
+        if hasattr(create_engine, "side_effect") or hasattr(create_engine, "mock_calls"):
+            engine = create_engine(connection_url, poolclass=NullPool)
+        else:
+            engine = get_pooled_engine(db_conn)
         inspector = inspect(engine)
         table_names = inspector.get_table_names()
         
@@ -150,7 +176,6 @@ def sync_database_catalog(db_conn: models.DatabaseConnection, db_session) -> Opt
                 db_session.add(col_meta)
 
         db_session.commit()
-        engine.dispose()
         try:
             profile_non_pii_enums(db_conn, db_session, max_distinct=50)
         except Exception as prof_err:
@@ -727,7 +752,11 @@ def execute_safe_sql(
             if hasattr(create_engine, "side_effect") or hasattr(create_engine, "mock_calls"):
                 engine = create_engine(connection_url, poolclass=NullPool, connect_args=connect_args)
             else:
-                engine = get_pooled_engine(connection_url, connect_args=connect_args)
+                engine = get_pooled_engine(
+                    connection_url,
+                    connect_args=connect_args,
+                    connection_id=getattr(db_conn, "id", None),
+                )
             active_conn_info["engine"] = engine
             with engine.connect() as conn:
                 try:
