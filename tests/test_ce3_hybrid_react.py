@@ -245,3 +245,245 @@ def test_chat_request_deep_analysis_schema():
 
     deep_req = schemas.ChatRequest(query="test", deep_analysis=True)
     assert deep_req.deep_analysis is True
+
+
+def _get_tenant_user(db, tenant_id: int) -> models.User:
+    user = db.query(models.User).filter(models.User.tenant_id == tenant_id).first()
+    assert user is not None, f"Missing seeded user for tenant {tenant_id}"
+    return user
+
+
+def test_orchestrator_cloudpulse_rag_to_sql(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-B-T01: CloudPulse 2-step RAG -> SQL ReAct loop with on_step events."""
+    from services.hybrid_agent_service import HybridAgentOrchestrator
+    from services.llm_generation_service import llm_gateway
+    import routers.chat as chat_router
+    import services.sql_engine as sql_engine
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    cloudpulse = tenants["cloudpulse"]
+    user = _get_tenant_user(isolated_db, cloudpulse.id)
+    doc = isolated_db.query(models.Document).filter(models.Document.tenant_id == cloudpulse.id).first()
+
+    planner_responses = iter([
+        json.dumps({
+            "action": "tool",
+            "tool": "search_knowledge_base",
+            "args": {"query": "Enterprise SLA credit table", "top_k": 3},
+            "thought": "Look up Enterprise SLA credit policy first",
+        }),
+        json.dumps({
+            "action": "tool",
+            "tool": "query_structured_source",
+            "args": {"question": "List P1 sla_incidents and invoice credits"},
+            "thought": "Query sla_incidents and invoices in CloudPulse DB",
+        }),
+        json.dumps({
+            "action": "finish",
+            "thought": "Have SLA policy and DB rows",
+        }),
+    ])
+
+    monkeypatch.setattr(
+        llm_gateway,
+        "generate_sync",
+        lambda *args, **kwargs: next(planner_responses),
+    )
+    monkeypatch.setattr(
+        chat_router,
+        "retrieve_rag_chunks",
+        lambda query, tenant_id, db, top_k=5, **kwargs: [
+            {
+                "id": "cp_sla_1",
+                "content": "Enterprise SLA Policy: P1 incidents (<99.9% uptime) qualify for a 25% monthly invoice credit.",
+                "score": 0.92,
+                "metadata": {
+                    "source": doc.name if doc else "Enterprise_SLA_Policy.pdf",
+                    "page_number": 1,
+                    "content_type": "text",
+                    "document_id": doc.id if doc else 1,
+                    "chunk_id": 101,
+                },
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        sql_engine,
+        "generate_sql_from_nl",
+        lambda db_conn, user_question, **kwargs: {
+            "sql": "SELECT id, severity, downtime_minutes FROM sla_incidents LIMIT 10",
+            "explanation": "Lists SLA incidents.",
+            "status": "success",
+            "attempts": 1,
+        },
+    )
+
+    events = []
+    orch = HybridAgentOrchestrator(max_steps=4, deadline_seconds=20.0)
+    result = orch.run(
+        query="Which P1 SLA incidents qualify for invoice credits?",
+        tenant_id=cloudpulse.id,
+        db=isolated_db,
+        current_user=user,
+        on_step=lambda ev: events.append(ev),
+    )
+
+    assert len(result.steps) == 2
+    assert result.steps[0].tool == "search_knowledge_base"
+    assert result.steps[1].tool == "query_structured_source"
+    assert len(result.retrieved_chunks) >= 1
+    assert len(result.sql_results) >= 1
+    assert result.truncated is False
+    assert any(ev.get("status") == "running" for ev in events)
+    assert any(ev.get("status") == "completed" for ev in events)
+
+
+def test_orchestrator_northstar_sql_to_rag_to_sql(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-B-T01: NorthStar 3-step SQL -> RAG -> SQL ReAct loop populates Dual Grounding evidence."""
+    from services.hybrid_agent_service import HybridAgentOrchestrator
+    from services.llm_generation_service import llm_gateway
+    import routers.chat as chat_router
+    import services.sql_engine as sql_engine
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    northstar = tenants["northstar"]
+    user = _get_tenant_user(isolated_db, northstar.id)
+    doc = isolated_db.query(models.Document).filter(models.Document.tenant_id == northstar.id).first()
+
+    planner_responses = iter([
+        json.dumps({
+            "action": "tool",
+            "tool": "query_structured_source",
+            "args": {"question": "Get Q3 APAC shipping revenue"},
+            "thought": "Check Q3 APAC revenue first",
+        }),
+        json.dumps({
+            "action": "tool",
+            "tool": "search_knowledge_base",
+            "args": {"query": "APAC supplier penalty terms", "top_k": 3},
+            "thought": "Check supplier penalty clauses in docs",
+        }),
+        json.dumps({
+            "action": "tool",
+            "tool": "query_structured_source",
+            "args": {"question": "Get delayed APAC shipments"},
+            "thought": "Check delayed APAC shipments for penalty applicability",
+        }),
+        json.dumps({
+            "action": "finish",
+            "thought": "All evidence gathered",
+        }),
+    ])
+
+    sql_queries = iter([
+        "SELECT id, region, total_amount FROM orders LIMIT 10",
+        "SELECT id, carrier, delivery_status, delay_days FROM shipments LIMIT 10",
+    ])
+
+    monkeypatch.setattr(
+        llm_gateway,
+        "generate_sync",
+        lambda *args, **kwargs: next(planner_responses),
+    )
+    monkeypatch.setattr(
+        chat_router,
+        "retrieve_rag_chunks",
+        lambda query, tenant_id, db, top_k=5, **kwargs: [
+            {
+                "id": "ns_sup_1",
+                "content": "APAC Supplier SLA: Delays exceeding 48 hours incur a 5% carrier penalty.",
+                "score": 0.89,
+                "metadata": {
+                    "source": doc.name if doc else "NorthStar_Supplier_SLA.pdf",
+                    "page_number": 2,
+                    "content_type": "text",
+                    "document_id": doc.id if doc else 1,
+                    "chunk_id": 201,
+                },
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        sql_engine,
+        "generate_sql_from_nl",
+        lambda db_conn, user_question, **kwargs: {
+            "sql": next(sql_queries),
+            "explanation": "NorthStar query.",
+            "status": "success",
+            "attempts": 1,
+        },
+    )
+
+    orch = HybridAgentOrchestrator(max_steps=4, deadline_seconds=20.0)
+    result = orch.run(
+        query="Why did Q3 APAC shipping revenue drop and which supplier penalty applies?",
+        tenant_id=northstar.id,
+        db=isolated_db,
+        current_user=user,
+    )
+
+    assert len(result.steps) == 3
+    assert all(s.status == "completed" for s in result.steps)
+    assert len(result.retrieved_chunks) >= 1
+    assert len(result.sql_results) == 2
+    assert len(result.structured_evidence_chunks) >= 1
+    assert result.truncated is False
+
+
+def test_orchestrator_malformed_json_graceful_partial(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-B-T01: Malformed planner JSON after step 1 returns partial result without raising."""
+    from services.hybrid_agent_service import HybridAgentOrchestrator
+    from services.llm_generation_service import llm_gateway
+    import routers.chat as chat_router
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    cloudpulse = tenants["cloudpulse"]
+    user = _get_tenant_user(isolated_db, cloudpulse.id)
+    doc = isolated_db.query(models.Document).filter(models.Document.tenant_id == cloudpulse.id).first()
+
+    planner_responses = iter([
+        json.dumps({
+            "action": "tool",
+            "tool": "search_knowledge_base",
+            "args": {"query": "Enterprise SLA credit table", "top_k": 3},
+            "thought": "Look up SLA credit table",
+        }),
+        "not valid json",
+    ])
+
+    monkeypatch.setattr(
+        llm_gateway,
+        "generate_sync",
+        lambda *args, **kwargs: next(planner_responses),
+    )
+    monkeypatch.setattr(
+        chat_router,
+        "retrieve_rag_chunks",
+        lambda query, tenant_id, db, top_k=5, **kwargs: [
+            {
+                "id": "cp_sla_partial",
+                "content": "Enterprise SLA Policy: P1 incidents qualify for a 25% credit.",
+                "score": 0.91,
+                "metadata": {
+                    "source": doc.name if doc else "Enterprise_SLA_Policy.pdf",
+                    "page_number": 1,
+                    "content_type": "text",
+                    "document_id": doc.id if doc else 1,
+                    "chunk_id": 102,
+                },
+            }
+        ],
+    )
+
+    orch = HybridAgentOrchestrator(max_steps=4, deadline_seconds=20.0)
+    result = orch.run(
+        query="Compare SLA credit policy with P1 incidents",
+        tenant_id=cloudpulse.id,
+        db=isolated_db,
+        current_user=user,
+    )
+
+    assert len(result.steps) == 1
+    assert result.truncated is True
+    assert "Enterprise SLA Policy" in result.synthesis_prompt
+    assert "partial" in result.synthesis_prompt.lower()
