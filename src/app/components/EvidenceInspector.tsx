@@ -8,7 +8,32 @@ import {
   Database,
   ShieldCheck,
   Code2,
+  GitBranch,
+  Clock,
+  Layers,
 } from "lucide-react";
+
+export interface EngineTraceStep {
+  step: number;
+  tool: string;
+  status: string;
+  summary?: string;
+  duration_ms?: number;
+  args?: Record<string, any>;
+  sql_query?: string | null;
+  doc_hits?: number;
+  row_count?: number | null;
+}
+
+export interface EngineTraceData {
+  request_id?: string;
+  route_type?: string;
+  fast_path?: boolean;
+  react_steps?: number;
+  partial_synthesis?: boolean;
+  total_ms?: number;
+  step_trace?: EngineTraceStep[];
+}
 
 export interface EvidenceSource {
   document_id?: number;
@@ -60,6 +85,7 @@ export interface EvidenceInspectorData {
   grounding_data?: EvidenceGroundingData | null;
   sql_data?: Record<string, any> | null;
   sql_agent?: Record<string, any> | null;
+  engine_trace?: EngineTraceData | null;
   created_at?: string;
 }
 
@@ -114,9 +140,19 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
   const claims = grounding.claims || [];
   const sources = data.sources || [];
   const hasSql = Boolean(data.sql_data || data.sql_agent);
+  const traceSteps = data.engine_trace?.step_trace || [];
+  const hasTrace = traceSteps.length > 0;
 
-  const [activeTab, setActiveTab] = useState<"claims" | "sources" | "sql">(
-    claims.length > 0 ? "claims" : sources.length > 0 ? "sources" : hasSql ? "sql" : "claims"
+  const [activeTab, setActiveTab] = useState<"claims" | "sources" | "sql" | "trace">(
+    claims.length > 0
+      ? "claims"
+      : sources.length > 0
+      ? "sources"
+      : hasSql
+      ? "sql"
+      : hasTrace
+      ? "trace"
+      : "claims"
   );
 
   const badge = getGroundingBadgeStyle(status);
@@ -210,6 +246,19 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
             }`}
           >
             SQL Lineage
+          </button>
+        )}
+        {hasTrace && (
+          <button
+            type="button"
+            onClick={() => setActiveTab("trace")}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+              activeTab === "trace"
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:bg-muted"
+            }`}
+          >
+            Reasoning Trace ({traceSteps.length})
           </button>
         )}
       </div>
@@ -339,6 +388,125 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
                 )}
               </div>
             )}
+          </div>
+        )}
+
+        {activeTab === "trace" && hasTrace && (
+          <div className="space-y-3">
+            {/* Trace Summary Header */}
+            <div className="rounded-xl border border-border bg-card/40 p-3 flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-2">
+                <GitBranch className="w-4 h-4 text-primary" />
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                    data.engine_trace?.fast_path === false
+                      ? "bg-primary/15 text-primary border-primary/30"
+                      : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                  }`}
+                >
+                  <Layers className="w-3 h-3" />
+                  {data.engine_trace?.fast_path === false ? "Agentic ReAct" : "Fast-Path"}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {data.engine_trace?.react_steps ?? traceSteps.length} step
+                  {(data.engine_trace?.react_steps ?? traceSteps.length) === 1 ? "" : "s"}
+                </span>
+              </div>
+              {data.engine_trace?.total_ms !== undefined && data.engine_trace.total_ms > 0 && (
+                <span className="inline-flex items-center gap-1 text-xs font-mono text-muted-foreground">
+                  <Clock className="w-3 h-3" />
+                  {Math.round(data.engine_trace.total_ms)} ms
+                </span>
+              )}
+            </div>
+
+            {/* Partial Synthesis Warning Banner */}
+            {data.engine_trace?.partial_synthesis && (
+              <div className="rounded-lg bg-amber-500/15 border border-amber-500/30 px-3 py-2 text-xs text-amber-700 dark:text-amber-300 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Partial Synthesis:</strong> Reasoning reached its step or time budget and synthesized this response from the evidence gathered so far.
+                </span>
+              </div>
+            )}
+
+            {/* Ordered Step Timeline */}
+            <div className="space-y-2.5">
+              {traceSteps.map((s, idx) => {
+                const statusLower = (s.status || "completed").toLowerCase();
+                const statusClass =
+                  statusLower === "completed"
+                    ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                    : statusLower === "error"
+                    ? "bg-rose-500/15 text-rose-600 dark:text-rose-400 border-rose-500/30"
+                    : statusLower === "duplicate_blocked" || statusLower === "blocked"
+                    ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                    : "bg-primary/15 text-primary border-primary/30";
+
+                const hasArgs = s.args && typeof s.args === "object" && Object.keys(s.args).length > 0;
+
+                return (
+                  <div
+                    key={`${s.step}-${idx}`}
+                    className="rounded-xl border border-border bg-card/40 p-3 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-accent text-foreground font-mono text-[11px] font-semibold">
+                          #{s.step}
+                        </span>
+                        <span className="font-medium text-foreground text-xs truncate">
+                          {s.tool}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {s.duration_ms !== undefined && s.duration_ms !== null && (
+                          <span className="text-[11px] font-mono text-muted-foreground">
+                            {Math.round(s.duration_ms)} ms
+                          </span>
+                        )}
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border ${statusClass}`}
+                        >
+                          {s.status}
+                        </span>
+                      </div>
+                    </div>
+
+                    {s.summary && (
+                      <p className="text-xs text-muted-foreground leading-relaxed">{s.summary}</p>
+                    )}
+
+                    {hasArgs && (
+                      <div className="rounded-lg bg-muted/40 border border-border/60 p-2 text-[11px] font-mono text-muted-foreground overflow-x-auto">
+                        {JSON.stringify(s.args)}
+                      </div>
+                    )}
+
+                    {s.sql_query && (
+                      <pre className="text-[11px] font-mono bg-muted/60 rounded-lg p-2.5 overflow-x-auto text-foreground border border-border/60">
+                        {s.sql_query}
+                      </pre>
+                    )}
+
+                    {(s.doc_hits !== undefined || (s.row_count !== undefined && s.row_count !== null)) && (
+                      <div className="flex items-center gap-3 pt-1 text-[11px] text-muted-foreground">
+                        {s.doc_hits !== undefined && (
+                          <span>
+                            Doc hits: <strong className="text-foreground">{s.doc_hits}</strong>
+                          </span>
+                        )}
+                        {s.row_count !== undefined && s.row_count !== null && (
+                          <span>
+                            Rows: <strong className="text-foreground">{s.row_count}</strong>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         )}
       </div>

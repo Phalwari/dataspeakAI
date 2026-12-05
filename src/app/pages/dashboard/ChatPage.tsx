@@ -1,6 +1,11 @@
 import { useState, useEffect, useRef } from "react";
 import { API_BASE_URL } from "../../config/api";
-import { EvidenceInspector, EvidenceInspectorData } from "../../components/EvidenceInspector";
+import {
+  EvidenceInspector,
+  EvidenceInspectorData,
+  EngineTraceData,
+  EngineTraceStep,
+} from "../../components/EvidenceInspector";
 import {
   MessageSquare,
   Plus,
@@ -256,6 +261,8 @@ interface ChatMessage {
       confidence: number;
       reasoning: string;
     };
+    live_steps?: EngineTraceStep[];
+    engine_trace?: EngineTraceData | null;
   };
   created_at: string;
 }
@@ -641,6 +648,7 @@ export function ChatPage() {
         } else {
           buffer += decoder.decode(value, { stream: true });
         }
+        buffer = buffer.replace(/\r\n/g, "\n");
         const parts = buffer.split("\n\n");
         buffer = parts.pop() || "";
 
@@ -652,13 +660,55 @@ export function ChatPage() {
             return;
           }
 
-          const trimmed = part.trim();
-          if (!trimmed.startsWith("data:")) continue;
-          const jsonStr = trimmed.slice(5).trim();
+          const lines = part.split("\n");
+          let eventType = "message";
+          const dataLines: string[] = [];
+          for (const line of lines) {
+            if (line.startsWith("event:")) {
+              eventType = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              dataLines.push(line.slice(5).trimStart());
+            }
+          }
+          if (dataLines.length === 0) continue;
+          const jsonStr = dataLines.join("\n").trim();
           if (!jsonStr || jsonStr === "[DONE]") continue;
 
           try {
             const parsed = JSON.parse(jsonStr);
+
+            if (eventType === "step" && typeof parsed.step === "number") {
+              setMessages((prev) =>
+                prev.map((m) => {
+                  if (m.id !== assistantPlaceholderId) return m;
+                  const existing = m.metadata_json?.live_steps || [];
+                  const nextStep: EngineTraceStep = {
+                    step: parsed.step,
+                    tool: parsed.tool || "tool",
+                    status: parsed.status || "running",
+                    summary: parsed.summary,
+                    duration_ms: parsed.duration_ms,
+                    args: parsed.args,
+                    sql_query: parsed.sql_query,
+                    doc_hits: parsed.doc_hits,
+                    row_count: parsed.row_count,
+                  };
+                  const idx = existing.findIndex((s) => s.step === nextStep.step);
+                  const updated =
+                    idx >= 0
+                      ? existing.map((s, i) => (i === idx ? { ...s, ...nextStep } : s))
+                      : [...existing, nextStep].sort((a, b) => a.step - b.step);
+                  return {
+                    ...m,
+                    metadata_json: {
+                      ...m.metadata_json,
+                      live_steps: updated,
+                    },
+                  };
+                })
+              );
+              continue;
+            }
 
             if (parsed.error) {
               toast.error(parsed.error);
@@ -690,10 +740,12 @@ export function ChatPage() {
                         id: parsed.message_id || m.id,
                         query_type: parsed.query_type || m.query_type,
                         metadata_json: {
+                          ...m.metadata_json,
                           sources: parsed.sources,
                           sql_data: parsed.sql_data,
                           grounding: parsed.grounding,
                           sql_agent: parsed.sql_agent,
+                          engine_trace: parsed.engine_trace || null,
                           suggestions: parsed.suggestions || parsed.suggested_questions || [],
                           clarification_needed: parsed.clarification_needed,
                           clarification_options: parsed.clarification_options,
@@ -1229,6 +1281,7 @@ export function ChatPage() {
                                   grounding_data: msg.metadata_json?.grounding || (msg as any).grounding_data || null,
                                   sql_data: msg.metadata_json?.sql_data || null,
                                   sql_agent: msg.metadata_json?.sql_agent || null,
+                                  engine_trace: msg.metadata_json?.engine_trace || null,
                                 })
                               }
                               className="text-muted-foreground hover:text-primary px-1.5 py-0.5 rounded text-xs inline-flex items-center gap-1 transition-colors"
@@ -1259,6 +1312,48 @@ export function ChatPage() {
                           </div>
                         </div>
                       )}
+
+                      {/* Live / Persisted ReAct Step Badges */}
+                      {!isUser && (() => {
+                        const stepBadges =
+                          msg.metadata_json?.engine_trace?.step_trace?.length
+                            ? msg.metadata_json.engine_trace.step_trace
+                            : msg.metadata_json?.live_steps || [];
+                        if (stepBadges.length === 0) return null;
+                        return (
+                          <div className="flex flex-wrap items-center gap-1.5 mb-2.5" data-testid="react-step-badges">
+                            {stepBadges.map((s) => {
+                              const st = (s.status || "running").toLowerCase();
+                              const pillStyle =
+                                st === "completed"
+                                  ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                                  : st === "error"
+                                  ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30"
+                                  : st === "duplicate_blocked" || st === "blocked"
+                                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                                  : "bg-primary/15 text-primary border-primary/30";
+                              return (
+                                <span
+                                  key={s.step}
+                                  title={s.summary || `${s.tool} (${s.status})`}
+                                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium border ${pillStyle}`}
+                                >
+                                  {st === "running" && (
+                                    <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
+                                  )}
+                                  <span className="font-mono">#{s.step}</span>
+                                  <span>{s.tool}</span>
+                                  {s.duration_ms !== undefined && s.duration_ms !== null && (
+                                    <span className="opacity-75 font-mono">
+                                      {Math.round(s.duration_ms)}ms
+                                    </span>
+                                  )}
+                                </span>
+                              );
+                            })}
+                          </div>
+                        );
+                      })()}
 
                       {/* Natural Language Message Body */}
                       {isUser ? (
@@ -1466,6 +1561,7 @@ export function ChatPage() {
                                         grounding_data: msg.metadata_json?.grounding || null,
                                         sql_data: msg.metadata_json?.sql_data || null,
                                         sql_agent: msg.metadata_json?.sql_agent || null,
+                                        engine_trace: msg.metadata_json?.engine_trace || null,
                                       });
                                     }}
                                     className="underline hover:text-blue-800 mr-2"
