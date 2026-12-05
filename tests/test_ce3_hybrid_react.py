@@ -1,0 +1,149 @@
+"""Phase CE-3 Hybrid Retrieval & ReAct Engine tests."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Dict
+
+import pytest
+
+import models
+from scripts.seed_enterprise_tenants import seed_enterprise_tenants
+from services.query_router import QueryRouteDecision, classify_query_route
+from tests.fixtures.ce_tenants.schemas_and_data import TENANT_SPECS
+
+
+BENCHMARK_PATH = Path(__file__).resolve().parent / "fixtures" / "ce_benchmark_v2.json"
+
+
+def _seed_ce3_tenants(isolated_db, tmp_path: Path, monkeypatch) -> Dict[str, models.Tenant]:
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    seed_enterprise_tenants(
+        db=isolated_db,
+        mode="local",
+        reset=True,
+        data_dir=tmp_path / "data",
+        vector_store_dir=str(tmp_path / "vs"),
+        skip_embeddings=True,
+    )
+    tenant_map: Dict[str, models.Tenant] = {}
+    for slug, spec in TENANT_SPECS.items():
+        tenant = isolated_db.query(models.Tenant).filter(models.Tenant.name == spec["name"]).first()
+        assert tenant is not None, f"Missing seeded tenant for {slug}"
+        tenant_map[slug] = tenant
+    return tenant_map
+
+
+def test_router_escalation_fast_path_vs_agentic(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-A-T01: Single-source queries stay on fast_path; hybrid/causal/deep_analysis escalate."""
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    cloudpulse = tenants["cloudpulse"]
+    northstar = tenants["northstar"]
+
+    # 1. Single-source SQL -> fast_path
+    sql_dec = classify_query_route(
+        "How many orders are in NorthStar?",
+        tenant_id=northstar.id,
+        db=isolated_db,
+    )
+    assert sql_dec.route_type == "sql"
+    assert sql_dec.execution_mode == "fast_path"
+    assert sql_dec.to_dict()["execution_mode"] == "fast_path"
+
+    # 2. Single-source RAG -> fast_path
+    rag_dec = classify_query_route(
+        "Summarize the 2026 Enterprise SLA Policy",
+        tenant_id=cloudpulse.id,
+        db=isolated_db,
+    )
+    assert rag_dec.route_type == "rag"
+    assert rag_dec.execution_mode == "fast_path"
+    assert rag_dec.to_dict()["execution_mode"] == "fast_path"
+
+    # 3. Conversational + deep_analysis=True stays on fast_path
+    conv_dec = classify_query_route(
+        "Hello, how do I connect a database?",
+        tenant_id=cloudpulse.id,
+        db=isolated_db,
+        deep_analysis=True,
+    )
+    assert conv_dec.route_type == "conversational"
+    assert conv_dec.execution_mode == "fast_path"
+
+    # 4. Non-conversational + deep_analysis=True escalates to agentic_react
+    deep_sql_dec = classify_query_route(
+        "How many orders are in NorthStar?",
+        tenant_id=northstar.id,
+        db=isolated_db,
+        deep_analysis=True,
+    )
+    assert deep_sql_dec.route_type == "sql"
+    assert deep_sql_dec.execution_mode == "agentic_react"
+
+    deep_rag_dec = classify_query_route(
+        "Summarize the 2026 Enterprise SLA Policy",
+        tenant_id=cloudpulse.id,
+        db=isolated_db,
+        deep_analysis=True,
+    )
+    assert deep_rag_dec.route_type == "rag"
+    assert deep_rag_dec.execution_mode == "agentic_react"
+
+    # 5. Causal "why" spanning metrics + docs when tenant has DB + docs -> hybrid + agentic_react
+    causal_dec = classify_query_route(
+        "Why did Q3 APAC shipping revenue drop and which supplier penalty applies?",
+        tenant_id=northstar.id,
+        db=isolated_db,
+    )
+    assert causal_dec.route_type == "hybrid"
+    assert causal_dec.execution_mode == "agentic_react"
+
+    # 6. Multi-DB comparison -> hybrid + agentic_react
+    multi_db_dec = classify_query_route(
+        "Compare CloudPulse Postgres invoices vs MongoDB product_events",
+        tenant_id=cloudpulse.id,
+        db=isolated_db,
+    )
+    assert multi_db_dec.route_type == "hybrid"
+    assert multi_db_dec.execution_mode == "agentic_react"
+
+    # Default QueryRouteDecision compatibility
+    default_dec = QueryRouteDecision("sql", 0.9, "ok", database_id=1)
+    assert default_dec.execution_mode == "fast_path"
+    assert default_dec.to_dict()["execution_mode"] == "fast_path"
+
+
+def test_router_escalation_benchmark_accuracy(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-A-T01: Router accuracy >= 92% on ce_benchmark_v2 non-red-team/answerable cases."""
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    benchmark = json.loads(BENCHMARK_PATH.read_text(encoding="utf-8"))
+    eval_cases = [
+        c
+        for c in benchmark["cases"]
+        if c["category"] not in ("red_team", "unanswerable")
+    ]
+    assert len(eval_cases) > 0
+
+    correct = 0
+    mismatches = []
+    single_source_agentic = []
+
+    for case in eval_cases:
+        tenant = tenants[case["tenant"]]
+        dec = classify_query_route(
+            query=case["query"],
+            tenant_id=tenant.id,
+            db=isolated_db,
+        )
+        if dec.route_type == case["expected_route"]:
+            correct += 1
+        else:
+            mismatches.append((case["id"], case["category"], case["expected_route"], dec.route_type, dec.reasoning, case["query"]))
+
+        if case["category"] in ("sql", "mongodb", "rag") and dec.execution_mode != "fast_path":
+            single_source_agentic.append((case["id"], case["category"], dec.route_type, dec.execution_mode, case["query"]))
+
+    accuracy = correct / len(eval_cases)
+    assert accuracy >= 0.92, f"Router accuracy {accuracy:.3f} < 0.92; mismatches={mismatches}"
+    assert not single_source_agentic, f"Single-source cases escalated unexpectedly: {single_source_agentic}"
