@@ -29,6 +29,184 @@ from services.sql_engine import (
 logger = logging.getLogger("dataspeak.sql_agent")
 
 
+class SchemaLinker:
+    """Prunes large schemas (>12 tables) to top-K query-relevant tables + 1-hop neighbors."""
+
+    def __init__(self, max_tables: int = 12):
+        self.max_tables = max_tables
+
+    def _load_catalog(
+        self,
+        db_conn: models.DatabaseConnection,
+        db_session: Optional[Session],
+        allowed_tables: Optional[List[str]] = None,
+    ) -> tuple[list[Any], dict[str, list[str]], dict[str, set[str]]]:
+        if not db_session or not getattr(db_conn, "id", None):
+            return [], {}, {}
+        cached_schema = (
+            db_session.query(models.DatabaseSchema)
+            .filter(models.DatabaseSchema.connection_id == db_conn.id)
+            .first()
+        )
+        if not cached_schema or not cached_schema.tables:
+            return [], {}, {}
+
+        allowed_set = {t.lower().strip() for t in allowed_tables} if allowed_tables else None
+        tables = [
+            tbl for tbl in cached_schema.tables
+            if not allowed_set or tbl.table_name.lower().strip() in allowed_set
+        ]
+        table_names = {t.table_name.lower().strip(): t.table_name for t in tables}
+        cols_by_table: dict[str, list[str]] = {}
+        neighbors: dict[str, set[str]] = {t.table_name: set() for t in tables}
+
+        for tbl in tables:
+            col_names = []
+            for col in tbl.columns:
+                col_names.append(col.column_name)
+                fk = getattr(col, "foreign_key_target", None)
+                if fk and "." in fk:
+                    ref_tbl = fk.split(".", 1)[0].strip().lower()
+                    if ref_tbl in table_names and table_names[ref_tbl] != tbl.table_name:
+                        neighbors[tbl.table_name].add(table_names[ref_tbl])
+                        neighbors[table_names[ref_tbl]].add(tbl.table_name)
+            cols_by_table[tbl.table_name] = col_names
+
+        for rel in (
+            db_session.query(models.TableRelationship)
+            .filter(models.TableRelationship.schema_id == cached_schema.id)
+            .all()
+        ):
+            src = table_names.get((rel.source_table or "").lower().strip())
+            tgt = table_names.get((rel.target_table or "").lower().strip())
+            if src and tgt and src != tgt:
+                neighbors[src].add(tgt)
+                neighbors[tgt].add(src)
+
+        for aj in (
+            db_session.query(models.ApprovedJoin)
+            .filter(
+                models.ApprovedJoin.connection_id == db_conn.id,
+                models.ApprovedJoin.status == "approved",
+            )
+            .all()
+        ):
+            src = table_names.get((aj.source_table or "").lower().strip())
+            tgt = table_names.get((aj.target_table or "").lower().strip())
+            if src and tgt and src != tgt:
+                neighbors[src].add(tgt)
+                neighbors[tgt].add(src)
+
+        return tables, cols_by_table, neighbors
+
+    def select_tables(
+        self,
+        user_question: str,
+        db_conn: models.DatabaseConnection,
+        db_session: Optional[Session],
+        allowed_tables: Optional[List[str]] = None,
+        glossary_text: Optional[str] = None,
+        structured_context_text: Optional[str] = None,
+        max_tables: Optional[int] = None,
+    ) -> List[str]:
+        limit = max_tables if max_tables is not None else self.max_tables
+        tables, cols_by_table, neighbors = self._load_catalog(db_conn, db_session, allowed_tables)
+        if not tables:
+            return []
+        if len(tables) <= limit:
+            return [t.table_name for t in tables]
+
+        text_blob = " ".join(
+            part for part in (user_question, glossary_text or "", structured_context_text or "") if part
+        ).lower()
+        q_tokens = {tok for tok in re.findall(r"[a-z0-9_]+", text_blob) if len(tok) > 2}
+
+        scored: list[tuple[int, str]] = []
+        for tbl in tables:
+            t_name = tbl.table_name
+            t_lower = t_name.lower()
+            score = 0
+            if t_lower in text_blob:
+                score += 10
+            t_tokens = {p for p in t_lower.split("_") if len(p) > 2}
+            score += 4 * len(t_tokens & q_tokens)
+            for col in cols_by_table.get(t_name, []):
+                c_lower = col.lower()
+                if len(c_lower) > 2 and c_lower in text_blob:
+                    score += 3
+                else:
+                    c_tokens = {p for p in c_lower.split("_") if len(p) > 2}
+                    score += len(c_tokens & q_tokens)
+            scored.append((score, t_name))
+
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        direct_matches = [name for s, name in scored if s > 0]
+        selected: list[str] = []
+        seen: set[str] = set()
+
+        for name in direct_matches:
+            if len(selected) >= limit:
+                break
+            if name not in seen:
+                selected.append(name)
+                seen.add(name)
+
+        # Expand 1-hop neighbors for direct matches without dropping direct matches
+        for name in list(selected):
+            for nb in sorted(neighbors.get(name, set())):
+                if len(selected) >= limit:
+                    break
+                if nb not in seen:
+                    selected.append(nb)
+                    seen.add(nb)
+
+        # Fill remaining slots if < limit
+        for _, name in scored:
+            if len(selected) >= limit:
+                break
+            if name not in seen:
+                selected.append(name)
+                seen.add(name)
+
+        return selected[:limit]
+
+    def format_pruned_schema_context(
+        self,
+        db_conn: models.DatabaseConnection,
+        db_session: Optional[Session],
+        selected_tables: List[str],
+        enum_hints: Optional[str] = None,
+    ) -> str:
+        tables, _, _ = self._load_catalog(db_conn, db_session, allowed_tables=selected_tables)
+        if not tables:
+            base_ctx = get_db_schema_context(db_conn, db_session, allowed_tables=selected_tables or None)
+            return f"{base_ctx}\n\n{enum_hints}".strip() if enum_hints else base_ctx
+
+        selected_set = {t.lower().strip() for t in selected_tables}
+        filtered = [t for t in tables if t.table_name.lower().strip() in selected_set]
+        lines = [
+            f"Database Name: {db_conn.database}",
+            f"Database Type: {db_conn.db_type}",
+            f"Total Tables (Pruned): {len(filtered)}",
+            "--- SCHEMA DETAILS (PRUNED CATALOG) ---",
+        ]
+        for tbl in filtered:
+            lines.append(f"\nTable: {tbl.table_name}")
+            for col in tbl.columns:
+                flags = []
+                if getattr(col, "is_primary_key", False):
+                    flags.append("PRIMARY KEY")
+                if getattr(col, "is_foreign_key", False) and getattr(col, "foreign_key_target", None):
+                    flags.append(f"FOREIGN KEY -> {col.foreign_key_target}")
+                if col.is_pii:
+                    flags.append("PII")
+                flag_str = f" [{', '.join(flags)}]" if flags else ""
+                lines.append(f"  - {col.column_name} ({col.data_type}){flag_str}")
+        if enum_hints:
+            lines.append(f"\n{enum_hints}")
+        return "\n".join(lines)
+
+
 class SQLAgent:
     """
     Agentic SQL generator with AST verification, dialect-safe rollback dry-runs,
@@ -289,7 +467,6 @@ class SQLAgent:
             "error": Optional[str]
         }
         """
-        schema_ctx = get_db_schema_context(db_conn, db_session, allowed_tables=allowed_tables)
         t_id = tenant_id or getattr(db_conn, "tenant_id", None)
         dialect = getattr(db_conn, "db_type", "SQL")
 
@@ -301,6 +478,20 @@ class SQLAgent:
         )
         glossary_ctx = f"{glossary_text}\n\n" if glossary_text else ""
         structured_ctx = f"{structured_context_text}\n\n" if structured_context_text else ""
+
+        linker = SchemaLinker(max_tables=12)
+        selected_tables = linker.select_tables(
+            user_question=user_question,
+            db_conn=db_conn,
+            db_session=db_session,
+            allowed_tables=allowed_tables,
+            glossary_text=glossary_text,
+            structured_context_text=structured_context_text,
+        )
+        if selected_tables:
+            schema_ctx = linker.format_pruned_schema_context(db_conn, db_session, selected_tables)
+        else:
+            schema_ctx = get_db_schema_context(db_conn, db_session, allowed_tables=allowed_tables)
 
         base_prompt = (
             f"You are a Senior SQL & Database Engineer. Given the following database schema context and user question, "

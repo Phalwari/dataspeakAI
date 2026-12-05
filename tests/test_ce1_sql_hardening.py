@@ -137,3 +137,51 @@ def test_router_lazy_sync_once_on_empty_catalog(isolated_db: Session, tmp_path: 
     tables_2, _ = _get_catalog_table_and_column_names(conn, isolated_db)
     assert len(sync_calls) == 1
     assert "orders" in tables_2
+
+
+def test_schema_linker_prunes_large_schema_with_neighbors(isolated_db: Session):
+    from services.sql_agent import SchemaLinker
+
+    tenant = models.Tenant(name="BigOrg")
+    isolated_db.add(tenant)
+    isolated_db.flush()
+    conn = models.DatabaseConnection(
+        tenant_id=tenant.id, name="big_pg", db_type="postgresql",
+        host="db.example.com", port=5432, database="bigdb", status="active",
+    )
+    isolated_db.add(conn)
+    isolated_db.flush()
+    schema = models.DatabaseSchema(connection_id=conn.id, schema_name="public")
+    isolated_db.add(schema)
+    isolated_db.flush()
+
+    tbl_map = {}
+    for idx in range(30):
+        t_name = "invoices" if idx == 0 else ("organizations" if idx == 1 else f"extra_table_{idx:02d}")
+        tbl = models.TableMetadata(schema_id=schema.id, table_name=t_name, row_count_estimate=100)
+        isolated_db.add(tbl)
+        isolated_db.flush()
+        tbl_map[t_name] = tbl
+        col_name = "org_id" if t_name == "invoices" else ("org_name" if t_name == "organizations" else f"col_{idx}")
+        isolated_db.add(models.ColumnMetadata(table_id=tbl.id, column_name=col_name, data_type="TEXT"))
+
+    isolated_db.add(
+        models.ApprovedJoin(
+            tenant_id=tenant.id, connection_id=conn.id, schema_id=schema.id,
+            source_table="organizations", source_columns=["id"],
+            target_table="invoices", target_columns=["org_id"],
+            cardinality="one_to_many", direction="left", status="approved",
+        )
+    )
+    isolated_db.commit()
+
+    linker = SchemaLinker(max_tables=12)
+    selected = linker.select_tables(
+        "What is the total for invoices?",
+        conn,
+        isolated_db,
+        allowed_tables=None,
+    )
+    assert len(selected) <= 12
+    assert "invoices" in selected
+    assert "organizations" in selected  # 1-hop neighbor preserved
