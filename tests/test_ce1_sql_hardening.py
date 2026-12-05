@@ -306,3 +306,35 @@ def test_fanout_and_governed_join_validation(isolated_db: Session, tmp_path: Pat
     fk_sql = "SELECT o.id, c.state_code FROM orders o JOIN customers c ON o.customer_id = c.id"
     ok5, err5 = validate_sql_joins_ast(sqlglot.parse_one(fk_sql), ns_conn, isolated_db, tenant.id)
     assert ok5 and err5 is None
+
+
+def test_semantic_lint_nullif_date_trunc_and_groupby():
+    from services.sql_agent import lint_sql_semantics
+
+    # 1. Unguarded division rewritten with NULLIF(..., 0); already-guarded CASE/NULLIF untouched
+    rewritten, errs, changed = lint_sql_semantics("SELECT revenue / total_orders FROM metrics", "postgres")
+    assert changed and not errs and "NULLIF(total_orders, 0)" in rewritten
+
+    already_nullif, errs_n, changed_n = lint_sql_semantics("SELECT revenue / NULLIF(total_orders, 0) FROM metrics", "postgres")
+    assert not errs_n and not changed_n and already_nullif.count("NULLIF") == 1
+
+    already_safe = "SELECT CASE WHEN total_orders > 0 THEN revenue / total_orders ELSE 0 END FROM metrics"
+    rewritten_safe, errs_safe, _ = lint_sql_semantics(already_safe, "postgres")
+    assert not errs_safe and "NULLIF" not in rewritten_safe
+
+    # 2. Dialect date truncation normalized for sqlite vs mysql vs postgres
+    sq_sql, sq_errs, sq_changed = lint_sql_semantics(
+        "SELECT DATE_TRUNC('month', created_at) AS m, COUNT(*) FROM orders GROUP BY 1",
+        "sqlite",
+    )
+    assert sq_changed and not sq_errs and "strftime" in sq_sql.lower()
+
+    my_sql, my_errs, my_changed = lint_sql_semantics(
+        "SELECT DATE_TRUNC('month', created_at) AS m, COUNT(*) FROM orders GROUP BY 1",
+        "mysql",
+    )
+    assert my_changed and not my_errs and "date_format" in my_sql.lower()
+
+    # 3. Missing GROUP BY column returns error for LLM retry
+    _, gb_errs, _ = lint_sql_semantics("SELECT region, SUM(total_amount) FROM orders", "postgres")
+    assert len(gb_errs) >= 1 and "GROUP BY" in gb_errs[0]

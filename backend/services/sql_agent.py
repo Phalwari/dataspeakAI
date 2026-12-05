@@ -207,6 +207,127 @@ class SchemaLinker:
         return "\n".join(lines)
 
 
+def lint_sql_semantics(
+    sql_query: str,
+    dialect: Optional[str] = None,
+) -> Tuple[str, List[str], bool]:
+    """
+    Deterministic AST semantic lints before dry-run execution:
+    1. Division-by-zero guard: wraps unguarded denominators in NULLIF(denom, 0).
+    2. Dialect-correct date truncation: normalizes DATE_TRUNC across postgres/mysql/sqlite.
+    3. GROUP BY completeness: rejects non-aggregated SELECT columns omitted from GROUP BY.
+    Returns (rewritten_sql, errors, was_rewritten).
+    """
+    import sqlglot
+    from sqlglot import exp
+
+    d_norm = (dialect or "postgres").lower().strip()
+    read_dialect = {"postgresql": "postgres", "mariadb": "mysql"}.get(d_norm, d_norm)
+    parsed = None
+    for d in [read_dialect, "postgres", "mysql", "sqlite", None]:
+        try:
+            parsed = sqlglot.parse_one(sql_query, read=d)
+            if parsed is not None:
+                break
+        except Exception:
+            continue
+    if parsed is None:
+        return sql_query, [], False
+
+    rewritten = False
+    errors: List[str] = []
+
+    # 1. Division-by-zero guard
+    for div in list(parsed.find_all(exp.Div)):
+        denom = div.expression
+        if denom is None:
+            continue
+        if isinstance(denom, exp.Nullif):
+            continue
+        if isinstance(denom, exp.Literal) and denom.is_number:
+            try:
+                if float(denom.this) != 0.0:
+                    continue
+            except Exception:
+                pass
+        case_anc = div.find_ancestor(exp.Case)
+        if case_anc is not None:
+            denom_sql = denom.sql().lower()
+            guarded = False
+            for if_node in case_anc.args.get("ifs") or []:
+                cond = if_node.this
+                if cond is not None and denom_sql in cond.sql().lower():
+                    guarded = True
+                    break
+            if guarded:
+                continue
+        div.set("expression", exp.Nullif(this=denom.copy(), expression=exp.Literal.number(0)))
+        rewritten = True
+
+    # 2. Dialect date truncation normalization
+    _FMT_SQLITE = {"year": "%Y", "month": "%Y-%m", "day": "%Y-%m-%d"}
+    _FMT_MYSQL = {"year": "%Y-01-01", "month": "%Y-%m-01", "day": "%Y-%m-%d"}
+    for fn in list(parsed.find_all(exp.DateTrunc)):
+        unit_node = fn.args.get("unit")
+        col_node = fn.this
+        unit = str(unit_node.this if isinstance(unit_node, exp.Literal) else (unit_node or "month")).lower().strip("'\"")
+        if "sqlite" in d_norm and col_node is not None:
+            fmt = _FMT_SQLITE.get(unit, "%Y-%m-%d")
+            fn.replace(exp.Anonymous(this="strftime", expressions=[exp.Literal.string(fmt), col_node.copy()]))
+            rewritten = True
+        elif d_norm in ("mysql", "mariadb") and col_node is not None:
+            fmt = _FMT_MYSQL.get(unit, "%Y-%m-%d")
+            fn.replace(exp.Anonymous(this="DATE_FORMAT", expressions=[col_node.copy(), exp.Literal.string(fmt)]))
+            rewritten = True
+
+    # 3. GROUP BY completeness
+    for sel in parsed.find_all(exp.Select):
+        has_agg = any(
+            agg.find_ancestor(exp.Select) is sel and agg.find_ancestor(exp.Window) is None
+            for agg in sel.find_all(exp.AggFunc)
+        )
+        if not has_agg:
+            continue
+
+        group_clause = sel.args.get("group")
+        grouped_exprs: set[str] = set()
+        grouped_positions: set[int] = set()
+        if group_clause is not None:
+            for g in group_clause.expressions:
+                if isinstance(g, exp.Literal) and g.is_int:
+                    try:
+                        grouped_positions.add(int(g.this))
+                    except Exception:
+                        pass
+                else:
+                    grouped_exprs.add(g.sql().lower().strip())
+                    if isinstance(g, exp.Column):
+                        grouped_exprs.add(g.name.lower().strip())
+
+        for idx, proj in enumerate(sel.expressions, start=1):
+            if idx in grouped_positions:
+                continue
+            target = proj.this if isinstance(proj, exp.Alias) else proj
+            if isinstance(target, exp.Alias):
+                target = target.this
+            if proj.alias and proj.alias.lower().strip() in grouped_exprs:
+                continue
+            if target.find(exp.AggFunc) is not None or target.find(exp.Window) is not None:
+                continue
+            if isinstance(target, exp.Literal):
+                continue
+            for col in target.find_all(exp.Column):
+                col_sql = col.sql().lower().strip()
+                col_name = col.name.lower().strip()
+                if col_sql not in grouped_exprs and col_name not in grouped_exprs:
+                    errors.append(
+                        f"GROUP BY completeness error: non-aggregated column '{col.sql()}' must appear in GROUP BY."
+                    )
+
+    out_sql = parsed.sql(dialect=read_dialect) if rewritten else sql_query
+    return out_sql, errors, rewritten
+
+
 class SQLAgent:
     """
     Agentic SQL generator with AST verification, dialect-safe rollback dry-runs,
@@ -543,6 +664,7 @@ class SQLAgent:
         last_generated_sql = ""
         last_explanation = ""
         last_error = None
+        any_lint_rewritten = False
 
         for attempt in range(1, self.max_attempts + 1):
             if feedback_history:
@@ -633,6 +755,20 @@ class SQLAgent:
             except Exception as join_exc:
                 logger.debug(f"Join validation skipped: {join_exc}")
 
+            # 2c. Deterministic SQL Semantic Lints (NULLIF, date truncation, GROUP BY)
+            linted_sql, lint_errors, lint_rewritten = lint_sql_semantics(candidate_sql, dialect=dialect)
+            if lint_errors:
+                lint_err_msg = "; ".join(lint_errors)
+                logger.info(f"[SQLAgent] Semantic lint failed on attempt {attempt}: {lint_err_msg}")
+                last_error = lint_err_msg
+                feedback_history.append(
+                    f"[Attempt {attempt} Semantic Lint Error]: {lint_err_msg}\nAttempted SQL was: {candidate_sql}"
+                )
+                continue
+            if lint_rewritten:
+                candidate_sql = linted_sql
+                any_lint_rewritten = True
+
             # 3. SAVEPOINT Rollback Dry-Run
             dry_run_ok, dry_err = self.execute_dry_run_rollback(db_conn, candidate_sql, allowed_tables=allowed_tables)
             if not dry_run_ok:
@@ -650,7 +786,7 @@ class SQLAgent:
                 "explanation": candidate_exp,
                 "schema_context": schema_ctx,
                 "attempts": attempt,
-                "corrections_made": attempt > 1,
+                "corrections_made": (attempt > 1) or any_lint_rewritten,
                 "status": "success",
                 "error": None
             }
