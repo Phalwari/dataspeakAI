@@ -89,88 +89,25 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release CE1 / Phase CE-2 — Contextual Hybrid RAG & High-Speed Index Runtime (`docs/core_engine_hardening_pathway.md`) |
-| Planning status | **Ready for implementation** — Phase `CE-0` (9/9) and Phase `CE-1` (12/12) completed & archived; Phase `CE-2` (Sprints `CE-2.1-A`, `CE-2.1-B`; 7 tasks) mapped and ready. Full live-LLM end-to-end evaluation remains deferred until all phases (`CE-1`–`CE-5`) are complete. |
-| Baseline revision / working directory | `cbc85a9` (`pull_latest_main_trail`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\pull_latest_main_trail` |
-| Planner / implementation owner / reviewer | Antigravity AI Engineer |
+| Selected release / phase | Release CE1 / Phase CE-2 — Contextual Hybrid RAG & High-Speed Index Runtime (`docs/core_engine_hardening_pathway.md`) — **COMPLETED (7/7)** |
+| Planning status | **Phase `CE-2` Completed & Archived (7/7)** — Phase `CE-0` (9/9), Phase `CE-1` (12/12), and Phase `CE-2` (7/7) completed & archived (`Release CE1` implementation complete). Ready to map `Release CE2 / Phase CE-3`. Full live-LLM end-to-end evaluation remains deferred until all phases (`CE-1`–`CE-5`) are complete. |
+| Baseline revision / working directory | `a88533d` (`merge_latest_main_trail`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\merge_latest_main_trail` |
+| Planner / implementation owner / reviewer | Antigravity AI Engineer (Native) + Fresh `pro` Whole-Branch Reviewer |
 | Repository delivery target | `main` |
-| First ready task | `CE-2.1-A-T01` — Attach contextual breadcrumb headers (`[Document \| Section \| Page]`) to FAISS/BM25 indexed chunks in `backend/ingestion/semantic_chunker.py` |
-| Last update | 2026-12-05 — Closed Phase `CE-1` (12/12) and mapped Phase `CE-2` (7 tasks across `CE-2.1-A`, `CE-2.1-B`) into `Selected phase work area`. |
+| First ready task | None in `CE-2` (`7/7` complete); next phase to map: `CE-3.1-A` |
+| Last update | 2026-12-05 — Completed & verified all 7 tasks of Phase `CE-2` (`tests/test_ce2_rag_retrieval.py`: `24/24`; full suite: `1005 passed, 9 skipped`). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
 <!-- phase-ce2-plan:start -->
-### Phase CE-2 — Contextual Hybrid RAG & High-Speed Index Runtime (READY FOR IMPLEMENTATION — 7 TASKS)
+### Phase CE-2 — Contextual Hybrid RAG & High-Speed Index Runtime (COMPLETED & VERIFIED — 7/7)
 
 - **Release / source:** `CE1` — Hardened Retrieval & Query Core; [Core Hybrid Engine Hardening Pathway — Phase CE-2](docs/core_engine_hardening_pathway.md#6-release-ce1--phase-ce-2--contextual-hybrid-rag--high-speed-index-runtime) (`CE-2.1-A`, `CE-2.1-B`).
-- **Planning status:** `Ready for implementation` (7 tasks mapped across 2 sprints).
-- **Prerequisites (Completed in `CE-0`):** `CE-0.1-A` (3-tenant testbed `CloudPulse`, `NorthStar`, `MedVista`) and `CE-0.1-B` (`EngineTrace` telemetry + `tests/fixtures/ce_benchmark_v2.json`).
-- **Testing policy:** Verified via `$0` deterministic offline tests (`pytest` + `tests/test_ce2_rag_retrieval.py`) against the 3-tenant corpora; full live-LLM end-to-end evaluation runs after all phases (`CE-1`–`CE-5`) complete.
-- **Goal:** RAG indexing preserves document/section/table context, retrieval runs out of a tenant-isolated generation-keyed LRU cache, follow-up/comparison queries are rewritten/fanned out, and irrelevant hits trigger deterministic abstention.
-- **Exit criteria:**
-  - Re-indexed `CE-0` corpus improves `Recall@5` on table and section-specific queries in `tests/test_ce2_rag_retrieval.py` without altering UI display citation formatting.
-  - Warm RAG retrieval eliminates per-turn disk reloads, cross-tenant cache isolation tests pass, and out-of-domain queries abstain cleanly with `0` fabricated citations.
-
-#### Milestone CE-2.1 — Contextual Indexing, Caching & Retrieval Precision
-
-##### Sprint CE-2.1-A — Contextual Chunk & Table Headers & Pluggable Embeddings
-- **Owner:** AI/Retrieval
-- **Issues:** `CE-I12`
-- **Dependencies:** `CE-0.1-A`, `CE-0.1-B` (completed)
-
-- [ ] **CE-2.1-A-T01 — Attach contextual breadcrumb headers (`[Document | Section | Page]`) to FAISS/BM25 indexed chunks**
-  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-0.1-B`)
-  - **Owned Files:** `backend/ingestion/semantic_chunker.py`, `backend/routers/documents.py`, `backend/search/bm25_index.py`
-  - **Details:** Update `SemanticHierarchicalChunker` to prepend `[Document: {doc_name} | Section: {section} | Page: {page}]` to indexed text used for FAISS embeddings and BM25 tokenization while storing raw clean text for UI snippet display.
-  - **Acceptance Criteria:** Higher dense & lexical recall on isolated clauses with unchanged UI citation snippets.
-  - **Verification:** `python -m pytest tests/test_ce2_rag_retrieval.py -k contextual_headers -q`
-
-- [ ] **CE-2.1-A-T02 — Preserve markdown table header rows across split PDF/Docx table child chunks**
-  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-0.1-B`)
-  - **Owned Files:** `backend/ingestion/semantic_chunker.py`
-  - **Details:** Keep markdown table header rows intact when splitting multi-row PDF/Docx tables across child chunks so every table chunk remains self-describing.
-  - **Acceptance Criteria:** Accurate retrieval on dense multi-page tables (`2026_Payer_Reimbursement_Schedule.pdf`, SLA tables).
-  - **Verification:** `python -m pytest tests/test_ce2_rag_retrieval.py -k table_headers -q`
-
-- [ ] **CE-2.1-A-T03 — Extract pluggable `EmbeddingProvider` interface keyed by `model_name` in `IndexGenerationManager`**
-  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-0.1-B`)
-  - **Owned Files:** `backend/services/embedding_provider.py`, `backend/search/generation_manager.py`
-  - **Details:** Define `EmbeddingProvider` (`LocalMiniLMProvider` `$0` default `all-MiniLM-L6-v2` via `EMBEDDING_PROVIDER=local_minilm`; optional `GeminiEmbeddingProvider` / `OpenAIEmbeddingProvider`) keyed by `model_name` in `IndexGenerationManager`.
-  - **Acceptance Criteria:** Pluggable cloud embeddings without breaking `4 GB` RAM default.
-  - **Verification:** `python -m pytest tests/test_ce2_rag_retrieval.py -k embedding_provider -q`
-
-##### Sprint CE-2.1-B — Generation-Keyed LRU Cache, Query Rewriting & Abstention Floor
-- **Owner:** AI/Retrieval
-- **Issues:** `CE-I09`, `CE-I10`, `CE-I11`
-- **Dependencies:** `CE-2.1-A`
-
-- [ ] **CE-2.1-B-T01 — Implement thread-safe `TenantIndexCache` keyed by `(tenant_id, model_name, active_generation_id)`**
-  - **State:** `Blocked` (`Depends on: CE-2.1-A-T03`)
-  - **Owned Files:** `backend/search/index_cache.py`, `backend/routers/chat.py`
-  - **Details:** Add thread-safe LRU cache (`RAG_INDEX_CACHE_MAX_TENANTS=16`, `RAG_INDEX_CACHE_ENABLED=true|false`) with immediate invalidation on index generation swap or document deletion.
-  - **Acceptance Criteria:** Zero per-turn disk reloads on warm tenants; zero cross-tenant bleed.
-  - **Verification:** `python -m pytest tests/test_ce2_rag_retrieval.py -k index_cache -q`
-
-- [ ] **CE-2.1-B-T02 — Add multi-turn query de-contextualization before `retrieve_rag_chunks`**
-  - **State:** `Blocked` (`Depends on: CE-2.1-B-T01`)
-  - **Owned Files:** `backend/routers/chat.py`
-  - **Details:** Add deterministic + fast-LLM query rewriting to resolve pronouns (`"it"`, `"that policy"`, `"those tiers"`) from `StructuredConversationContext` / last 2 turns into a standalone search query.
-  - **Acceptance Criteria:** Accurate multi-turn follow-up document retrieval.
-  - **Verification:** `python -m pytest tests/test_ce2_rag_retrieval.py -k query_rewrite -q`
-
-- [ ] **CE-2.1-B-T03 — Add multi-document sub-query fan-out for comparison queries (`"Compare A vs B"`)**
-  - **State:** `Blocked` (`Depends on: CE-2.1-B-T01`)
-  - **Owned Files:** `backend/search/hybrid.py`, `backend/routers/chat.py`
-  - **Details:** Split comparison queries into per-entity sub-queries, retrieve `top_k` per entity, and merge via RRF + CrossEncoder so one document cannot crowd out the other.
-  - **Acceptance Criteria:** Balanced multi-document retrieval on comparison questions.
-  - **Verification:** `python -m pytest tests/test_ce2_rag_retrieval.py -k multi_doc_fanout -q`
-
-- [ ] **CE-2.1-B-T04 — Calibrate CrossEncoder relevance floor (`RAG_RERANK_MIN_SCORE`) for honest RAG abstention**
-  - **State:** `Blocked` (`Depends on: CE-2.1-B-T01`)
-  - **Owned Files:** `backend/search/hybrid.py`, `backend/routers/chat.py`
-  - **Details:** Apply configurable `RAG_RERANK_MIN_SCORE` (default `-4.0`, rollback `-999.0`) so if all reranked candidates fall below threshold, return empty validated evidence and trigger honest RAG abstention.
-  - **Acceptance Criteria:** Out-of-domain queries abstain cleanly with `0` fabricated citations.
-  - **Verification:** `python -m pytest tests/test_ce2_rag_retrieval.py -v`
+- **Planning status:** `Completed & Verified (7/7)` — All 7 tasks across `CE-2.1-A` (3/3) and `CE-2.1-B` (4/4) completed, whole-branch reviewed, and archived in `## 📦 Archived / Completed Tasks`.
+- **Exit criteria (ALL MET):**
+  - Contextual `[Document | Section | Page]` breadcrumb headers and header-preserved split markdown table slices (`_split_markdown_table`) improve dense & lexical retrieval while keeping `DocumentChunk.content` and UI/search snippets clean (`tests/test_ce2_rag_retrieval.py`: `24/24` passed).
+  - Pluggable `EmbeddingProvider` (`LocalMiniLMProvider` `$0` default, optional `GeminiEmbeddingProvider` / `OpenAIEmbeddingProvider`) and thread-safe generation-keyed `TenantIndexCache` eliminate per-turn disk reloads with zero cross-tenant bleed and immediate publish/delete invalidation.
+  - Gated hybrid multi-turn query rewriting (`Option A`), multi-document comparison fan-out with N-way RRF, and calibrated CrossEncoder abstention floor (`RAG_RERANK_MIN_SCORE`, default `-4.0`, rollback `-999.0`) verified across `tests/test_ce2_rag_retrieval.py` (`24/24`) and full backend suite (`1005 passed, 9 skipped`).
 <!-- phase-ce2-plan:end -->
 
 <!-- phase-ce1-plan:start -->
@@ -2144,3 +2081,10 @@ Historical completion claims are retained. The [current verification record](doc
 - [x] **CE-1.2-A-T02 — Forward `db_session`, `tenant_id`, and `structured_context_text` into `generate_mongo_query` + `"plan"` key parity** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_context_parity_glossary_and_plan_key` passed]
 - [x] **CE-1.2-A-T03 — Add bounded `2`-attempt validation & repair loop in `generate_mongo_query`** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_repair_loop_fixes_invalid_plan_in_two_attempts` passed]
 - [x] **CE-1.2-A-T04 — Add safe bounded `$unwind` stage (with sub-field registration) & `Postgres` vs `MongoDB` disambiguation scoring** [Completed: 2026-12-05 | Antigravity AI Engineer | `tests/test_ce1_mongo_hardening.py` 5/5 passed; full suite `981 passed, 9 skipped`]
+- [x] **CE-2.1-A-T01 — Attach contextual breadcrumb headers (`[Document | Section | Page]`) to FAISS/BM25 indexed chunks with clean UI/search snippet hydration** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_contextual_headers_*`, `test_review_search_documents_strips_contextual_header` passed]
+- [x] **CE-2.1-A-T02 — Preserve markdown table header rows across split PDF/Docx/raw table child chunks** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_table_headers_*`, `test_review_extracted_table_block_splits_via_raw_markdown` passed]
+- [x] **CE-2.1-A-T03 — Extract pluggable `EmbeddingProvider` interface (`LocalMiniLMProvider`, `GeminiEmbeddingProvider`, `OpenAIEmbeddingProvider`) keyed by `model_name` in `IndexGenerationManager`** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_embedding_provider_*`, `test_review_gemini_embedding_uses_header_not_url_query_key`, `test_review_model_switch_refreshes_embeddings_and_ignores_mock_model_name`, `test_embedding_and_cross_encoder_constructor_caching_unit` passed]
+- [x] **CE-2.1-B-T01 — Implement thread-safe `TenantIndexCache` keyed by `(tenant_id, model_name, active_generation_id)` with publish/delete invalidation** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_index_cache_*` (3/3) passed]
+- [x] **CE-2.1-B-T02 — Add Gated Hybrid (`Option A`) multi-turn query de-contextualization before `retrieve_rag_chunks` in `chat.py` & `widget.py`** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_query_rewrite_*` (3/3) passed]
+- [x] **CE-2.1-B-T03 — Add multi-document sub-query fan-out and N-way RRF for comparison queries** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_multi_doc_fanout_*` (2/2) passed]
+- [x] **CE-2.1-B-T04 — Calibrate CrossEncoder relevance floor (`RAG_RERANK_MIN_SCORE`, default `-4.0`) for honest RAG abstention** [Completed: 2026-12-05 | Antigravity AI Engineer | `tests/test_ce2_rag_retrieval.py` 24/24 passed; full suite `1005 passed, 9 skipped`]
