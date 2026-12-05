@@ -142,3 +142,45 @@ def test_repair_loop_fixes_invalid_plan_in_two_attempts(isolated_db: Session, tm
     assert res["corrections_made"] is True
     assert res["plan"]["collection"] == "product_events"
     assert "not read-only or is unsupported" in prompts[1]
+
+
+def test_unwind_validation_and_cloudpulse_multidb_routing(isolated_db: Session, tmp_path: Path):
+    from services.mongo_query import execute_mongo_query, get_cached_mongo_catalog, validate_plan
+    from services.query_router import auto_select_database
+
+    tenant, pg_conn, mongo_conn = _create_cloudpulse_dual_db(isolated_db, tmp_path)
+    cat = get_cached_mongo_catalog(mongo_conn)
+
+    # 1. Valid $unwind on array field 'tags' passes & executes
+    plan = validate_plan(
+        {
+            "collection": "support_ticket_threads",
+            "pipeline": [
+                {"$unwind": "$tags"},
+                {"$group": {"_id": "$tags", "cnt": {"$sum": 1}}},
+            ],
+        },
+        cat,
+    )
+    assert plan.collection == "support_ticket_threads"
+    exec_res = execute_mongo_query(mongo_conn, plan.model_dump())
+    assert exec_res["row_count"] >= 1
+
+    # 2. Object form $unwind works too
+    plan_obj = validate_plan(
+        {
+            "collection": "support_ticket_threads",
+            "pipeline": [{"$unwind": {"path": "$tags", "preserveNullAndEmptyArrays": False}}, {"$count": "total"}],
+        },
+        cat,
+    )
+    assert plan_obj.collection == "support_ticket_threads"
+
+    # 3. Reject $$ system var, PRIVATE field, and non-array field
+    for bad_unwind in ("$$ROOT", "$user_email", "$status", {"path": "$status", "includeArrayIndex": "idx"}):
+        with pytest.raises(ValueError):
+            validate_plan({"collection": "support_ticket_threads", "pipeline": [{"$unwind": bad_unwind}]}, cat)
+
+    # 4. CloudPulse multi-DB disambiguation: product_events -> MongoDB, invoices -> Postgres
+    assert auto_select_database("Count product_events by event_type", tenant.id, isolated_db).id == mongo_conn.id
+    assert auto_select_database("Sum invoices total_amount", tenant.id, isolated_db).id == pg_conn.id

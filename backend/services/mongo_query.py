@@ -27,7 +27,7 @@ class MongoReadPlan(BaseModel):
     pipeline: list[dict[str, Any]] = Field(min_length=1, max_length=12)
 
 
-STAGES = {"$match", "$group", "$sort", "$limit", "$project", "$count"}
+STAGES = {"$match", "$group", "$sort", "$limit", "$project", "$count", "$unwind"}
 OPERATORS = {"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin",
              "$and", "$or", "$not", "$exists", "$sum", "$avg", "$min", "$max",
              "$multiply", "$subtract", "$add", "$divide", "$ifNull"}
@@ -84,6 +84,33 @@ def validate_plan(raw: str | dict, catalog: dict | None = None,
             if not isinstance(spec, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", spec) or PRIVATE.search(spec):
                 raise ValueError("Invalid count field")
             aliases = {spec}
+        elif kind == "$unwind":
+            if isinstance(spec, str):
+                raw_path = spec
+            elif isinstance(spec, dict):
+                extra_keys = set(spec) - {"path", "preserveNullAndEmptyArrays"}
+                if extra_keys or "path" not in spec:
+                    raise ValueError("Invalid $unwind specification")
+                if "preserveNullAndEmptyArrays" in spec and not isinstance(spec["preserveNullAndEmptyArrays"], bool):
+                    raise ValueError("preserveNullAndEmptyArrays must be a boolean")
+                raw_path = spec["path"]
+            else:
+                raise ValueError("Invalid $unwind stage")
+            if not isinstance(raw_path, str) or not raw_path.startswith("$") or raw_path.startswith("$$"):
+                raise ValueError("Mongo $unwind path must be a single-$ field reference")
+            field_path = raw_path[1:]
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.]{0,127}", field_path) or PRIVATE.search(field_path):
+                raise ValueError("Sensitive or invalid $unwind field")
+            if catalog is not None:
+                cols_map = catalog.get(plan.collection, {}).get("columns", {})
+                col_types = {str(t).lower() for t in (cols_map.get(field_path) or [])}
+                is_direct_array = field_path in fields and "array" in col_types
+                is_walked_array = f"{field_path}[]" in fields or any(
+                    k.startswith(f"{field_path}[].") for k in fields
+                )
+                if not (is_direct_array or is_walked_array):
+                    raise ValueError("Mongo $unwind target must be a known array field in the catalog")
+            aliases.add(field_path)
         else:
             if not isinstance(spec, dict):
                 raise ValueError("Mongo stage requires an object")
@@ -272,7 +299,8 @@ def generate_mongo_query(connection, question, *, allowed_tables=None, conversat
         structured_ctx = f"{structured_context_text}\n" if structured_context_text else ""
         base_prompt = (
             "Generate a read-only MongoDB aggregate plan as JSON with ONLY collection and pipeline. "
-            "Use only these stages: $match,$group,$sort,$limit,$project,$count. "
+            "Use only these stages: $match,$group,$sort,$limit,$project,$count,$unwind. "
+            "Use $unwind only on catalog array fields (e.g. {\"$unwind\": \"$tags\"}). "
             "No code, regex, writes, lookup, nested system variables, or sensitive fields. "
             "Use catalog field names exactly. For totals use $group with _id:null and $sum. "
             "For BSON date filters use ISO-8601 strings as values; the executor binds the date type from the catalog. Do not emit $date or JavaScript Date objects. "
