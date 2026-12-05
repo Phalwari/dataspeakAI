@@ -807,3 +807,255 @@ def test_loop_safety_quota_and_step_deadline_partial_synthesis(isolated_db, tmp_
     assert res_c.truncated is True
     assert res_c.truncation_reason == "deadline_exceeded"
 
+
+def test_sse_steps_emits_step_frames_and_persists_trace(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-B-T03: stream_hybrid_agent_response & chat_endpoint emit live SSE step frames and persist EngineTrace."""
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from services.chat_stream import stream_hybrid_agent_response
+    from services.engine_trace import EngineTraceBuilder
+    from services.hybrid_agent_service import HybridAgentOrchestrator
+    from services.llm_generation_service import llm_gateway
+    from routers.evidence import get_evidence_detail
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    northstar = tenants["northstar"]
+    user = isolated_db.query(models.User).filter(models.User.tenant_id == northstar.id).first()
+    assert user is not None
+
+    conv = models.Conversation(tenant_id=northstar.id, user_id=user.id, title="Hybrid Stream Test")
+    isolated_db.add(conv)
+    isolated_db.commit()
+    isolated_db.refresh(conv)
+
+    planner_responses = iter([
+        json.dumps({
+            "action": "tool",
+            "tool": "search_knowledge_base",
+            "args": {"query": "APAC shipping supplier penalty", "top_k": 3},
+            "thought": "Check policy documents first",
+        }),
+        json.dumps({
+            "action": "finish",
+            "thought": "Have enough evidence to synthesize",
+        }),
+    ])
+    monkeypatch.setattr(llm_gateway, "generate_sync", lambda *args, **kwargs: next(planner_responses))
+
+    async def fake_generate_stream(*args, **kwargs):
+        for tok in ["APAC ", "shipping ", "summary."]:
+            yield tok
+
+    monkeypatch.setattr(llm_gateway, "generate_stream", fake_generate_stream)
+
+    fake_request = MagicMock()
+    fake_request.is_disconnected = AsyncMock(return_value=False)
+
+    trace_builder = EngineTraceBuilder(route_type="hybrid")
+    trace_builder.set_route("hybrid", fast_path=False, react_steps=0)
+    orch = HybridAgentOrchestrator(max_steps=4, deadline_seconds=20.0)
+
+    persisted_payload = {}
+
+    def on_complete_cb(full_answer: str, agent_res) -> dict:
+        trace_builder.set_route("hybrid", fast_path=False, react_steps=len(agent_res.steps))
+        trace_builder.set_step_trace(
+            [s.model_dump() for s in agent_res.steps],
+            partial_synthesis=bool(agent_res.truncated),
+        )
+        safe_trace = trace_builder.to_safe_dict()
+        msg = models.Message(
+            conversation_id=conv.id,
+            sender_role="assistant",
+            content=full_answer,
+            sanitized_content=full_answer,
+            query_type="hybrid",
+            metadata_json={"engine_trace": safe_trace, "sources": []},
+        )
+        isolated_db.add(msg)
+        isolated_db.commit()
+        isolated_db.refresh(msg)
+        persisted_payload["message_id"] = msg.id
+        persisted_payload["engine_trace"] = safe_trace
+        return {"message_id": msg.id, "engine_trace": safe_trace}
+
+    async def _collect():
+        events = []
+        async for ev in stream_hybrid_agent_response(
+            request=fake_request,
+            conversation_id=conv.id,
+            user_query="Why did Q3 APAC shipping revenue drop?",
+            tenant_id=northstar.id,
+            db=isolated_db,
+            current_user=user,
+            orchestrator=orch,
+            gateway=llm_gateway,
+            on_complete=on_complete_cb,
+        ):
+            events.append(ev)
+        return events
+
+    events = asyncio.run(_collect())
+    raw_sse = "".join(events)
+
+    assert "event: step\ndata: " in raw_sse
+    step_events = [
+        json.loads(line.split("data: ", 1)[1].strip())
+        for line in events
+        if line.startswith("event: step\n")
+    ]
+    assert any(e.get("step") == 1 and e.get("tool") == "search_knowledge_base" and e.get("status") == "running" for e in step_events)
+    assert any(e.get("step") == 1 and e.get("tool") == "search_knowledge_base" and e.get("status") == "completed" for e in step_events)
+
+    data_events = [
+        json.loads(line[6:].strip())
+        for line in events
+        if line.startswith("data: ")
+    ]
+    chunk_events = [d for d in data_events if not d.get("done")]
+    done_events = [d for d in data_events if d.get("done") is True]
+    assert "".join(c["chunk"] for c in chunk_events) == "APAC shipping summary."
+    assert len(done_events) == 1
+    assert "engine_trace" in done_events[0]
+    et = done_events[0]["engine_trace"]
+    assert et["fast_path"] is False
+    assert et["react_steps"] >= 1
+    assert len(et["step_trace"]) >= 1
+
+    detail = get_evidence_detail(persisted_payload["message_id"], current_user=user, db=isolated_db)
+    assert detail.engine_trace is not None
+    assert detail.engine_trace["fast_path"] is False
+    assert detail.engine_trace["react_steps"] >= 1
+    assert len(detail.engine_trace["step_trace"]) >= 1
+
+
+def test_sse_steps_dual_grounding_grounds_sql_and_rag(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-B-T03: Dual Grounding feeds both RAG retrieved_chunks and structured_evidence_chunks to verify_grounding."""
+    from unittest.mock import MagicMock
+    from routers.chat import chat_endpoint
+    from services.citation_service import citation_service
+    from services.llm_generation_service import llm_gateway
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    northstar = tenants["northstar"]
+    user = isolated_db.query(models.User).filter(models.User.tenant_id == northstar.id).first()
+    assert user is not None
+
+    db_conn = isolated_db.query(models.DatabaseConnection).filter(
+        models.DatabaseConnection.tenant_id == northstar.id
+    ).first()
+    assert db_conn is not None
+
+    planner_and_synth = iter([
+        json.dumps({
+            "action": "tool",
+            "tool": "search_knowledge_base",
+            "args": {"query": "APAC supplier penalty", "top_k": 3},
+            "thought": "Fetch supplier policy",
+        }),
+        json.dumps({
+            "action": "tool",
+            "tool": "query_structured_source",
+            "args": {"question": "What was Q3 APAC shipping revenue?", "database_id": db_conn.id},
+            "thought": "Fetch Q3 revenue figure",
+        }),
+        json.dumps({
+            "action": "finish",
+            "thought": "Both sources collected",
+        }),
+        "Q3 APAC shipping revenue was **425000** due to supplier penalties.",
+    ])
+    monkeypatch.setattr(llm_gateway, "generate_sync", lambda *args, **kwargs: next(planner_and_synth))
+
+    import services.sql_engine as sql_eng_mod
+    monkeypatch.setattr(
+        sql_eng_mod,
+        "generate_sql_from_nl",
+        lambda *args, **kwargs: {
+            "sql": "SELECT 425000 AS revenue",
+            "explanation": "Q3 APAC revenue",
+            "attempts": 1,
+            "corrections_made": False,
+        },
+    )
+    monkeypatch.setattr(
+        sql_eng_mod,
+        "execute_sql_with_zero_row_repair",
+        lambda *args, **kwargs: (
+            {
+                "columns": ["revenue"],
+                "rows": [{"revenue": 425000}],
+                "row_count": 1,
+                "execution_time_ms": 5.2,
+                "is_truncated": False,
+            },
+            {"sql": "SELECT 425000 AS revenue", "explanation": "Q3 APAC revenue", "attempts": 1, "corrections_made": False},
+        ),
+    )
+
+    captured_chunks = []
+    orig_verify = citation_service.verify_grounding
+
+    def spy_verify_grounding(response_text, retrieved_chunks, embedding_model=None):
+        captured_chunks.extend(retrieved_chunks or [])
+        return orig_verify(response_text=response_text, retrieved_chunks=retrieved_chunks, embedding_model=embedding_model)
+
+    monkeypatch.setattr(citation_service, "verify_grounding", spy_verify_grounding)
+
+    req = schemas.ChatRequest(
+        query="Why did Q3 APAC shipping revenue drop and which supplier penalty applies?",
+        stream=False,
+    )
+    fake_request = MagicMock()
+    resp = chat_endpoint(req=req, background_tasks=None, request=fake_request, current_user=user, db=isolated_db)
+
+    assert resp.query_type == "hybrid"
+    assert any((c.get("metadata") or {}).get("content_type") == "sql_result" for c in captured_chunks)
+    assert any("425000" in (c.get("content") or "") for c in captured_chunks)
+
+    msg = isolated_db.query(models.Message).filter(models.Message.id == resp.message_id).first()
+    assert msg is not None
+    et = (msg.metadata_json or {}).get("engine_trace") or {}
+    assert et.get("fast_path") is False
+    assert et.get("react_steps", 0) >= 2
+    assert len(et.get("step_trace", [])) >= 2
+
+
+def test_sse_steps_partial_synthesis_sets_trace_flag(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3.1-B-T03: Truncated ReAct run sets partial_synthesis=True and scrubs PII/raw SQL rows from step_trace."""
+    from services.engine_trace import EngineTraceBuilder
+
+    builder = EngineTraceBuilder(route_type="hybrid")
+    builder.set_route("hybrid", fast_path=False, react_steps=1)
+    builder.set_step_trace(
+        [
+            {
+                "step": 1,
+                "tool": "query_structured_source",
+                "status": "completed",
+                "summary": "Found contact alice@example.com SSN 123-45-6789 key sk-secret12345678",
+                "duration_ms": 12.5,
+                "args": {"question": "Lookup alice@example.com"},
+                "sql_query": "SELECT email FROM users",
+                "doc_hits": 0,
+                "row_count": 1,
+                "rows": [{"email": "alice@example.com", "ssn": "123-45-6789"}],
+            }
+        ],
+        partial_synthesis=True,
+    )
+    trace = builder.to_safe_dict()
+
+    assert trace["partial_synthesis"] is True
+    assert trace["fast_path"] is False
+    assert trace["react_steps"] == 1
+    assert len(trace["step_trace"]) == 1
+    step_entry = trace["step_trace"][0]
+    assert "rows" not in step_entry
+    assert "[REDACTED_EMAIL]" in step_entry["summary"]
+    assert "[REDACTED_SSN]" in step_entry["summary"]
+    assert "[REDACTED_SECRET]" in step_entry["summary"]
+    assert "alice@example.com" not in json.dumps(trace)
+    assert "123-45-6789" not in json.dumps(trace)
+
+

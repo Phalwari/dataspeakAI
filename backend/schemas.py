@@ -1609,6 +1609,7 @@ class EvidenceDetail(EvidenceItemSummary):
     grounding_data: Optional[Dict[str, Any]] = None
     sql_data: Optional[Dict[str, Any]] = None
     sql_agent: Optional[Dict[str, Any]] = None
+    engine_trace: Optional[Dict[str, Any]] = None
 
 
 class EvidenceListResponse(BaseModel):

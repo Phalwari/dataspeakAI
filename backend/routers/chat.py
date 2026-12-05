@@ -1391,7 +1391,14 @@ def chat_endpoint(
         )
 
     route_type = route_decision.route_type
-    trace_builder.set_route(route_type, fast_path=True, react_steps=0)
+    is_agentic_react = getattr(route_decision, "execution_mode", "fast_path") == "agentic_react"
+    multi_source_route = (
+        route_type == "hybrid"
+        and route_decision.database_id is None
+        and str(route_decision.reasoning or "").startswith("Multiple explicit database sources")
+    )
+    use_agentic_react = bool(is_agentic_react and not multi_source_route)
+    trace_builder.set_route(route_type, fast_path=not use_agentic_react, react_steps=0)
     gemini_api_key = os.getenv("GEMINI_API_KEY")
     citations: List[schemas.SourceCitation] = []
     retrieved_chunks: List[Dict[str, Any]] = []
@@ -1404,10 +1411,125 @@ def chat_endpoint(
         "sources": []
     }
 
+    def _build_dual_grounding_chunks(
+        rag_chunks: Optional[List[Dict[str, Any]]],
+        struct_chunks: Optional[List[Dict[str, Any]]],
+    ) -> List[Dict[str, Any]]:
+        combined: List[Dict[str, Any]] = list(rag_chunks or [])
+        for ch in struct_chunks or []:
+            if not isinstance(ch, dict):
+                continue
+            item = dict(ch)
+            if not isinstance(item.get("id"), int):
+                item["id"] = None
+            meta = dict(item.get("metadata") or {})
+            if not isinstance(meta.get("chunk_id"), int):
+                meta.pop("chunk_id", None)
+            item["metadata"] = meta
+            combined.append(item)
+        return combined
+
+    # ==========================================
+    # AGENTIC REACT: Hybrid / Deep-Analysis Orchestrator (CE-3)
+    # ==========================================
+    if use_agentic_react:
+        if not is_stream:
+            from services.hybrid_agent_service import HybridAgentOrchestrator
+            from services.citation_service import citation_service
+
+            orchestrator = HybridAgentOrchestrator()
+            agent_res = orchestrator.run(
+                query=user_query,
+                tenant_id=tenant_id,
+                db=db,
+                current_user=current_user,
+                history_text=history_text,
+                structured_context_text=structured_ctx_text,
+                preferred_database_id=route_decision.database_id or effective_prior_db_id,
+            )
+            trace_builder.set_route(route_type, fast_path=False, react_steps=len(agent_res.steps))
+            trace_builder.set_step_trace(
+                [s.model_dump() for s in agent_res.steps],
+                partial_synthesis=bool(agent_res.truncated),
+            )
+            retrieved_chunks = list(agent_res.retrieved_chunks or [])
+            citations = list(agent_res.citations or [])
+            synthesis_prompt = agent_res.synthesis_prompt
+
+            if isinstance(agent_res.last_sql_response, dict):
+                last_sql = agent_res.last_sql_response
+                if last_sql.get("database_id") is not None:
+                    msg_metadata["database_id"] = last_sql["database_id"]
+                if last_sql.get("database_name") is not None:
+                    msg_metadata["database_name"] = last_sql["database_name"]
+                msg_metadata["sql_agent"] = {
+                    "attempts": 1,
+                    "corrections_made": False,
+                    "database_id": last_sql.get("database_id"),
+                }
+                if not last_sql.get("error"):
+                    sql_response_obj = schemas.NLQueryResponse(
+                        query=user_query,
+                        generated_sql=last_sql.get("sql", ""),
+                        explanation=last_sql.get("explanation", ""),
+                        columns=last_sql.get("columns", []),
+                        rows=last_sql.get("rows", []),
+                        row_count=last_sql.get("row_count", 0),
+                        execution_time_ms=last_sql.get("execution_time_ms"),
+                        status="success",
+                    )
+
+            if agent_res.fallback_answer:
+                assistant_answer = agent_res.fallback_answer
+            elif synthesis_prompt:
+                try:
+                    raw_answer = llm_gateway.generate_sync(
+                        prompt=synthesis_prompt,
+                        tenant_id=tenant_id,
+                        purpose="hybrid_chat",
+                    )
+                    if raw_answer and not raw_answer.startswith("Sorry, all AI providers"):
+                        assistant_answer = raw_answer.strip()
+                except Exception as err:
+                    print(f"Hybrid ReAct synthesis error: {err}")
+
+            if not assistant_answer:
+                assistant_answer = (
+                    "### Hybrid Insights\n\n"
+                    "Evidence was gathered across your connected sources, "
+                    "but the AI synthesis provider is temporarily unavailable."
+                )
+
+            grounding_chunks = _build_dual_grounding_chunks(
+                retrieved_chunks, agent_res.structured_evidence_chunks
+            )
+            if grounding_chunks:
+                with trace_builder.stage("grounding_ms"):
+                    grounding_res = citation_service.verify_grounding(
+                        response_text=assistant_answer,
+                        retrieved_chunks=grounding_chunks,
+                        embedding_model=get_embeddings(),
+                    )
+                if grounding_res.get("citations"):
+                    citations = grounding_res["citations"]
+                    msg_metadata["sources"] = [c.model_dump() for c in citations]
+                msg_metadata["grounding"] = {
+                    "status": grounding_res.get("grounding_status"),
+                    "confidence": grounding_res.get("grounding_confidence", 0.0),
+                    "has_low_confidence": grounding_res.get("has_low_confidence", False),
+                    "disclaimer": grounding_res.get("disclaimer"),
+                    "unverified_reason": grounding_res.get("unverified_reason"),
+                    "claim_coverage_ratio": grounding_res.get("claim_coverage_ratio", 0.0),
+                    "total_claims_count": grounding_res.get("total_claims_count", 0),
+                    "verified_claims_count": grounding_res.get("verified_claims_count", 0),
+                    "skipped_claims_count": grounding_res.get("skipped_claims_count", 0),
+                    "verified_claims": grounding_res.get("claims", []),
+                }
+
     # ==========================================
     # BRANCH A: SQL Database Query Execution
     # ==========================================
-    if route_type == "sql":
+    elif route_type == "sql":
         if route_decision.database_id:
             db_conn = db.query(models.DatabaseConnection).filter(
                 models.DatabaseConnection.id == route_decision.database_id,
@@ -2000,6 +2122,140 @@ def chat_endpoint(
         return committed_state, new_ver, conflict
 
     if is_stream:
+        if use_agentic_react:
+            from services.chat_stream import stream_hybrid_agent_response
+            from services.hybrid_agent_service import HybridAgentOrchestrator
+
+            orchestrator = HybridAgentOrchestrator()
+
+            def on_hybrid_stream_complete(full_answer: str, agent_res) -> Dict[str, Any]:
+                grounding_chunks = _build_dual_grounding_chunks(
+                    agent_res.retrieved_chunks, agent_res.structured_evidence_chunks
+                )
+                if grounding_chunks:
+                    try:
+                        from services.citation_service import citation_service
+                        with trace_builder.stage("grounding_ms"):
+                            grounding_res = citation_service.verify_grounding(
+                                response_text=full_answer,
+                                retrieved_chunks=grounding_chunks,
+                                embedding_model=get_embeddings(),
+                            )
+                        if grounding_res.get("citations"):
+                            msg_metadata["sources"] = [c.model_dump() for c in grounding_res["citations"]]
+                        msg_metadata["grounding"] = {
+                            "status": grounding_res.get("grounding_status"),
+                            "confidence": grounding_res.get("grounding_confidence", 0.0),
+                            "has_low_confidence": grounding_res.get("has_low_confidence", False),
+                            "disclaimer": grounding_res.get("disclaimer"),
+                            "unverified_reason": grounding_res.get("unverified_reason"),
+                            "claim_coverage_ratio": grounding_res.get("claim_coverage_ratio", 0.0),
+                            "total_claims_count": grounding_res.get("total_claims_count", 0),
+                            "verified_claims_count": grounding_res.get("verified_claims_count", 0),
+                            "skipped_claims_count": grounding_res.get("skipped_claims_count", 0),
+                            "verified_claims": grounding_res.get("claims", []),
+                        }
+                    except Exception as g_err:
+                        print(f"Hybrid streaming grounding verification note: {g_err}")
+
+                if isinstance(agent_res.last_sql_response, dict):
+                    last_sql = agent_res.last_sql_response
+                    if last_sql.get("database_id") is not None:
+                        msg_metadata["database_id"] = last_sql["database_id"]
+                    if last_sql.get("database_name") is not None:
+                        msg_metadata["database_name"] = last_sql["database_name"]
+                    msg_metadata["sql_agent"] = {
+                        "attempts": 1,
+                        "corrections_made": False,
+                        "database_id": last_sql.get("database_id"),
+                    }
+
+                extracted_stream_suggestions = extract_suggested_followups(full_answer)
+                if not extracted_stream_suggestions:
+                    extracted_stream_suggestions = get_default_suggestions_for_route(
+                        route_type,
+                        None,
+                        query=user_query,
+                    )
+                msg_metadata["suggestions"] = extracted_stream_suggestions
+
+                committed_state, new_ver, conflict = _finalize_context_on_success()
+                trace_builder.set_route(route_type, fast_path=False, react_steps=len(agent_res.steps))
+                trace_builder.set_step_trace(
+                    [s.model_dump() for s in agent_res.steps],
+                    partial_synthesis=bool(agent_res.truncated),
+                )
+                trace_builder.set_tokens(
+                    input_tokens=max(1, len(agent_res.synthesis_prompt or user_query) // 4),
+                    output_tokens=max(1, len(full_answer) // 4),
+                )
+                safe_trace = trace_builder.to_safe_dict()
+                msg_metadata["engine_trace"] = safe_trace
+
+                assistant_msg = models.Message(
+                    conversation_id=conv_id,
+                    sender_role="assistant",
+                    content=full_answer,
+                    sanitized_content=full_answer,
+                    query_type=route_type,
+                    metadata_json=msg_metadata,
+                    grounding_data=msg_metadata.get("grounding"),
+                )
+                db.add(assistant_msg)
+                conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
+                db.commit()
+                db.refresh(assistant_msg)
+
+                if is_new_conversation:
+                    try:
+                        loop = asyncio.get_running_loop()
+                        loop.create_task(
+                            generate_and_set_conversation_title_in_background(
+                                conversation_id=conv_id,
+                                tenant_id=tenant_id,
+                                user_query=user_query,
+                                assistant_answer=full_answer,
+                                initial_heuristic_title=initial_title,
+                            )
+                        )
+                    except RuntimeError:
+                        pass
+
+                return {
+                    "message_id": int(assistant_msg.id),
+                    "sources": msg_metadata.get("sources"),
+                    "grounding": msg_metadata.get("grounding"),
+                    "sql_agent": msg_metadata.get("sql_agent"),
+                    "suggestions": extracted_stream_suggestions,
+                    "engine_trace": safe_trace,
+                    "context_state": committed_state,
+                    "context_version": new_ver,
+                    "interpreted_context": msg_metadata.get("interpreted_context"),
+                    "context_conflict": conflict,
+                    "clarification_needed": False,
+                    "clarification_options": [],
+                    "revalidation_notices": revalidation_notices,
+                }
+
+            return StreamingResponse(
+                stream_hybrid_agent_response(
+                    request=request,
+                    conversation_id=conv_id,
+                    user_query=user_query,
+                    tenant_id=tenant_id,
+                    db=db,
+                    current_user=current_user,
+                    orchestrator=orchestrator,
+                    history_text=history_text,
+                    structured_context_text=structured_ctx_text,
+                    preferred_database_id=route_decision.database_id or effective_prior_db_id,
+                    query_type=route_type,
+                    on_complete=on_hybrid_stream_complete,
+                ),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache"},
+            )
+
         from services.chat_stream import stream_chat_response
 
         def on_stream_complete(full_answer: str) -> Dict[str, Any]:
