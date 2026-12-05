@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -419,6 +420,8 @@ class HybridAgentOrchestrator:
             "row_count": row_count,
             "is_truncated": bool(exec_res.get("is_truncated", False)),
             "execution_time_ms": exec_res.get("execution_time_ms"),
+            "attempts": int((nl_res or {}).get("attempts", 1)),
+            "corrections_made": bool((nl_res or {}).get("corrections_made", False)),
             "error": exec_res.get("error"),
         }
         sql_results.append(result_entry)
@@ -602,6 +605,7 @@ class HybridAgentOrchestrator:
         allowed_tables: Optional[List[str]] = None,
         on_step: Optional[Callable[[Dict[str, Any]], None]] = None,
         budget_guard: Optional[Callable[[], bool]] = None,
+        cancel_event: Optional[threading.Event] = None,
     ) -> HybridAgentResult:
         from services.llm_generation_service import llm_gateway
         from routers.chat import build_grounded_rag_context
@@ -636,6 +640,10 @@ class HybridAgentOrchestrator:
 
         finished_cleanly = False
         for step_num in range(1, self.max_steps + 1):
+            if cancel_event is not None and cancel_event.is_set():
+                truncated = True
+                truncation_reason = "cancelled"
+                break
             if time.monotonic() >= deadline_ts:
                 truncated = True
                 truncation_reason = "deadline_exceeded"
@@ -770,6 +778,11 @@ class HybridAgentOrchestrator:
                     )
                     continue
 
+            if cancel_event is not None and cancel_event.is_set():
+                truncated = True
+                truncation_reason = "cancelled"
+                break
+
             _emit_step_event(
                 on_step,
                 {"step": step_num, "tool": tool_name, "status": "running", "args": args_dict},
@@ -824,7 +837,7 @@ class HybridAgentOrchestrator:
                     )
                     observation = summary
             except Exception as exc:
-                step_status = "failed"
+                step_status = "error"
                 summary = f"Tool {tool_name} failed ({type(exc).__name__}): {exc}"
                 observation = summary
 

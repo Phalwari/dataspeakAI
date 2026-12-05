@@ -1327,7 +1327,7 @@ export function ChatPage() {
                               const pillStyle =
                                 st === "completed"
                                   ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
-                                  : st === "error"
+                                  : st === "error" || st === "failed"
                                   ? "bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/30"
                                   : st === "duplicate_blocked" || st === "blocked"
                                   ? "bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30"

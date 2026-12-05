@@ -15,6 +15,7 @@ import asyncio
 import inspect
 import json
 import logging
+import threading
 from typing import AsyncGenerator, Optional, List, Dict, Any, Callable
 from starlette.requests import Request
 from services.widget_rate_limiter import widget_limiter
@@ -365,6 +366,7 @@ async def stream_hybrid_agent_response(
 
     step_queue: asyncio.Queue = asyncio.Queue()
     loop = asyncio.get_running_loop()
+    cancel_event = threading.Event()
 
     def _on_step(payload: Dict[str, Any]) -> None:
         try:
@@ -374,18 +376,27 @@ async def stream_hybrid_agent_response(
 
     def _run_agent() -> Any:
         try:
-            return orchestrator.run(
-                query=user_query,
-                tenant_id=tenant_id,
-                db=db,
-                current_user=current_user,
-                history_text=history_text,
-                structured_context_text=structured_context_text,
-                preferred_database_id=preferred_database_id,
-                allowed_tables=allowed_tables,
-                on_step=_on_step,
-                budget_guard=budget_guard,
-            )
+            run_kwargs: Dict[str, Any] = {
+                "query": user_query,
+                "tenant_id": tenant_id,
+                "db": db,
+                "current_user": current_user,
+                "history_text": history_text,
+                "structured_context_text": structured_context_text,
+                "preferred_database_id": preferred_database_id,
+                "allowed_tables": allowed_tables,
+                "on_step": _on_step,
+                "budget_guard": budget_guard,
+            }
+            try:
+                sig = inspect.signature(orchestrator.run)
+                if "cancel_event" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                ):
+                    run_kwargs["cancel_event"] = cancel_event
+            except (TypeError, ValueError):
+                pass
+            return orchestrator.run(**run_kwargs)
         finally:
             try:
                 loop.call_soon_threadsafe(step_queue.put_nowait, None)
@@ -400,8 +411,12 @@ async def stream_hybrid_agent_response(
         while True:
             if await request.is_disconnected():
                 logger.info(f"[HybridStream Cancelled] Client disconnected during steps (conv {conversation_id})")
+                cancel_event.set()
                 return
-            payload = await step_queue.get()
+            try:
+                payload = await asyncio.wait_for(step_queue.get(), timeout=0.5)
+            except asyncio.TimeoutError:
+                continue
             if payload is None:
                 break
             yield f"event: step\ndata: {json.dumps(payload)}\n\n"
@@ -421,8 +436,14 @@ async def stream_hybrid_agent_response(
         return
     finally:
         if not handed_off:
+            cancel_event.set()
             if not agent_task.done():
-                agent_task.cancel()
+                try:
+                    await asyncio.wait_for(asyncio.shield(agent_task), timeout=2.0)
+                except (asyncio.TimeoutError, asyncio.CancelledError, Exception):
+                    pass
+                if not agent_task.done():
+                    agent_task.cancel()
             if on_abort is not None:
                 try:
                     if inspect.iscoroutinefunction(on_abort):

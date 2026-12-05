@@ -1397,7 +1397,8 @@ def chat_endpoint(
         and route_decision.database_id is None
         and str(route_decision.reasoning or "").startswith("Multiple explicit database sources")
     )
-    use_agentic_react = bool(is_agentic_react and not multi_source_route)
+    use_agentic_react = bool(is_agentic_react)
+    hybrid_preferred_db_id = None if multi_source_route else (route_decision.database_id or effective_prior_db_id)
     trace_builder.set_route(route_type, fast_path=not use_agentic_react, react_steps=0)
     gemini_api_key = os.getenv("GEMINI_API_KEY")
     citations: List[schemas.SourceCitation] = []
@@ -1445,7 +1446,7 @@ def chat_endpoint(
                 current_user=current_user,
                 history_text=history_text,
                 structured_context_text=structured_ctx_text,
-                preferred_database_id=route_decision.database_id or effective_prior_db_id,
+                preferred_database_id=hybrid_preferred_db_id,
             )
             trace_builder.set_route(route_type, fast_path=False, react_steps=len(agent_res.steps))
             trace_builder.set_step_trace(
@@ -1463,8 +1464,8 @@ def chat_endpoint(
                 if last_sql.get("database_name") is not None:
                     msg_metadata["database_name"] = last_sql["database_name"]
                 msg_metadata["sql_agent"] = {
-                    "attempts": 1,
-                    "corrections_made": False,
+                    "attempts": int(last_sql.get("attempts", 1)),
+                    "corrections_made": bool(last_sql.get("corrections_made", False)),
                     "database_id": last_sql.get("database_id"),
                 }
                 if not last_sql.get("error"):
@@ -2129,6 +2130,8 @@ def chat_endpoint(
             orchestrator = HybridAgentOrchestrator()
 
             def on_hybrid_stream_complete(full_answer: str, agent_res) -> Dict[str, Any]:
+                if agent_res.citations:
+                    msg_metadata["sources"] = [c.model_dump() for c in agent_res.citations]
                 grounding_chunks = _build_dual_grounding_chunks(
                     agent_res.retrieved_chunks, agent_res.structured_evidence_chunks
                 )
@@ -2165,10 +2168,26 @@ def chat_endpoint(
                     if last_sql.get("database_name") is not None:
                         msg_metadata["database_name"] = last_sql["database_name"]
                     msg_metadata["sql_agent"] = {
-                        "attempts": 1,
-                        "corrections_made": False,
+                        "attempts": int(last_sql.get("attempts", 1)),
+                        "corrections_made": bool(last_sql.get("corrections_made", False)),
                         "database_id": last_sql.get("database_id"),
                     }
+                    if not last_sql.get("error"):
+                        sql_obj = schemas.NLQueryResponse(
+                            query=user_query,
+                            generated_sql=last_sql.get("sql", ""),
+                            explanation=last_sql.get("explanation", ""),
+                            columns=last_sql.get("columns", []),
+                            rows=last_sql.get("rows", []),
+                            row_count=last_sql.get("row_count", 0),
+                            execution_time_ms=last_sql.get("execution_time_ms"),
+                            status="success",
+                        )
+                        msg_metadata["sql_data"] = sql_obj.model_dump()
+                        if last_sql.get("database_id") is not None:
+                            msg_metadata["sql_data"]["database_id"] = last_sql["database_id"]
+                        if last_sql.get("database_name") is not None:
+                            msg_metadata["sql_data"]["database_name"] = last_sql["database_name"]
 
                 extracted_stream_suggestions = extract_suggested_followups(full_answer)
                 if not extracted_stream_suggestions:
@@ -2248,7 +2267,7 @@ def chat_endpoint(
                     orchestrator=orchestrator,
                     history_text=history_text,
                     structured_context_text=structured_ctx_text,
-                    preferred_database_id=route_decision.database_id or effective_prior_db_id,
+                    preferred_database_id=hybrid_preferred_db_id,
                     query_type=route_type,
                     on_complete=on_hybrid_stream_complete,
                 ),

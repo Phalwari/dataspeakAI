@@ -1114,4 +1114,229 @@ def test_sse_steps_disconnect_runs_abort_cleanup(isolated_db, tmp_path: Path, mo
     assert released_leases == [("pk_live_test1234", "lease_xyz")]
 
 
+def test_chat_endpoint_stream_persists_sql_data_and_step_trace(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3 Fix: chat_endpoint(stream=True) exercises on_hybrid_stream_complete and persists sql_data + step_trace."""
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+    from routers.chat import chat_endpoint
+    from services.llm_generation_service import llm_gateway
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    northstar = tenants["northstar"]
+    user = isolated_db.query(models.User).filter(models.User.tenant_id == northstar.id).first()
+    db_conn = isolated_db.query(models.DatabaseConnection).filter(
+        models.DatabaseConnection.tenant_id == northstar.id
+    ).first()
+    assert user is not None and db_conn is not None
+
+    planner_calls = iter([
+        json.dumps({
+            "action": "tool",
+            "tool": "query_structured_source",
+            "args": {"question": "What was Q3 APAC shipping revenue?", "database_id": db_conn.id},
+            "thought": "Query structured DB",
+        }),
+        json.dumps({"action": "finish", "thought": "Done"}),
+    ])
+    monkeypatch.setattr(llm_gateway, "generate_sync", lambda *args, **kwargs: next(planner_calls))
+
+    async def fake_generate_stream(*args, **kwargs):
+        yield "Q3 APAC shipping revenue was 425000."
+
+    monkeypatch.setattr(llm_gateway, "generate_stream", fake_generate_stream)
+
+    import services.sql_engine as sql_eng_mod
+    monkeypatch.setattr(
+        sql_eng_mod,
+        "generate_sql_from_nl",
+        lambda *args, **kwargs: {
+            "sql": "SELECT 425000 AS revenue",
+            "explanation": "Q3 APAC revenue",
+            "attempts": 1,
+            "corrections_made": False,
+        },
+    )
+    monkeypatch.setattr(
+        sql_eng_mod,
+        "execute_sql_with_zero_row_repair",
+        lambda *args, **kwargs: (
+            {
+                "columns": ["revenue"],
+                "rows": [{"revenue": 425000}],
+                "row_count": 1,
+                "execution_time_ms": 4.8,
+                "is_truncated": False,
+            },
+            {
+                "sql": "SELECT 425000 AS revenue",
+                "explanation": "Q3 APAC revenue",
+                "attempts": 2,
+                "corrections_made": True,
+            },
+        ),
+    )
+
+    fake_request = MagicMock()
+    fake_request.is_disconnected = AsyncMock(return_value=False)
+
+    req = schemas.ChatRequest(
+        query="Why did Q3 APAC shipping revenue drop and which supplier penalty applies?",
+        stream=True,
+    )
+    streaming_resp = chat_endpoint(
+        req=req, background_tasks=None, request=fake_request, current_user=user, db=isolated_db
+    )
+
+    async def _drain():
+        chunks = []
+        async for chunk in streaming_resp.body_iterator:
+            chunks.append(chunk.decode("utf-8") if isinstance(chunk, bytes) else chunk)
+        return "".join(chunks)
+
+    raw_sse = asyncio.run(_drain())
+    assert "event: step" in raw_sse
+
+    done_payload = None
+    for line in raw_sse.splitlines():
+        if line.startswith("data: "):
+            parsed = json.loads(line[len("data: "):])
+            if parsed.get("done"):
+                done_payload = parsed
+    assert done_payload is not None and done_payload.get("message_id") is not None
+
+    msg = isolated_db.query(models.Message).filter(models.Message.id == done_payload["message_id"]).first()
+    assert msg is not None
+    meta = msg.metadata_json or {}
+    assert meta.get("sql_data", {}).get("status") == "success"
+    assert meta.get("sql_data", {}).get("generated_sql") == "SELECT 425000 AS revenue"
+    assert meta.get("sql_data", {}).get("row_count") == 1
+    assert meta.get("sql_data", {}).get("database_id") == db_conn.id
+    assert meta.get("sql_agent", {}).get("attempts") == 2
+    assert meta.get("sql_agent", {}).get("corrections_made") is True
+    et = meta.get("engine_trace") or {}
+    assert et.get("fast_path") is False
+    assert len(et.get("step_trace", [])) >= 1
+
+
+def test_chat_endpoint_deep_analysis_forwards_to_classifier_and_runs_react(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3 Fix: chat_endpoint(deep_analysis=True) forwards flag to classify_query_route and runs agentic_react."""
+    from unittest.mock import MagicMock
+    import routers.chat as chat_mod
+    from services.query_router import QueryRouteDecision
+    from services.llm_generation_service import llm_gateway
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    northstar = tenants["northstar"]
+    user = isolated_db.query(models.User).filter(models.User.tenant_id == northstar.id).first()
+    assert user is not None
+
+    captured = {}
+
+    def spy_classify(**kwargs):
+        captured["deep_analysis"] = kwargs.get("deep_analysis")
+        return QueryRouteDecision(
+            route_type="hybrid",
+            confidence=0.95,
+            reasoning="Deep analysis requested",
+            execution_mode="agentic_react",
+        )
+
+    monkeypatch.setattr(chat_mod, "classify_query_route", spy_classify)
+
+    responses = iter([
+        json.dumps({"action": "finish", "thought": "Ready"}),
+        "Deep analysis answer.",
+    ])
+    monkeypatch.setattr(llm_gateway, "generate_sync", lambda *args, **kwargs: next(responses))
+
+    req = schemas.ChatRequest(query="Explain revenue drivers", deep_analysis=True, stream=False)
+    resp = chat_mod.chat_endpoint(
+        req=req, background_tasks=None, request=MagicMock(), current_user=user, db=isolated_db
+    )
+
+    assert captured.get("deep_analysis") is True
+    msg = isolated_db.query(models.Message).filter(models.Message.id == resp.message_id).first()
+    assert msg is not None
+    assert (msg.metadata_json or {}).get("engine_trace", {}).get("fast_path") is False
+
+
+def test_chat_endpoint_multi_source_postgres_mongo_enters_hybrid_orchestrator(isolated_db, tmp_path: Path, monkeypatch):
+    """CE-3 Fix: Postgres<->Mongo multi-DB query enters HybridAgentOrchestrator with preferred_database_id=None."""
+    from unittest.mock import MagicMock
+    import routers.chat as chat_mod
+    from services.query_router import QueryRouteDecision
+    from services.hybrid_agent_service import HybridAgentOrchestrator, HybridAgentResult, HybridAgentStep
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    northstar = tenants["northstar"]
+    user = isolated_db.query(models.User).filter(models.User.tenant_id == northstar.id).first()
+    pg_conn = isolated_db.query(models.DatabaseConnection).filter(
+        models.DatabaseConnection.tenant_id == northstar.id
+    ).first()
+    assert user is not None and pg_conn is not None
+
+    conv = models.Conversation(tenant_id=northstar.id, user_id=user.id, title="Multi-DB")
+    isolated_db.add(conv)
+    isolated_db.commit()
+    isolated_db.refresh(conv)
+    isolated_db.add(
+        models.Message(
+            conversation_id=conv.id,
+            sender_role="assistant",
+            content="Prior PG answer",
+            query_type="sql",
+            metadata_json={"database_id": pg_conn.id},
+        )
+    )
+    isolated_db.commit()
+
+    monkeypatch.setattr(
+        chat_mod,
+        "classify_query_route",
+        lambda **kwargs: QueryRouteDecision(
+            route_type="hybrid",
+            confidence=0.92,
+            reasoning="Multiple explicit database sources detected (Postgres and MongoDB)",
+            database_id=None,
+            execution_mode="agentic_react",
+        ),
+    )
+
+    captured = {"called": False, "preferred_database_id": "UNSET"}
+
+    def fake_run(self, **kwargs):
+        captured["called"] = True
+        captured["preferred_database_id"] = kwargs.get("preferred_database_id")
+        return HybridAgentResult(
+            steps=[
+                HybridAgentStep(
+                    step=1,
+                    tool="query_structured_source",
+                    status="completed",
+                    summary="Compared Postgres and MongoDB",
+                    duration_ms=12.0,
+                )
+            ],
+            synthesis_prompt="",
+            fallback_answer="Compared Postgres orders and MongoDB events.",
+        )
+
+    monkeypatch.setattr(HybridAgentOrchestrator, "run", fake_run)
+
+    req = schemas.ChatRequest(
+        query="Compare Postgres orders with MongoDB events",
+        conversation_id=conv.id,
+        stream=False,
+    )
+    resp = chat_mod.chat_endpoint(
+        req=req, background_tasks=None, request=MagicMock(), current_user=user, db=isolated_db
+    )
+
+    assert captured["called"] is True
+    assert captured["preferred_database_id"] is None
+    assert "Multiple explicit database sources require separate source-specific queries" not in resp.answer
+    assert "Compared Postgres orders and MongoDB events." in resp.answer
+
+
+
 
