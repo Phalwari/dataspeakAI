@@ -120,3 +120,25 @@ def test_context_parity_glossary_and_plan_key(isolated_db: Session, tmp_path: Pa
     assert "plan" in res and res["plan"]["collection"] == "product_events"
     assert "Active filter: plan_tier=enterprise" in captured["prompt"]
     assert "Active Event" in captured["prompt"]
+
+
+def test_repair_loop_fixes_invalid_plan_in_two_attempts(isolated_db: Session, tmp_path: Path, monkeypatch):
+    from services.mongo_query import generate_mongo_query
+
+    _, _, mongo_conn = _create_cloudpulse_dual_db(isolated_db, tmp_path)
+    prompts = []
+    responses = [
+        '{"collection": "product_events", "pipeline": [{"$where": "1==1"}]}',
+        '{"collection": "product_events", "pipeline": [{"$count": "total"}]}',
+    ]
+
+    def fake_gen(**kw):
+        prompts.append(kw["prompt"])
+        return responses.pop(0)
+
+    monkeypatch.setattr("services.llm_generation_service.llm_gateway.generate_sync", fake_gen)
+    res = generate_mongo_query(mongo_conn, "How many product events?")
+    assert res["attempts"] == 2
+    assert res["corrections_made"] is True
+    assert res["plan"]["collection"] == "product_events"
+    assert "not read-only or is unsupported" in prompts[1]

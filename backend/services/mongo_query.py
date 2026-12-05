@@ -259,7 +259,7 @@ def bind_date_filters(pipeline, columns):
     return [{'$match':match_fields(stage['$match'])} if '$match' in stage else stage for stage in pipeline]
 
 
-def generate_mongo_query(connection, question, *, allowed_tables=None, conversation_history=None, tenant_id=None, db_session=None, structured_context_text=None):
+def generate_mongo_query(connection, question, *, allowed_tables=None, conversation_history=None, tenant_id=None, db_session=None, structured_context_text=None, max_attempts: int = 2):
     from services.llm_generation_service import llm_gateway
     from services.glossary_service import get_approved_glossary_context
     try:
@@ -270,7 +270,7 @@ def generate_mongo_query(connection, question, *, allowed_tables=None, conversat
         glossary_text = get_approved_glossary_context(db_session, t_id, getattr(connection, "id", None))
         glossary_ctx = f"{glossary_text}\n" if glossary_text else ""
         structured_ctx = f"{structured_context_text}\n" if structured_context_text else ""
-        prompt = (
+        base_prompt = (
             "Generate a read-only MongoDB aggregate plan as JSON with ONLY collection and pipeline. "
             "Use only these stages: $match,$group,$sort,$limit,$project,$count. "
             "No code, regex, writes, lookup, nested system variables, or sensitive fields. "
@@ -284,16 +284,30 @@ def generate_mongo_query(connection, question, *, allowed_tables=None, conversat
             f"{structured_ctx}"
             f"Conversation: {conversation_history or ''}\nQuestion: {question}"
         )
-        raw = llm_gateway.generate_sync(prompt=prompt, tenant_id=t_id, purpose="mongo_query")
-        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw or "").strip())
-        plan = validate_plan(raw, catalog, allowed_tables)
-        return {
-            "sql": plan.model_dump_json(),
-            "plan": plan.model_dump(),
-            "explanation": "Read-only MongoDB aggregation for the requested collection and filters.",
-            "attempts": 1,
-            "corrections_made": False,
-        }
+        feedback: list[str] = []
+        for attempt in range(1, max(1, int(max_attempts)) + 1):
+            prompt = (
+                f"{base_prompt}\n\nPrevious validation errors (fix these):\n" + "\n".join(feedback)
+                if feedback else base_prompt
+            )
+            raw = llm_gateway.generate_sync(prompt=prompt, tenant_id=t_id, purpose="mongo_query")
+            if not raw or str(raw).startswith("Sorry, all AI providers"):
+                break
+            raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip())
+            try:
+                plan = validate_plan(raw, catalog, allowed_tables)
+                return {
+                    "sql": plan.model_dump_json(),
+                    "plan": plan.model_dump(),
+                    "explanation": "Read-only MongoDB aggregation for the requested collection and filters.",
+                    "attempts": attempt,
+                    "corrections_made": attempt > 1,
+                }
+            except Exception as val_err:
+                feedback.append(f"[Attempt {attempt} Error]: {val_err}\nAttempted JSON: {raw}")
+                if attempt >= max(1, int(max_attempts)):
+                    raise
+        raise ValueError("MongoDB generation provider unavailable or exhausted attempts")
     except Exception:
         # Preserve correctness during provider outages for simple catalog-
         # grounded aggregates; never invent a collection or field name.
