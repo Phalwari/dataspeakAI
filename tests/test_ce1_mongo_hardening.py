@@ -89,3 +89,34 @@ def test_catalog_cache_single_discovery_and_eviction(isolated_db: Session, tmp_p
     evict_mongo_catalog_cache(mongo_conn.id)
     get_cached_mongo_catalog(mongo_conn)
     assert len(calls) == 2
+
+
+def test_context_parity_glossary_and_plan_key(isolated_db: Session, tmp_path: Path, monkeypatch):
+    from services.sql_engine import generate_sql_from_nl
+
+    tenant, _, mongo_conn = _create_cloudpulse_dual_db(isolated_db, tmp_path)
+    isolated_db.add(models.GlossaryTerm(
+        tenant_id=tenant.id,
+        term="Active Event",
+        definition="event_type = 'feature_used'",
+        status="approved",
+    ))
+    isolated_db.commit()
+
+    captured = {}
+
+    def fake_gen(**kw):
+        captured["prompt"] = kw["prompt"]
+        return '{"collection": "product_events", "pipeline": [{"$count": "total"}]}'
+
+    monkeypatch.setattr("services.llm_generation_service.llm_gateway.generate_sync", fake_gen)
+    res = generate_sql_from_nl(
+        mongo_conn,
+        "Count product events",
+        db_session=isolated_db,
+        tenant_id=tenant.id,
+        structured_context_text="Active filter: plan_tier=enterprise",
+    )
+    assert "plan" in res and res["plan"]["collection"] == "product_events"
+    assert "Active filter: plan_tier=enterprise" in captured["prompt"]
+    assert "Active Event" in captured["prompt"]

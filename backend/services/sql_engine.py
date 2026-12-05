@@ -538,8 +538,15 @@ def generate_sql_from_nl(
     """
     if str(db_conn.db_type).lower() == "mongodb":
         from services.mongo_query import generate_mongo_query
-        return generate_mongo_query(db_conn, user_question, allowed_tables=allowed_tables,
-                                    conversation_history=conversation_history, tenant_id=tenant_id)
+        return generate_mongo_query(
+            db_conn,
+            user_question,
+            allowed_tables=allowed_tables,
+            conversation_history=conversation_history,
+            tenant_id=tenant_id,
+            db_session=db_session,
+            structured_context_text=structured_context_text,
+        )
     try:
         from services.sql_agent import sql_agent
         return sql_agent.run(

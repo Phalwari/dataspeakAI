@@ -1627,7 +1627,13 @@ def chat_endpoint(
         if db_conn:
             msg_metadata["database_id"] = db_conn.id
             msg_metadata["database_name"] = db_conn.name
-            nl_res = generate_sql_from_nl(db_conn, user_query, db_session=db, conversation_history=history_text)
+            nl_res = generate_sql_from_nl(
+                db_conn,
+                user_query,
+                db_session=db,
+                conversation_history=history_text,
+                structured_context_text=structured_ctx_text,
+            )
             msg_metadata["sql_agent"] = {
                 "attempts": nl_res.get("attempts", 1),
                 "corrections_made": nl_res.get("corrections_made", False),
