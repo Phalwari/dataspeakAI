@@ -308,11 +308,17 @@ class CitationService:
             query_summary = str(item.get("query_summary") or item.get("sql") or item.get("explanation") or "")
             columns = item.get("columns") or []
             rows = item.get("rows") or []
+            row_count = item.get("row_count", len(rows))
 
             header = f"[Structured Source: {source} | Query: {query_summary}]" if query_summary else f"[Structured Source: {source}]"
             lines = [header]
             if columns:
                 lines.append("Columns: " + ", ".join(str(c) for c in columns))
+            if row_count == 0 or not rows:
+                lines.append(f"Row count: {row_count} (0 matching records)")
+                lines.append("No matching records returned.")
+            else:
+                lines.append(f"Row count: {row_count}")
             for row in rows[:25]:
                 if isinstance(row, dict):
                     row_parts = [f"{k}={v}" for k, v in row.items()]
@@ -436,22 +442,25 @@ class CitationService:
             offline_claims: List[Dict[str, Any]] = []
             for cl in claims:
                 cl_words = get_sentence_words(cl)
-                best_chunk = chunks[0]
-                best_overlap = -1
-                any_valid = False
+                scored_chunks = []
                 for ch in chunks:
                     ev = ch.get("evidence_content") or ch.get("content", "")
+                    overlap = len(cl_words & get_sentence_words(ev))
+                    scored_chunks.append((overlap, ch, ev))
+                scored_chunks.sort(key=lambda item: item[0], reverse=True)
+
+                overlapping = [item for item in scored_chunks if item[0] > 0]
+                candidates_to_check = overlapping if overlapping else scored_chunks[:1]
+
+                best_overlap, best_chunk, best_ev = candidates_to_check[0]
+                any_valid = False
+                for _, _, ev in candidates_to_check:
                     ok, _ = verify_numerical_and_negation(cl, ev)
                     if ok:
                         any_valid = True
                         break
-                    overlap = len(cl_words & get_sentence_words(ev))
-                    if overlap > best_overlap:
-                        best_overlap = overlap
-                        best_chunk = ch
 
                 if not any_valid:
-                    best_ev = best_chunk.get("evidence_content") or best_chunk.get("content", "")
                     _, num_err = verify_numerical_and_negation(cl, best_ev)
                     meta = best_chunk.get("metadata", {}) or {}
                     contradicted_claims.append({

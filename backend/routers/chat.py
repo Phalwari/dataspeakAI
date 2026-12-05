@@ -1522,12 +1522,15 @@ def chat_endpoint(
         columns: Optional[List[str]],
         rows: Optional[List[Dict[str, Any]]],
         database_id: Optional[int] = None,
+        row_count: Optional[int] = None,
     ) -> Dict[str, Any]:
+        row_list = list(rows or [])
         return {
             "source": source,
             "query_summary": query_summary,
             "columns": list(columns or []),
-            "rows": list(rows or [])[:25],
+            "rows": row_list[:25],
+            "row_count": row_count if row_count is not None else len(row_list),
             "database_id": database_id,
         }
 
@@ -1794,13 +1797,17 @@ def chat_endpoint(
                             columns=exec_res.get("columns"),
                             rows=sanitized_rows,
                             database_id=db_conn.id,
+                            row_count=exec_res.get("row_count"),
                         )
                     )
                     rows_preview = json.dumps(sanitized_rows, indent=2)
+                    from services.pii_service import mask_pii_text
+                    safe_ctx_text = mask_pii_text(structured_ctx_text) if structured_ctx_text else ""
+                    safe_history_text = mask_pii_text(history_text) if history_text else ""
                     synthesis_prompt = (
                         "You are DataSpeakAI, an elite enterprise Conversational AI and Business Intelligence assistant.\n"
-                        f"{structured_ctx_text}\n"
-                        f"{history_text}\n"
+                        f"{safe_ctx_text}\n"
+                        f"{safe_history_text}\n"
                         f"User Question: {user_query}\n"
                         f"Executed SQL: {gen_sql}\n"
                         f"Execution Result Summary: {exec_res['row_count']} row(s) returned.\n"
@@ -2097,6 +2104,7 @@ def chat_endpoint(
                             columns=exec_res.get("columns"),
                             rows=sanitized_hybrid_rows,
                             database_id=db_conn.id,
+                            row_count=exec_res.get("row_count"),
                         )
                     )
                     sql_rows_text = json.dumps(sanitized_hybrid_rows, indent=2)
@@ -2108,9 +2116,11 @@ def chat_endpoint(
 
         # 3. Unified Synthesis
         try:
+            from services.pii_service import mask_pii_text
+            safe_history_text = mask_pii_text(history_text) if history_text else ""
             synthesis_prompt = (
                 "You are DataSpeakAI, synthesizing an executive Business Intelligence answer using BOTH structured database tables AND document knowledge base files.\n"
-                f"{history_text}\n"
+                f"{safe_history_text}\n"
                 f"User Question: {user_query}\n\n"
                 f"Document Context:\n{context_text}\n\n"
                 f"Database Table Results:\n{sql_rows_text}\n\n"
@@ -2281,12 +2291,26 @@ def chat_endpoint(
                 and sql_response_obj.rows
                 and not final_ctx.get("entities")
             ):
+                from services.pii_service import get_pii_columns_for_database, mask_for_llm_egress
+
+                ctx_pii_cols = (
+                    get_pii_columns_for_database(db, db_conn.id)
+                    if db_conn is not None and getattr(db_conn, "id", None)
+                    else None
+                )
+                safe_entity_rows = mask_for_llm_egress(
+                    sql_response_obj.rows[:5],
+                    sql_response_obj.columns,
+                    pii_columns=ctx_pii_cols,
+                )
                 extracted_entities: List[str] = []
-                for row in sql_response_obj.rows[:5]:
+                for row in safe_entity_rows:
                     if isinstance(row, dict):
                         for v in row.values():
                             if isinstance(v, str) and v.strip() and len(v.strip()) <= 50:
                                 val_s = v.strip()
+                                if "[REDACTED" in val_s:
+                                    continue
                                 if val_s not in extracted_entities:
                                     extracted_entities.append(val_s)
                                 break

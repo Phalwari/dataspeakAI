@@ -266,6 +266,21 @@ def _get_catalog_table_and_column_names(
     return tables, columns
 
 
+def _get_router_accessible_databases(
+    db: Session,
+    current_user: Any,
+    tenant_id: int,
+) -> List[models.DatabaseConnection]:
+    if current_user is None:
+        return (
+            db.query(models.DatabaseConnection)
+            .filter(models.DatabaseConnection.tenant_id == tenant_id)
+            .order_by(models.DatabaseConnection.id.asc())
+            .all()
+        )
+    return auth.get_accessible_databases(db, current_user, tenant_id)
+
+
 def auto_select_database(
     query: str,
     tenant_id: int,
@@ -278,7 +293,7 @@ def auto_select_database(
     Inspects connection names and cached catalog table/column/collection names against keywords in the query.
     Falls back to prior active database connection if available for multi-turn continuity.
     """
-    connections = auth.get_accessible_databases(db, current_user, tenant_id)
+    connections = _get_router_accessible_databases(db, current_user, tenant_id)
 
     if not connections:
         return None
@@ -380,7 +395,7 @@ def classify_query_route(
     
     if source_preference == "database":
         db_conn = None
-        accessible_conns = auth.get_accessible_databases(db, current_user, tenant_id)
+        accessible_conns = _get_router_accessible_databases(db, current_user, tenant_id)
         if explicit_database_id:
             db_conn = next((c for c in accessible_conns if c.id == explicit_database_id), None)
         if not db_conn:
@@ -456,7 +471,7 @@ def classify_query_route(
         has_explicit_doc_keyword = any(k in q_lower for k in ("document", "documents", "pdf", "file", "contract", "manual", "handbook"))
         if not has_explicit_doc_keyword:
             if ANAPHORA_PATTERNS.search(q_lower) or (sql_score >= 1 and rag_score <= 1):
-                accessible_conns = auth.get_accessible_databases(db, current_user, tenant_id)
+                accessible_conns = _get_router_accessible_databases(db, current_user, tenant_id)
                 prior_conn = next((c for c in accessible_conns if c.id == prior_database_id), None)
                 if prior_conn:
                     return _finalize_route_decision(
@@ -474,7 +489,7 @@ def classify_query_route(
         models.Document.status == "Completed"
     ).count()
 
-    db_connections = auth.get_accessible_databases(db, current_user, tenant_id)
+    db_connections = _get_router_accessible_databases(db, current_user, tenant_id)
 
     # If neither exists: route to conversational to avoid "no chunks found" dead-end
     if doc_count == 0 and len(db_connections) == 0:

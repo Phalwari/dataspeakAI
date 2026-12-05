@@ -182,7 +182,7 @@ def _format_sql_evidence_summary(
     rows = exec_res.get("rows") or []
     columns = exec_res.get("columns") or []
     row_count = exec_res.get("row_count", len(rows))
-    egress_rows = mask_for_llm_egress(rows[:10], columns, pii_columns=pii_columns)
+    egress_rows = mask_for_llm_egress(rows[:25], columns, pii_columns=pii_columns)
     preview_rows = sanitize_structured_rows(egress_rows)
     lines = [
         f"[Structured Evidence Step {step_num} | Source: {db_name}]",
@@ -191,7 +191,7 @@ def _format_sql_evidence_summary(
         f"Columns: {', '.join(str(c) for c in columns)} | Row count: {row_count}",
     ]
     if preview_rows:
-        lines.append(f"Sample rows: {json.dumps(preview_rows, default=str)[:1500]}")
+        lines.append(f"Sample rows: {json.dumps(preview_rows, default=str)[:6000]}")
     elif exec_res.get("error"):
         lines.append(f"Error: {exec_res['error']}")
     else:
@@ -221,10 +221,12 @@ def build_synthesis_prompt(
             f"PARTIAL EVIDENCE NOTICE: Evidence gathering was partial ({reason_label}). "
             "Synthesize clearly from the partial evidence below and explicitly note any gaps."
         )
+    from services.pii_service import mask_pii_text
+
     if history_text:
-        sections.append(f"Conversation History:\n{history_text.strip()}")
+        sections.append(f"Conversation History:\n{mask_pii_text(history_text.strip())}")
     if structured_context_text:
-        sections.append(f"Active Context:\n{structured_context_text.strip()}")
+        sections.append(f"Active Context:\n{mask_pii_text(structured_context_text.strip())}")
     if glossary_notes:
         sections.append("Glossary & Join Metadata:\n" + "\n".join(glossary_notes))
     if rag_context_text:

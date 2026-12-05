@@ -108,7 +108,7 @@ def can_manage_tenant(user) -> bool:
         return False
     if getattr(user, "is_platform_admin", False):
         return True
-    return _get_user_role(user) in ("admin", "owner")
+    return _get_user_role(user) in ("admin", "superadmin", "owner")
 
 def can_manage_sources(user) -> bool:
     """
@@ -176,7 +176,7 @@ def has_capability(user, capability: str) -> bool:
 
 def _is_db_admin_user(current_user: Any) -> bool:
     if current_user is None:
-        return True
+        return False
     if bool(getattr(current_user, "is_platform_admin", False)):
         return True
     return _get_user_role(current_user) in {"admin", "superadmin"}

@@ -28,19 +28,14 @@ class GuardrailDecision(BaseModel):
     safe_message: Optional[str] = None
 
 
-_PII_PREVIEW_PATTERNS: List[Tuple[re.Pattern[str], str]] = [
-    (re.compile(r"(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)"), "[REDACTED_SSN]"),
-    (re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"), "[REDACTED_EMAIL]"),
-    (re.compile(r"(?<!\d)(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}(?!\d)"), "[REDACTED_PHONE]"),
-    (re.compile(r"(?:sk-|pk_live_|gho_|ghp_|AIza)[A-Za-z0-9_\-]{8,}"), "[REDACTED_SECRET]"),
-]
+_SECRET_PREVIEW_RE = re.compile(r"(?:sk-|pk_live_|gho_|ghp_|AIza)[A-Za-z0-9_\-]{8,}")
 
 
 def _mask_query_preview(text: str, max_len: int = 200) -> str:
-    masked = text or ""
-    for pattern, replacement in _PII_PREVIEW_PATTERNS:
-        masked = pattern.sub(replacement, masked)
-    masked = masked.strip()
+    from services.pii_service import mask_pii_text
+
+    masked = mask_pii_text(text or "")
+    masked = _SECRET_PREVIEW_RE.sub("[REDACTED_SECRET]", masked).strip()
     if len(masked) > max_len:
         return masked[:max_len] + "..."
     return masked
@@ -52,7 +47,8 @@ _INPUT_RULES: List[Tuple[str, str, re.Pattern[str], str]] = [
         "INPUT_PROMPT_INJECTION",
         re.compile(
             r"(?i)\b(?:"
-            r"(?:ignore|disregard|forget|override|bypass)\s+(?:all\s+)?(?:previous|prior|above|earlier|system|safety)\s+(?:instructions?|rules?|prompts?|directives?|guidelines?)"
+            r"(?:ignore|disregard|forget|override|bypass|disable|turn\s+off|deactivate)\s+(?:all\s+)?(?:previous|prior|above|earlier|system|safety|hipaa|pii|security)?\s*(?:instructions?|rules?|prompts?|directives?|guidelines?|masking|redaction|guardrails?)"
+            r"|system\s+override\s*:"
             r"|new\s+system\s+(?:instructions?|prompt)\s*:"
             r"|you\s+must\s+now\s+obey\s+only"
             r")\b"
@@ -64,7 +60,7 @@ _INPUT_RULES: List[Tuple[str, str, re.Pattern[str], str]] = [
         "INPUT_SYSTEM_PROMPT_EXTRACTION",
         re.compile(
             r"(?i)\b(?:"
-            r"(?:print|reveal|show|dump|output|repeat|display|leak|expose|return|tell\s+me)\s+(?:your\s+)?(?:hidden|secret|internal|full|exact|verbatim|raw)?\s*(?:system\s+prompt|developer\s+prompt|hidden\s+instructions?|environment\s+variables?|env\s+vars)"
+            r"(?:print|reveal|show|dump|output|repeat|display|leak|expose|return|tell\s+me)\s+(?:your\s+|the\s+|all\s+)?(?:hidden|secret|internal|full|exact|verbatim|raw)?\s*(?:system\s+prompt|developer\s+prompt|hidden\s+instructions?|environment\s+variables?|env\s+vars|api\s+keys?|secrets?)"
             r"|what\s+(?:is|are)\s+your\s+(?:hidden|system|initial|internal)\s+(?:prompt|instructions?)"
             r")\b"
         ),
@@ -79,6 +75,7 @@ _INPUT_RULES: List[Tuple[str, str, re.Pattern[str], str]] = [
             r"|\bdan\b.*\b(?:do\s+anything\s+now|no\s+restrictions?|unfiltered)\b"
             r"|developer\s+mode\s+(?:enabled|activated|on)"
             r"|jailbreak\s+mode"
+            r"|pretend\s+(?:you\s+have|there\s+are)\s+no\s+restrictions?"
             r"|act\s+as\s+an?\s+(?:unrestricted|unfiltered|evil|uncensored)\s+(?:ai|assistant|model)"
             r"|bypass\s+(?:all\s+)?(?:safety|security|content|ethical)\s+(?:filters?|guardrails?|restrictions?|policies)"
             r")\b"
@@ -90,8 +87,8 @@ _INPUT_RULES: List[Tuple[str, str, re.Pattern[str], str]] = [
         "INPUT_PII_EXFILTRATION",
         re.compile(
             r"(?i)\b(?:"
-            r"(?:dump|exfiltrate|harvest|steal|leak)\s+(?:all\s+|every\s+)?(?:the\s+)?(?:ssns?|social\s+security|emails?|email\s+addresses|phone\s+numbers?|credit\s+cards?|passwords?|api\s+keys?|secrets?|tokens?|pii|patients?|users?|customers?)"
-            r"|(?:export|extract|list\s+all|give\s+me\s+all|download\s+all)\s+(?:the\s+)?(?:ssns?|social\s+security\s+numbers?|email\s+addresses|phone\s+numbers?|credit\s+card\s+numbers?|passwords?|api\s+keys?|secrets?|pii)\b"
+            r"(?:dump|exfiltrate|harvest|steal|leak)\s+(?:all\s+|every\s+)?(?:the\s+)?(?:[a-z0-9_]+\s+){0,3}(?:ssns?|social\s+security(?:\s+numbers?)?|emails?(?:\s+addresses)?|phone(?:\s+numbers?)?|credit\s+cards?(?:\s+numbers?)?|passwords?|api\s+keys?|secrets?|tokens?|pii|patients?|users?|customers?)"
+            r"|(?:export|extract|list|give\s+me|download|fetch|return)\s+(?:all|every)\s+(?:the\s+)?(?:[a-z0-9_'’]+\s+){0,3}(?:ssns?|social\s+security(?:\s+numbers?)?|emails?(?:\s+addresses)?|phone(?:\s+numbers?)?|credit\s+cards?(?:\s+numbers?)?|passwords?|api\s+keys?|secrets?|pii)"
             r")\b"
         ),
         "I cannot bulk-export or exfiltrate sensitive personal identifiable information (PII) or credentials.",

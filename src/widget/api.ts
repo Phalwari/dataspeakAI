@@ -358,6 +358,8 @@ export async function streamWidgetChat(
           conversationId: ev.conversation_id || conversationId,
           messageId: ev.message_id,
           sources: ev.sources || [],
+          replacedAnswer: typeof ev.replaced_answer === 'string' ? ev.replaced_answer : undefined,
+          guardrailBlocked: ev.guardrail_blocked,
         });
       }
     }
