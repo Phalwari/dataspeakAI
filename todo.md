@@ -90,130 +90,24 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | Release CE1 / Phase CE-1 — Production NL-to-SQL & NL-to-MongoDB Hardening (`docs/core_engine_hardening_pathway.md`) |
-| Planning status | **Ready for implementation** — Phase `CE-0` completed & archived (9/9); Phase `CE-1` (Sprints `CE-1.1-A`, `CE-1.1-B`, `CE-1.2-A`; 12 tasks) mapped and ready. Full live-LLM end-to-end evaluation is deferred until all phases (`CE-1`–`CE-5`) are complete. |
-| Baseline revision / working directory | `e14d550` (`main`, + Phase `CE-0` PR) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\update_trail_from_main_branch` |
+| Planning status | **Completed & Verified (12/12)** — Phase `CE-0` (9/9) & Phase `CE-1` (`CE-1.1-A`, `CE-1.1-B`, `CE-1.2-A`, 12/12) completed & archived. Full live-LLM end-to-end evaluation remains deferred until all phases (`CE-1`–`CE-5`) are complete. |
+| Baseline revision / working directory | `bddbd0a` (`main`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\pull_latest_main_trail` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `CE-1.1-A-T01` — Remove live `NullPool` `inspect(engine).get_table_names()` from `classify_query_route()` in `backend/services/query_router.py` |
-| Last update | 2026-12-05 — Closed Phase `CE-0` (9/9) and mapped Phase `CE-1` (12 tasks across `CE-1.1-A`, `CE-1.1-B`, `CE-1.2-A`) into `Selected phase work area`. |
+| First ready task | Map Phase `CE-2` (`Contextual Hybrid RAG & High-Speed Index Runtime`) from `docs/core_engine_hardening_pathway.md` |
+| Last update | 2026-12-05 — Completed & archived Phase `CE-1` (12/12) after `$0` offline verification (`981 passed, 9 skipped`) and whole-branch review. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
 <!-- phase-ce1-plan:start -->
-### Phase CE-1 — Production NL-to-SQL & NL-to-MongoDB Hardening (READY FOR IMPLEMENTATION — 12 TASKS)
+### Phase CE-1 — Production NL-to-SQL & NL-to-MongoDB Hardening (COMPLETED & VERIFIED — 12/12)
 
 - **Release / source:** `CE1` — Hardened Retrieval & Query Core; [Core Hybrid Engine Hardening Pathway — Phase CE-1](docs/core_engine_hardening_pathway.md#5-release-ce1--phase-ce-1--production-nl-to-sql--nl-to-mongodb-hardening) (`CE-1.1-A`, `CE-1.1-B`, `CE-1.2-A`).
-- **Planning status:** `Ready for implementation` (12 tasks mapped across 3 sprints).
-- **Prerequisites (Completed in `CE-0`):** `CE-0.1-A` (3-tenant testbed `CloudPulse`, `NorthStar`, `MedVista`) and `CE-0.1-B` (`EngineTrace` telemetry + `tests/fixtures/ce_benchmark_v2.json`).
-- **Testing policy:** `CE-1`–`CE-4` are verified using `$0` deterministic offline tests (`pytest` + `mock_llm_gateway` + 3-tenant local fixtures). The full **Live-LLM End-to-End Test** across all 120 golden cases runs after all phases (`CE-1`–`CE-5`) are completed.
-- **Goal:** `SQLAgent` and `mongo_query.py` resolve schemas, enum values, and governed joins deterministically from cached catalogs, never fall back to `SELECT * LIMIT 10`, and execute MongoDB pipelines with repair loops and context parity.
-- **Exit criteria:**
-  - Router executes zero live DB connections on cataloged DBs (`CE-1.1-A-T01`).
-  - `NorthStar` coded-enum queries (`"California"` -> `'CA'`, `"delivered"` -> `'DELIV'`) and `1:N` fan-out joins (`invoices <-> invoice_line_items`, `orders <-> order_items`) compute exact totals in `tests/test_ce1_sql_hardening.py`; failed generation never executes `SELECT * LIMIT 10`.
-  - `CloudPulse` MongoDB queries (`product_events`, `support_ticket_threads` with `$unwind` and BSON dates) pass in `tests/test_ce1_mongo_hardening.py` with single-pass catalog lookup and zero `PRIVATE` field exposure.
-
-#### Milestone CE-1.1 — Relational NL-to-SQL Accuracy & Safety
-
-##### Sprint CE-1.1-A — Catalog Pruning, PII-Safe Enum Linking & Pooled Execution
-- **Owner:** Data/Query
-- **Issues:** `CE-I06`, `CE-I07`
-- **Dependencies:** `CE-0.1-A`, `CE-0.1-B` (completed)
-
-- [ ] **CE-1.1-A-T01 — Remove live `NullPool` `inspect(engine)` from `classify_query_route()` in `query_router.py`**
-  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-0.1-B`)
-  - **Owned Files:** `backend/services/query_router.py`
-  - **Details:** Read table/column metadata strictly from `TableMetadata`/`ColumnMetadata` (triggering background/lazy refresh only on empty catalog) so hot routing performs zero live DB reflection.
-  - **Acceptance Criteria:** Zero live DB connections opened during `classify_query_route()` on cataloged DBs.
-  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k router_no_reflection -q`
-
-- [ ] **CE-1.1-A-T02 — Add `SchemaLinker` in `sql_agent.py` to prune large schemas to top `K <= 12` tables + 1-hop neighbors**
-  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-0.1-B`)
-  - **Owned Files:** `backend/services/sql_agent.py`
-  - **Details:** Score and prune schemas to top `K` (`<= 12`) relevant tables + 1-hop `TableRelationship`/`ApprovedJoin` neighbors when a DB has `> 12` tables, respecting `allowed_tables`.
-  - **Acceptance Criteria:** Bounded, high-signal schema prompts for 30–300+ table DBs.
-  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k schema_linker -q`
-
-- [ ] **CE-1.1-A-T03 — Implement PII-safe enum value profiling (`<= 50` distinct values, `is_pii == False`)**
-  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-0.1-B`)
-  - **Owned Files:** `backend/services/schema_profiler.py`, `backend/services/sql_agent.py`
-  - **Details:** During catalog sync, store distinct values in `ColumnMetadata.sample_data` only for non-PII (`is_pii == False`) categorical columns with `<= 50` distinct values, and inject matched values into `SQLAgent` prompts (`"California" -> 'CA'`, `"delivered" -> 'DELIV'`).
-  - **Acceptance Criteria:** `ColumnMetadata.is_pii == True` columns never store `sample_data`; coded enums resolve deterministically.
-  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k enum_linking -q`
-
-- [ ] **CE-1.1-A-T04 — Reuse short-TTL bounded `Engine` pool per `(connection_id, config_hash)`**
-  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-0.1-B`)
-  - **Owned Files:** `backend/services/sql_engine.py`
-  - **Details:** Replace twice-per-turn `NullPool` engine creation/disposal with a short-TTL bounded pool (`pool_pre_ping=True`, explicit eviction on connection update/delete, strict read-only session setup).
-  - **Acceptance Criteria:** Pooled engines reuse connections cleanly and evict immediately on config change/delete.
-  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k engine_pool -q`
-
-##### Sprint CE-1.1-B — Governed Joins, Semantic SQL Lints & Honest Abstention
-- **Owner:** Data/Query
-- **Issues:** `CE-I07`
-- **Dependencies:** `CE-1.1-A`
-
-- [ ] **CE-1.1-B-T01 — Inject `ApprovedJoin` policies & validate `JOIN` edges + `one_to_many` fan-out pre-aggregation**
-  - **State:** `Blocked` (`Depends on: CE-1.1-A-T02, CE-1.1-A-T03`)
-  - **Owned Files:** `backend/services/sql_agent.py`, `backend/services/join_service.py`
-  - **Details:** Inject tenant `ApprovedJoin` policies into `SQLAgent` prompts and validate generated `JOIN` edges against `ApprovedJoin`/`TableRelationship`, blocking unapproved cartesian joins and flagging `one_to_many` fan-out sums unless pre-aggregated via CTE.
-  - **Acceptance Criteria:** `CloudPulse` `invoices <-> invoice_line_items` and `NorthStar` `orders <-> order_items` compute exact non-inflated totals.
-  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k fanout -q`
-
-- [ ] **CE-1.1-B-T02 — Add deterministic SQL semantic lints (`NULLIF`, dialect date truncation, `GROUP BY`)**
-  - **State:** `Blocked` (`Depends on: CE-1.1-A-T04`)
-  - **Owned Files:** `backend/services/sql_agent.py`, `backend/services/sql_engine.py`
-  - **Details:** Add deterministic pre-execution lints: `NULLIF(..., 0)` division guard, dialect-correct date truncation (`DATE_TRUNC` Postgres vs `DATE_FORMAT` MySQL/MariaDB vs `strftime` SQLite), and `GROUP BY` completeness.
-  - **Acceptance Criteria:** Cross-dialect date truncation and division-by-zero queries pass without dry-run failures.
-  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k semantic_lint -q`
-
-- [ ] **CE-1.1-B-T03 — Implement `0`-row filter-mismatch diagnosis & bounded repair**
-  - **State:** `Blocked` (`Depends on: CE-1.1-A-T03`)
-  - **Owned Files:** `backend/services/sql_agent.py`, `backend/services/sql_engine.py`
-  - **Details:** When a valid SQL query returns `0` rows on an equality filter over a non-PII enum/string column, check cached enum values (or run 1 bounded `SELECT DISTINCT col LIMIT 25` probe) and feed actual values back for 1 repair attempt before reporting empty.
-  - **Acceptance Criteria:** Casing/code mismatches self-heal in 1 bounded repair attempt without probing PII columns.
-  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k zero_row_repair -q`
-
-- [ ] **CE-1.1-B-T04 — Remove `SELECT * FROM {fallback_table} LIMIT 10` fallback; return honest abstention**
-  - **State:** `Blocked` (`Depends on: CE-1.1-B-T01`)
-  - **Owned Files:** `backend/services/sql_agent.py`, `backend/services/sql_engine.py`, `backend/routers/chat.py`
-  - **Details:** Remove the `SELECT * LIMIT 10` fallback on generation failure and return typed `status="failed"` with actionable schema/clarification guidance.
-  - **Acceptance Criteria:** Failed SQL generation never executes an unrelated table scan.
-  - **Verification:** `python -m pytest tests/test_ce1_sql_hardening.py -k honest_abstention -q`
-
-#### Milestone CE-1.2 — First-Class MongoDB Conversational Engine
-
-##### Sprint CE-1.2-A — First-Class MongoDB Conversational Engine Hardening
-- **Owner:** Data/Query
-- **Issues:** `CE-I08`
-- **Dependencies:** `CE-0.1-A`, `CE-1.1-A`
-
-- [ ] **CE-1.2-A-T01 — Add short-TTL tenant-scoped MongoDB catalog cache**
-  - **State:** `Blocked` (`Depends on: CE-1.1-A-T04`)
-  - **Owned Files:** `backend/services/mongo_query.py`
-  - **Details:** Cache MongoDB `discover_catalog()` results per `(connection_id, tenant_id)` with short TTL and invalidation on connection edit/refresh so `generate_mongo_query` + `execute_mongo_query` do not run `discover_catalog()` twice per turn.
-  - **Acceptance Criteria:** Single-discovery MongoDB execution path per turn.
-  - **Verification:** `python -m pytest tests/test_ce1_mongo_hardening.py -k catalog_cache -q`
-
-- [ ] **CE-1.2-A-T02 — Forward `db_session`, `tenant_id`, and `structured_context_text` into `generate_mongo_query`**
-  - **State:** `Blocked` (`Depends on: CE-1.2-A-T01`)
-  - **Owned Files:** `backend/services/sql_engine.py`, `backend/services/mongo_query.py`
-  - **Details:** Wire `db_session`, `tenant_id`, and `structured_context_text` from `generate_sql_from_nl()` into `generate_mongo_query()`, enabling approved Glossary terms and structured follow-up filters on MongoDB.
-  - **Acceptance Criteria:** Full `NR-4.1-A` & `NR-4.1-C` context parity for MongoDB.
-  - **Verification:** `python -m pytest tests/test_ce1_mongo_hardening.py -k context_parity -q`
-
-- [ ] **CE-1.2-A-T03 — Add bounded `2`-attempt validation & repair loop in `generate_mongo_query`**
-  - **State:** `Blocked` (`Depends on: CE-1.2-A-T01`)
-  - **Owned Files:** `backend/services/mongo_query.py`
-  - **Details:** Feed `validate_plan()` errors back to `llm_gateway.generate_sync` for up to 2 repair attempts while preserving `_deterministic_fallback_plan` on provider outage.
-  - **Acceptance Criteria:** Invalid generated pipelines self-correct within 2 attempts.
-  - **Verification:** `python -m pytest tests/test_ce1_mongo_hardening.py -k repair_loop -q`
-
-- [ ] **CE-1.2-A-T04 — Add safe bounded `$unwind` stage & `Postgres` vs `MongoDB` disambiguation scoring**
-  - **State:** `Blocked` (`Depends on: CE-1.2-A-T01`)
-  - **Owned Files:** `backend/services/mongo_query.py`, `backend/services/query_router.py`
-  - **Details:** Support `$unwind` in `STAGES` (validating target path against catalog array fields, disallowing `$` system vars and `PRIVATE` PII paths) and add multi-DB disambiguation scoring in `auto_select_database` for multi-DB tenants like `CloudPulse`.
-  - **Acceptance Criteria:** `CloudPulse` `support_ticket_threads.tags` `$unwind` and `Postgres` vs `MongoDB` routing pass with zero `PRIVATE` field exposure.
-  - **Verification:** `python -m pytest tests/test_ce1_mongo_hardening.py -v`
+- **Planning status:** `Completed & Verified (12/12)` — All 12 tasks across `CE-1.1-A` (4/4), `CE-1.1-B` (4/4), and `CE-1.2-A` (4/4) completed, whole-branch reviewed, and archived in `## 📦 Archived / Completed Tasks`.
+- **Exit criteria (ALL MET):**
+  - Router executes zero live DB connections on cataloged DBs (`tests/test_ce1_sql_hardening.py`: `10/10` passed).
+  - `NorthStar` coded-enum queries, `SchemaLinker` pruning, `1:N` fan-out guards (`Option A`), semantic lints, bounded `0`-row repair, and honest abstention (zero `SELECT * LIMIT 10` scans) verified (`tests/test_ce1_sql_hardening.py` + `tests/test_phase7_2_1_sql_agent.py` + `tests/test_governed_joins.py`).
+  - `CloudPulse` MongoDB catalog cache, context/glossary/`"plan"` parity, 2-attempt repair loop, safe `$unwind` (including sub-fields), and multi-DB disambiguation verified (`tests/test_ce1_mongo_hardening.py`: `5/5` passed; full suite `981 passed, 9 skipped`).
 <!-- phase-ce1-plan:end -->
 
 <!-- phase-ce0-plan:start -->
@@ -2162,3 +2056,17 @@ Historical completion claims are retained. The [current verification record](doc
   - **Plan & Evidence:** [docs/superpowers/plans/2026-12-04-track-2-pr2-zero-cost-cloud-cutover.md](docs/superpowers/plans/2026-12-04-track-2-pr2-zero-cost-cloud-cutover.md), [docs/reports/2026-12-04-t2-06-backup-restore-rehearsal.md](docs/reports/2026-12-04-t2-06-backup-restore-rehearsal.md), [docs/reports/2026-12-04-rc-signoff-nr1-nr2-nr3.md](docs/reports/2026-12-04-rc-signoff-nr1-nr2-nr3.md)
   - **Targets:** `backend/celery_app.py`, `backend/services/storage.py`, `Dockerfile.hf`, `deploy/hf-space/start.sh`, `docker-compose.prod.yml`, `.env.example`, `render.yaml`, `docs/setup/CLOUD_DEPLOYMENT_ZERO_COST.md`, `docs/setup/UPGRADE_AND_ROLLBACK_GUIDE.md`, `docs/reports/2026-12-04-t2-06-backup-restore-rehearsal.md`, `docs/reports/2026-12-04-rc-signoff-nr1-nr2-nr3.md`, `tests/test_cloud_deployment_configs.py`, `tests/test_celery_recovery_config.py`, `tests/test_storage_adapter.py`, `todo.md`, `CHANGELOG.md`
   - **Summary:** Shipped Upstash `rediss://` TLS and Cloudflare R2 checksum compatibility, `Dockerfile.hf` + `docker-compose.prod.yml`, and `T2-06` live Compose backup/restore/downgrade/upgrade rehearsal (`pg_dump` `0.42s`, `pg_restore` `2.09s`, S3 round-trip `0.77s`, Alembic downgrade `1.04s` / upgrade `1.01s`, `0` drift) in PR #41 (`9f35b2a`). Completed live 5-service cloud cutover across Neon PostgreSQL 16, Upstash Redis (`rediss://.../0`), Cloudflare R2 (`dataspeak-storage`), AWS Lightsail 4 GB (`docker-compose.prod.yml` `api` + `worker` behind Caddy HTTPS `https://13.237.205.10.sslip.io`, documented as compute fallback after HF Docker Spaces moved behind a paid plan), and Vercel (`https://dataspeak-ai.vercel.app` with `VITE_API_BASE_URL` as `Config`). Verified live `/health/live` (`200`), `/health/ready` (`200`, all 5 checks `ok: true`), and CORS preflight (`200`). Remaining pre-go-live items (manual UI RAG smoke check, `GEMINI_API_KEY`/`RESEND_API_KEY`/`ENCRYPTION_KEY`, and token rotation) recorded in `docs/reports/2026-12-04-rc-signoff-nr1-nr2-nr3.md` §5.
+
+
+- [x] **CE-1.1-A-T01 — Remove live `NullPool` `inspect(engine)` from `classify_query_route()` & `auto_select_database()` in `query_router.py`** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_router_no_reflection_on_cataloged_db`, `test_router_lazy_sync_once_on_empty_catalog` passed]
+- [x] **CE-1.1-A-T02 — Add `SchemaLinker` in `sql_agent.py` to prune large schemas to top `K <= 12` tables + 1-hop neighbors** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_schema_linker_prunes_large_schema_with_neighbors` passed]
+- [x] **CE-1.1-A-T03 — Implement PII-safe enum value profiling (`<= 50` distinct values, `is_pii == False`, `[]` high-cardinality sentinel)** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_enum_linking_skips_pii_and_caches_high_cardinality` passed]
+- [x] **CE-1.1-A-T04 — Extend `db_pool.py` with `300s` TTL & `(connection_id, config_hash)` eviction** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_engine_pool_reuses_and_evicts_on_change` passed]
+- [x] **CE-1.1-B-T01 — Inject `ApprovedJoin` policies & validate `JOIN` edges + `1:N` fan-out pre-aggregation (`Option A`)** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_fanout_and_governed_join_validation` passed]
+- [x] **CE-1.1-B-T02 — Add deterministic SQL semantic lints (`NULLIF`, dialect date truncation, `GROUP BY`)** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_semantic_lint_nullif_date_trunc_and_groupby` passed]
+- [x] **CE-1.1-B-T03 — Implement `0`-row filter-mismatch diagnosis & bounded repair across `sql_engine.py`, `chat.py`, `widget.py`** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_zero_row_repair_recovers_coded_enum_without_probing_pii` passed]
+- [x] **CE-1.1-B-T04 — Remove `SELECT * FROM {fallback_table} LIMIT 10` fallback; return honest abstention** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_honest_abstention_never_runs_select_star` + `test_phase7_2_1_sql_agent.py` passed]
+- [x] **CE-1.2-A-T01 — Add short-TTL tenant-scoped MongoDB catalog cache with eviction hooks** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_catalog_cache_single_discovery_and_eviction` passed]
+- [x] **CE-1.2-A-T02 — Forward `db_session`, `tenant_id`, and `structured_context_text` into `generate_mongo_query` + `"plan"` key parity** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_context_parity_glossary_and_plan_key` passed]
+- [x] **CE-1.2-A-T03 — Add bounded `2`-attempt validation & repair loop in `generate_mongo_query`** [Completed: 2026-12-05 | Antigravity AI Engineer | `test_repair_loop_fixes_invalid_plan_in_two_attempts` passed]
+- [x] **CE-1.2-A-T04 — Add safe bounded `$unwind` stage (with sub-field registration) & `Postgres` vs `MongoDB` disambiguation scoring** [Completed: 2026-12-05 | Antigravity AI Engineer | `tests/test_ce1_mongo_hardening.py` 5/5 passed; full suite `981 passed, 9 skipped`]
