@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Dict
 
 import models
+import schemas
 from scripts.seed_enterprise_tenants import seed_enterprise_tenants
 from services.query_router import QueryRouteDecision, classify_query_route
 from tests.fixtures.ce_tenants.schemas_and_data import TENANT_SPECS
@@ -235,3 +236,12 @@ def test_classifier_gateway_no_stale_models(isolated_db, tmp_path: Path, monkeyp
     assert captured.get("purpose") == "intent_classification"
     assert decision.route_type == "hybrid"
     assert decision.execution_mode == "agentic_react"
+
+
+def test_chat_request_deep_analysis_schema():
+    """CE-3.1-A-T03: ChatRequest defaults deep_analysis to False and accepts True."""
+    default_req = schemas.ChatRequest(query="test")
+    assert default_req.deep_analysis is False
+
+    deep_req = schemas.ChatRequest(query="test", deep_analysis=True)
+    assert deep_req.deep_analysis is True

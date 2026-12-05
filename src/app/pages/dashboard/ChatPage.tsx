@@ -280,6 +280,7 @@ export function ChatPage() {
   const [inputText, setInputText] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [sourcePreference, setSourcePreference] = useState<"auto" | "documents" | "database">("auto");
+  const [deepAnalysis, setDeepAnalysis] = useState(false);
   const [searchFilter, setSearchFilter] = useState("");
   const [isChatHistoryOpen, setIsChatHistoryOpen] = useState(false);
   const [activeContext, setActiveContext] = useState<StructuredContextState | null>(null);
@@ -598,6 +599,7 @@ export function ChatPage() {
           conversation_id: activeConvId,
           query: userMessageContent,
           source_preference: sourcePreference,
+          deep_analysis: deepAnalysis,
           stream: true,
           expected_context_version: activeConvId ? contextVersion : undefined,
         })
@@ -1567,44 +1569,68 @@ export function ChatPage() {
               </span>
             </div>
           ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSendMessage();
-              }}
-              className="relative flex items-center w-full max-w-4xl mx-auto"
-            >
-              <Input
-                ref={inputRef}
-                value={inputText}
-                onChange={(e) => setInputText(e.target.value)}
-                placeholder="Ask about your documents or databases..."
-                disabled={isLoading}
-                className="pr-12 py-3 h-12 rounded-xl text-xs bg-gray-50 border-border focus:bg-card shadow-xs"
-              />
-              {isLoading ? (
-                <Button
+            <div className="w-full max-w-4xl mx-auto space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <button
                   type="button"
-                  size="sm"
-                  onClick={handleStopGeneration}
-                  title="Stop generation"
-                  className="absolute right-1.5 top-1.5 bottom-1.5 px-3 h-9 rounded-lg bg-red-600 hover:bg-red-700 text-white shadow-xs flex items-center gap-1.5 text-xs font-medium transition-all"
+                  aria-pressed={deepAnalysis}
+                  onClick={() => setDeepAnalysis((prev) => !prev)}
+                  disabled={isLoading}
+                  title="Force multi-step hybrid ReAct analysis across SQL and Knowledge Base sources"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                    deepAnalysis
+                      ? "bg-accent text-accent-foreground border-primary/40 shadow-xs"
+                      : "bg-muted/50 text-muted-foreground border-border hover:text-foreground hover:bg-muted"
+                  }`}
                 >
-                  <div className="w-2.5 h-2.5 bg-card rounded-xs" />
-                  <span>Stop</span>
-                </Button>
-              ) : (
-                <Button
-                  type="submit"
-                  size="sm"
-                  aria-label="Send message"
-                  disabled={!inputText.trim()}
-                  className="absolute right-1.5 top-1.5 bottom-1.5 h-9 w-9 p-0 rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-xs"
-                >
-                  <Send className="w-4 h-4" />
-                </Button>
-              )}
-            </form>
+                  <Layers className={`w-3 h-3 ${deepAnalysis ? "text-primary" : "text-muted-foreground"}`} />
+                  <span>Deep Analysis</span>
+                </button>
+                {deepAnalysis && (
+                  <span className="text-[11px] text-muted-foreground">
+                    Multi-step cross-source reasoning enabled
+                  </span>
+                )}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSendMessage();
+                }}
+                className="relative flex items-center w-full"
+              >
+                <Input
+                  ref={inputRef}
+                  value={inputText}
+                  onChange={(e) => setInputText(e.target.value)}
+                  placeholder="Ask about your documents or databases..."
+                  disabled={isLoading}
+                  className="pr-12 py-3 h-12 rounded-xl text-xs bg-gray-50 border-border focus:bg-card shadow-xs"
+                />
+                {isLoading ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleStopGeneration}
+                    title="Stop generation"
+                    className="absolute right-1.5 top-1.5 bottom-1.5 px-3 h-9 rounded-lg bg-red-600 hover:bg-red-700 text-white shadow-xs flex items-center gap-1.5 text-xs font-medium transition-all"
+                  >
+                    <div className="w-2.5 h-2.5 bg-card rounded-xs" />
+                    <span>Stop</span>
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    size="sm"
+                    aria-label="Send message"
+                    disabled={!inputText.trim()}
+                    className="absolute right-1.5 top-1.5 bottom-1.5 h-9 w-9 p-0 rounded-lg bg-blue-600 hover:bg-blue-700 text-white shadow-xs"
+                  >
+                    <Send className="w-4 h-4" />
+                  </Button>
+                )}
+              </form>
+            </div>
           )}
           <div className="text-center mt-2">
             <span className="text-[10px] text-muted-foreground">

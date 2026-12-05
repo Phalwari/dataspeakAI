@@ -1387,6 +1387,7 @@ def chat_endpoint(
             explicit_database_id=req.database_id,
             prior_database_id=effective_prior_db_id,
             structured_context=revalidated_context,
+            deep_analysis=bool(req.deep_analysis),
         )
 
     route_type = route_decision.route_type
