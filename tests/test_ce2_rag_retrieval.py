@@ -192,3 +192,50 @@ def test_table_headers_single_oversized_row_no_drop():
     assert len(table_children) == 1
     assert "| Code | Description |" in table_children[0].content
     assert "VeryLongProcedureDescription" in table_children[0].content
+
+
+# ---------------------------------------------------------------------------
+# Task 3 (CE-2.1-A-T03): Pluggable EmbeddingProvider Interface
+# ---------------------------------------------------------------------------
+
+def test_embedding_provider_default_local_minilm(monkeypatch):
+    from services.embedding_provider import get_embedding_provider, LocalMiniLMProvider
+
+    monkeypatch.delenv("EMBEDDING_PROVIDER", raising=False)
+    monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    provider = get_embedding_provider()
+    assert isinstance(provider, LocalMiniLMProvider)
+    assert provider.provider_name == "local_minilm"
+    assert provider.model_name == "all-MiniLM-L6-v2"
+
+
+def test_embedding_provider_cloud_fail_closed_without_key(monkeypatch):
+    from services.embedding_provider import get_embedding_provider
+
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="GEMINI_API_KEY"):
+        get_embedding_provider(provider_name="gemini").embed_query("test")
+    with pytest.raises(RuntimeError, match="OPENAI_API_KEY"):
+        get_embedding_provider(provider_name="openai").embed_query("test")
+
+
+def test_embedding_provider_generation_manager_persists_provider_name_and_model_slug(tmp_path):
+    from search.generation_manager import IndexGenerationManager
+
+    mgr = IndexGenerationManager(
+        tenant_id=42,
+        model_name="text-embedding-004",
+        base_dir=str(tmp_path),
+        provider_name="gemini",
+    )
+    gen_id = mgr.build_and_publish_generation(
+        embeddings_model=DeterministicTestEmbeddings(),
+        new_chunks=["hello world"],
+        new_metadatas=[{"chunk_id": 1, "document_id": 1, "version": 1, "raw_content": "hello world"}],
+        all_bm25_chunks=[],
+    )
+    pointer = json.loads((tmp_path / "tenant_42_text-embedding-004" / "active_generation.json").read_text())
+    assert pointer["active_generation"] == gen_id
+    assert pointer["model_name"] == "text-embedding-004"
+    assert pointer["provider_name"] == "gemini"

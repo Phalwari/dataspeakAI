@@ -22,11 +22,8 @@ os.makedirs("vector_store", exist_ok=True)
 embeddings_model = None
 
 def _load_hf_embeddings(model_name="all-MiniLM-L6-v2"):
-    try:
-        from langchain_huggingface import HuggingFaceEmbeddings
-    except ImportError:
-        from langchain_community.embeddings import HuggingFaceEmbeddings
-    return HuggingFaceEmbeddings(model_name=model_name)
+    from services.embedding_provider import get_embedding_provider
+    return get_embedding_provider(model_name=model_name)
 
 
 def _document_embeddings(model_name: str):
@@ -582,6 +579,9 @@ async def upload_document(
     ext = os.path.splitext(safe_filename)[1].upper().replace('.', '') or "TXT"
     job_id = str(uuid.uuid4())
 
+    from services.embedding_provider import get_active_embedding_model_name
+    active_model_name = get_active_embedding_model_name()
+
     doc = models.Document(
         tenant_id=current_user.tenant_id,
         name=safe_filename,
@@ -591,6 +591,7 @@ async def upload_document(
         progress_step="queued",
         ingestion_job_id=job_id,
         content_sha256=content_hash,
+        embedding_model=active_model_name,
         version=1,
         embeddings_count=0,
         progress=0.05,
@@ -806,11 +807,13 @@ def search_documents(
             raise HTTPException(status_code=404, detail="Document not found")
         
     try:
+        from services.embedding_provider import get_active_embedding_model_name
+        active_model_name = get_active_embedding_model_name()
         global embeddings_model
         if embeddings_model is None:
-            embeddings_model = _load_hf_embeddings("all-MiniLM-L6-v2")
+            embeddings_model = _load_hf_embeddings(active_model_name)
             
-        index_path, exists = resolve_tenant_vector_index_path(current_user.tenant_id, "all-MiniLM-L6-v2")
+        index_path, exists = resolve_tenant_vector_index_path(current_user.tenant_id, active_model_name)
         if not exists:
              return {
                  "query": query.query,

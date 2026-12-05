@@ -60,11 +60,8 @@ def _should_warmup_embeddings() -> bool:
 def get_embeddings():
     global embeddings_model
     if embeddings_model is None:
-        try:
-            from langchain_huggingface import HuggingFaceEmbeddings
-        except ImportError:
-            from langchain_community.embeddings import HuggingFaceEmbeddings
-        embeddings_model = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+        from services.embedding_provider import get_embedding_provider
+        embeddings_model = get_embedding_provider()
     return embeddings_model
 
 
@@ -159,12 +156,14 @@ def retrieve_rag_chunks(
     if not active_doc_ids:
         return []
 
+    emb_model = get_embeddings()
+    from services.embedding_provider import get_active_embedding_model_name
+    active_model_name = getattr(emb_model, "model_name", None) or get_active_embedding_model_name()
+
     from routers.documents import resolve_tenant_vector_index_path
-    index_path, exists = resolve_tenant_vector_index_path(tenant_id, "all-MiniLM-L6-v2")
+    index_path, exists = resolve_tenant_vector_index_path(tenant_id, active_model_name)
     if not exists or not os.path.exists(index_path):
         return []
-
-    emb_model = get_embeddings()
     from langchain_community.vectorstores import FAISS
 
     try:
