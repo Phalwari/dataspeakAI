@@ -738,6 +738,10 @@ export function ChatPage() {
                     ? {
                         ...m,
                         id: parsed.message_id || m.id,
+                        content:
+                          typeof parsed.replaced_answer === "string"
+                            ? parsed.replaced_answer
+                            : m.content,
                         query_type: parsed.query_type || m.query_type,
                         metadata_json: {
                           ...m.metadata_json,

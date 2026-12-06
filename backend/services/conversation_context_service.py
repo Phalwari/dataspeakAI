@@ -196,15 +196,7 @@ def _parse_date_range_from_query(query: str, tz_name: str = "UTC") -> Optional[D
 def _accessible_databases_for_user(
     db: Session, tenant_id: int, current_user: models.User
 ) -> List[models.DatabaseConnection]:
-    query = db.query(models.DatabaseConnection).filter(
-        models.DatabaseConnection.tenant_id == tenant_id
-    )
-    if not auth.can_manage_sources(current_user):
-        query = query.join(
-            models.UserDatabaseAccess,
-            models.DatabaseConnection.id == models.UserDatabaseAccess.database_id,
-        ).filter(models.UserDatabaseAccess.user_id == current_user.id)
-    return query.all()
+    return auth.get_accessible_databases(db, current_user, tenant_id)
 
 
 def _match_databases_in_query(

@@ -3,6 +3,7 @@ import re
 from typing import Optional, Dict, Any, List, Set, Tuple, Literal
 from sqlalchemy.orm import Session
 import models
+import auth
 from services.connection_factory import DatabaseConnectionFactory
 
 SQL_KEYWORDS = {
@@ -265,20 +266,34 @@ def _get_catalog_table_and_column_names(
     return tables, columns
 
 
+def _get_router_accessible_databases(
+    db: Session,
+    current_user: Any,
+    tenant_id: int,
+) -> List[models.DatabaseConnection]:
+    if current_user is None:
+        return (
+            db.query(models.DatabaseConnection)
+            .filter(models.DatabaseConnection.tenant_id == tenant_id)
+            .order_by(models.DatabaseConnection.id.asc())
+            .all()
+        )
+    return auth.get_accessible_databases(db, current_user, tenant_id)
+
+
 def auto_select_database(
     query: str,
     tenant_id: int,
     db: Session,
-    fallback_database_id: Optional[int] = None
+    fallback_database_id: Optional[int] = None,
+    current_user: Any = None,
 ) -> Optional[models.DatabaseConnection]:
     """
     Intelligently select the best matching database connection for the tenant (Option C).
     Inspects connection names and cached catalog table/column/collection names against keywords in the query.
     Falls back to prior active database connection if available for multi-turn continuity.
     """
-    connections = db.query(models.DatabaseConnection).filter(
-        models.DatabaseConnection.tenant_id == tenant_id
-    ).all()
+    connections = _get_router_accessible_databases(db, current_user, tenant_id)
 
     if not connections:
         return None
@@ -338,6 +353,7 @@ def classify_query_route(
     prior_database_id: Optional[int] = None,
     structured_context: Optional[Dict[str, Any]] = None,
     deep_analysis: bool = False,
+    current_user: Any = None,
 ) -> QueryRouteDecision:
     """
     Classifies whether the user query should route to Conversational (platform help/greetings),
@@ -379,13 +395,13 @@ def classify_query_route(
     
     if source_preference == "database":
         db_conn = None
+        accessible_conns = _get_router_accessible_databases(db, current_user, tenant_id)
         if explicit_database_id:
-            db_conn = db.query(models.DatabaseConnection).filter(
-                models.DatabaseConnection.id == explicit_database_id,
-                models.DatabaseConnection.tenant_id == tenant_id
-            ).first()
+            db_conn = next((c for c in accessible_conns if c.id == explicit_database_id), None)
         if not db_conn:
-            db_conn = auto_select_database(query, tenant_id, db, fallback_database_id=prior_database_id)
+            db_conn = auto_select_database(
+                query, tenant_id, db, fallback_database_id=prior_database_id, current_user=current_user
+            )
         return _finalize_route_decision(
             QueryRouteDecision(
                 "sql", 1.0, "Manual user preference: Database (SQL)",
@@ -455,10 +471,8 @@ def classify_query_route(
         has_explicit_doc_keyword = any(k in q_lower for k in ("document", "documents", "pdf", "file", "contract", "manual", "handbook"))
         if not has_explicit_doc_keyword:
             if ANAPHORA_PATTERNS.search(q_lower) or (sql_score >= 1 and rag_score <= 1):
-                prior_conn = db.query(models.DatabaseConnection).filter(
-                    models.DatabaseConnection.id == prior_database_id,
-                    models.DatabaseConnection.tenant_id == tenant_id
-                ).first()
+                accessible_conns = _get_router_accessible_databases(db, current_user, tenant_id)
+                prior_conn = next((c for c in accessible_conns if c.id == prior_database_id), None)
                 if prior_conn:
                     return _finalize_route_decision(
                         QueryRouteDecision(
@@ -475,9 +489,7 @@ def classify_query_route(
         models.Document.status == "Completed"
     ).count()
 
-    db_connections = db.query(models.DatabaseConnection).filter(
-        models.DatabaseConnection.tenant_id == tenant_id
-    ).all()
+    db_connections = _get_router_accessible_databases(db, current_user, tenant_id)
 
     # If neither exists: route to conversational to avoid "no chunks found" dead-end
     if doc_count == 0 and len(db_connections) == 0:
@@ -543,7 +555,9 @@ def classify_query_route(
                 deep_analysis=deep_analysis,
             )
 
-    selected_db = auto_select_database(query, tenant_id, db, fallback_database_id=prior_database_id)
+    selected_db = auto_select_database(
+        query, tenant_id, db, fallback_database_id=prior_database_id, current_user=current_user
+    )
     catalog_exact_table_hit = False
     if selected_db:
         try:

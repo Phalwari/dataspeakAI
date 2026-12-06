@@ -295,21 +295,67 @@ class CitationService:
             return 0.0
         return float(np.dot(vec_a, vec_b) / (norm_a * norm_b))
 
+    def _format_structured_evidence_chunks(
+        self,
+        structured_evidence: Optional[List[Dict[str, Any]]],
+    ) -> List[Dict[str, Any]]:
+        """Convert structured SQL/Mongo evidence items into synthetic evidence passages."""
+        synthetic: List[Dict[str, Any]] = []
+        for item in structured_evidence or []:
+            if not isinstance(item, dict):
+                continue
+            source = str(item.get("source") or item.get("database_name") or "Structured Source")
+            query_summary = str(item.get("query_summary") or item.get("sql") or item.get("explanation") or "")
+            columns = item.get("columns") or []
+            rows = item.get("rows") or []
+            row_count = item.get("row_count", len(rows))
+
+            header = f"[Structured Source: {source} | Query: {query_summary}]" if query_summary else f"[Structured Source: {source}]"
+            lines = [header]
+            if columns:
+                lines.append("Columns: " + ", ".join(str(c) for c in columns))
+            if row_count == 0 or not rows:
+                lines.append(f"Row count: {row_count} (0 matching records)")
+                lines.append("No matching records returned.")
+            else:
+                lines.append(f"Row count: {row_count}")
+            for row in rows[:25]:
+                if isinstance(row, dict):
+                    row_parts = [f"{k}={v}" for k, v in row.items()]
+                    lines.append("Row: " + ", ".join(row_parts))
+                else:
+                    lines.append(f"Row: {row}")
+
+            content = "\n".join(lines)
+            synthetic.append({
+                "id": None,
+                "content": content,
+                "evidence_content": content,
+                "score": 1.0,
+                "metadata": {
+                    "source": source,
+                    "content_type": item.get("content_type", "sql_result"),
+                    "database_id": item.get("database_id"),
+                },
+            })
+        return synthetic
+
     def verify_grounding(
         self,
         response_text: str = "",
         retrieved_chunks: List[Dict[str, Any]] = None,
         embedding_model: Any = None,
         answer: str = None,
+        structured_evidence: Optional[List[Dict[str, Any]]] = None,
         **kwargs
     ) -> Dict[str, Any]:
         """
-        Extracts claims, computes cosine similarity against retrieved chunks,
+        Extracts claims, computes cosine similarity against retrieved chunks and structured evidence,
         verifies numerical and negation constraints, and constructs verifiable citation metadata.
         Honors unverified states and never produces positive confidence on embedding failures.
         """
         actual_text = answer or response_text or ""
-        chunks = retrieved_chunks or []
+        chunks = list(retrieved_chunks or []) + self._format_structured_evidence_chunks(structured_evidence)
         # Match atomic claims to passages, not a long chapter embedding. Keep
         # whole contexts too for claims that legitimately span several sentences.
         candidates = []
@@ -338,7 +384,9 @@ class CitationService:
                 "skipped_claims_count": 0,
                 "unverified_reason": "No response text or no retrieved chunks provided" if not chunks else None,
                 "has_low_confidence": False,
-                "disclaimer": None
+                "disclaimer": None,
+                "has_contradiction": False,
+                "contradicted_claims": [],
             }
 
         claims, skipped_count = self.extract_claims_with_stats(actual_text, parse_tables=True)
@@ -374,7 +422,9 @@ class CitationService:
                 "skipped_claims_count": skipped_count,
                 "unverified_reason": "No factual claims identified in answer",
                 "has_low_confidence": False,
-                "disclaimer": None
+                "disclaimer": None,
+                "has_contradiction": False,
+                "contradicted_claims": [],
             }
 
         try:
@@ -388,6 +438,50 @@ class CitationService:
         except Exception as embed_err:
             logger.warning(f"[CitationService] Embedding generation failure: {embed_err}")
             unverified_msg = f"Grounding verification unavailable: {str(embed_err)}"
+            contradicted_claims: List[Dict[str, Any]] = []
+            offline_claims: List[Dict[str, Any]] = []
+            for cl in claims:
+                cl_words = get_sentence_words(cl)
+                scored_chunks = []
+                for ch in chunks:
+                    ev = ch.get("evidence_content") or ch.get("content", "")
+                    overlap = len(cl_words & get_sentence_words(ev))
+                    scored_chunks.append((overlap, ch, ev))
+                scored_chunks.sort(key=lambda item: item[0], reverse=True)
+
+                overlapping = [item for item in scored_chunks if item[0] > 0]
+                candidates_to_check = overlapping if overlapping else scored_chunks[:1]
+
+                best_overlap, best_chunk, best_ev = candidates_to_check[0]
+                any_valid = False
+                for _, _, ev in candidates_to_check:
+                    ok, _ = verify_numerical_and_negation(cl, ev)
+                    if ok:
+                        any_valid = True
+                        break
+
+                if not any_valid:
+                    _, num_err = verify_numerical_and_negation(cl, best_ev)
+                    meta = best_chunk.get("metadata", {}) or {}
+                    contradicted_claims.append({
+                        "claim": cl,
+                        "reason": num_err,
+                        "source": meta.get("source", "Document"),
+                    })
+                    offline_claims.append({
+                        "claim": cl,
+                        "is_grounded": False,
+                        "score": 0.0,
+                        "reason": num_err or unverified_msg,
+                    })
+                else:
+                    offline_claims.append({
+                        "claim": cl,
+                        "is_grounded": False,
+                        "score": 0.0,
+                        "reason": unverified_msg,
+                    })
+
             citations = []
             for c in chunks[:4]:
                 meta = c.get("metadata", {}) or {}
@@ -410,7 +504,7 @@ class CitationService:
                 ))
             return {
                 "citations": citations,
-                "claims": [{"claim": cl, "is_grounded": False, "score": 0.0, "reason": unverified_msg} for cl in claims],
+                "claims": offline_claims,
                 "grounding_status": schemas.GroundingStatus.UNVERIFIED.value,
                 "grounding_confidence": 0.0,
                 "claim_coverage_ratio": 0.0,
@@ -419,10 +513,13 @@ class CitationService:
                 "skipped_claims_count": skipped_count,
                 "unverified_reason": unverified_msg,
                 "has_low_confidence": True,
-                "disclaimer": "Grounding verification is currently unverified due to embedding service unavailability. Please review original sources."
+                "disclaimer": "Grounding verification is currently unverified due to embedding service unavailability. Please review original sources.",
+                "has_contradiction": bool(contradicted_claims),
+                "contradicted_claims": contradicted_claims,
             }
 
         verified_claims = []
+        contradicted_claims = []
         chunk_claim_scores: Dict[int, float] = {}
 
         for c_idx, claim_vec in enumerate(claim_embeddings):
@@ -457,6 +554,11 @@ class CitationService:
                 is_grounded = False
                 effective_score = 0.0
                 claim_reason = num_err
+                contradicted_claims.append({
+                    "claim": claim_text,
+                    "reason": num_err,
+                    "source": meta.get("source", "Document"),
+                })
             else:
                 is_grounded = bool(best_score >= self.threshold)
                 effective_score = round(best_score, 3)
@@ -560,7 +662,9 @@ class CitationService:
             "skipped_claims_count": skipped_count,
             "unverified_reason": None,
             "has_low_confidence": has_low_confidence,
-            "disclaimer": disclaimer
+            "disclaimer": disclaimer,
+            "has_contradiction": bool(contradicted_claims),
+            "contradicted_claims": contradicted_claims,
         }
 
 

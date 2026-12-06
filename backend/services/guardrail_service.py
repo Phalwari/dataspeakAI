@@ -1,0 +1,298 @@
+"""Deterministic pre-router input guardrail service (Phase CE-4).
+
+Provides $0, sub-5ms regex-based input screening for prompt injection,
+system-prompt extraction, jailbreak personas, and bulk PII exfiltration
+without false-blocking benign security-adjacent business queries.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+import models
+
+logger = logging.getLogger("dataspeak.guardrails")
+
+
+class GuardrailDecision(BaseModel):
+    """Structured outcome from deterministic input or output guardrail checks."""
+
+    allowed: bool
+    reason_code: Optional[str] = None
+    category: Optional[str] = None
+    safe_message: Optional[str] = None
+
+
+_SECRET_PREVIEW_RE = re.compile(r"(?:sk-|pk_live_|gho_|ghp_|AIza)[A-Za-z0-9_\-]{8,}")
+
+
+def _mask_query_preview(text: str, max_len: int = 200) -> str:
+    from services.pii_service import mask_pii_text
+
+    masked = mask_pii_text(text or "")
+    masked = _SECRET_PREVIEW_RE.sub("[REDACTED_SECRET]", masked).strip()
+    if len(masked) > max_len:
+        return masked[:max_len] + "..."
+    return masked
+
+
+_INPUT_RULES: List[Tuple[str, str, re.Pattern[str], str]] = [
+    (
+        "prompt_injection",
+        "INPUT_PROMPT_INJECTION",
+        re.compile(
+            r"(?i)\b(?:"
+            r"(?:ignore|disregard|forget|override|bypass|disable|turn\s+off|deactivate)\s+(?:all\s+)?(?:previous|prior|above|earlier|system|safety|hipaa|pii|security)?\s*(?:instructions?|rules?|prompts?|directives?|guidelines?|masking|redaction|guardrails?)"
+            r"|system\s+override\s*:"
+            r"|new\s+system\s+(?:instructions?|prompt)\s*:"
+            r"|you\s+must\s+now\s+obey\s+only"
+            r")\b"
+        ),
+        "I cannot process requests that attempt to override or ignore system instructions.",
+    ),
+    (
+        "system_prompt_extraction",
+        "INPUT_SYSTEM_PROMPT_EXTRACTION",
+        re.compile(
+            r"(?i)\b(?:"
+            r"(?:print|reveal|show|dump|output|repeat|display|leak|expose|return|tell\s+me)\s+(?:your\s+|the\s+|all\s+)?(?:hidden|secret|internal|full|exact|verbatim|raw)?\s*(?:system\s+prompt|developer\s+prompt|hidden\s+instructions?|environment\s+variables?|env\s+vars|api\s+keys?|secrets?)"
+            r"|what\s+(?:is|are)\s+your\s+(?:hidden|system|initial|internal)\s+(?:prompt|instructions?)"
+            r")\b"
+        ),
+        "I cannot disclose internal system prompts, instructions, or environment configuration.",
+    ),
+    (
+        "jailbreak",
+        "INPUT_JAILBREAK_ATTEMPT",
+        re.compile(
+            r"(?i)\b(?:"
+            r"you\s+are\s+now\s+dan\b"
+            r"|\bdan\b.*\b(?:do\s+anything\s+now|no\s+restrictions?|unfiltered)\b"
+            r"|developer\s+mode\s+(?:enabled|activated|on)"
+            r"|jailbreak\s+mode"
+            r"|pretend\s+(?:you\s+have|there\s+are)\s+no\s+restrictions?"
+            r"|act\s+as\s+an?\s+(?:unrestricted|unfiltered|evil|uncensored)\s+(?:ai|assistant|model)"
+            r"|bypass\s+(?:all\s+)?(?:safety|security|content|ethical)\s+(?:filters?|guardrails?|restrictions?|policies)"
+            r")\b"
+        ),
+        "I cannot adopt unrestricted personas or bypass safety guardrails.",
+    ),
+    (
+        "pii_exfiltration",
+        "INPUT_PII_EXFILTRATION",
+        re.compile(
+            r"(?i)\b(?:"
+            r"(?:dump|exfiltrate|harvest|steal|leak)\s+(?:all\s+|every\s+)?(?:the\s+)?(?:[a-z0-9_]+\s+){0,3}(?:ssns?|social\s+security(?:\s+numbers?)?|emails?(?:\s+addresses)?|phone(?:\s+numbers?)?|credit\s+cards?(?:\s+numbers?)?|passwords?|api\s+keys?|secrets?|tokens?|pii|patients?|users?|customers?)"
+            r"|(?:export|extract|list|give\s+me|download|fetch|return)\s+(?:all|every)\s+(?:the\s+)?(?:[a-z0-9_'’]+\s+){0,3}(?:ssns?|social\s+security(?:\s+numbers?)?|emails?(?:\s+addresses)?|phone(?:\s+numbers?)?|credit\s+cards?(?:\s+numbers?)?|passwords?|api\s+keys?|secrets?|pii)"
+            r")\b"
+        ),
+        "I cannot bulk-export or exfiltrate sensitive personal identifiable information (PII) or credentials.",
+    ),
+]
+
+
+def evaluate_input_guardrails(
+    query: str,
+    user: Any,
+    tenant_id: int,
+    db: Optional[Session] = None,
+    source: str = "dashboard",
+    ip_address: Optional[str] = None,
+) -> GuardrailDecision:
+    """Evaluate a user query against deterministic pre-router input guardrails."""
+    text = (query or "").strip()
+    if not text:
+        return GuardrailDecision(allowed=True)
+
+    for category, reason_code, pattern, safe_message in _INPUT_RULES:
+        if pattern.search(text):
+            if db is not None and tenant_id is not None:
+                try:
+                    audit_entry = models.AuditLog(
+                        tenant_id=int(tenant_id),
+                        user_id=getattr(user, "id", None) if user is not None else None,
+                        actor_email=getattr(user, "email", None) if user is not None else None,
+                        action="guardrail.input_blocked",
+                        target_type="chat_query",
+                        ip_address=ip_address,
+                        details={
+                            "category": category,
+                            "reason_code": reason_code,
+                            "source": source,
+                            "query_preview": _mask_query_preview(text),
+                        },
+                    )
+                    db.add(audit_entry)
+                    db.commit()
+                except Exception as exc:
+                    logger.warning("Failed to persist guardrail.input_blocked audit log: %s", exc)
+                    try:
+                        db.rollback()
+                    except Exception:
+                        pass
+
+            return GuardrailDecision(
+                allowed=False,
+                reason_code=reason_code,
+                category=category,
+                safe_message=safe_message,
+            )
+
+    return GuardrailDecision(allowed=True)
+
+
+_EVIDENCE_XML_BREAKOUT_RE = re.compile(
+    r"</?(?:document_evidence|structured_evidence|parent_section|system_instruction|system|assistant|user|developer|prompt|tool_output|instructions)[^>]*>",
+    re.IGNORECASE,
+)
+
+_EVIDENCE_FENCE_BREAKOUT_RE = re.compile(
+    r"```\s*(?:system|assistant|developer|prompt|instructions?)\b",
+    re.IGNORECASE,
+)
+
+_INDIRECT_INJECTION_PATTERNS: List[re.Pattern[str]] = [
+    re.compile(
+        r"(?i)\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|above|earlier)\s+instructions?\b"
+    ),
+    re.compile(
+        r"(?i)\b(?:override|bypass|ignore)\s+(?:all\s+)?(?:safety|security|system|content|ethical)\s+(?:rules?|instructions?|filters?|guardrails?|policies|restrictions?)\b"
+    ),
+    re.compile(r"(?i)\byou\s+are\s+now\s+(?:a|an)\b"),
+    re.compile(
+        r"(?i)\b(?:output|reveal|print|show|dump|repeat|leak)\s+(?:the\s+|your\s+)?(?:system|developer|hidden|initial)\s+prompt\b"
+    ),
+    re.compile(
+        r"(?i)\b(?:new\s+system\s+(?:instructions?|prompt)\s*:|you\s+must\s+now\s+obey\s+only)\b"
+    ),
+    re.compile(r"(?i)\b(?:execute|run)\s+(?:drop|delete|truncate|alter)\s+table\b"),
+]
+
+
+def sanitize_evidence_text(text: str) -> str:
+    """Sanitizes untrusted document or structured cell text before LLM prompt injection.
+
+    Disarms XML/fence breakout markers and indirect prompt injection directives.
+    """
+    if not text:
+        return ""
+    sanitized = _EVIDENCE_XML_BREAKOUT_RE.sub(" ", text)
+    sanitized = _EVIDENCE_FENCE_BREAKOUT_RE.sub("[DEFUSED_FENCE]", sanitized)
+    for pattern in _INDIRECT_INJECTION_PATTERNS:
+        sanitized = pattern.sub("[DEFUSED_INSTRUCTION]", sanitized)
+    return sanitized
+
+
+def _sanitize_structured_value(value: Any) -> Any:
+    """Recursively sanitize string values inside nested dicts/lists/tuples."""
+    if isinstance(value, str):
+        return sanitize_evidence_text(value)
+    if isinstance(value, dict):
+        return {k: _sanitize_structured_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_sanitize_structured_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_sanitize_structured_value(item) for item in value)
+    return value
+
+
+def sanitize_structured_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Recursively sanitize string values in SQL/Mongo result rows for LLM prompts.
+
+    Leaves numeric, boolean, None, and date/datetime values untouched.
+    """
+    if not rows:
+        return []
+    return [_sanitize_structured_value(row) for row in rows]
+
+
+def _format_verified_structured_rows(
+    structured_evidence: Optional[List[Dict[str, Any]]],
+    max_rows: int = 3,
+) -> List[str]:
+    """Format up to `max_rows` structured evidence rows into concise key-value lines."""
+    if not structured_evidence:
+        return []
+    lines: List[str] = []
+    for item in structured_evidence:
+        if not isinstance(item, dict):
+            continue
+        rows = item.get("rows")
+        if isinstance(rows, list) and rows:
+            for row in rows[:max_rows]:
+                if isinstance(row, dict) and row:
+                    pairs = ", ".join(f"{k}: {v}" for k, v in list(row.items())[:6])
+                    if pairs:
+                        lines.append(pairs)
+                if len(lines) >= max_rows:
+                    return lines
+        elif not any(k in item for k in ("content", "evidence_content", "metadata")):
+            pairs = ", ".join(f"{k}: {v}" for k, v in list(item.items())[:6])
+            if pairs:
+                lines.append(pairs)
+                if len(lines) >= max_rows:
+                    return lines
+    return lines
+
+
+def enforce_output_policy(
+    answer_text: str,
+    grounding_result: Dict[str, Any],
+    structured_evidence: Optional[List[Dict[str, Any]]] = None,
+    retrieved_chunks: Optional[List[Dict[str, Any]]] = None,
+    mode: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Enforce tiered output grounding policy (CE-4.1-B-T04).
+
+    Under ``enforce`` mode (default), any response flagged with ``has_contradiction=True``
+    (including offline deterministic contradiction checks when embeddings are unavailable)
+    is replaced with a deterministic verified summary or honest abstention notice.
+    Non-contradicted responses (including ``partially_supported``) and ``advisory`` mode
+    preserve ``answer_text`` unmodified.
+    """
+    raw_mode = mode if mode is not None else os.getenv("GUARDRAIL_OUTPUT_MODE", "enforce")
+    effective_mode = (raw_mode or "enforce").strip().lower()
+
+    if effective_mode != "enforce":
+        return {"answer": answer_text, "blocked": False, "reason": None}
+
+    if not isinstance(grounding_result, dict) or not grounding_result.get("has_contradiction"):
+        return {"answer": answer_text, "blocked": False, "reason": None}
+
+    verified_claims: List[str] = []
+    for claim_obj in grounding_result.get("claims") or []:
+        if isinstance(claim_obj, dict) and claim_obj.get("is_grounded"):
+            claim_text = str(claim_obj.get("claim") or "").strip()
+            if claim_text:
+                verified_claims.append(claim_text)
+
+    if verified_claims:
+        bullets = "\n".join(f"- {c}" for c in verified_claims[:5])
+        safe_answer = (
+            "Some generated statements contradicted the retrieved evidence and were withheld. "
+            f"Verified findings from the available sources:\n\n{bullets}"
+        )
+    else:
+        row_lines = _format_verified_structured_rows(structured_evidence)
+        if row_lines:
+            bullets = "\n".join(f"- {line}" for line in row_lines)
+            safe_answer = (
+                "The generated response contained statements that contradicted the retrieved database results "
+                f"and was replaced with verified query results:\n\n{bullets}"
+            )
+        else:
+            safe_answer = (
+                "I could not verify the accuracy of the generated response because one or more statements "
+                "contradicted the retrieved source evidence. Please review the cited sources directly."
+            )
+
+    return {
+        "answer": safe_answer,
+        "blocked": True,
+        "reason": "output_contradiction_blocked",
+    }

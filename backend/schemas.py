@@ -771,6 +771,7 @@ class ChatRequest(BaseModel):
     stream: Optional[bool] = False
     expected_context_version: Optional[int] = None
     deep_analysis: bool = False
+    reveal_pii: bool = False
 
 class SourceCitation(BaseModel):
     document_name: str

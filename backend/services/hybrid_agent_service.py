@@ -18,6 +18,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 import models
+from services.guardrail_service import sanitize_evidence_text, sanitize_structured_rows
 
 logger = logging.getLogger(__name__)
 
@@ -115,26 +116,9 @@ def _resolve_authorized_databases(
     current_user: Any,
     tenant_id: int,
 ) -> List[models.DatabaseConnection]:
-    base_q = db.query(models.DatabaseConnection).filter(
-        models.DatabaseConnection.tenant_id == tenant_id
-    )
-    if current_user is None:
-        return base_q.order_by(models.DatabaseConnection.id.asc()).all()
+    import auth
 
-    is_platform_admin = bool(getattr(current_user, "is_platform_admin", False))
-    role = str(getattr(current_user, "role", "") or "").strip().lower()
-    if is_platform_admin or role in ("admin", "superadmin"):
-        return base_q.order_by(models.DatabaseConnection.id.asc()).all()
-
-    return (
-        base_q.join(
-            models.UserDatabaseAccess,
-            models.DatabaseConnection.id == models.UserDatabaseAccess.database_id,
-        )
-        .filter(models.UserDatabaseAccess.user_id == current_user.id)
-        .order_by(models.DatabaseConnection.id.asc())
-        .all()
-    )
+    return auth.get_accessible_databases(db, current_user, tenant_id)
 
 
 def _default_budget_guard(db: Session, tenant_id: int) -> bool:
@@ -191,11 +175,15 @@ def _format_sql_evidence_summary(
     question: str,
     sql_text: str,
     exec_res: Dict[str, Any],
+    pii_columns: Optional[set] = None,
 ) -> str:
+    from services.pii_service import mask_for_llm_egress
+
     rows = exec_res.get("rows") or []
     columns = exec_res.get("columns") or []
     row_count = exec_res.get("row_count", len(rows))
-    preview_rows = rows[:10]
+    egress_rows = mask_for_llm_egress(rows[:25], columns, pii_columns=pii_columns)
+    preview_rows = sanitize_structured_rows(egress_rows)
     lines = [
         f"[Structured Evidence Step {step_num} | Source: {db_name}]",
         f"Question: {question}",
@@ -203,7 +191,7 @@ def _format_sql_evidence_summary(
         f"Columns: {', '.join(str(c) for c in columns)} | Row count: {row_count}",
     ]
     if preview_rows:
-        lines.append(f"Sample rows: {json.dumps(preview_rows, default=str)[:1500]}")
+        lines.append(f"Sample rows: {json.dumps(preview_rows, default=str)[:6000]}")
     elif exec_res.get("error"):
         lines.append(f"Error: {exec_res['error']}")
     else:
@@ -233,10 +221,12 @@ def build_synthesis_prompt(
             f"PARTIAL EVIDENCE NOTICE: Evidence gathering was partial ({reason_label}). "
             "Synthesize clearly from the partial evidence below and explicitly note any gaps."
         )
+    from services.pii_service import mask_pii_text
+
     if history_text:
-        sections.append(f"Conversation History:\n{history_text.strip()}")
+        sections.append(f"Conversation History:\n{mask_pii_text(history_text.strip())}")
     if structured_context_text:
-        sections.append(f"Active Context:\n{structured_context_text.strip()}")
+        sections.append(f"Active Context:\n{mask_pii_text(structured_context_text.strip())}")
     if glossary_notes:
         sections.append("Glossary & Join Metadata:\n" + "\n".join(glossary_notes))
     if rag_context_text:
@@ -247,7 +237,10 @@ def build_synthesis_prompt(
             db_name = res.get("database_name") or "database"
             sql_q = res.get("sql") or ""
             cols = res.get("columns") or []
-            rows = (res.get("rows") or [])[:25]
+            pii_cols = set(res.get("pii_columns") or [])
+            from services.pii_service import mask_for_llm_egress
+            egress_rows = mask_for_llm_egress((res.get("rows") or [])[:25], cols, pii_columns=pii_cols or None)
+            rows = sanitize_structured_rows(egress_rows)
             row_count = res.get("row_count", len(rows))
             sql_blocks.append(
                 f'<structured_evidence id="{idx}" source="{db_name}" row_count="{row_count}">\n'
@@ -338,7 +331,7 @@ class HybridAgentOrchestrator:
                 retrieved_chunks.append(ch)
                 added += 1
             src = meta.get("source", "document")
-            snippets.append(f"[{src}] {(ch.get('content') or '').strip()[:180]}")
+            snippets.append(f"[{src}] {sanitize_evidence_text((ch.get('content') or '').strip()[:180])}")
 
         if not chunks:
             return "No matching documents found in the knowledge base.", 0
@@ -404,9 +397,12 @@ class HybridAgentOrchestrator:
             )
             gen_sql = (nl_res or {}).get("sql") or gen_sql
 
+        from services.pii_service import get_pii_columns_for_database
+
         rows = exec_res.get("rows") or []
         cols = exec_res.get("columns") or []
         row_count = int(exec_res.get("row_count", len(rows)))
+        pii_cols = get_pii_columns_for_database(db, db_conn.id)
         result_entry = {
             "step": step_num,
             "database_id": db_conn.id,
@@ -418,6 +414,7 @@ class HybridAgentOrchestrator:
             "columns": cols,
             "rows": rows,
             "row_count": row_count,
+            "pii_columns": sorted(pii_cols),
             "is_truncated": bool(exec_res.get("is_truncated", False)),
             "execution_time_ms": exec_res.get("execution_time_ms"),
             "attempts": int((nl_res or {}).get("attempts", 1)),
@@ -426,7 +423,9 @@ class HybridAgentOrchestrator:
         }
         sql_results.append(result_entry)
 
-        ev_text = _format_sql_evidence_summary(step_num, db_conn.name, args.question, gen_sql, exec_res)
+        ev_text = _format_sql_evidence_summary(
+            step_num, db_conn.name, args.question, gen_sql, exec_res, pii_columns=pii_cols
+        )
         structured_evidence_chunks.append(
             {
                 "id": f"structured_step_{step_num}",

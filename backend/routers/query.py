@@ -32,27 +32,14 @@ def execute_nl_to_sql_query(
             detail="User does not belong to an active tenant."
         )
 
-    # 1. Verify tenant access to database connection
-    if current_user.role == "Admin":
-        db_conn = db.query(models.DatabaseConnection).filter(
-            models.DatabaseConnection.id == payload.database_id,
-            models.DatabaseConnection.tenant_id == current_user.tenant_id
-        ).first()
-    else:
-        db_conn = db.query(models.DatabaseConnection).join(
-            models.UserDatabaseAccess,
-            models.DatabaseConnection.id == models.UserDatabaseAccess.database_id
-        ).filter(
-            models.DatabaseConnection.id == payload.database_id,
-            models.DatabaseConnection.tenant_id == current_user.tenant_id,
-            models.UserDatabaseAccess.user_id == current_user.id
-        ).first()
-
-    if not db_conn:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Database connection ID {payload.database_id} not found or access denied."
-        )
+    # 1. Verify tenant and UserDatabaseAccess to database connection
+    from auth import resolve_accessible_database
+    db_conn = resolve_accessible_database(
+        db,
+        current_user,
+        payload.database_id,
+        tenant_id=current_user.tenant_id,
+    )
 
     # 2. Generate SQL from Natural Language
     gen_result = sql_engine.generate_sql_from_nl(db_conn, payload.query, db)

@@ -140,4 +140,21 @@ def get_authenticated_api_key(
     return api_key
 
 
+from auth import get_accessible_databases, resolve_accessible_database
+
+__all__ = [
+    "oauth2_scheme",
+    "get_current_user",
+    "get_current_admin_user",
+    "require_tenant_admin",
+    "require_source_manager",
+    "require_query_executor",
+    "require_key_manager",
+    "api_key_header",
+    "get_authenticated_api_key",
+    "get_accessible_databases",
+    "resolve_accessible_database",
+]
+
+
 

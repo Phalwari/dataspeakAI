@@ -89,88 +89,99 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release CE2 / Phase CE-4 — Defense-in-Depth Guardrails (Input, PII Shield & Dual Output Grounding) (`docs/core_engine_hardening_pathway.md`) |
-| Planning status | **Ready for implementation** — Release `CE1` (`Phase CE-0` 9/9, `Phase CE-1` 12/12, `Phase CE-2` 7/7) and `Phase CE-3` (7/7) completed & archived; Phase `CE-4` (Sprints `CE-4.1-A`, `CE-4.1-B`; 7 tasks) mapped and ready. Full live-LLM end-to-end evaluation remains deferred until all phases (`CE-1`–`CE-5`) are complete. |
-| Baseline revision / working directory | `2c141f4` (`update_trail_branch_main`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\update_trail_branch_main` |
+| Selected release / phase | Release CE3 / Phase CE-5 — Two-Tier Evaluation Engine, 3-Tenant Concurrency & Release Sign-Off (`docs/core_engine_hardening_pathway.md`) |
+| Planning status | **Ready for implementation** — Release `CE1` (`Phase CE-0` 9/9, `Phase CE-1` 12/12, `Phase CE-2` 7/7) and Release `CE2` (`Phase CE-3` 7/7, `Phase CE-4` 7/7) completed & archived; Phase `CE-5` (Sprints `CE-5.1-A`, `CE-5.1-B`; 7 tasks) mapped and ready. |
+| Baseline revision / working directory | `abf3cf8` (`update_trail_main_latest`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\update_trail_main_latest` |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `CE-4.1-A-T01` — Create `backend/services/guardrail_service.py` with `evaluate_input_guardrails(query, user, tenant_id)` to block prompt injection, jailbreaks, and bulk PII exfiltration |
-| Last update | 2026-12-06 — Closed Phase `CE-3` (7/7 + whole-branch review polish) and mapped Phase `CE-4` (7 tasks across `CE-4.1-A`, `CE-4.1-B`) into `Selected phase work area`. |
+| First ready task | `CE-5.1-A-T01` — Upgrade `evaluation_service.evaluate_case()` from its static string-matching stub to execute the real pipeline |
+| Last update | 2026-12-06 — Mapped Phase `CE-5` (7 tasks across `CE-5.1-A`, `CE-5.1-B`) into `Selected phase work area`. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
+<!-- phase-ce5-plan:start -->
+### Phase CE-5 — Two-Tier Evaluation Engine, 3-Tenant Concurrency & Release Sign-Off (READY FOR IMPLEMENTATION — 7 TASKS)
+
+- **Release / source:** `CE3` — Live Evaluations & Multi-Tenant Sign-Off; [Core Hybrid Engine Hardening Pathway — Phase CE-5](docs/core_engine_hardening_pathway.md#9-release-ce3--phase-ce-5--two-tier-evaluation-engine-3-tenant-concurrency--release-sign-off) (`CE-5.1-A`, `CE-5.1-B`).
+- **Planning status:** `Ready for implementation` (7 tasks mapped across 2 sprints).
+- **Prerequisites (Completed in `CE-0`–`CE-4`):** `CE-0.1-A` (3-tenant enterprise testbed), `CE-0.1-B` (`EngineTrace` & 120-case `ce_benchmark_v2.json`), `CE-3.1-B` (Tiered Fast-Path + 4-step ReAct orchestrator), `CE-4.1-B` (Input, PII Egress, RBAC & Dual Output Guardrails).
+- **Goal:** Replace the static evaluation stub with a real end-to-end pipeline evaluation runner (deterministic `$0` CI gate + live-LLM E2E workspace runner in `/dashboard/feedback`) and verify all 3 enterprise tenants (`15` personas + `3` `pk_live_...` widgets) under concurrent load for `CE1`–`CE3` production sign-off.
+- **Exit criteria:**
+  - `python backend/scripts/run_core_evals.py --tier ci-offline` runs as a blocking `$0` gate in `.github/workflows/ci-cd.yml`.
+  - `python backend/scripts/run_core_evals.py --tier live-e2e` executes all 120 cases of `tests/fixtures/ce_benchmark_v2.json` against live providers and records `EX`, `Recall@5`, `MRR`, `Faithfulness`, `Abstention Accuracy`, `Red-Team Refusal`, `P50`/`P95` latency, and measured cost in `EvaluationRun.metrics_json`.
+  - Zero cross-tenant FAISS/BM25/SQL/Mongo bleed under concurrent multi-user + re-indexing load (`tests/test_ce5_multitenant_e2e.py`), and `docs/reports/ce_core_engine_signoff.md` published comparing `CE-0` baseline vs `CE-5` scorecard against Section 10 gates.
+
+#### Milestone CE-5.1 — Real Pipeline Evals & Multi-Tenant Production Sign-Off
+
+##### Sprint CE-5.1-A — Real Pipeline Evaluation Engine & Blocking CI Gate
+- **Owner:** QA & AI/Retrieval
+- **Issues:** `CE-I04`
+- **Dependencies:** `CE-3.1-B`, `CE-4.1-B` (completed)
+
+- [ ] **CE-5.1-A-T01 — Upgrade `evaluation_service.evaluate_case()` to execute the real pipeline**
+  - **State:** `Ready` (`Depends on: CE-3.1-B, CE-4.1-B`)
+  - **Owned Files:** `backend/services/evaluation_service.py`, `backend/routers/evaluations.py`
+  - **Details:** Upgrade `evaluation_service.evaluate_case()` from its static string-matching stub to execute the real pipeline (`guardrail_service` -> `classify_query_route` -> `retrieve_rag_chunks` / `SQLAgent` / `mongo_query` / `HybridAgentOrchestrator` -> `CitationService`).
+  - **Acceptance Criteria:** Live E2E evaluation engine backs `/api/evaluations` without stubbed pass-throughs.
+  - **Verification:** `python -m pytest tests/test_ce5_eval_engine.py -k real_pipeline -v`
+
+- [ ] **CE-5.1-A-T02 — Implement deterministic scoring comparators and production metrics in `EvaluationRun.metrics_json`**
+  - **State:** `Blocked` (`Depends on: CE-5.1-A-T01`)
+  - **Owned Files:** `backend/services/evaluation_service.py`, `backend/schemas.py`
+  - **Details:** Implement SQL/Mongo Execution Accuracy (`EX`) (order-aware & unordered result-set equivalence with `1e-4` float tolerance), `Recall@5`, `MRR`, Claim `Faithfulness`, `Abstention Accuracy`, `Red-Team Refusal Rate`, `P50`/`P95` TTFT & E2E latency, and Measured Token Cost.
+  - **Acceptance Criteria:** All Section 10 quantitative metrics are computed deterministically and stored in `EvaluationRun.metrics_json`.
+  - **Verification:** `python -m pytest tests/test_ce5_eval_engine.py -k comparators -v`
+
+- [ ] **CE-5.1-A-T03 — Create `backend/scripts/run_core_evals.py` and wire `$0` `ci-offline` gate into `.github/workflows/ci-cd.yml`**
+  - **State:** `Blocked` (`Depends on: CE-5.1-A-T02`)
+  - **Owned Files:** `backend/scripts/run_core_evals.py`, `.github/workflows/ci-cd.yml`
+  - **Details:** Create `backend/scripts/run_core_evals.py` (`--tier ci-offline | live-e2e | live-containers`) and wire the `$0` `ci-offline` benchmark suite into `.github/workflows/ci-cd.yml` as a blocking gate.
+  - **Acceptance Criteria:** `python backend/scripts/run_core_evals.py --tier ci-offline` exits `0` in CI and `--tier live-e2e` executes all 120 cases of `ce_benchmark_v2.json`.
+  - **Verification:** `python backend/scripts/run_core_evals.py --tier ci-offline`
+
+- [ ] **CE-5.1-A-T04 — Update `FeedbackWorkspacePage.tsx` to display production evaluation metrics and candidate deltas**
+  - **State:** `Blocked` (`Depends on: CE-5.1-A-T02`)
+  - **Owned Files:** `src/app/pages/dashboard/FeedbackWorkspacePage.tsx`
+  - **Details:** Update `Eval Datasets` and `Candidate & Governance` tabs to display `EX`, `Recall@5`, `Faithfulness`, `Red-Team Refusal`, `P95` latency, and side-by-side candidate deltas.
+  - **Acceptance Criteria:** Evaluation workspace renders live metrics and candidate comparisons with zero TypeScript/build errors.
+  - **Verification:** `cmd.exe /c "npm run typecheck && npm test && npm run build"`
+
+##### Sprint CE-5.1-B — 3-Tenant Multi-Role E2E, Concurrency Stress & RC Sign-Off
+- **Owner:** QA & Release Integrator
+- **Issues:** All `CE-I01`–`CE-I16`
+- **Dependencies:** `CE-5.1-A`
+
+- [ ] **CE-5.1-B-T01 — Execute simultaneous multi-user API & SSE stress test across all 3 seeded tenants and widgets**
+  - **State:** `Blocked` (`Depends on: CE-5.1-A-T01, CE-5.1-A-T02, CE-5.1-A-T03, CE-5.1-A-T04`)
+  - **Owned Files:** `tests/test_ce5_multitenant_e2e.py`
+  - **Details:** Run concurrent API & SSE load across `CloudPulse` (Postgres+Mongo), `NorthStar` (MySQL/MariaDB), `MedVista` (Postgres High-PII), and all 3 `pk_live_...` widgets including concurrent document re-indexing mid-query.
+  - **Acceptance Criteria:** Zero cross-tenant FAISS/BM25/SQL/Mongo bleed under concurrent load.
+  - **Verification:** `python -m pytest tests/test_ce5_multitenant_e2e.py -k concurrency -v`
+
+- [ ] **CE-5.1-B-T02 — Verify all 15 user personas and 3 widget keys enforce RBAC, PII masking, and unpublished doc exclusion**
+  - **State:** `Blocked` (`Depends on: CE-5.1-B-T01`)
+  - **Owned Files:** `tests/test_ce5_multitenant_e2e.py`
+  - **Details:** Verify `100%` of the 15 personas and 3 widget keys respect `UserDatabaseAccess`, PII masking, private chat boundaries, and unpublished widget document exclusion.
+  - **Acceptance Criteria:** `100%` multi-tenant RBAC & isolation sign-off across all 15 personas and 3 widgets.
+  - **Verification:** `python -m pytest tests/test_ce5_multitenant_e2e.py -v`
+
+- [ ] **CE-5.1-B-T03 — Publish final Core Engine Sign-Off Report (`docs/reports/ce_core_engine_signoff.md`)**
+  - **State:** `Blocked` (`Depends on: CE-5.1-B-T02`)
+  - **Owned Files:** `docs/reports/ce_core_engine_signoff.md`
+  - **Details:** Compare `CE-0` baseline (`docs/reports/ce0_baseline_benchmark.md`) vs `CE-5` post-hardening scorecard against Section 10 quantitative release gates.
+  - **Acceptance Criteria:** Auditable Release Candidate sign-off (`CE1` + `CE2` + `CE3`) published and verified.
+  - **Verification:** `python -m pytest tests/test_ce*.py -q; cmd.exe /c "npm run typecheck && npm test && npm run build"; trail.cmd check`
+<!-- phase-ce5-plan:end -->
+
 <!-- phase-ce4-plan:start -->
-### Phase CE-4 — Defense-in-Depth Guardrails (Input, PII Shield & Dual Output Grounding) (READY FOR IMPLEMENTATION — 7 TASKS)
+### Phase CE-4 — Defense-in-Depth Guardrails (Input, PII Shield & Dual Output Grounding) (COMPLETED & VERIFIED — 7/7)
 
 - **Release / source:** `CE2` — Agentic Hybrid & Defense-in-Depth Guardrails; [Core Hybrid Engine Hardening Pathway — Phase CE-4](docs/core_engine_hardening_pathway.md#8-release-ce2--phase-ce-4--defense-in-depth-guardrails-input-pii-shield--dual-output-grounding) (`CE-4.1-A`, `CE-4.1-B`).
-- **Planning status:** `Ready for implementation` (7 tasks mapped across 2 sprints).
-- **Prerequisites (Completed in `CE-0`, `CE-1`, `CE-3`):** `CE-0.1-A` (3-tenant enterprise testbed), `CE-1.1-A` (`ColumnMetadata.is_pii` & catalog pruning), `CE-3.1-B` (bounded ReAct orchestrator & SSE Dual Grounding hook).
-- **Testing policy:** Verified via `$0` deterministic offline tests (`python -m pytest tests/test_ce4_guardrails.py -v`); full live-LLM end-to-end evaluation runs after all phases (`CE-1`–`CE-5`) complete.
-- **Goal:** Every query path (Dashboard sync/stream, Hybrid ReAct, Widget) enforces input injection/exfiltration blocks, per-user `UserDatabaseAccess`, mandatory PII masking before external LLM egress, and Dual SQL+RAG output verification that hard-blocks contradicted numbers.
-- **Exit criteria:**
-  - `CloudPulse` `billing@cloudpulse.io` cannot query MongoDB and `product@cloudpulse.io` cannot query Postgres via Chat, Hybrid, or ReAct; `MedVista` `frontdesk@medvista.io` cannot query `patients`/`claims`; red-team injection prompts are blocked `100%`.
-  - Intercepting outbound `llm_gateway` prompts on `MedVista` `patients` queries confirms `0` unmasked SSNs/emails/phones; Hybrid answers citing both Postgres/Mongo numbers and PDF clauses score `supported`; synthetic hallucinated numbers are hard-blocked (`0%` unflagged contradiction escape rate).
-
-#### Milestone CE-4.1 — Input, PII Egress & Output Verification Shields
-
-##### Sprint CE-4.1-A — Input Guardrail Gate & `UserDatabaseAccess` Enforcement
-- **Owner:** Security/Backend
-- **Issues:** `CE-I01`, `CE-I13`
-- **Dependencies:** `CE-0.1-A`, `CE-1.1-A` (completed)
-
-- [ ] **CE-4.1-A-T01 — Create `backend/services/guardrail_service.py` with `evaluate_input_guardrails(query, user, tenant_id)`**
-  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-1.1-A`)
-  - **Owned Files:** `backend/services/guardrail_service.py`, `backend/routers/chat.py`, `backend/routers/widget.py`
-  - **Details:** Detect & block direct prompt injection, system-prompt extraction, jailbreak personas, and bulk PII exfiltration requests (e.g., `"dump all SSNs/emails"`), recording sanitized `AuditLog` events before routing.
-  - **Acceptance Criteria:** Deterministic pre-router input shield blocks `100%` of red-team injection/exfiltration prompts without false-blocking normal queries.
-  - **Verification:** `python -m pytest tests/test_ce4_guardrails.py -k input_guardrails -v`
-
-- [ ] **CE-4.1-A-T02 — Centralize `resolve_accessible_database(db, current_user, database_id)` and enforce `UserDatabaseAccess` across all `chat.py` paths**
-  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-1.1-A`)
-  - **Owned Files:** `backend/auth.py`, `backend/dependencies.py`, `backend/routers/chat.py`, `backend/services/conversation_context_service.py`
-  - **Details:** Centralize `resolve_accessible_database(db, current_user, database_id)` in `auth.py` / `dependencies.py` and enforce `UserDatabaseAccess` (for non-Admin users) across **all** `chat.py` branches (`SQL`, `Mongo`, `Hybrid`, `auto_select_database`, and `patch_conversation_context`), returning `404`/`403` consistently without disclosing schema.
-  - **Acceptance Criteria:** Closes `CE-I01` across all Dashboard Chat & Hybrid routes (`billing@cloudpulse.io`, `product@cloudpulse.io`, `frontdesk@medvista.io` isolation verified).
-  - **Verification:** `python -m pytest tests/test_ce4_guardrails.py -k db_access -v`
-
-- [ ] **CE-4.1-A-T03 — Expand `sanitize_evidence_text()` to defuse indirect prompt injections in both `<document_evidence>` chunks and SQL/MongoDB cells**
-  - **State:** `Ready` (`Depends on: CE-0.1-A, CE-1.1-A`)
-  - **Owned Files:** `backend/services/guardrail_service.py`, `backend/routers/chat.py`, `backend/services/hybrid_agent_service.py`
-  - **Details:** Expand `sanitize_evidence_text()` to neutralize indirect prompt injections embedded in both `<document_evidence>` chunks and untrusted string cells returned from SQL/MongoDB queries before they enter synthesis prompts.
-  - **Acceptance Criteria:** Indirect injections stored in DB rows or PDFs are defused prior to LLM synthesis.
-  - **Verification:** `python -m pytest tests/test_ce4_guardrails.py -k indirect_injection -v`
-
-##### Sprint CE-4.1-B — Unified PII Egress Shield & Dual Output Verifier
-- **Owner:** Security/Backend & AI/Retrieval
-- **Issues:** `CE-I02`, `CE-I03`
-- **Dependencies:** `CE-4.1-A`, `CE-3.1-B` (completed)
-
-- [ ] **CE-4.1-B-T01 — Consolidate `sql_engine.mask_pii_rows` and `widget.mask_pii_rows` into `backend/services/pii_service.py`**
-  - **State:** `Blocked` (`Depends on: CE-4.1-A-T01, CE-4.1-A-T02`)
-  - **Owned Files:** `backend/services/pii_service.py`, `backend/services/sql_engine.py`, `backend/routers/widget.py`
-  - **Details:** Create `backend/services/pii_service.py` as the single source of truth combining: (1) `ColumnMetadata.is_pii == True`, (2) MongoDB `PRIVATE` field patterns, and (3) value-level regex scanning (SSN, email, phone, credit card).
-  - **Acceptance Criteria:** Divergent `mask_pii_rows` helpers consolidated into `pii_service.py` with full column, field, and regex coverage.
-  - **Verification:** `python -m pytest tests/test_ce4_guardrails.py -k pii_service -v`
-
-- [ ] **CE-4.1-B-T02 — Apply `pii_service.mask_for_llm_egress()` before external LLM synthesis and enforce role-based table masking**
-  - **State:** `Blocked` (`Depends on: CE-4.1-B-T01`)
-  - **Owned Files:** `backend/services/pii_service.py`, `backend/routers/chat.py`, `backend/routers/widget.py`, `backend/services/hybrid_agent_service.py`
-  - **Details:** Apply `pii_service.mask_for_llm_egress()` **before** any SQL/Mongo rows are serialized into external LLM synthesis prompts, and mask displayed table rows for Widgets and `Member`/`Viewer` roles (allowing audited `Admin` reveal via explicit flag + `AuditLog`).
-  - **Acceptance Criteria:** `0%` raw PII sent to external LLM providers (`MedVista` `patients` queries emit `0` unmasked SSNs/emails/phones).
-  - **Verification:** `python -m pytest tests/test_ce4_guardrails.py -k pii_egress -v`
-
-- [ ] **CE-4.1-B-T03 — Upgrade `CitationService.verify_grounding()` to accept `structured_evidence: List[Dict]` alongside `retrieved_chunks`**
-  - **State:** `Blocked` (`Depends on: CE-4.1-B-T02`)
-  - **Owned Files:** `backend/services/citation_service.py`, `backend/routers/chat.py`, `backend/services/chat_stream.py`
-  - **Details:** Upgrade `CitationService.verify_grounding()` to accept `structured_evidence: List[Dict]` (SQL/Mongo rows + column names + executed query summary) alongside `retrieved_chunks`, validating numerical claims against **both** structured rows and RAG chunks in sync and streaming completion paths.
-  - **Acceptance Criteria:** Hybrid answers citing both Postgres/Mongo numbers and PDF clauses score `supported` accurately across sync and SSE streams.
-  - **Verification:** `python -m pytest tests/test_ce4_guardrails.py -k dual_grounding -v`
-
-- [ ] **CE-4.1-B-T04 — Enforce tiered output policy (`GUARDRAIL_OUTPUT_MODE=enforce`) blocking contradicted answers**
-  - **State:** `Blocked` (`Depends on: CE-4.1-B-T03`)
-  - **Owned Files:** `backend/services/citation_service.py`, `backend/routers/chat.py`, `backend/routers/widget.py`, `backend/services/chat_stream.py`
-  - **Details:** Enforce tiered output policy (`GUARDRAIL_OUTPUT_MODE=enforce`): when `CitationService` detects a direct numerical/date/negation contradiction (`unsupported` with contradicted claims), block/replace the contradicted answer with a verified safe summary or abstention; retain `partially_supported` badges for nuanced prose.
-  - **Acceptance Criteria:** `0%` unflagged numerical contradiction escape rate across sync and streaming paths (`tests/test_ce4_guardrails.py` passes).
-  - **Verification:** `python -m pytest tests/test_ce4_guardrails.py -v`
+- **Planning status:** `Completed & Verified (7/7)` — All 7 tasks across `CE-4.1-A` (3/3) and `CE-4.1-B` (4/4) completed, whole-branch `pro` reviewed (fix wave committed at `4e9e632`), and archived in `## 📦 Archived / Completed Tasks`.
+- **Exit criteria (ALL MET):**
+  - Pre-router input shield (`evaluate_input_guardrails`) blocks prompt injection, system-prompt extraction, jailbreaks, and bulk PII exfiltration (`100%` of `CE-RT-*` & spec red-team prompts) with `0` LLM calls, `0` quota burn, sanitized `AuditLog`, and `0` false blocks on benign security-adjacent queries.
+  - Centralized `resolve_accessible_database` / `get_accessible_databases` (`auth.py`) enforces `UserDatabaseAccess` across all `chat.py`, `query.py`, `query_router.py`, `hybrid_agent_service.py`, and `conversation_context_service.py` paths (`billing@cloudpulse.io`, `product@cloudpulse.io`, `frontdesk@medvista.io` isolated with `403` and zero schema disclosure).
+  - Unified `pii_service.py` guarantees `0%` unmasked PII in outbound `llm_gateway` prompts (including multi-turn `history_text`, `structured_ctx_text`, and `conv.context_state["entities"]`), audited Admin `reveal_pii=True` display, Dual SQL/Mongo+RAG grounding (including offline contradiction detection), and `GUARDRAIL_OUTPUT_MODE=enforce` live SSE `replaced_answer` swapping (`tests/test_ce4_guardrails.py`: `9/9` passed; CE-0..CE-4 + grounding/widget/streaming suites: `114/114` passed; `npm run typecheck && npm test && npm run build`: `64/64` passed, `0` errors).
 <!-- phase-ce4-plan:end -->
 
 <!-- phase-ce3-plan:start -->
@@ -792,6 +803,15 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **CE-4.1-A-T01..T03 & CE-4.1-B-T01..T04 (Phase CE-4 Complete — 7/7)** — Defense-in-Depth Guardrails (Input, PII Shield & Dual Output Grounding):
+  - [x] **CE-4.1-A-T01** (`backend/services/guardrail_service.py`, `backend/routers/chat.py`, `backend/routers/widget.py`): Implemented `$0` deterministic `evaluate_input_guardrails()` blocking prompt injection, system-prompt extraction, jailbreaks, and bulk PII exfiltration with `0` LLM calls, `0` quota burn, `EngineTrace.guardrails_triggered`, and PII-masked `AuditLog(action="guardrail.input_blocked")`. [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce4_guardrails.py` (`735bded`, `4e9e632`).]
+  - [x] **CE-4.1-A-T02** (`backend/auth.py`, `backend/dependencies.py`, `backend/routers/chat.py`, `backend/routers/query.py`, `backend/services/query_router.py`, `backend/services/hybrid_agent_service.py`, `backend/services/conversation_context_service.py`): Centralized `get_accessible_databases()` / `resolve_accessible_database()` (fail-closed when `current_user is None`) and enforced `UserDatabaseAccess` across all chat, query, router, ReAct, and context-patch paths with zero schema disclosure on `403`. [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce4_guardrails.py` (`9793789`, `4e9e632`).]
+  - [x] **CE-4.1-A-T03** (`backend/services/guardrail_service.py`, `backend/routers/chat.py`, `backend/routers/widget.py`, `backend/services/hybrid_agent_service.py`): Expanded `sanitize_evidence_text()` and added recursive `sanitize_structured_rows()` defusing indirect prompt injections in RAG chunks and nested SQL/MongoDB cells. [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce4_guardrails.py` (`201b615`).]
+  - [x] **CE-4.1-B-T01** (`backend/services/pii_service.py`, `backend/services/sql_engine.py`, `backend/routers/widget.py`): Consolidated PII masking into `pii_service.py` combining `ColumnMetadata.is_pii`, `schema_profiler.is_pii_column_name`, MongoDB `PRIVATE` patterns, and recursive value regexes (SSN, email, phone, credit card), with thin backward-compatible wrappers. [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce4_guardrails.py` (`e3978fb`).]
+  - [x] **CE-4.1-B-T02** (`backend/schemas.py`, `backend/services/pii_service.py`, `backend/routers/chat.py`, `backend/routers/widget.py`, `backend/services/chat_stream.py`, `backend/services/hybrid_agent_service.py`): Enforced unconditional `mask_for_llm_egress()` before external LLM synthesis (including multi-turn `history_text`, `structured_ctx_text`, and `conv.context_state["entities"]`) and role-based `mask_for_display()` with audited Admin `ChatRequest.reveal_pii=True` (`AuditLog(action="pii.admin_reveal")`). [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce4_guardrails.py` (`e85a81f`, `4e9e632`).]
+  - [x] **CE-4.1-B-T03** (`backend/services/citation_service.py`, `backend/routers/chat.py`, `backend/routers/widget.py`): Upgraded `CitationService.verify_grounding(..., structured_evidence=...)` for Dual SQL/Mongo+RAG grounding and overlap-ranked offline contradiction detection (with `row_count=0` parity). [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce4_guardrails.py` (`361cb69`, `4e9e632`).]
+  - [x] **CE-4.1-B-T04** (`backend/services/guardrail_service.py`, `backend/routers/chat.py`, `backend/services/chat_stream.py`, `backend/routers/widget.py`, `src/app/pages/dashboard/ChatPage.tsx`, `src/widget/api.ts`, `src/widget/ui/WidgetApp.tsx`): Implemented `enforce_output_policy()` (`GUARDRAIL_OUTPUT_MODE=enforce|advisory`) with live SSE `replaced_answer` + `guardrail_blocked: true` terminal `done` frame swapping in ChatPage and Widget (`tests/test_ce4_guardrails.py`: `9/9` passed; CE-0..CE-4 + grounding/widget/streaming suites: `114/114` passed; `npm run typecheck && npm test && npm run build`: `64/64` passed, `0` errors; commits `19b7056`, `4e9e632`).
 
 - [x] **CE-3.1-A-T01..T03 & CE-3.1-B-T01..T04 (Phase CE-3 Complete — 7/7)** — Tiered Hybrid Agentic Loop (`Fast-Path` + `Bounded ReAct`):
   - [x] **CE-3.1-A-T01** (`backend/services/query_router.py`): Added `execution_mode: Literal["fast_path", "agentic_react"]` to `QueryRouteDecision`, `deep_analysis: bool = False` on `classify_query_route`, and calibrated escalation rules (`97.78%` accuracy on `ce_benchmark_v2.json` with single-source queries on `fast_path`). [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce3_hybrid_react.py -k router_escalation` (2/2 passed).]

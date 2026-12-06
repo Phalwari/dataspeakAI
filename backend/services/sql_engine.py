@@ -587,46 +587,12 @@ PII_COLUMN_PATTERNS = [
 
 def mask_pii_rows(columns: Any, rows: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """
-    Masks values in columns containing sensitive PII keywords with '[REDACTED]'.
+    Backward-compatible wrapper delegating to ``services.pii_service.mask_pii_rows``.
     Can be called either as mask_pii_rows(rows) or mask_pii_rows(columns, rows).
     """
-    if rows is None:
-        row_list = columns if isinstance(columns, list) else []
-        if not row_list:
-            return []
-        col_list = set()
-        for r in row_list:
-            if isinstance(r, dict):
-                col_list.update(r.keys())
-    else:
-        row_list = rows
-        if columns:
-            col_list = set(columns)
-        else:
-            col_list = set()
-            for r in row_list:
-                if isinstance(r, dict):
-                    col_list.update(r.keys())
+    from services.pii_service import mask_pii_rows as _unified_mask_pii_rows
 
-    pii_cols = set()
-    for col in col_list:
-        col_lower = str(col).lower()
-        if any(re.search(pat, col_lower) for pat in PII_COLUMN_PATTERNS):
-            pii_cols.add(col)
-
-    if not pii_cols:
-        return row_list
-
-    masked_rows = []
-    for r in row_list:
-        masked_r = {}
-        for k, v in r.items():
-            if k in pii_cols:
-                masked_r[k] = "[REDACTED]"
-            else:
-                masked_r[k] = v
-        masked_rows.append(masked_r)
-    return masked_rows
+    return _unified_mask_pii_rows(columns, rows, mask_emails=False)
 
 
 def _make_json_serializable(val: Any) -> Any:

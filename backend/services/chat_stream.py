@@ -103,6 +103,8 @@ async def stream_chat_response(
             "clarification_options",
             "revalidation_notices",
             "engine_trace",
+            "replaced_answer",
+            "guardrail_blocked",
         )
         if not prompt and static_fallback:
             chunk_payload = json.dumps({"chunk": static_fallback, "done": False})
@@ -354,6 +356,7 @@ async def stream_hybrid_agent_response(
     provider: str = "auto",
     model: Optional[str] = None,
     budget_guard: Optional[Callable[[], bool]] = None,
+    reveal_pii: bool = False,
 ) -> AsyncGenerator[str, None]:
     """
     Runs HybridAgentOrchestrator in a worker thread while streaming live
@@ -461,12 +464,27 @@ async def stream_hybrid_agent_response(
     sql_data_obj: Optional[Dict[str, Any]] = None
     last_sql = getattr(agent_res, "last_sql_response", None)
     if isinstance(last_sql, dict) and not last_sql.get("error"):
+        from services.pii_service import mask_for_display
+
+        raw_rows = last_sql.get("rows", [])
+        cols = last_sql.get("columns", [])
+        pii_cols = set(last_sql.get("pii_columns") or []) or None
+        display_rows = mask_for_display(
+            raw_rows,
+            cols,
+            pii_columns=pii_cols,
+            user=current_user,
+            reveal_pii=bool(reveal_pii),
+            db=db,
+            tenant_id=tenant_id,
+            database_id=last_sql.get("database_id"),
+        )
         sql_data_obj = {
             "query": user_query,
             "generated_sql": last_sql.get("sql", ""),
             "explanation": last_sql.get("explanation", ""),
-            "columns": last_sql.get("columns", []),
-            "rows": last_sql.get("rows", []),
+            "columns": cols,
+            "rows": display_rows,
             "row_count": last_sql.get("row_count", 0),
             "execution_time_ms": last_sql.get("execution_time_ms"),
             "status": "success",
