@@ -1474,12 +1474,13 @@ def chat_endpoint(
 
     route_type = route_decision.route_type
     is_agentic_react = getattr(route_decision, "execution_mode", "fast_path") == "agentic_react"
+    hybrid_engine_mode = (os.getenv("HYBRID_ENGINE_MODE", "tiered") or "tiered").strip().lower()
     multi_source_route = (
         route_type == "hybrid"
         and route_decision.database_id is None
         and str(route_decision.reasoning or "").startswith("Multiple explicit database sources")
     )
-    use_agentic_react = bool(is_agentic_react)
+    use_agentic_react = bool(is_agentic_react) and hybrid_engine_mode != "legacy"
     hybrid_preferred_db_id = None if multi_source_route else (route_decision.database_id or effective_prior_db_id)
     trace_builder.set_route(route_type, fast_path=not use_agentic_react, react_steps=0)
     gemini_api_key = os.getenv("GEMINI_API_KEY")

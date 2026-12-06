@@ -1338,5 +1338,99 @@ def test_chat_endpoint_multi_source_postgres_mongo_enters_hybrid_orchestrator(is
     assert "Compared Postgres orders and MongoDB events." in resp.answer
 
 
+def test_chat_endpoint_hybrid_engine_mode_legacy_bypasses_react(isolated_db, tmp_path: Path, monkeypatch):
+    """Pre-release rollback flag: HYBRID_ENGINE_MODE=legacy bypasses HybridAgentOrchestrator."""
+    from unittest.mock import MagicMock
+    import routers.chat as chat_mod
+    from services.query_router import QueryRouteDecision
+    from services.hybrid_agent_service import HybridAgentOrchestrator
+    from services.llm_generation_service import llm_gateway
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    northstar = tenants["northstar"]
+    user = isolated_db.query(models.User).filter(models.User.tenant_id == northstar.id).first()
+    assert user is not None
+
+    monkeypatch.setenv("HYBRID_ENGINE_MODE", "legacy")
+    monkeypatch.setattr(
+        chat_mod,
+        "classify_query_route",
+        lambda **kwargs: QueryRouteDecision(
+            route_type="hybrid",
+            confidence=0.95,
+            reasoning="Deep analysis requested",
+            execution_mode="agentic_react",
+        ),
+    )
+
+    def _fail_if_called(*args, **kwargs):
+        raise AssertionError("HybridAgentOrchestrator should be bypassed in legacy mode")
+
+    monkeypatch.setattr(HybridAgentOrchestrator, "run", _fail_if_called)
+    monkeypatch.setattr(llm_gateway, "generate_sync", lambda *args, **kwargs: "Legacy hybrid fallback answer.")
+
+    req = schemas.ChatRequest(query="Explain revenue drivers", deep_analysis=True, stream=False)
+    resp = chat_mod.chat_endpoint(
+        req=req, background_tasks=None, request=MagicMock(), current_user=user, db=isolated_db
+    )
+
+    msg = isolated_db.query(models.Message).filter(models.Message.id == resp.message_id).first()
+    assert msg is not None
+    assert (msg.metadata_json or {}).get("engine_trace", {}).get("fast_path") is True
+
+
+def test_orchestrator_coerces_string_database_id_and_query_alias(isolated_db, tmp_path: Path, monkeypatch):
+    """Real LLMs often emit string database names or 'query' instead of 'question'; orchestrator coerces safely."""
+    from services.hybrid_agent_service import HybridAgentOrchestrator
+    from services.llm_generation_service import llm_gateway
+    import services.sql_engine as sql_engine_mod
+
+    tenants = _seed_ce3_tenants(isolated_db, tmp_path, monkeypatch)
+    northstar = tenants["northstar"]
+    user = _get_tenant_user(isolated_db, northstar.id)
+    pg_conn = isolated_db.query(models.DatabaseConnection).filter(
+        models.DatabaseConnection.tenant_id == northstar.id
+    ).first()
+    assert pg_conn is not None
+
+    planner_replies = iter([
+        json.dumps({
+            "action": "tool",
+            "tool": "query_structured_source",
+            "args": {"query": "Count orders", "database_id": pg_conn.name},
+            "thought": "Query NorthStar DB",
+        }),
+        json.dumps({"action": "finish", "thought": "Done"}),
+    ])
+    monkeypatch.setattr(llm_gateway, "generate_sync", lambda *args, **kwargs: next(planner_replies))
+
+    captured = {}
+
+    def fake_gen_sql(db_conn, question, **kwargs):
+        captured["db_id"] = db_conn.id
+        captured["question"] = question
+        return {"sql": "SELECT 42 AS cnt", "explanation": "Counted orders", "status": "success"}
+
+    monkeypatch.setattr(sql_engine_mod, "generate_sql_from_nl", fake_gen_sql)
+    monkeypatch.setattr(
+        sql_engine_mod,
+        "execute_safe_sql",
+        lambda db_conn, sql_text, max_rows=100: {"columns": ["cnt"], "rows": [{"cnt": 42}], "row_count": 1},
+    )
+
+    res = HybridAgentOrchestrator().run(
+        query="How many orders?",
+        tenant_id=northstar.id,
+        db=isolated_db,
+        current_user=user,
+    )
+    assert res.truncated is False
+    assert len(res.steps) == 1
+    assert captured["db_id"] == pg_conn.id
+    assert captured["question"] == "Count orders"
+
+
+
+
 
 

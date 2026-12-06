@@ -186,3 +186,34 @@ def test_vercel_json_disables_main_auto_deploy():
         r.get("source") == "/(.*)" and r.get("destination") == "/index.html"
         for r in vercel_cfg.get("rewrites", [])
     )
+
+
+def test_docker_compose_prod_forwards_core_engine_rollback_env_vars():
+    compose_path = REPO_ROOT / "docker-compose.prod.yml"
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    env_example = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+
+    api_vars = (
+        "HYBRID_ENGINE_MODE",
+        "RAG_INDEX_CACHE_ENABLED",
+        "RAG_INDEX_CACHE_MAX_TENANTS",
+        "RAG_RERANK_MIN_SCORE",
+        "GUARDRAIL_OUTPUT_MODE",
+        "EMBEDDING_PROVIDER",
+    )
+    worker_vars = (
+        "RAG_INDEX_CACHE_ENABLED",
+        "RAG_INDEX_CACHE_MAX_TENANTS",
+        "RAG_RERANK_MIN_SCORE",
+        "EMBEDDING_PROVIDER",
+    )
+
+    api_env = _parse_env(compose["services"]["api"].get("environment"))
+    for var in api_vars:
+        assert var in api_env, f"docker-compose.prod.yml services.api.environment must forward {var}"
+        assert f"{var}=" in env_example, f".env.example must document {var}"
+
+    worker_env = _parse_env(compose["services"]["worker"].get("environment"))
+    for var in worker_vars:
+        assert var in worker_env, f"docker-compose.prod.yml services.worker.environment must forward {var}"
+
