@@ -7,8 +7,22 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional, Sequence
 
 
-def _is_numeric(val: Any) -> bool:
-    return isinstance(val, (int, float, Decimal)) and not isinstance(val, bool)
+def _try_float(val: Any) -> Optional[float]:
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, (int, float, Decimal)):
+        f = float(val)
+        return None if math.isnan(f) else f
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return None
+        try:
+            f = float(Decimal(s))
+            return None if math.isnan(f) else f
+        except Exception:
+            return None
+    return None
 
 
 def _values_match(a: Any, b: Any, float_tol: float = 1e-4) -> bool:
@@ -16,11 +30,9 @@ def _values_match(a: Any, b: Any, float_tol: float = 1e-4) -> bool:
         return a is None and b is None
     if isinstance(a, bool) or isinstance(b, bool):
         return bool(a) is bool(b) if (isinstance(a, bool) and isinstance(b, bool)) else False
-    if _is_numeric(a) and _is_numeric(b):
-        fa = float(a)
-        fb = float(b)
-        if math.isnan(fa) or math.isnan(fb):
-            return False
+    fa = _try_float(a)
+    fb = _try_float(b)
+    if fa is not None and fb is not None:
         return abs(fa - fb) <= float_tol
     return str(a).strip() == str(b).strip()
 
@@ -79,11 +91,11 @@ def compare_result_sets(
                 return False
         return True
 
-    # Scalar expected value
-    if not actual_rows:
+    # Scalar expected value (single-row, single-column aggregate)
+    if len(actual_rows) != 1:
         return False
     first_vals = _extract_row_values(actual_rows[0])
-    if not first_vals:
+    if len(first_vals) != 1:
         return False
     return _values_match(first_vals[0], expected, float_tol=float_tol)
 

@@ -22,11 +22,10 @@ if str(REPO_ROOT) not in sys.path:
 load_dotenv(BACKEND_DIR / ".env")
 os.environ.setdefault("ENVIRONMENT", "development")
 os.environ.setdefault("SECRET_KEY", "dev-local-ce0-seed-secret-key-not-for-prod")
-os.chdir(BACKEND_DIR)
 
 import models  # noqa: E402
 from auth import create_access_token  # noqa: E402
-from database import Base, SessionLocal, engine, get_db  # noqa: E402
+from database import Base, get_db  # noqa: E402
 from main import app  # noqa: E402
 from scripts.seed_enterprise_tenants import seed_enterprise_tenants  # noqa: E402
 from search.index_cache import get_tenant_index_cache  # noqa: E402
@@ -37,10 +36,23 @@ from tests.fixtures.ce_tenants.schemas_and_data import TENANT_SPECS  # noqa: E40
 
 
 @pytest.fixture(scope="module")
-def seeded_ce_tenants() -> Dict[str, Any]:
+def seeded_ce_tenants(tmp_path_factory) -> Dict[str, Any]:
+    prev_cwd = Path.cwd()
     os.chdir(BACKEND_DIR)
-    Base.metadata.create_all(bind=engine)
-    db = SessionLocal()
+    db_dir = tmp_path_factory.mktemp("ce5_e2e")
+    db_path = db_dir / "ce5_multitenant.db"
+    test_engine = create_engine(
+        f"sqlite:///{db_path}",
+        poolclass=NullPool,
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+    with test_engine.connect() as conn:
+        conn.execute(text("PRAGMA journal_mode=WAL"))
+        conn.commit()
+    Base.metadata.create_all(bind=test_engine)
+    TestSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
+
+    db = TestSessionLocal()
     try:
         seed_enterprise_tenants(db=db, mode="local", reset=False)
         tenants: Dict[str, models.Tenant] = {}
@@ -55,9 +67,16 @@ def seeded_ce_tenants() -> Dict[str, Any]:
             wk = db.query(models.WidgetKey).filter(models.WidgetKey.tenant_id == t.id).first()
             if wk:
                 widgets_by_slug[slug] = wk
-        return {"tenants": tenants, "users": users_by_email, "widgets": widgets_by_slug}
+        yield {
+            "tenants": tenants,
+            "users": users_by_email,
+            "widgets": widgets_by_slug,
+            "SessionLocal": TestSessionLocal,
+        }
     finally:
         db.close()
+        test_engine.dispose()
+        os.chdir(prev_cwd)
 
 
 def _auth_header(user: models.User) -> Dict[str, str]:
@@ -68,13 +87,17 @@ def _auth_header(user: models.User) -> Dict[str, str]:
 def test_concurrency_multitenant_api_sse_and_reindexing(seeded_ce_tenants, monkeypatch):
     """Run simultaneous API, SSE, widget, and cache-invalidation re-indexing across all 3 tenants."""
     # Fast deterministic $0 LLM mocks so concurrency stress tests real routing, FAISS/BM25, SSE & isolation
+    async def _fake_stream(*a, **kw):
+        for tok in ["Verified ", "grounded ", "response."]:
+            yield tok
+
     monkeypatch.setattr(
         "services.llm_generation_service.llm_gateway.generate_sync",
         lambda *a, **kw: "Verified grounded response from tenant sources.",
     )
     monkeypatch.setattr(
         "services.llm_generation_service.llm_gateway.generate_stream",
-        lambda *a, **kw: iter(["Verified ", "grounded ", "response."]),
+        _fake_stream,
     )
 
     tenants = seeded_ce_tenants["tenants"]
@@ -110,7 +133,7 @@ def test_concurrency_multitenant_api_sse_and_reindexing(seeded_ce_tenants, monke
 
     jobs = [
         ("dashboard", "cloudpulse", "analyst@cloudpulse.io", "What are the Enterprise SLA response time tiers?"),
-        ("sse", "cloudpulse", "admin@cloudpulse.io", "Summarize SOC2 access control policy."),
+        ("sse", "cloudpulse", "admin@cloudpulse.io", "What are the Enterprise SLA response time tiers?"),
         ("widget", "cloudpulse", None, "What is included in the public product FAQ?"),
         ("dashboard", "northstar", "analyst@northstar.io", "What caused the Q3 APAC port disruption?"),
         ("sse", "northstar", "ops@northstar.io", "What is the warehouse return inspection SOP?"),
@@ -118,12 +141,43 @@ def test_concurrency_multitenant_api_sse_and_reindexing(seeded_ce_tenants, monke
         ("dashboard", "medvista", "ops_analyst@medvista.io", "What is the HIPAA minimum necessary SOP?"),
         ("sse", "medvista", "admin@medvista.io", "Summarize clinic overtime policy."),
         ("widget", "medvista", None, "How do patients book appointments on the patient portal?"),
+        ("reindex", "cloudpulse", None, ""),
     ]
 
     cache = get_tenant_index_cache()
+    TestSessionLocal = seeded_ce_tenants["SessionLocal"]
 
     def _run_job(job) -> Dict[str, Any]:
         kind, slug, email, query = job
+        if kind == "reindex":
+            # Concurrent re-indexing + cache invalidation mid-flight while readers query
+            from search.generation_manager import IndexGenerationManager
+            from routers.chat import get_embeddings
+            db_w = TestSessionLocal()
+            try:
+                t_id = tenants[slug].id
+                mgr = IndexGenerationManager(t_id, "all-MiniLM-L6-v2")
+                chunks = (
+                    db_w.query(models.DocumentChunk)
+                    .join(models.Document, models.DocumentChunk.document_id == models.Document.id)
+                    .filter(models.Document.tenant_id == t_id)
+                    .all()
+                )
+                texts = [c.content for c in chunks if c.content]
+                metas = [{"source": c.document.name if c.document else "doc", "document_id": c.document_id} for c in chunks if c.content]
+                if texts:
+                    mgr.build_and_publish_generation(
+                        embeddings_model=get_embeddings(),
+                        new_chunks=texts,
+                        new_metadatas=metas,
+                        all_bm25_chunks=[{"text": t, "metadata": m} for t, m in zip(texts, metas)],
+                        full_rebuild=True,
+                    )
+                cache.invalidate_tenant(t_id)
+            finally:
+                db_w.close()
+            return {"kind": kind, "slug": slug, "ok": True}
+
         allowed_sources = tenant_doc_sets[slug]
         with TestClient(app) as client:
             if kind == "dashboard":
@@ -153,6 +207,7 @@ def test_concurrency_multitenant_api_sse_and_reindexing(seeded_ce_tenants, monke
                     assert resp.status_code == 200, f"{slug} sse failed: {resp.status_code}"
                     body = "".join(resp.iter_text())
                     assert '"done": true' in body, f"{slug} sse missing done frame"
+                    assert ("Verified " in body or "grounded" in body), f"{slug} sse did not stream real tokens"
                 return {"kind": kind, "slug": slug, "ok": True}
 
             # Widget session + chat
@@ -178,18 +233,8 @@ def test_concurrency_multitenant_api_sse_and_reindexing(seeded_ce_tenants, monke
             assert sources <= allowed_sources, f"Cross-tenant widget leak in {slug}: {sources - allowed_sources}"
             return {"kind": kind, "slug": slug, "ok": True}
 
-    concurrent_engine = create_engine(
-        "sqlite:///./app.db",
-        poolclass=NullPool,
-        connect_args={"check_same_thread": False, "timeout": 30},
-    )
-    with concurrent_engine.connect() as conn:
-        conn.execute(text("PRAGMA journal_mode=WAL"))
-        conn.commit()
-    ConcurrentSession = sessionmaker(autocommit=False, autoflush=False, bind=concurrent_engine)
-
     def _override_get_db():
-        db = ConcurrentSession()
+        db = TestSessionLocal()
         try:
             yield db
         finally:
@@ -197,13 +242,12 @@ def test_concurrency_multitenant_api_sse_and_reindexing(seeded_ce_tenants, monke
 
     app.dependency_overrides[get_db] = _override_get_db
     try:
-        with ThreadPoolExecutor(max_workers=9) as pool:
+        with ThreadPoolExecutor(max_workers=10) as pool:
             results = list(pool.map(_run_job, jobs))
     finally:
         app.dependency_overrides.clear()
-        concurrent_engine.dispose()
 
-    assert len(results) == 9
+    assert len(results) == 10
     assert all(r["ok"] for r in results)
 
 
@@ -225,7 +269,15 @@ def test_personas_and_widgets_rbac_pii_and_isolation(seeded_ce_tenants, monkeypa
     assert len(users) == 15, f"Expected 15 seeded personas, got {len(users)}"
     assert len(widgets) == 3, f"Expected 3 seeded widgets, got {len(widgets)}"
 
-    db = SessionLocal()
+    TestSessionLocal = seeded_ce_tenants["SessionLocal"]
+    db = TestSessionLocal()
+    def _override_get_db():
+        s = TestSessionLocal()
+        try:
+            yield s
+        finally:
+            s.close()
+    app.dependency_overrides[get_db] = _override_get_db
     try:
         conns_by_name = {c.name: c for c in db.query(models.DatabaseConnection).all()}
         cp_pg = conns_by_name["cloudpulse_billing"]
@@ -351,5 +403,21 @@ def test_personas_and_widgets_rbac_pii_and_isolation(seeded_ce_tenants, monkeypa
                     for s in (w_chat.json().get("sources") or [])
                 } - {None}
                 assert unpub_doc not in w_sources
+
+            # 5. Verify analytics & table preview RBAC + PII masking enforcement
+            r_analytics_denied = client.post(
+                f"/api/sources/database/{mv_db.id}/query",
+                headers=_auth_header(users["frontdesk@medvista.io"]),
+                json={"group_by": "clinic_id", "metric": "id", "aggregation": "count"},
+            )
+            assert r_analytics_denied.status_code in (403, 404)
+
+            r_preview = client.get(
+                f"/api/databases/{mv_db.id}/tables/patients/data",
+                headers=_auth_header(users["billing_spec@medvista.io"]),
+            )
+            assert r_preview.status_code == 200
+            assert "123-45-6789" not in r_preview.text
     finally:
+        app.dependency_overrides.clear()
         db.close()

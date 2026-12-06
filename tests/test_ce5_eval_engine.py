@@ -34,6 +34,10 @@ def test_comparators_result_sets_and_edge_cases():
     assert compare_result_sets([], 0) is False
     # Mongo _id exclusion on scalar check
     assert compare_result_sets([{"_id": "abc", "count": 3}], 3) is True
+    # Stringified Decimal from Postgres/MySQL execute_safe_sql + scalar 1x1 guard
+    assert compare_result_sets([{"sum": "148000.00"}], 148000.0) is True
+    assert compare_result_sets([{"sum": 148000.0}, {"sum": 10.0}], 148000.0) is False
+    assert compare_result_sets([{"a": 148000.0, "b": 2}], 148000.0) is False
 
 
 def test_comparators_rag_and_aggregation():
@@ -208,8 +212,29 @@ def test_real_pipeline_guardrail_router_rag_sql_and_offline_contract(monkeypatch
         res_rag = evaluate_case(rag_case, pv_flash, "gemini-2.5-flash", db=db, execution_mode="offline", user=user)
         assert res_rag["recall_at_5"] == 1.0
         assert res_rag["mrr"] == 1.0
-        assert res_rag["faithfulness"] is not None
+        assert res_rag["faithfulness"] is not None and res_rag["faithfulness"] > 0.0
         assert res_rag["passed"] is True
+
+        # Unsupported/contradicted claim must fail faithfulness and passed
+        bad_rag_case = models.EvaluationCase(
+            dataset_id=ds.id,
+            tenant_id=tenant.id,
+            is_redacted=True,
+            redacted_query="What is our enterprise SLA uptime policy?",
+            expected_answer="Enterprise SLA guarantees 50.0% uptime.",
+            assertions_json={
+                "category": "rag",
+                "expected_route": "rag",
+                "expected_doc_names": ["SLA_Policy.pdf"],
+            },
+        )
+        db.add(bad_rag_case)
+        db.flush()
+        res_bad = evaluate_case(bad_rag_case, pv_flash, "gemini-2.5-flash", db=db, execution_mode="offline", user=user)
+        assert res_bad["faithfulness"] == 0.0
+        assert res_bad["passed"] is False
+        db.delete(bad_rag_case)
+        db.commit()
 
         run1 = run_evaluation_dataset(db, ds, pv_flash, "gemini-2.5-flash", user.id, execution_mode="offline")
         run2 = run_evaluation_dataset(db, ds, pv_pro, "gemini-2.5-pro", user.id, execution_mode="offline")

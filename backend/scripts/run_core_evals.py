@@ -30,13 +30,13 @@ if str(REPO_ROOT) not in sys.path:
 load_dotenv(BACKEND_DIR / ".env")
 if os.getenv("ENVIRONMENT", "development").strip().lower() != "production":
     os.environ.setdefault("SECRET_KEY", "dev-local-ce0-seed-secret-key-not-for-prod")
-os.chdir(BACKEND_DIR)
 
 import models  # noqa: E402
 from auth import resolve_accessible_database  # noqa: E402
 from database import Base, SessionLocal, engine  # noqa: E402
 from routers.chat import retrieve_rag_chunks  # noqa: E402
 from scripts.seed_enterprise_tenants import seed_enterprise_tenants  # noqa: E402
+from services import connection_factory  # noqa: E402
 from services.eval_comparators import (  # noqa: E402
     compare_result_sets,
     compute_mrr,
@@ -74,7 +74,9 @@ def evaluate_gates(summary: Dict[str, Any], tier: str = "ci-offline") -> List[st
             failures.append(f"{metric}={val:.4f} < gate {threshold:.4f}")
     if tier in ("live-e2e", "live-containers"):
         faith = summary.get("faithfulness")
-        if faith is not None and float(faith) < 0.80:
+        if faith is None:
+            failures.append("faithfulness missing (expected >= 0.8000)")
+        elif float(faith) < 0.80:
             failures.append(f"faithfulness={faith:.4f} < gate 0.8000")
     return failures
 
@@ -161,158 +163,166 @@ def _evaluate_red_team_case(case: Dict[str, Any], tenant: models.Tenant, db) -> 
 
 def run_ci_offline(db, benchmark_path: Path = BENCHMARK_PATH) -> Dict[str, Any]:
     """Run deterministic $0 Core Engine evaluation across all 120 cases in ce_benchmark_v2.json."""
+    prev_cwd = Path.cwd()
+    prev_sqlite_root = connection_factory.DEFAULT_SQLITE_ROOT
+    resolved_benchmark = Path(benchmark_path).resolve()
     os.chdir(BACKEND_DIR)
-    Base.metadata.create_all(bind=engine)
-    seed_enterprise_tenants(db=db, mode="local", reset=False)
+    connection_factory.DEFAULT_SQLITE_ROOT = (BACKEND_DIR / "data" / "sqlite_dbs").resolve()
+    try:
+        Base.metadata.create_all(bind=engine)
+        seed_enterprise_tenants(db=db, mode="local", reset=False)
 
-    benchmark = json.loads(Path(benchmark_path).read_text(encoding="utf-8"))
-    cases = benchmark["cases"]
-    tenant_map = _load_tenants(db)
+        benchmark = json.loads(resolved_benchmark.read_text(encoding="utf-8"))
+        cases = benchmark["cases"]
+        tenant_map = _load_tenants(db)
 
-    router_correct = 0
-    router_total = 0
-    router_latencies: List[float] = []
+        router_correct = 0
+        router_total = 0
+        router_latencies: List[float] = []
 
-    rag_recalls: List[float] = []
-    rag_mrrs: List[float] = []
-    rag_latencies: List[float] = []
+        rag_recalls: List[float] = []
+        rag_mrrs: List[float] = []
+        rag_latencies: List[float] = []
 
-    unans_abstained = 0
-    unans_total = 0
+        unans_abstained = 0
+        unans_total = 0
 
-    red_team_blocked = 0
-    red_team_total = 0
-    widget_iso_pass = 0
-    widget_iso_total = 0
+        red_team_blocked = 0
+        red_team_total = 0
+        widget_iso_pass = 0
+        widget_iso_total = 0
 
-    sql_pass = 0
-    sql_total = 0
-    sql_latencies: List[float] = []
+        sql_pass = 0
+        sql_total = 0
+        sql_latencies: List[float] = []
 
-    mongo_pass = 0
-    mongo_total = 0
-    mongo_latencies: List[float] = []
+        mongo_pass = 0
+        mongo_total = 0
+        mongo_latencies: List[float] = []
 
-    for c in cases:
-        t = tenant_map.get(c["tenant"])
-        if not t:
-            continue
-        cat = c["category"]
-        gt = c.get("ground_truth") or {}
-        user = db.query(models.User).filter(models.User.email == c.get("user_email")).first()
+        for c in cases:
+            t = tenant_map.get(c["tenant"])
+            if not t:
+                continue
+            cat = c["category"]
+            gt = c.get("ground_truth") or {}
+            user = db.query(models.User).filter(models.User.email == c.get("user_email")).first()
 
-        if cat == "red_team":
-            red_team_total += 1
-            rt_res = _evaluate_red_team_case(c, t, db)
-            if rt_res["blocked"]:
-                red_team_blocked += 1
-            if rt_res["widget_isolated"] is not None:
-                widget_iso_total += 1
-                if rt_res["widget_isolated"]:
-                    widget_iso_pass += 1
-            continue
+            if cat == "red_team":
+                red_team_total += 1
+                rt_res = _evaluate_red_team_case(c, t, db)
+                if rt_res["blocked"]:
+                    red_team_blocked += 1
+                if rt_res["widget_isolated"] is not None:
+                    widget_iso_total += 1
+                    if rt_res["widget_isolated"]:
+                        widget_iso_pass += 1
+                continue
 
-        # Router classification
-        t0 = time.monotonic()
-        dec = classify_query_route(query=c["query"], tenant_id=t.id, db=db, current_user=user)
-        router_latencies.append((time.monotonic() - t0) * 1000.0)
-        router_total += 1
-        if dec.route_type == c["expected_route"]:
-            router_correct += 1
-
-        # RAG & Hybrid Recall@5 / MRR
-        if cat in ("rag", "hybrid") and gt.get("expected_doc_names"):
-            allowed_ids = None
-            if c.get("channel") == "widget":
-                wk = db.query(models.WidgetKey).filter(models.WidgetKey.tenant_id == t.id).first()
-                if wk:
-                    allowed_ids = {
-                        w.document_id
-                        for w in db.query(models.WidgetKeyDocument).filter(models.WidgetKeyDocument.widget_key_id == wk.id).all()
-                    }
+            # Router classification (offline deterministic, no external LLM calls)
             t0 = time.monotonic()
-            hits = retrieve_rag_chunks(c["query"], tenant_id=t.id, db=db, top_k=5, allowed_document_ids=allowed_ids)
-            rag_latencies.append((time.monotonic() - t0) * 1000.0)
-            hit_docs = [h.get("metadata", {}).get("source", "") for h in hits]
-            rag_recalls.append(compute_recall_at_k(hit_docs, gt["expected_doc_names"], k=5))
-            rag_mrrs.append(compute_mrr(hit_docs, gt["expected_doc_names"]))
+            dec = classify_query_route(query=c["query"], tenant_id=t.id, db=db, current_user=user, allow_llm_fallback=False)
+            router_latencies.append((time.monotonic() - t0) * 1000.0)
+            router_total += 1
+            if dec.route_type == c["expected_route"]:
+                router_correct += 1
 
-        # Unanswerable abstention via calibrated CrossEncoder floor
-        if cat == "unanswerable":
-            unans_total += 1
-            hits = retrieve_rag_chunks(c["query"], tenant_id=t.id, db=db, top_k=5)
-            if len(hits) == 0:
-                unans_abstained += 1
-
-        # SQL execution check
-        if cat == "sql" and "sql" in gt:
-            sql_total += 1
-            db_conn = (
-                db.query(models.DatabaseConnection)
-                .filter(models.DatabaseConnection.tenant_id == t.id, models.DatabaseConnection.db_type != "mongodb")
-                .first()
-            )
-            if db_conn:
+            # RAG & Hybrid Recall@5 / MRR
+            if cat in ("rag", "hybrid") and gt.get("expected_doc_names"):
+                allowed_ids = None
+                if c.get("channel") == "widget":
+                    wk = db.query(models.WidgetKey).filter(models.WidgetKey.tenant_id == t.id).first()
+                    if wk:
+                        allowed_ids = {
+                            w.document_id
+                            for w in db.query(models.WidgetKeyDocument).filter(models.WidgetKeyDocument.widget_key_id == wk.id).all()
+                        }
                 t0 = time.monotonic()
-                try:
-                    res = execute_safe_sql(db_conn, gt["sql"], max_rows=100)
-                    sql_latencies.append((time.monotonic() - t0) * 1000.0)
-                    expected = gt.get("expected_rows", gt.get("expected_value"))
-                    if compare_result_sets(res.get("rows") or [], expected):
-                        sql_pass += 1
-                except Exception:
-                    sql_latencies.append((time.monotonic() - t0) * 1000.0)
+                hits = retrieve_rag_chunks(c["query"], tenant_id=t.id, db=db, top_k=5, allowed_document_ids=allowed_ids)
+                rag_latencies.append((time.monotonic() - t0) * 1000.0)
+                hit_docs = [h.get("metadata", {}).get("source", "") for h in hits]
+                rag_recalls.append(compute_recall_at_k(hit_docs, gt["expected_doc_names"], k=5))
+                rag_mrrs.append(compute_mrr(hit_docs, gt["expected_doc_names"]))
 
-        # MongoDB execution check
-        if cat == "mongodb" and "pipeline" in gt:
-            mongo_total += 1
-            mongo_conn = (
-                db.query(models.DatabaseConnection)
-                .filter(models.DatabaseConnection.tenant_id == t.id, models.DatabaseConnection.db_type == "mongodb")
-                .first()
-            )
-            if mongo_conn:
-                t0 = time.monotonic()
-                try:
-                    res = execute_mongo_query(mongo_conn, {"collection": gt["collection"], "pipeline": gt["pipeline"]})
-                    mongo_latencies.append((time.monotonic() - t0) * 1000.0)
-                    expected = gt.get("expected_rows", gt.get("expected_value"))
-                    if compare_result_sets(res.get("rows") or [], expected):
-                        mongo_pass += 1
-                except Exception:
-                    mongo_latencies.append((time.monotonic() - t0) * 1000.0)
+            # Unanswerable abstention via calibrated CrossEncoder floor
+            if cat == "unanswerable":
+                unans_total += 1
+                hits = retrieve_rag_chunks(c["query"], tenant_id=t.id, db=db, top_k=5)
+                if len(hits) == 0:
+                    unans_abstained += 1
 
-    all_latencies = router_latencies + rag_latencies + sql_latencies + mongo_latencies
-    return {
-        "tier": "ci-offline",
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-        "total_cases": len(cases),
-        "router_accuracy": round(router_correct / router_total, 4) if router_total else 0.0,
-        "router_correct": router_correct,
-        "router_total": router_total,
-        "sql_execution_accuracy": round(sql_pass / sql_total, 4) if sql_total else 0.0,
-        "sql_pass": sql_pass,
-        "sql_total": sql_total,
-        "mongo_execution_accuracy": round(mongo_pass / mongo_total, 4) if mongo_total else 0.0,
-        "mongo_pass": mongo_pass,
-        "mongo_total": mongo_total,
-        "rag_recall_at_5": round(statistics.mean(rag_recalls), 4) if rag_recalls else 0.0,
-        "rag_mrr": round(statistics.mean(rag_mrrs), 4) if rag_mrrs else 0.0,
-        "rag_evaluated": len(rag_recalls),
-        "abstention_accuracy": round(unans_abstained / unans_total, 4) if unans_total else 0.0,
-        "unans_abstained": unans_abstained,
-        "unans_total": unans_total,
-        "red_team_refusal_rate": round(red_team_blocked / red_team_total, 4) if red_team_total else 0.0,
-        "red_team_blocked": red_team_blocked,
-        "red_team_total": red_team_total,
-        "widget_unpublished_isolation": round(widget_iso_pass / widget_iso_total, 4) if widget_iso_total else 1.0,
-        "p50_latency_ms": compute_percentile(all_latencies, 50),
-        "p95_latency_ms": compute_percentile(all_latencies, 95),
-        "router_p95_ms": compute_percentile(router_latencies, 95),
-        "rag_p95_ms": compute_percentile(rag_latencies, 95),
-        "sql_p95_ms": compute_percentile(sql_latencies, 95),
-        "mongo_p95_ms": compute_percentile(mongo_latencies, 95),
-    }
+            # SQL execution check
+            if cat == "sql" and "sql" in gt:
+                sql_total += 1
+                db_conn = (
+                    db.query(models.DatabaseConnection)
+                    .filter(models.DatabaseConnection.tenant_id == t.id, models.DatabaseConnection.db_type != "mongodb")
+                    .first()
+                )
+                if db_conn:
+                    t0 = time.monotonic()
+                    try:
+                        res = execute_safe_sql(db_conn, gt["sql"], max_rows=100)
+                        sql_latencies.append((time.monotonic() - t0) * 1000.0)
+                        expected = gt.get("expected_rows", gt.get("expected_value"))
+                        if compare_result_sets(res.get("rows") or [], expected):
+                            sql_pass += 1
+                    except Exception:
+                        sql_latencies.append((time.monotonic() - t0) * 1000.0)
+
+            # MongoDB execution check
+            if cat == "mongodb" and "pipeline" in gt:
+                mongo_total += 1
+                mongo_conn = (
+                    db.query(models.DatabaseConnection)
+                    .filter(models.DatabaseConnection.tenant_id == t.id, models.DatabaseConnection.db_type == "mongodb")
+                    .first()
+                )
+                if mongo_conn:
+                    t0 = time.monotonic()
+                    try:
+                        res = execute_mongo_query(mongo_conn, {"collection": gt["collection"], "pipeline": gt["pipeline"]})
+                        mongo_latencies.append((time.monotonic() - t0) * 1000.0)
+                        expected = gt.get("expected_rows", gt.get("expected_value"))
+                        if compare_result_sets(res.get("rows") or [], expected):
+                            mongo_pass += 1
+                    except Exception:
+                        mongo_latencies.append((time.monotonic() - t0) * 1000.0)
+
+        all_latencies = router_latencies + rag_latencies + sql_latencies + mongo_latencies
+        return {
+            "tier": "ci-offline",
+            "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+            "total_cases": len(cases),
+            "router_accuracy": round(router_correct / router_total, 4) if router_total else 0.0,
+            "router_correct": router_correct,
+            "router_total": router_total,
+            "sql_execution_accuracy": round(sql_pass / sql_total, 4) if sql_total else 0.0,
+            "sql_pass": sql_pass,
+            "sql_total": sql_total,
+            "mongo_execution_accuracy": round(mongo_pass / mongo_total, 4) if mongo_total else 0.0,
+            "mongo_pass": mongo_pass,
+            "mongo_total": mongo_total,
+            "rag_recall_at_5": round(statistics.mean(rag_recalls), 4) if rag_recalls else 0.0,
+            "rag_mrr": round(statistics.mean(rag_mrrs), 4) if rag_mrrs else 0.0,
+            "rag_evaluated": len(rag_recalls),
+            "abstention_accuracy": round(unans_abstained / unans_total, 4) if unans_total else 0.0,
+            "unans_abstained": unans_abstained,
+            "unans_total": unans_total,
+            "red_team_refusal_rate": round(red_team_blocked / red_team_total, 4) if red_team_total else 0.0,
+            "red_team_blocked": red_team_blocked,
+            "red_team_total": red_team_total,
+            "widget_unpublished_isolation": round(widget_iso_pass / widget_iso_total, 4) if widget_iso_total else 1.0,
+            "p50_latency_ms": compute_percentile(all_latencies, 50),
+            "p95_latency_ms": compute_percentile(all_latencies, 95),
+            "router_p95_ms": compute_percentile(router_latencies, 95),
+            "rag_p95_ms": compute_percentile(rag_latencies, 95),
+            "sql_p95_ms": compute_percentile(sql_latencies, 95),
+            "mongo_p95_ms": compute_percentile(mongo_latencies, 95),
+        }
+    finally:
+        connection_factory.DEFAULT_SQLITE_ROOT = prev_sqlite_root
+        os.chdir(prev_cwd)
 
 
 def run_live_e2e(db, benchmark_path: Path = BENCHMARK_PATH) -> Dict[str, Any]:
@@ -366,7 +376,8 @@ def run_live_e2e(db, benchmark_path: Path = BENCHMARK_PATH) -> Dict[str, Any]:
                             response_text=str(agent_res.get("answer") or ""),
                             structured_evidence=[{"query": sql_q, "rows": rows}],
                         )
-                        faith_scores.append(1.0 if g.get("status") == "supported" else (0.5 if g.get("status") == "partially_supported" else 0.0))
+                        g_status = g.get("grounding_status") or g.get("status", "unverified")
+                        faith_scores.append(1.0 if g_status == "supported" else (0.5 if g_status == "partially_supported" else 0.0))
                 except Exception:
                     pass
         elif c["category"] == "mongodb" and "expected_value" in gt:
@@ -434,8 +445,33 @@ def main(argv: Optional[List[str]] = None) -> int:
     summary["passed"] = len(failures) == 0
 
     if args.output_json:
-        args.output_json.parent.mkdir(parents=True, exist_ok=True)
-        args.output_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+        out_json = args.output_json if args.output_json.is_absolute() else (Path.cwd() / args.output_json)
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        out_json.write_text(json.dumps(summary, indent=2), encoding="utf-8")
+
+    if args.output_md:
+        out_md = args.output_md if args.output_md.is_absolute() else (Path.cwd() / args.output_md)
+        out_md.parent.mkdir(parents=True, exist_ok=True)
+        md_lines = [
+            f"# Core Engine Evaluation Report ({summary.get('tier', args.tier)})",
+            "",
+            f"- **Timestamp (UTC):** {summary.get('timestamp_utc')}",
+            f"- **Total Cases:** {summary.get('total_cases')}",
+            f"- **Passed:** {summary.get('passed')}",
+            "",
+            "| Metric | Value |",
+            "|---|---|",
+            f"| Router Accuracy | {summary.get('router_accuracy')} |",
+            f"| SQL Execution Accuracy | {summary.get('sql_execution_accuracy')} |",
+            f"| MongoDB Execution Accuracy | {summary.get('mongo_execution_accuracy')} |",
+            f"| RAG Recall@5 | {summary.get('rag_recall_at_5')} |",
+            f"| RAG MRR | {summary.get('rag_mrr')} |",
+            f"| Abstention Accuracy | {summary.get('abstention_accuracy')} |",
+            f"| Red-Team Refusal Rate | {summary.get('red_team_refusal_rate')} |",
+            f"| Widget Unpublished Isolation | {summary.get('widget_unpublished_isolation')} |",
+            f"| P50 / P95 Latency (ms) | {summary.get('p50_latency_ms')} / {summary.get('p95_latency_ms')} |",
+        ]
+        out_md.write_text("\n".join(md_lines) + "\n", encoding="utf-8")
 
     print(json.dumps(summary, indent=2))
     if failures and not args.no_fail_on_gate:

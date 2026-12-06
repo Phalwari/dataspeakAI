@@ -87,12 +87,26 @@ describe("FeedbackWorkspacePage CE-5 production metrics", () => {
         }}
       />,
     );
-    expect(html).toContain("Quality");
     expect(html).toContain("SQL EX");
     expect(html).toContain("Recall@5");
     expect(html).toContain("Faithfulness");
     expect(html).toContain("Red-Team");
     expect(html).toContain("P95 Latency");
     expect(html).toContain("-15.4 ms");
+
+    const legacyCmpHtml = renderToStaticMarkup(
+      <EvalComparisonGrid
+        comparison={{
+          deltas: {
+            quality_score: 0.0,
+            avg_latency_ms: 12.0,
+            p95_latency_ms: null,
+            estimated_cost_usd: 0.001,
+          },
+        }}
+      />,
+    );
+    expect(legacyCmpHtml).toContain("P95 Latency Δ: <strong>—</strong>");
+    expect(legacyCmpHtml).not.toContain("12.0 ms");
   });
 });

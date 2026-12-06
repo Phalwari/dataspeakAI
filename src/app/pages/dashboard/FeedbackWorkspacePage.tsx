@@ -91,12 +91,18 @@ export function fmtEvalDelta(val: number | null | undefined, kind: "pct" | "ms" 
 }
 
 export function EvalMetricsBadges({ metrics }: { metrics?: EvalRunMetrics }) {
-  const exVal = metrics?.sql_execution_accuracy ?? metrics?.mongo_execution_accuracy;
+  const sqlEx = metrics?.sql_execution_accuracy;
+  const mongoEx = metrics?.mongo_execution_accuracy;
   return (
     <div className="flex flex-wrap gap-1.5 mt-2 text-[11px]">
       <span className="px-2 py-0.5 rounded bg-muted text-foreground">
-        EX: <strong>{fmtEvalPct(exVal)}</strong>
+        SQL EX: <strong>{fmtEvalPct(sqlEx)}</strong>
       </span>
+      {mongoEx !== undefined && mongoEx !== null && (
+        <span className="px-2 py-0.5 rounded bg-muted text-foreground">
+          Mongo EX: <strong>{fmtEvalPct(mongoEx)}</strong>
+        </span>
+      )}
       <span className="px-2 py-0.5 rounded bg-muted text-foreground">
         Recall@5: <strong>{fmtEvalPct(metrics?.rag_recall_at_5)}</strong>
       </span>
@@ -119,11 +125,11 @@ export function EvalComparisonGrid({ comparison }: { comparison: { deltas?: Reco
     <div className="w-full mt-2 p-3 bg-muted rounded-lg text-xs grid grid-cols-2 sm:grid-cols-4 gap-2">
       <div>Quality Δ: <strong>{fmtEvalDelta(d.quality_score, "pct")}</strong></div>
       <div>SQL EX Δ: <strong>{fmtEvalDelta(d.sql_execution_accuracy, "pct")}</strong></div>
+      <div>Mongo EX Δ: <strong>{fmtEvalDelta(d.mongo_execution_accuracy, "pct")}</strong></div>
       <div>Recall@5 Δ: <strong>{fmtEvalDelta(d.rag_recall_at_5, "pct")}</strong></div>
       <div>Faithfulness Δ: <strong>{fmtEvalDelta(d.faithfulness, "pct")}</strong></div>
       <div>Red-Team Δ: <strong>{fmtEvalDelta(d.red_team_refusal_rate, "pct")}</strong></div>
-      <div>Abstention Δ: <strong>{fmtEvalDelta(d.abstention_rate, "pct")}</strong></div>
-      <div>P95 Latency Δ: <strong>{fmtEvalDelta(d.p95_latency_ms ?? d.avg_latency_ms, "ms")}</strong></div>
+      <div>P95 Latency Δ: <strong>{fmtEvalDelta(d.p95_latency_ms, "ms")}</strong></div>
       <div>Cost Δ: <strong>{fmtEvalDelta(d.estimated_cost_usd, "usd")}</strong></div>
     </div>
   );

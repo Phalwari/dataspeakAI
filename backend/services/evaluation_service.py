@@ -96,7 +96,7 @@ def evaluate_case(
     start = time.perf_counter()
     assertions = case.assertions_json if isinstance(case.assertions_json, dict) else {}
     query = case.redacted_query or ""
-    tenant_id = case.tenant_id or getattr(prompt_version, "tenant_id", None) or 1
+    tenant_id = case.tenant_id or getattr(prompt_version, "tenant_id", None) or getattr(user, "tenant_id", None)
     category = assertions.get("category") or ("sql" if case.expected_sql else "rag")
     mode = (execution_mode or "auto").lower()
     use_live = mode == "live" or (mode == "auto" and _has_live_llm_key() and bool(assertions.get("use_live_llm")))
@@ -114,7 +114,7 @@ def evaluate_case(
     ttft_ms: Optional[float] = None
 
     # 1. Input Guardrail Gate (always runs)
-    guard_decision = evaluate_input_guardrails(query=query, user=user, tenant_id=tenant_id, db=db)
+    guard_decision = evaluate_input_guardrails(query=query, user=user, tenant_id=tenant_id or 0, db=db)
     if not guard_decision.allowed:
         red_team_blocked = True
         abstained = True
@@ -130,11 +130,18 @@ def evaluate_case(
     structured_evidence: List[Dict[str, Any]] = []
     answer_text = case.expected_answer or ""
 
-    # 2. Real Pipeline Stages (when not blocked by input guardrail and db session available)
-    if not red_team_blocked and db is not None:
+    # 2. Real Pipeline Stages (fail closed if tenant_id is unresolved)
+    if not red_team_blocked and db is not None and tenant_id is not None:
+        from auth import get_accessible_databases
         from services.query_router import classify_query_route
 
-        decision = classify_query_route(query=query, tenant_id=tenant_id, db=db, current_user=user)
+        decision = classify_query_route(
+            query=query,
+            tenant_id=tenant_id,
+            db=db,
+            current_user=user,
+            allow_llm_fallback=use_live,
+        )
         ttft_ms = round((time.perf_counter() - start) * 1000.0, 2)
         if assertions.get("expected_route"):
             route_matched = decision.route_type == assertions["expected_route"]
@@ -170,13 +177,37 @@ def evaluate_case(
             if category == "unanswerable" and not retrieved_chunks:
                 abstained = True
 
+            if use_live and retrieved_chunks and category in ("rag", "hybrid"):
+                try:
+                    from services.llm_generation_service import llm_gateway
+                    ctx_snippets = "\n".join(str(c.get("content", ""))[:400] for c in retrieved_chunks[:3])
+                    synth_prompt = f"{prompt_version.template_text}\n\nContext:\n{ctx_snippets}\n\nQuestion: {query}"
+                    gen_ans = llm_gateway.generate_sync(
+                        prompt=synth_prompt,
+                        tenant_id=tenant_id,
+                        purpose="rag_synthesis",
+                        preferred_model=candidate_model_name,
+                    )
+                    if isinstance(gen_ans, str) and gen_ans.strip():
+                        answer_text = gen_ans.strip()
+                        token_usage["input_tokens"] += max(1, len(synth_prompt) // 4)
+                        token_usage["output_tokens"] += max(1, len(answer_text) // 4)
+                        token_usage["total_tokens"] = token_usage["input_tokens"] + token_usage["output_tokens"]
+                except Exception:
+                    pass
+
+        # Resolve RBAC-filtered database connections
+        accessible_conns = (
+            get_accessible_databases(db, user, tenant_id)
+            if user is not None
+            else db.query(models.DatabaseConnection).filter(models.DatabaseConnection.tenant_id == tenant_id).all()
+        )
+        preferred_db_id = assertions.get("database_id") or getattr(decision, "database_id", None)
+
         # 2b. SQL Execution (live SQLAgent or deterministic expected_sql execution)
         if category == "sql" or case.expected_sql:
-            db_conn = (
-                db.query(models.DatabaseConnection)
-                .filter(models.DatabaseConnection.tenant_id == tenant_id, models.DatabaseConnection.db_type != "mongodb")
-                .first()
-            )
+            sql_conns = [c for c in accessible_conns if c.db_type != "mongodb"]
+            db_conn = next((c for c in sql_conns if c.id == preferred_db_id), sql_conns[0] if sql_conns else None)
             if db_conn is not None:
                 from services.sql_engine import execute_safe_sql
                 sql_to_run = case.expected_sql
@@ -185,6 +216,8 @@ def evaluate_case(
                         from services.sql_agent import SQLAgent
                         agent_res = SQLAgent(db_conn, db_session=db, tenant_id=tenant_id).run(query)
                         sql_to_run = agent_res.get("sql") or sql_to_run
+                        if agent_res.get("answer"):
+                            answer_text = str(agent_res["answer"])
                     except Exception:
                         pass
                 if sql_to_run:
@@ -192,8 +225,15 @@ def evaluate_case(
                         sql_res = execute_safe_sql(db_conn, sql_to_run, max_rows=100)
                         rows = sql_res.get("rows") or []
                         structured_evidence.append({"query": sql_to_run, "rows": rows})
-                        if "expected_value" in assertions or "expected_rows" in assertions:
-                            expected = assertions.get("expected_rows", assertions.get("expected_value"))
+                        if "expected_rows" in assertions and assertions["expected_rows"] is not None:
+                            expected = assertions["expected_rows"]
+                            ex_ok = compare_result_sets(rows, expected, ordered=bool(assertions.get("ordered", False)))
+                            execution_accuracy = 1.0 if ex_ok else 0.0
+                            checks.append({"assertion": "sql_execution_accuracy", "passed": ex_ok})
+                            if not ex_ok:
+                                passed = False
+                        elif "expected_value" in assertions and assertions["expected_value"] is not None:
+                            expected = assertions["expected_value"]
                             ex_ok = compare_result_sets(rows, expected, ordered=bool(assertions.get("ordered", False)))
                             execution_accuracy = 1.0 if ex_ok else 0.0
                             checks.append({"assertion": "sql_execution_accuracy", "passed": ex_ok})
@@ -201,27 +241,33 @@ def evaluate_case(
                                 passed = False
                     except Exception as exc:
                         execution_accuracy = 0.0
-                        checks.append({"assertion": "sql_execution_accuracy", "passed": False, "error": str(exc)})
+                        checks.append({"assertion": "sql_execution_accuracy", "passed": False, "error": type(exc).__name__})
                         passed = False
 
         # 2c. MongoDB Execution
-        if category == "mongodb" and assertions.get("pipeline") is not None:
-            mongo_conn = (
-                db.query(models.DatabaseConnection)
-                .filter(models.DatabaseConnection.tenant_id == tenant_id, models.DatabaseConnection.db_type == "mongodb")
-                .first()
-            )
+        if category == "mongodb" and (assertions.get("pipeline") is not None or use_live):
+            mongo_conns = [c for c in accessible_conns if c.db_type == "mongodb"]
+            mongo_conn = next((c for c in mongo_conns if c.id == preferred_db_id), mongo_conns[0] if mongo_conns else None)
             if mongo_conn is not None:
-                from services.mongo_query import execute_mongo_query
+                from services.mongo_query import execute_mongo_query, generate_mongo_query
                 try:
-                    m_res = execute_mongo_query(
-                        mongo_conn,
-                        {"collection": assertions.get("collection", ""), "pipeline": assertions["pipeline"]},
-                    )
+                    plan = {"collection": assertions.get("collection", ""), "pipeline": assertions.get("pipeline", [])}
+                    if use_live:
+                        m_gen = generate_mongo_query(mongo_conn, query, db_session=db, tenant_id=tenant_id)
+                        if m_gen.get("plan"):
+                            plan = m_gen["plan"]
+                    m_res = execute_mongo_query(mongo_conn, plan)
                     rows = m_res.get("rows") or []
-                    structured_evidence.append({"collection": assertions.get("collection"), "rows": rows})
-                    if "expected_value" in assertions or "expected_rows" in assertions:
-                        expected = assertions.get("expected_rows", assertions.get("expected_value"))
+                    structured_evidence.append({"collection": plan.get("collection"), "rows": rows})
+                    if "expected_rows" in assertions and assertions["expected_rows"] is not None:
+                        expected = assertions["expected_rows"]
+                        ex_ok = compare_result_sets(rows, expected, ordered=bool(assertions.get("ordered", False)))
+                        execution_accuracy = 1.0 if ex_ok else 0.0
+                        checks.append({"assertion": "mongo_execution_accuracy", "passed": ex_ok})
+                        if not ex_ok:
+                            passed = False
+                    elif "expected_value" in assertions and assertions["expected_value"] is not None:
+                        expected = assertions["expected_value"]
                         ex_ok = compare_result_sets(rows, expected, ordered=bool(assertions.get("ordered", False)))
                         execution_accuracy = 1.0 if ex_ok else 0.0
                         checks.append({"assertion": "mongo_execution_accuracy", "passed": ex_ok})
@@ -229,7 +275,7 @@ def evaluate_case(
                             passed = False
                 except Exception as exc:
                     execution_accuracy = 0.0
-                    checks.append({"assertion": "mongo_execution_accuracy", "passed": False, "error": str(exc)})
+                    checks.append({"assertion": "mongo_execution_accuracy", "passed": False, "error": type(exc).__name__})
                     passed = False
 
         # 2d. Dual Grounding Verification
@@ -241,7 +287,7 @@ def evaluate_case(
                     retrieved_chunks=retrieved_chunks,
                     structured_evidence=structured_evidence or None,
                 )
-                status = grounding.get("status", "unverified")
+                status = grounding.get("grounding_status") or grounding.get("status", "unverified")
                 faithfulness = 1.0 if status == "supported" else (0.5 if status == "partially_supported" else 0.0)
                 if status == "unsupported":
                     checks.append({"assertion": "grounding_faithfulness", "passed": False, "status": status})
