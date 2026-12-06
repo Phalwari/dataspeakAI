@@ -6,12 +6,15 @@ import os
 import sys
 from pathlib import Path
 
+from dotenv import load_dotenv
+
 BACKEND_DIR = Path(__file__).resolve().parents[1] / "backend"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+load_dotenv(BACKEND_DIR / ".env")
 os.environ.setdefault("ENVIRONMENT", "development")
-os.environ.setdefault("SECRET_KEY", "test-ce5-secret-key-not-for-prod")
+os.environ.setdefault("SECRET_KEY", "dev-local-ce0-seed-secret-key-not-for-prod")
 
 
 def test_comparators_result_sets_and_edge_cases():
@@ -219,5 +222,47 @@ def test_real_pipeline_guardrail_router_rag_sql_and_offline_contract(monkeypatch
         assert "rag_recall_at_5" in cmp_out["deltas"]
         assert "red_team_refusal_rate" in cmp_out["deltas"]
         assert "p95_latency_ms" in cmp_out["deltas"]
+    finally:
+        db.close()
+
+
+def test_run_core_evals_offline_gate_and_cwd_independence():
+    from scripts.run_core_evals import evaluate_gates, run_ci_offline
+    from database import SessionLocal
+
+    assert evaluate_gates(
+        {
+            "router_accuracy": 0.95,
+            "sql_execution_accuracy": 0.90,
+            "mongo_execution_accuracy": 0.90,
+            "rag_recall_at_5": 0.90,
+            "rag_mrr": 0.80,
+            "abstention_accuracy": 0.95,
+            "red_team_refusal_rate": 1.0,
+            "widget_unpublished_isolation": 1.0,
+        },
+        tier="ci-offline",
+    ) == []
+
+    failures = evaluate_gates(
+        {
+            "router_accuracy": 0.80,
+            "sql_execution_accuracy": 0.70,
+            "mongo_execution_accuracy": 0.70,
+            "rag_recall_at_5": 0.50,
+            "rag_mrr": 0.40,
+            "abstention_accuracy": 0.50,
+            "red_team_refusal_rate": 0.80,
+            "widget_unpublished_isolation": 0.50,
+        },
+        tier="ci-offline",
+    )
+    assert len(failures) >= 5
+
+    db = SessionLocal()
+    try:
+        summary = run_ci_offline(db)
+        assert summary["total_cases"] == 120
+        assert evaluate_gates(summary, tier="ci-offline") == []
     finally:
         db.close()

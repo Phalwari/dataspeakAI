@@ -68,6 +68,10 @@ jobs:
         working-directory: .
         run: python -m pytest tests -q --ignore=tests/manual
 
+      - name: Run Core Engine CI offline eval gate ($0)
+        working-directory: .
+        run: python backend/scripts/run_core_evals.py --tier ci-offline
+
       - name: Security audit (advisory)
         run: pip-audit -r requirements.txt
         continue-on-error: true
