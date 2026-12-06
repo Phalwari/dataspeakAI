@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+:root {
+  --ns-stone: #eef0ec;
+  --ns-pine: #123524;
+  --ns-pine-deep: #0b2217;
+  --ns-orange: #e85d04;
+  --ns-ink: #161d19;
+  --ns-border: #d2d7ce;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--ns-stone);
+    color: var(--ns-ink);
+    font-family: 'Source Sans 3', system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Barlow Condensed', system-ui, sans-serif;
+    letter-spacing: 0.01em;
+  }
+
+  code, pre, .font-sku {
+    font-family: 'Fira Code', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+
+  ::selection {
+    background-color: #123524;
+    color: #ffffff;
+  }
+
+  :focus-visible {
+    outline: 2px solid #e85d04;
+    outline-offset: 2px;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: #e2e6de;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #96a399;
+  border: 2px solid #e2e6de;
+  border-radius: 6px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #123524;
+}
