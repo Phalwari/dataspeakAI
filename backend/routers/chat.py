@@ -1314,6 +1314,12 @@ def chat_endpoint(
                     or (m_data.get("sql_data") or {}).get("database_id")
                     or (m_data.get("route_decision") or {}).get("database_id")
                 )
+                if not db_id:
+                    for st in ((m_data.get("engine_trace") or {}).get("step_trace") or []):
+                        st_db_id = (st.get("args") or {}).get("database_id") if isinstance(st, dict) else None
+                        if st_db_id:
+                            db_id = st_db_id
+                            break
                 if db_id:
                     prior_database_id = int(db_id)
                     break
@@ -2604,6 +2610,7 @@ def chat_endpoint(
                 "sources": msg_metadata.get("sources"),
                 "grounding": msg_metadata.get("grounding"),
                 "sql_agent": msg_metadata.get("sql_agent"),
+                "engine_trace": msg_metadata.get("engine_trace"),
                 "suggestions": extracted_stream_suggestions,
                 "context_state": committed_state,
                 "context_version": new_ver,

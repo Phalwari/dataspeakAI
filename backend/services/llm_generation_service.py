@@ -264,9 +264,9 @@ class LLMGateway:
             self.request_timeout = float(request_timeout)
         else:
             try:
-                self.request_timeout = float(os.getenv("LLM_REQUEST_TIMEOUT", "15.0"))
+                self.request_timeout = float(os.getenv("LLM_REQUEST_TIMEOUT", "10.0"))
             except (TypeError, ValueError):
-                self.request_timeout = 15.0
+                self.request_timeout = 10.0
 
     def _get_gemini_candidates(
         self,
@@ -391,8 +391,11 @@ class LLMGateway:
             return None, None
 
         has_active_gemini = any(_key_cooldowns.get(k, 0) <= time.time() for k in gemini_keys)
+        provider_timed_out = False
         async with httpx.AsyncClient(timeout=self.request_timeout) as client:
             for key in gemini_keys:
+                if provider_timed_out:
+                    break
                 masked = _mask_key(key)
                 now = time.time()
                 if has_active_gemini and _key_cooldowns.get(key, 0) > now:
@@ -467,6 +470,7 @@ class LLMGateway:
                         if last_err.category == "Timeout":
                             _key_cooldowns[key] = time.time() + 60.0
                             llm_metrics.record_key_cooldown(masked, "gemini", 60.0)
+                            provider_timed_out = True
                             break
                         if last_err.category == "InvalidResponse":
                             break
@@ -497,8 +501,11 @@ class LLMGateway:
             return None, None
 
         has_active = any(_key_cooldowns.get(k, 0) <= time.time() for k in keys)
+        provider_timed_out = False
         async with httpx.AsyncClient(timeout=self.request_timeout) as client:
             for key in keys:
+                if provider_timed_out:
+                    break
                 masked = _mask_key(key)
                 now = time.time()
                 if has_active and _key_cooldowns.get(key, 0) > now:
@@ -564,6 +571,7 @@ class LLMGateway:
                         if last_err.category == "Timeout":
                             _key_cooldowns[key] = time.time() + 60.0
                             llm_metrics.record_key_cooldown(masked, provider_name, 60.0)
+                            provider_timed_out = True
                             break
                         if last_err.category == "InvalidResponse":
                             break
@@ -647,7 +655,7 @@ class LLMGateway:
         # browser spinner running long after the deterministic fallback is
         # already available to the caller.
         stream_deadline = time.monotonic() + _configured_seconds(
-            "LLM_STREAM_TOTAL_TIMEOUT_SECONDS", 18.0
+            "LLM_STREAM_TOTAL_TIMEOUT_SECONDS", 35.0
         )
 
         prov = (provider or "auto").strip().lower()
@@ -661,9 +669,10 @@ class LLMGateway:
             if current_provider == "gemini":
                 gemini_keys, gemini_models = self._get_gemini_candidates(model, effective_key, user)
                 has_active_gemini = any(_key_cooldowns.get(k, 0) <= time.time() for k in gemini_keys)
+                provider_timed_out = False
                 async with httpx.AsyncClient(timeout=self.request_timeout) as client:
                     for key in gemini_keys:
-                        if time.monotonic() >= stream_deadline:
+                        if provider_timed_out or time.monotonic() >= stream_deadline:
                             break
                         masked = _mask_key(key)
                         now = time.time()
@@ -757,6 +766,7 @@ class LLMGateway:
                                 if failure.category == "Timeout":
                                     _key_cooldowns[key] = time.time() + 60.0
                                     llm_metrics.record_key_cooldown(masked, "gemini", 60.0)
+                                    provider_timed_out = True
                                     break
                                 if failure.category == "InvalidResponse":
                                     break
@@ -770,9 +780,10 @@ class LLMGateway:
 
                 if compat_keys:
                     has_active = any(_key_cooldowns.get(k, 0) <= time.time() for k in compat_keys)
+                    provider_timed_out = False
                     async with httpx.AsyncClient(timeout=self.request_timeout) as client:
                         for key in compat_keys:
-                            if time.monotonic() >= stream_deadline:
+                            if provider_timed_out or time.monotonic() >= stream_deadline:
                                 break
                             masked = _mask_key(key)
                             now = time.time()
@@ -866,6 +877,7 @@ class LLMGateway:
                                     if failure.category == "Timeout":
                                         _key_cooldowns[key] = time.time() + 60.0
                                         llm_metrics.record_key_cooldown(masked, current_provider, 60.0)
+                                        provider_timed_out = True
                                         break
                                     if failure.category == "InvalidResponse":
                                         break

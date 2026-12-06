@@ -93,7 +93,8 @@ ANAPHORA_PATTERNS = re.compile(
     r'summarize\s+(?:that|those|these)|in\s+a\s+table|what\s+about|how\s+about|'
     r'now\s+(?:only|filter|show)|only\s+the|top\s+\d+|bottom\s+\d+|drill\s+down|'
     r'more\s+details|tell\s+me\s+more|'
-    r'sort\s+by|order\s+by|group\s+by|break\s+down)\b',
+    r'sort\s+by|order\s+by|group(?:ed)?\s+by|break\s+(?:(?:that|it|this|them)\s+)?down(?:\s+by)?|'
+    r'breakdown\s+by|split\s+(?:(?:that|it|this|them)\s+)?by)\b',
     re.IGNORECASE
 )
 
@@ -318,13 +319,19 @@ def auto_select_database(
             tables, columns = _get_catalog_table_and_column_names(conn, db)
             score = 0
             for t in tables:
-                if t in q_lower:
+                t_spaced = t.replace("_", " ")
+                if t in q_lower or t_spaced in q_lower:
                     score += 3
+                elif t.endswith("s") and len(t) > 3 and (
+                    t[:-1] in q_lower or t_spaced[:-1] in q_lower
+                ):
+                    score += 2
                 else:
                     t_parts = {p for p in t.split("_") if len(p) > 2}
                     score += len(t_parts & q_tokens)
             for c in columns:
-                if len(c) > 2 and c in q_lower:
+                c_spaced = c.replace("_", " ")
+                if len(c) > 2 and (c in q_lower or c_spaced in q_lower):
                     score += 1
             if score > best_score:
                 best_score = score
@@ -430,6 +437,7 @@ def classify_query_route(
         r'what\s+(?:was|is)\b.*\b(?:revenue|sales|mrr|arr|total\s+paid|billed|refunds?)\b|'
         r'top\s+\d+|bottom\s+\d+|select\s+.+\s+from|from\s+the\s+table|show\s+me\s+the\s+(?:top|all|table)|'
         r'list\s+(?:all|how\s+many)\s+\w+|'
+        r'break\s+(?:(?:that|it|this|them)\s+)?down\s+by|breakdown\s+by|group(?:ed)?\s+by|split\s+(?:(?:that|it|this|them)\s+)?by|'
         r'in\s+the\s+database|logged\s+in\b)\b',
         q_lower
     ))
@@ -568,19 +576,26 @@ def classify_query_route(
             tables, columns = catalog_entry
             catalog_col_hit = False
             for table in tables:
-                if table in q_lower:
+                t_pat = re.escape(table).replace(r"\_", r"[_\s]+")
+                if re.search(rf"\b{t_pat}\b", q_lower):
                     sql_score += 2
                     catalog_exact_table_hit = True
-                elif table.endswith("s") and len(table) > 3 and re.search(rf"\b{re.escape(table[:-1])}\b", q_lower):
-                    sql_score += 1
+                elif table.endswith("s") and len(table) > 3:
+                    sing_pat = re.escape(table[:-1]).replace(r"\_", r"[_\s]+")
+                    if re.search(rf"\b{sing_pat}\b", q_lower):
+                        sql_score += 1
+                        catalog_col_hit = True
             for col in columns:
-                if len(col) > 2 and re.search(rf"\b{re.escape(col)}\b", q_lower):
-                    catalog_col_hit = True
-                    break
+                if len(col) > 2:
+                    c_pat = re.escape(col).replace(r"\_", r"[_\s]+")
+                    if re.search(rf"\b{c_pat}\b", q_lower):
+                        catalog_col_hit = True
+                        break
             if not is_normative_time_question and (catalog_exact_table_hit or catalog_col_hit):
                 has_agg_cue = bool(re.search(
                     r"\b(total|how\s+many|how\s+much|count|sum|avg|average|min|max|maximum|"
-                    r"against|logged\s+in|list\s+all|actual)\b",
+                    r"against|logged\s+in|list\s+all|actual|"
+                    r"break\s+(?:(?:that|it|this|them)\s+)?down(?:\s+by)?|breakdown\s+by|group(?:ed)?\s+by|split\s+(?:(?:that|it|this|them)\s+)?by)\b",
                     q_lower,
                 ))
                 has_which_table_cue = catalog_exact_table_hit and bool(re.search(r"\bwhich\b", q_lower))

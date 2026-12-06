@@ -12,6 +12,7 @@ import httpx
 import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
 if str(BACKEND_DIR) not in sys.path:
@@ -28,7 +29,11 @@ import services.sql_engine as sql_engine_mod
 
 @pytest.fixture()
 def in_memory_db():
-    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
     Base.metadata.create_all(bind=engine)
     Session = sessionmaker(bind=engine)
     session = Session()
@@ -212,3 +217,216 @@ def test_postgres_engines_never_pass_startup_statement_timeout_options(monkeypat
     assert captured_safe_kwargs
     assert "options" not in captured_safe_kwargs[0]
     assert any("SET LOCAL statement_timeout" in s for s in executed_safe_statements)
+
+
+# ---------------------------------------------------------------------------
+# Task 2: LLM Stream Failover, Error/Trace Persistence & Breakdown Routing
+# ---------------------------------------------------------------------------
+
+
+def test_generate_and_stream_break_outer_provider_key_loop_on_first_timeout(monkeypatch):
+    from services.llm_generation_service import LLMGateway, _key_cooldowns
+
+    _key_cooldowns.clear()
+    monkeypatch.setenv("LLM_PROVIDER_ORDER", "gemini,groq")
+    monkeypatch.setenv("GEMINI_API_KEYS", "gem_k1,gem_k2,gem_k3")
+    monkeypatch.setenv("GROQ_API_KEY", "groq_k1")
+    monkeypatch.setenv("LLM_STREAM_TOTAL_TIMEOUT_SECONDS", "35")
+
+    gemini_stream_attempts = []
+
+    class _FakeStreamCtx:
+        def __init__(self, url):
+            self.url = url
+            self.status_code = 200
+
+        async def __aenter__(self):
+            if "generativelanguage.googleapis.com" in self.url:
+                gemini_stream_attempts.append(self.url)
+                raise httpx.ReadTimeout("Gemini stream hung")
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aiter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"Groq "}}]}'
+            yield 'data: {"choices":[{"delta":{"content":"stream ok"}}]}'
+            yield "data: [DONE]"
+
+    monkeypatch.setattr(
+        httpx.AsyncClient,
+        "stream",
+        lambda self, method, url, **kwargs: _FakeStreamCtx(url),
+    )
+
+    gw = LLMGateway()
+    assert gw.request_timeout == 10.0
+
+    async def _collect_stream():
+        out = []
+        async for tok in gw.generate_stream(prompt="SLA policy?", provider="auto"):
+            out.append(tok)
+        return "".join(out)
+
+    text_streamed = asyncio.run(_collect_stream())
+    assert text_streamed == "Groq stream ok"
+    assert len(gemini_stream_attempts) == 1
+
+    # Also verify non-streaming generate() breaks outer Gemini key loop on Timeout
+    _key_cooldowns.clear()
+    gemini_post_attempts = []
+
+    async def _fake_post(self, url, **kwargs):
+        if "generativelanguage.googleapis.com" in url:
+            gemini_post_attempts.append(url)
+            raise httpx.ReadTimeout("Gemini sync hung")
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {"choices": [{"message": {"content": "Groq sync ok"}}]},
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_post)
+    text_sync = asyncio.run(gw.generate(prompt="SLA policy?", provider="auto"))
+    assert text_sync == "Groq sync ok"
+    assert len(gemini_post_attempts) == 1
+
+
+def test_stream_sql_error_persists_assistant_message_and_emits_engine_trace():
+    from services.chat_stream import stream_chat_response
+
+    completed_texts = []
+
+    def _on_complete(final_text: str):
+        completed_texts.append(final_text)
+        return {
+            "message_id": 99,
+            "engine_trace": {"route_type": "sql", "fast_path": True},
+        }
+
+    class _FakeReq:
+        async def is_disconnected(self):
+            return False
+
+    async def _collect():
+        events = []
+        async for ev in stream_chat_response(
+            request=_FakeReq(),
+            conversation_id=42,
+            user_query="Show contacts",
+            prompt="ignored",
+            tenant_id=1,
+            sql_data={"status": "failed", "sql_query": "SELECT 1"},
+            query_type="sql",
+            on_complete=_on_complete,
+        ):
+            events.append(ev)
+        return events
+
+    raw_events = asyncio.run(_collect())
+    assert len(completed_texts) == 1
+    assert "Unable to execute query on the database" in completed_texts[0]
+    assert len(raw_events) == 1
+    payload = json.loads(raw_events[0].removeprefix("data: ").strip())
+    assert payload["done"] is True
+    assert "Unable to execute query on the database" in payload["error"]
+    assert payload["message_id"] == 99
+    assert payload["engine_trace"] == {"route_type": "sql", "fast_path": True}
+
+
+def test_breakdown_followup_matches_underscore_catalog_table_without_llm(in_memory_db):
+    from services.query_router import classify_query_route
+
+    tenant = models.Tenant(name="RouterCo")
+    in_memory_db.add(tenant)
+    in_memory_db.flush()
+
+    doc = models.Document(tenant_id=tenant.id, name="SLA.pdf", file_type="pdf", status="Completed")
+    db_conn = models.DatabaseConnection(
+        tenant_id=tenant.id,
+        name="cloudpulse_billing",
+        db_type="postgresql",
+        host="ep-test.aws.neon.tech",
+        database="cloudpulse_billing",
+        status="connected",
+    )
+    in_memory_db.add_all([doc, db_conn])
+    in_memory_db.flush()
+
+    schema_row = models.DatabaseSchema(connection_id=db_conn.id, schema_name="public")
+    in_memory_db.add(schema_row)
+    in_memory_db.flush()
+
+    tbl_row = models.TableMetadata(schema_id=schema_row.id, table_name="account_managers")
+    in_memory_db.add(tbl_row)
+    in_memory_db.commit()
+
+    decision = classify_query_route(
+        query="Break that down by account manager",
+        tenant_id=tenant.id,
+        db=in_memory_db,
+        source_preference="auto",
+        allow_llm_fallback=False,
+    )
+    assert decision.route_type == "sql"
+    assert decision.database_id == db_conn.id
+
+
+def test_chat_streaming_static_fallback_emits_engine_trace_in_done_event(in_memory_db, monkeypatch):
+    from routers.chat import chat_endpoint
+    import schemas
+
+    tenant = models.Tenant(name="TraceCo")
+    in_memory_db.add(tenant)
+    in_memory_db.flush()
+    user = models.User(
+        tenant_id=tenant.id,
+        email="admin@traceco.io",
+        hashed_password="x",
+        role="Admin",
+        is_verified=True,
+    )
+    doc = models.Document(tenant_id=tenant.id, name="SLA.pdf", file_type="pdf", status="Completed")
+    in_memory_db.add_all([user, doc])
+    in_memory_db.commit()
+
+    monkeypatch.setattr(
+        "routers.chat.retrieve_rag_chunks",
+        lambda *a, **kw: [{"content": "Enterprise SLA uptime target is 99.95%.", "metadata": {"source": "SLA.pdf"}}],
+    )
+    monkeypatch.setattr("routers.chat.get_embeddings", lambda: None)
+
+    async def _fail_stream(*a, **kw):
+        if False:
+            yield ""
+        raise RuntimeError("All LLM providers timed out")
+
+    monkeypatch.setattr("services.llm_generation_service.llm_gateway.generate_stream", _fail_stream)
+
+    class _FakeReq:
+        headers = {"accept": "text/event-stream"}
+        client = SimpleNamespace(host="127.0.0.1")
+
+        async def is_disconnected(self):
+            return False
+
+    resp = chat_endpoint(
+        req=schemas.ChatRequest(query="What is the Enterprise SLA uptime target?", source_preference="documents", stream=True),
+        background_tasks=MagicMock(),
+        request=_FakeReq(),
+        current_user=user,
+        db=in_memory_db,
+    )
+
+    async def _read_body():
+        out = []
+        async for chunk in resp.body_iterator:
+            out.append(chunk if isinstance(chunk, str) else chunk.decode("utf-8"))
+        return "".join(out)
+
+    raw_sse = asyncio.run(_read_body())
+    frames = [json.loads(line[5:].strip()) for line in raw_sse.splitlines() if line.startswith("data:")]
+    done_frames = [f for f in frames if f.get("done") is True]
+    assert done_frames
+    assert done_frames[-1].get("engine_trace") is not None
+    assert done_frames[-1]["engine_trace"]["route_type"] == "rag"
