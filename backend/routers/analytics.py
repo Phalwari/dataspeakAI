@@ -1563,6 +1563,8 @@ def get_analytics_overview(
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    import auth
+
     tenant_id = current_user.tenant_id
     if not tenant_id:
         raise HTTPException(
@@ -1570,15 +1572,23 @@ def get_analytics_overview(
             detail="User does not belong to an active tenant."
         )
 
+    is_tenant_admin = auth.can_manage_tenant(current_user)
+    visible_dbs = auth.get_visible_databases(db, current_user, tenant_id)
+
+    def _scoped_query_logs():
+        q = db.query(models.QueryLog).filter(models.QueryLog.tenant_id == tenant_id)
+        if not is_tenant_admin:
+            q = q.filter(models.QueryLog.user_id == current_user.id)
+        return q
+
     # 1. KPI Counts
-    total_queries = db.query(models.QueryLog).filter(models.QueryLog.tenant_id == tenant_id).count()
-    connected_databases = db.query(models.DatabaseConnection).filter(models.DatabaseConnection.tenant_id == tenant_id).count()
+    total_queries = _scoped_query_logs().count()
+    connected_databases = len(visible_dbs)
     uploaded_documents = db.query(models.Document).filter(models.Document.tenant_id == tenant_id).count()
 
     today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     today_start_naive = today_start.replace(tzinfo=None)
-    api_calls_today = db.query(models.QueryLog).filter(
-        models.QueryLog.tenant_id == tenant_id,
+    api_calls_today = _scoped_query_logs().filter(
         (models.QueryLog.created_at >= today_start) | (models.QueryLog.created_at >= today_start_naive)
     ).count()
 
@@ -1592,8 +1602,7 @@ def get_analytics_overview(
         day_start_naive = day_start.replace(tzinfo=None)
         day_end_naive = day_end.replace(tzinfo=None)
 
-        cnt = db.query(models.QueryLog).filter(
-            models.QueryLog.tenant_id == tenant_id,
+        cnt = _scoped_query_logs().filter(
             ((models.QueryLog.created_at >= day_start) & (models.QueryLog.created_at < day_end)) |
             ((models.QueryLog.created_at >= day_start_naive) & (models.QueryLog.created_at < day_end_naive))
         ).count()
@@ -1604,12 +1613,10 @@ def get_analytics_overview(
         })
 
     # 3. Database Activity
-    db_conns = db.query(models.DatabaseConnection).filter(models.DatabaseConnection.tenant_id == tenant_id).all()
     database_activity = []
-    if db_conns:
-        for db_c in db_conns:
-            cnt = db.query(models.QueryLog).filter(
-                models.QueryLog.tenant_id == tenant_id,
+    if visible_dbs:
+        for db_c in visible_dbs:
+            cnt = _scoped_query_logs().filter(
                 models.QueryLog.database_id == db_c.id
             ).count()
             database_activity.append({
@@ -1623,9 +1630,7 @@ def get_analytics_overview(
         ]
 
     # 4. Recent Queries
-    recent_logs = db.query(models.QueryLog).filter(
-        models.QueryLog.tenant_id == tenant_id
-    ).order_by(models.QueryLog.created_at.desc()).limit(10).all()
+    recent_logs = _scoped_query_logs().order_by(models.QueryLog.created_at.desc()).limit(10).all()
 
     recent_queries = []
     for log in recent_logs:

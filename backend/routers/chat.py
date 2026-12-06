@@ -14,10 +14,11 @@ import datetime
 import time
 import numpy as np
 
+import auth
 import models
 import schemas
 from database import get_db
-from dependencies import get_current_user, require_query_executor, resolve_accessible_database
+from dependencies import get_current_user, require_query_executor, require_rag_reader, resolve_accessible_database
 from services.query_router import classify_query_route, auto_select_database
 from services.connection_factory import DatabaseConnectionFactory
 from services.sql_engine import (
@@ -1121,7 +1122,7 @@ def chat_endpoint(
     req: schemas.ChatRequest,
     background_tasks: BackgroundTasks,
     request: Request,
-    current_user: models.User = Depends(require_query_executor),
+    current_user: models.User = Depends(require_rag_reader),
     db: Session = Depends(get_db)
 ):
     """
@@ -1136,6 +1137,9 @@ def chat_endpoint(
     user_query = req.query.strip()
     if not user_query:
         raise HTTPException(status_code=400, detail="Query cannot be empty")
+
+    if (req.source_preference == "database" or req.database_id is not None) and not auth.can_execute_queries(current_user):
+        raise HTTPException(status_code=403, detail="Insufficient permissions to execute queries")
 
     is_stream = bool(req.stream) or bool(request and request.headers.get("accept") == "text/event-stream")
 
@@ -1681,6 +1685,8 @@ def chat_endpoint(
     # BRANCH A: SQL Database Query Execution
     # ==========================================
     elif route_type == "sql":
+        if not auth.can_execute_queries(current_user):
+            raise HTTPException(status_code=403, detail="Insufficient permissions to execute queries")
         if route_decision.database_id:
             db_conn = resolve_accessible_database(
                 db, current_user, route_decision.database_id, tenant_id=tenant_id

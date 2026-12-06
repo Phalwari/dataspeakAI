@@ -279,6 +279,8 @@ def _get_router_accessible_databases(
             .order_by(models.DatabaseConnection.id.asc())
             .all()
         )
+    if not auth.can_execute_queries(current_user):
+        return []
     return auth.get_accessible_databases(db, current_user, tenant_id)
 
 

@@ -56,19 +56,7 @@ def get_databases(
     if not current_user.tenant_id:
         raise HTTPException(status_code=404, detail="User has no associated tenant")
         
-    if auth.can_manage_sources(current_user):
-        databases = db.query(models.DatabaseConnection).filter(models.DatabaseConnection.tenant_id == current_user.tenant_id).all()
-    else:
-        # Filter by UserDatabaseAccess
-        databases = db.query(models.DatabaseConnection).join(
-            models.UserDatabaseAccess, 
-            models.DatabaseConnection.id == models.UserDatabaseAccess.database_id
-        ).filter(
-            models.DatabaseConnection.tenant_id == current_user.tenant_id,
-            models.UserDatabaseAccess.user_id == current_user.id
-        ).all()
-        
-    return databases
+    return auth.get_visible_databases(db, current_user)
 
 
 def _get_mongo_client_and_db(db_conn: models.DatabaseConnection):

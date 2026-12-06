@@ -485,3 +485,147 @@ def test_widget_embed_page_uses_https_from_forwarded_proto_chain(in_memory_db, m
     resp_prod = get_widget_embed_page("pk_live_embed_test_12345", Request(scope_no_hdr), in_memory_db)
     body_prod = resp_prod.body.decode("utf-8")
     assert 'src="https://13.237.205.10.sslip.io/widget.js"' in body_prod
+
+
+# ---------------------------------------------------------------------------
+# Task 4: Viewer Read-Only RAG Capability, PUT /api/chatbot-config & Overview
+# ---------------------------------------------------------------------------
+
+
+def test_viewer_rbac_allows_rag_and_kb_search_while_blocking_db_execution_and_chatbot_config(in_memory_db, monkeypatch):
+    from fastapi import HTTPException
+    from fastapi.testclient import TestClient
+    import auth
+    from main import app
+    from database import get_db
+    import schemas
+    from routers.chat import chat_endpoint
+
+    tenant = models.Tenant(name="RbacCo")
+    in_memory_db.add(tenant)
+    in_memory_db.flush()
+
+    admin_user = models.User(tenant_id=tenant.id, email="admin@rbacco.io", hashed_password="x", role="Admin", is_verified=True)
+    billing_user = models.User(tenant_id=tenant.id, email="billing@rbacco.io", hashed_password="x", role="Member", is_verified=True)
+    exec_viewer = models.User(tenant_id=tenant.id, email="exec@rbacco.io", hashed_password="x", role="Viewer", is_verified=True)
+    compliance_viewer = models.User(tenant_id=tenant.id, email="compliance@rbacco.io", hashed_password="x", role="Viewer", is_verified=True)
+    in_memory_db.add_all([admin_user, billing_user, exec_viewer, compliance_viewer])
+    in_memory_db.flush()
+
+    pg_db = models.DatabaseConnection(
+        tenant_id=tenant.id, name="billing_pg", db_type="postgresql", host="ep-1.aws.neon.tech", database="b", status="connected"
+    )
+    mg_db = models.DatabaseConnection(
+        tenant_id=tenant.id, name="telemetry_mg", db_type="mongodb", host="cluster0.mongodb.net", database="t", status="connected"
+    )
+    doc = models.Document(tenant_id=tenant.id, name="SLA_Policy.pdf", file_type="pdf", status="Completed")
+    in_memory_db.add_all([pg_db, mg_db, doc])
+    in_memory_db.flush()
+
+    # billing_user has 1 DB grant; compliance_viewer ALSO has 1 DB grant (like MedVista/NorthStar seed data)
+    in_memory_db.add_all([
+        models.UserDatabaseAccess(user_id=billing_user.id, database_id=pg_db.id),
+        models.UserDatabaseAccess(user_id=compliance_viewer.id, database_id=pg_db.id),
+        models.QueryLog(tenant_id=tenant.id, user_id=admin_user.id, database_id=mg_db.id, natural_query="Admin secret telemetry query", status="success"),
+        models.QueryLog(tenant_id=tenant.id, user_id=billing_user.id, database_id=pg_db.id, natural_query="Billing invoice total", status="success"),
+    ])
+    in_memory_db.commit()
+
+    # 1. Capability contract: can_read_rag True for Viewer, can_execute_queries False for Viewer
+    assert auth.can_read_rag(exec_viewer) is True
+    assert auth.can_read_rag(compliance_viewer) is True
+    assert auth.can_execute_queries(exec_viewer) is False
+    assert auth.can_execute_queries(compliance_viewer) is False
+
+    # 2. Explicit database mode for Viewer (even with DB grant!) fails closed with 403 and creates 0 conversations
+    class _FakeReq:
+        headers = {}
+        client = SimpleNamespace(host="127.0.0.1")
+
+        async def is_disconnected(self):
+            return False
+
+    with pytest.raises(HTTPException) as exc_info:
+        chat_endpoint(
+            req=schemas.ChatRequest(query="SELECT * FROM invoices", source_preference="database", stream=False),
+            background_tasks=MagicMock(),
+            request=_FakeReq(),
+            current_user=compliance_viewer,
+            db=in_memory_db,
+        )
+    assert exc_info.value.status_code == 403
+    assert in_memory_db.query(models.Conversation).filter_by(user_id=compliance_viewer.id).count() == 0
+
+    # 3. Auto mode for Viewer (even with DB grant and SQL-looking text) never touches SQL — routes safely to RAG (HTTP 200)
+    monkeypatch.setattr(
+        "routers.chat.retrieve_rag_chunks",
+        lambda *a, **kw: [{"content": "Enterprise SLA uptime target is 99.95%.", "metadata": {"source": "SLA_Policy.pdf"}}],
+    )
+    monkeypatch.setattr("routers.chat.get_embeddings", lambda: None)
+    monkeypatch.setattr(
+        "services.llm_generation_service.llm_gateway.generate_sync",
+        lambda *a, **kw: "The Enterprise SLA uptime target is 99.95% [Source: SLA_Policy.pdf].",
+    )
+    sql_called = []
+    monkeypatch.setattr("services.sql_engine.execute_safe_sql", lambda *a, **kw: sql_called.append(True))
+
+    rag_resp = chat_endpoint(
+        req=schemas.ChatRequest(query="How many invoices were paid under the SLA policy?", source_preference="auto", stream=False),
+        background_tasks=MagicMock(),
+        request=_FakeReq(),
+        current_user=compliance_viewer,
+        db=in_memory_db,
+    )
+    assert rag_resp.query_type == "rag"
+    assert "99.95%" in rag_resp.answer
+    assert sql_called == []
+
+    # 4. Test FastAPI HTTP routes (POST /api/documents/search, PUT /api/chatbot-config, GET /api/overview) via TestClient
+    def _override_db():
+        yield in_memory_db
+
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        client = TestClient(app)
+        exec_token = auth.create_access_token({"sub": exec_viewer.email, "tenant_id": tenant.id, "role": exec_viewer.role})
+        billing_token = auth.create_access_token({"sub": billing_user.email, "tenant_id": tenant.id, "role": billing_user.role})
+        admin_token = auth.create_access_token({"sub": admin_user.email, "tenant_id": tenant.id, "role": admin_user.role})
+
+        # POST /api/documents/search allows Viewer (no 403)
+        monkeypatch.setattr("routers.documents.resolve_tenant_vector_index_path", lambda t_id, m: ("", False))
+        kb_res = client.post(
+            "/api/documents/search",
+            json={"query": "SLA credit", "top_k": 3},
+            headers={"Authorization": f"Bearer {exec_token}"},
+        )
+        assert kb_res.status_code != 403
+
+        # PUT /api/chatbot-config blocks Viewer and Member with 403, allows Admin
+        put_viewer = client.put(
+            "/api/chatbot-config",
+            json={"theme_color": "#000000", "greeting_message": "Hacked", "position": "bottom-right", "welcome_delay": 3, "max_history": 10},
+            headers={"Authorization": f"Bearer {exec_token}"},
+        )
+        assert put_viewer.status_code == 403
+
+        put_member = client.put(
+            "/api/chatbot-config",
+            json={"theme_color": "#000000", "greeting_message": "Hacked", "position": "bottom-right", "welcome_delay": 3, "max_history": 10},
+            headers={"Authorization": f"Bearer {billing_token}"},
+        )
+        assert put_member.status_code == 403
+
+        # GET /api/overview scopes connected_databases & recent_queries by role/user
+        ov_exec = client.get("/api/overview", headers={"Authorization": f"Bearer {exec_token}"}).json()
+        assert ov_exec["connected_databases"] == 0
+        assert ov_exec["recent_queries"] == []
+
+        ov_billing = client.get("/api/overview", headers={"Authorization": f"Bearer {billing_token}"}).json()
+        assert ov_billing["connected_databases"] == 1
+        assert [q["question"] for q in ov_billing["recent_queries"]] == ["Billing invoice total"]
+
+        ov_admin = client.get("/api/overview", headers={"Authorization": f"Bearer {admin_token}"}).json()
+        assert ov_admin["connected_databases"] == 2
+        assert len(ov_admin["recent_queries"]) == 2
+    finally:
+        app.dependency_overrides.pop(get_db, None)
