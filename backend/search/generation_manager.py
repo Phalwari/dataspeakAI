@@ -192,36 +192,29 @@ class IndexGenerationManager:
                 shutil.rmtree(hydrating_dir, ignore_errors=True)
                 raise
 
-    def get_active_generation_path(self, strict: bool = False) -> Tuple[str, bool]:
-        """
-        Returns (path, exists).
-        In S3 mode, reads active_generation.json from storage_service and hydrates locally on cache miss.
-        When strict=True (write path), raises on S3 read/hydration errors or invalid pointers instead of
-        returning (tenant_dir, False).
-        If active_generation.json exists locally, returns the directory of the active generation.
-        Falls back to tenant_dir if index.faiss exists there, then legacy_dir.
-        """
+    def get_active_generation(self, strict: bool = False) -> Tuple[str, str, bool]:
+        """Return (index_path, generation_id, exists) from a single atomic pointer read."""
         if _is_s3_backend():
             try:
                 from services.storage import get_storage_service
                 storage = get_storage_service()
                 pointer_bytes = storage.get_bytes(self.s3_pointer_key)
                 if pointer_bytes is None:
-                    return self.tenant_dir, False
+                    return self.tenant_dir, "none", False
                 data = json.loads(pointer_bytes.decode("utf-8"))
                 gen_name = data.get("active_generation")
                 gen_path = self._resolve_safe_gen_path(gen_name)
                 if self._is_complete_generation_dir(gen_path):
-                    return gen_path, True
+                    return gen_path, str(gen_name), True
                 hydrated = self._hydrate_generation_from_s3(gen_name, pointer_bytes)
                 if hydrated is None:
                     raise RuntimeError(f"Failed to hydrate active generation {gen_name} from S3")
-                return hydrated, True
+                return hydrated, str(gen_name), True
             except Exception as e:
                 print(f"[IndexGenerationManager] Failed hydrating active generation from S3: {e}")
                 if strict:
                     raise
-                return self.tenant_dir, False
+                return self.tenant_dir, "none", False
 
         if os.path.exists(self.pointer_file):
             try:
@@ -231,52 +224,47 @@ class IndexGenerationManager:
                     if gen_name:
                         gen_path = os.path.join(self.tenant_dir, gen_name)
                         if os.path.exists(gen_path) and os.path.exists(os.path.join(gen_path, "index.faiss")):
-                            return gen_path, True
+                            return gen_path, str(gen_name), True
             except Exception as e:
                 print(f"[IndexGenerationManager] Failed reading active generation pointer: {e}")
 
+        legacy_path: Optional[str] = None
         if os.path.exists(os.path.join(self.tenant_dir, "index.faiss")):
-            return self.tenant_dir, True
-        if os.path.exists(os.path.join(self.legacy_dir, "index.faiss")):
-            return self.legacy_dir, True
-        return self.tenant_dir, False
+            legacy_path = self.tenant_dir
+        elif os.path.exists(os.path.join(self.legacy_dir, "index.faiss")):
+            legacy_path = self.legacy_dir
 
-    def get_active_generation_id(self) -> str:
-        """Return active generation ID, or a file-mtime fingerprint for unversioned legacy directories."""
-        if _is_s3_backend():
-            try:
-                from services.storage import get_storage_service
-                pointer_bytes = get_storage_service().get_bytes(self.s3_pointer_key)
-                if pointer_bytes is not None:
-                    gen_name = json.loads(pointer_bytes.decode("utf-8")).get("active_generation")
-                    if gen_name:
-                        return str(gen_name)
-            except Exception:
-                pass
-
-        if os.path.exists(self.pointer_file):
-            try:
-                with open(self.pointer_file, "r", encoding="utf-8") as f:
-                    gen_name = json.load(f).get("active_generation")
-                    if gen_name:
-                        return str(gen_name)
-            except Exception:
-                pass
-
-        path, exists = self.get_active_generation_path()
-        if exists:
-            parts = [os.path.basename(os.path.abspath(path))]
+        if legacy_path is not None:
+            parts = [os.path.basename(os.path.abspath(legacy_path))]
             for fname in ("index.faiss", "index.pkl", "bm25.pkl"):
-                fpath = os.path.join(path, fname)
+                fpath = os.path.join(legacy_path, fname)
                 if os.path.exists(fpath):
                     try:
                         st = os.stat(fpath)
                         parts.append(f"{fname}:{st.st_mtime_ns}:{st.st_size}")
                     except OSError:
                         parts.append(f"{fname}:err")
-            if len(parts) > 1:
-                return f"legacy:{':'.join(parts)}"
-        return "none"
+            gen_id = f"legacy:{':'.join(parts)}" if len(parts) > 1 else "none"
+            return legacy_path, gen_id, True
+
+        return self.tenant_dir, "none", False
+
+    def get_active_generation_path(self, strict: bool = False) -> Tuple[str, bool]:
+        """
+        Returns (path, exists).
+        In S3 mode, reads active_generation.json from storage_service and hydrates locally on cache miss.
+        When strict=True (write path), raises on S3 read/hydration errors or invalid pointers instead of
+        returning (tenant_dir, False).
+        If active_generation.json exists locally, returns the directory of the active generation.
+        Falls back to tenant_dir if index.faiss exists there, then legacy_dir.
+        """
+        path, _, exists = self.get_active_generation(strict=strict)
+        return path, exists
+
+    def get_active_generation_id(self) -> str:
+        """Return active generation ID, or a file-mtime fingerprint for unversioned legacy directories."""
+        _, gen_id, _ = self.get_active_generation(strict=False)
+        return gen_id
 
     def build_and_publish_generation(
         self,

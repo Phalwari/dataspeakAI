@@ -977,8 +977,9 @@ def execute_dashboard_query(
         raise HTTPException(status_code=404, detail="User has no associated tenant")
 
     t_id = cast(int, current_user.tenant_id)
-    # Strict Tenant Scoping
-    db_conn = get_owned_connection(db, connection_id, t_id)
+    # Strict Tenant + UserDatabaseAccess Scoping
+    from auth import resolve_accessible_database
+    db_conn = resolve_accessible_database(db, current_user, connection_id)
 
     registries = db.query(models.SchemaRegistry).filter(
         models.SchemaRegistry.connection_id == connection_id
@@ -1335,8 +1336,9 @@ def get_mapping_suggestions(
         raise HTTPException(status_code=404, detail="User has no associated tenant")
 
     t_id = cast(int, current_user.tenant_id)
-    # Strict Tenant Scoping
-    db_conn = get_owned_connection(db, connection_id, t_id)
+    # Strict Tenant + UserDatabaseAccess Scoping
+    from auth import resolve_accessible_database
+    db_conn = resolve_accessible_database(db, current_user, connection_id)
 
     # Ensure schema is profiled
     has_profile = db.query(models.SchemaRegistry).filter(
@@ -1367,8 +1369,9 @@ def apply_user_confirmed_mapping(
         raise HTTPException(status_code=404, detail="User has no associated tenant")
 
     t_id = cast(int, current_user.tenant_id)
-    # Strict Tenant Scoping
-    db_conn = get_owned_connection(db, connection_id, t_id)
+    # Strict Tenant + UserDatabaseAccess Scoping
+    from auth import resolve_accessible_database
+    db_conn = resolve_accessible_database(db, current_user, connection_id)
 
     # 1. Fetch valid columns for this connection from SchemaRegistry
     profiled_cols = db.query(models.SchemaRegistry).filter(

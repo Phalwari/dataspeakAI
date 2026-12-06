@@ -184,15 +184,12 @@ def retrieve_rag_chunks(
         else get_active_embedding_model_name()
     )
 
-    from routers.documents import resolve_tenant_vector_index_path
-    index_path, exists = resolve_tenant_vector_index_path(tenant_id, active_model_name)
-    if not exists or not os.path.exists(index_path):
-        return []
-
     from search.generation_manager import IndexGenerationManager
     from search.index_cache import get_tenant_index_cache
 
-    active_gen_id = IndexGenerationManager(tenant_id, active_model_name).get_active_generation_id()
+    index_path, active_gen_id, exists = IndexGenerationManager(tenant_id, active_model_name).get_active_generation()
+    if not exists or not os.path.exists(index_path):
+        return []
     try:
         cached_entry, cache_hit = get_tenant_index_cache().get_or_load(
             tenant_id=tenant_id,

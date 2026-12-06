@@ -242,6 +242,9 @@ def get_table_data(
 ):
     db_conn = get_accessible_connection(db_id, current_user, db)
 
+    from services.pii_service import get_pii_columns_for_database, mask_for_display
+    pii_cols = get_pii_columns_for_database(db, db_conn.id)
+
     if (db_conn.db_type or "").lower() == "mongodb":
         try:
             client, db_obj = _get_mongo_client_and_db(db_conn)
@@ -261,7 +264,15 @@ def get_table_data(
                         row[k] = val
                 rows.append(row)
             client.close()
-            return rows
+            return mask_for_display(
+                rows,
+                pii_columns=pii_cols,
+                user=current_user,
+                reveal_pii=False,
+                db=db,
+                tenant_id=current_user.tenant_id,
+                database_id=db_conn.id,
+            )
         except Exception as e:
             logger.error("MongoDB preview failed (%s)", type(e).__name__)
             raise HTTPException(status_code=400, detail="Failed to fetch table preview") from None
@@ -280,7 +291,16 @@ def get_table_data(
 
         safe_query = f'SELECT * FROM "{table_name}"'
         res = execute_safe_sql(db_conn, safe_query, max_rows=100)
-        return res["rows"]
+        return mask_for_display(
+            res["rows"],
+            columns=res.get("columns"),
+            pii_columns=pii_cols,
+            user=current_user,
+            reveal_pii=False,
+            db=db,
+            tenant_id=current_user.tenant_id,
+            database_id=db_conn.id,
+        )
     except HTTPException:
         raise
     except Exception as e:

@@ -48,6 +48,8 @@ class TenantIndexCache:
         self._enabled = enabled
         self._lock = threading.RLock()
         self._entries: "OrderedDict[Tuple[int, str, str], CachedTenantIndex]" = OrderedDict()
+        self._invalidation_epochs: Dict[int, int] = {}
+        self._global_epoch: int = 0
         self._hits = 0
         self._misses = 0
 
@@ -93,18 +95,26 @@ class TenantIndexCache:
         if not self.is_enabled():
             return self._load_entry(tenant_id, active_generation_id, index_path, embeddings_model), False
 
-        key = (int(tenant_id), str(model_name or "all-MiniLM-L6-v2"), str(active_generation_id))
+        tid = int(tenant_id)
+        key = (tid, str(model_name or "all-MiniLM-L6-v2"), str(active_generation_id))
         with self._lock:
+            start_tenant_epoch = self._invalidation_epochs.get(tid, 0)
+            start_global_epoch = self._global_epoch
             existing = self._entries.get(key)
             if existing is not None:
                 self._entries.move_to_end(key)
                 self._hits += 1
                 return existing, True
 
-        # Load outside the global cache lock? No, keep per-key or brief lock?
-        # Loading under lock prevents stampeding duplicate FAISS loads for the same cold tenant.
+        # Load outside the global cache lock; reject insertion if invalidated while loading.
         entry = self._load_entry(tenant_id, active_generation_id, index_path, embeddings_model)
         with self._lock:
+            if (
+                self._invalidation_epochs.get(tid, 0) != start_tenant_epoch
+                or self._global_epoch != start_global_epoch
+            ):
+                self._misses += 1
+                return entry, False
             existing = self._entries.get(key)
             if existing is not None:
                 self._entries.move_to_end(key)
@@ -122,6 +132,7 @@ class TenantIndexCache:
         """Evict all cached generations for a tenant (optionally scoped to one model_name)."""
         tid = int(tenant_id)
         with self._lock:
+            self._invalidation_epochs[tid] = self._invalidation_epochs.get(tid, 0) + 1
             to_delete = [
                 k for k in self._entries
                 if k[0] == tid and (model_name is None or k[1] == model_name)
@@ -132,6 +143,7 @@ class TenantIndexCache:
 
     def clear(self) -> None:
         with self._lock:
+            self._global_epoch += 1
             self._entries.clear()
             self._hits = 0
             self._misses = 0

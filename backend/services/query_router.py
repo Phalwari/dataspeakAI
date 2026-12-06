@@ -354,6 +354,7 @@ def classify_query_route(
     structured_context: Optional[Dict[str, Any]] = None,
     deep_analysis: bool = False,
     current_user: Any = None,
+    allow_llm_fallback: bool = True,
 ) -> QueryRouteDecision:
     """
     Classifies whether the user query should route to Conversational (platform help/greetings),
@@ -686,7 +687,7 @@ def classify_query_route(
         )
 
     # 3. LLM Intent Classifier Fallback
-    if os.getenv("GEMINI_API_KEY") or os.getenv("GROQ_API_KEY"):
+    if allow_llm_fallback and (os.getenv("GEMINI_API_KEY") or os.getenv("GROQ_API_KEY")):
         try:
             prompt = (
                 "You are an intent classification engine for a hybrid SaaS platform.\n"
