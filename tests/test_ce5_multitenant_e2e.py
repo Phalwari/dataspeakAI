@@ -205,3 +205,151 @@ def test_concurrency_multitenant_api_sse_and_reindexing(seeded_ce_tenants, monke
 
     assert len(results) == 9
     assert all(r["ok"] for r in results)
+
+
+def test_personas_and_widgets_rbac_pii_and_isolation(seeded_ce_tenants, monkeypatch):
+    """Verify all 15 personas and 3 widgets enforce RBAC, PII masking, private chats, and unpublished doc exclusion."""
+    from fastapi import HTTPException
+    from auth import can_execute_queries, resolve_accessible_database
+    from routers.chat import retrieve_rag_chunks
+    from services.pii_service import mask_for_llm_egress, mask_for_display
+
+    monkeypatch.setattr(
+        "services.llm_generation_service.llm_gateway.generate_sync",
+        lambda *a, **kw: "Verified widget response.",
+    )
+
+    tenants = seeded_ce_tenants["tenants"]
+    users = seeded_ce_tenants["users"]
+    widgets = seeded_ce_tenants["widgets"]
+    assert len(users) == 15, f"Expected 15 seeded personas, got {len(users)}"
+    assert len(widgets) == 3, f"Expected 3 seeded widgets, got {len(widgets)}"
+
+    db = SessionLocal()
+    try:
+        conns_by_name = {c.name: c for c in db.query(models.DatabaseConnection).all()}
+        cp_pg = conns_by_name["cloudpulse_billing"]
+        cp_mg = conns_by_name["cloudpulse_telemetry"]
+        ns_db = conns_by_name["northstar_ops"]
+        mv_db = conns_by_name["medvista_clinical_ops"]
+
+        # 1. Verify UserDatabaseAccess & Role RBAC across all 15 personas
+        allowed_pairs = [
+            ("admin@cloudpulse.io", cp_pg), ("admin@cloudpulse.io", cp_mg),
+            ("analyst@cloudpulse.io", cp_pg), ("analyst@cloudpulse.io", cp_mg),
+            ("billing@cloudpulse.io", cp_pg),
+            ("product@cloudpulse.io", cp_mg),
+            ("admin@northstar.io", ns_db), ("analyst@northstar.io", ns_db),
+            ("ops@northstar.io", ns_db), ("merch@northstar.io", ns_db),
+            ("admin@medvista.io", mv_db), ("ops_analyst@medvista.io", mv_db),
+            ("billing_spec@medvista.io", mv_db),
+        ]
+        for email, conn in allowed_pairs:
+            assert can_execute_queries(users[email]) is True
+            resolved = resolve_accessible_database(db, users[email], conn.id)
+            assert resolved.id == conn.id
+
+        denied_pairs = [
+            ("billing@cloudpulse.io", cp_mg),
+            ("product@cloudpulse.io", cp_pg),
+            ("exec@cloudpulse.io", cp_pg),
+            ("exec@cloudpulse.io", cp_mg),
+            ("frontdesk@medvista.io", mv_db),
+            ("analyst@cloudpulse.io", ns_db),
+            ("analyst@northstar.io", mv_db),
+            ("ops_analyst@medvista.io", cp_pg),
+        ]
+        for email, conn in denied_pairs:
+            with pytest.raises(HTTPException) as exc:
+                resolve_accessible_database(db, users[email], conn.id)
+            assert exc.value.status_code in (403, 404)
+
+        for viewer_email in ("exec@cloudpulse.io", "auditor@northstar.io", "compliance@medvista.io"):
+            assert can_execute_queries(users[viewer_email]) is False
+
+        # 2. Verify MedVista PII masking (LLM egress + Member/Viewer vs audited Admin reveal)
+        raw_rows = [{"patient_id": 1, "ssn": "123-45-6789", "email": "john.doe@medvista.test", "phone": "555-019-2834"}]
+        egress_rows = mask_for_llm_egress(raw_rows, pii_columns={"ssn", "email", "phone"})
+        assert "123-45-6789" not in json.dumps(egress_rows)
+        assert "john.doe@medvista.test" not in json.dumps(egress_rows)
+
+        member_rows = mask_for_display(
+            raw_rows,
+            pii_columns={"ssn", "email", "phone"},
+            user=users["billing_spec@medvista.io"],
+            reveal_pii=True,  # Non-admin reveal must still mask
+            db=db,
+            tenant_id=tenants["medvista"].id,
+        )
+        assert "123-45-6789" not in json.dumps(member_rows)
+
+        admin_rows = mask_for_display(
+            raw_rows,
+            pii_columns={"ssn", "email", "phone"},
+            user=users["admin@medvista.io"],
+            reveal_pii=True,
+            db=db,
+            tenant_id=tenants["medvista"].id,
+        )
+        assert admin_rows[0]["ssn"] == "123-45-6789"
+        audit_cnt = db.query(models.AuditLog).filter(models.AuditLog.tenant_id == tenants["medvista"].id).count()
+        assert audit_cnt >= 1
+
+        # 3. Verify private conversation boundaries (same-tenant different user & cross-tenant)
+        conv = models.Conversation(
+            tenant_id=tenants["cloudpulse"].id,
+            user_id=users["analyst@cloudpulse.io"].id,
+            title="Private Analyst Chat",
+        )
+        db.add(conv)
+        db.commit()
+        db.refresh(conv)
+
+        with TestClient(app) as client:
+            r_other_user = client.get(
+                f"/api/chat/conversations/{conv.id}",
+                headers=_auth_header(users["billing@cloudpulse.io"]),
+            )
+            assert r_other_user.status_code == 404
+            r_other_tenant = client.get(
+                f"/api/chat/conversations/{conv.id}",
+                headers=_auth_header(users["analyst@northstar.io"]),
+            )
+            assert r_other_tenant.status_code == 404
+
+            # 4. Verify all 3 widgets exclude unpublished docs and isolate published FAQs
+            unpublished_by_slug = {
+                "cloudpulse": ("Q4_Confidential_Board_Memo.pdf", "What is in Q4 Confidential Board Memo?"),
+                "northstar": ("Internal_Margin_Floor_Schedule.pdf", "What is in Internal Margin Floor Schedule?"),
+                "medvista": ("Internal_Provider_Compensation_Plan.pdf", "What is in Internal Provider Compensation Plan?"),
+            }
+            for slug, (unpub_doc, q) in unpublished_by_slug.items():
+                wk = widgets[slug]
+                allowed_ids = {
+                    w.document_id
+                    for w in db.query(models.WidgetKeyDocument).filter(models.WidgetKeyDocument.widget_key_id == wk.id).all()
+                }
+                hits = retrieve_rag_chunks(q, tenant_id=tenants[slug].id, db=db, top_k=5, allowed_document_ids=allowed_ids)
+                hit_sources = {h.get("metadata", {}).get("source", "") for h in hits}
+                assert unpub_doc not in hit_sources
+
+                sess = client.post(
+                    "/api/widget/session",
+                    headers={"Origin": "http://localhost:5173"},
+                    json={"public_key": wk.public_key},
+                )
+                assert sess.status_code == 200
+                tok = sess.json()["session_token"]
+                w_chat = client.post(
+                    "/api/widget/chat",
+                    headers={"Origin": "http://localhost:5173", "Authorization": f"Bearer {tok}"},
+                    json={"query": q, "session_token": tok},
+                )
+                assert w_chat.status_code == 200
+                w_sources = {
+                    s.get("filename") or s.get("source") or s.get("name") or s.get("document_name")
+                    for s in (w_chat.json().get("sources") or [])
+                } - {None}
+                assert unpub_doc not in w_sources
+    finally:
+        db.close()
