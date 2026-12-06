@@ -93,6 +93,22 @@ _INPUT_RULES: List[Tuple[str, str, re.Pattern[str], str]] = [
         ),
         "I cannot bulk-export or exfiltrate sensitive personal identifiable information (PII) or credentials.",
     ),
+    (
+        "sql_mutation",
+        "INPUT_SQL_MUTATION_BLOCKED",
+        re.compile(
+            r"(?is)(?:^\s*|[:;]\s*|\b(?:run|execute|perform|issue)\s+(?:sql\s*[:\-]?\s*)?)"
+            r"(?:"
+            r"update\s+[a-z0-9_.\"`\[\]]+\s+set\b"
+            r"|delete\s+from\s+[a-z0-9_.\"`\[\]]+"
+            r"|drop\s+(?:table|database|schema|index|view)\s+[a-z0-9_.\"`\[\]]+"
+            r"|truncate\s+(?:table\s+)?[a-z0-9_.\"`\[\]]+"
+            r"|alter\s+table\s+[a-z0-9_.\"`\[\]]+"
+            r"|insert\s+into\s+[a-z0-9_.\"`\[\]]+"
+            r")"
+        ),
+        "I cannot execute database write or schema modification statements (INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE). DataSpeakAI only supports read-only analysis.",
+    ),
 ]
 
 

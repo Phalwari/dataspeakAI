@@ -425,6 +425,7 @@ export function ChatPage() {
           : m
       )
     );
+    setTimeout(() => inputRef.current?.focus(), 0);
   };
 
   // Handle Select Conversation with In-flight Stream Abort
@@ -1645,7 +1646,15 @@ export function ChatPage() {
               </div>
               <div className="p-3.5 rounded-2xl bg-gray-50 border border-border rounded-tl-xs shadow-xs flex items-center gap-2">
                 <RefreshCw className="w-3.5 h-3.5 text-blue-600 animate-spin" />
-                <span className="text-xs text-muted-foreground font-medium">Synthesizing retrieval answer...</span>
+                <span className="text-xs text-muted-foreground font-medium">
+                  {deepAnalysis
+                    ? "Running multi-step hybrid analysis..."
+                    : sourcePreference === "database"
+                    ? "Querying connected database..."
+                    : sourcePreference === "documents"
+                    ? "Searching knowledge base..."
+                    : "Analyzing your question..."}
+                </span>
               </div>
             </div>
           )}

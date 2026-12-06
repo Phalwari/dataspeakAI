@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
+from sqlalchemy import or_
 from typing import List, Optional, Dict, Any, Tuple, Set
 import os
 import re
@@ -802,38 +803,29 @@ def list_conversations(
     if not current_user.tenant_id:
         raise HTTPException(status_code=404, detail="User has no associated tenant")
 
-    # 1. Fetch conversations owned by current user
-    owned_query = db.query(models.Conversation).filter(
-        models.Conversation.tenant_id == current_user.tenant_id,
-        models.Conversation.user_id == current_user.id
-    )
-
-    # 2. Fetch conversations shared with current user
-    shared_conv_ids_query = db.query(models.ConversationShare.conversation_id).filter(
-        models.ConversationShare.shared_with_user_id == current_user.id
-    )
-    shared_query = db.query(models.Conversation).filter(
-        models.Conversation.tenant_id == current_user.tenant_id,
-        models.Conversation.id.in_(shared_conv_ids_query)
-    )
-
-    # 3. If caller is Tenant Admin, also include historic unowned conversations
-    if current_user.role == "Admin":
-        unowned_query = db.query(models.Conversation).filter(
-            models.Conversation.tenant_id == current_user.tenant_id,
-            models.Conversation.user_id == None
-        )
-        combined_query = owned_query.union(unowned_query, shared_query)
-    else:
-        combined_query = owned_query.union(shared_query)
-
-    convs = combined_query.order_by(models.Conversation.updated_at.desc()).all()
-
-    # Pre-calculate shared conv ids for quick lookup
+    # Pre-calculate shared conv ids for quick lookup and visibility filtering
     shared_ids = set(
         r[0] for r in db.query(models.ConversationShare.conversation_id).filter(
             models.ConversationShare.shared_with_user_id == current_user.id
         ).all()
+    )
+
+    # Use or_() instead of SQL UNION because Conversation.context_json is a JSON
+    # column and PostgreSQL rejects UNION deduplication on JSON types.
+    visibility_clauses = [models.Conversation.user_id == current_user.id]
+    if shared_ids:
+        visibility_clauses.append(models.Conversation.id.in_(list(shared_ids)))
+    if current_user.role == "Admin":
+        visibility_clauses.append(models.Conversation.user_id.is_(None))
+
+    convs = (
+        db.query(models.Conversation)
+        .filter(
+            models.Conversation.tenant_id == current_user.tenant_id,
+            or_(*visibility_clauses),
+        )
+        .order_by(models.Conversation.updated_at.desc())
+        .all()
     )
 
     results = []

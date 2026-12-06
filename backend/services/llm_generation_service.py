@@ -259,8 +259,14 @@ class LLMGateway:
     Round-Robin Quota Rotation, Instant 429/403 Failover, and Native SSE Streaming.
     """
 
-    def __init__(self, request_timeout: float = 45.0):
-        self.request_timeout = request_timeout
+    def __init__(self, request_timeout: Optional[float] = None):
+        if request_timeout is not None:
+            self.request_timeout = float(request_timeout)
+        else:
+            try:
+                self.request_timeout = float(os.getenv("LLM_REQUEST_TIMEOUT", "15.0"))
+            except (TypeError, ValueError):
+                self.request_timeout = 15.0
 
     def _get_gemini_candidates(
         self,
@@ -555,6 +561,10 @@ class LLMGateway:
                     except Exception as ex:
                         last_err = _classify_failure(ex)
                         logger.warning("provider=%s category=%s duration_ms=%d", provider_name, last_err.category, int((time.time() - start_time) * 1000))
+                        if last_err.category == "Timeout":
+                            _key_cooldowns[key] = time.time() + 60.0
+                            llm_metrics.record_key_cooldown(masked, provider_name, 60.0)
+                            break
                         if last_err.category == "InvalidResponse":
                             break
                         continue
@@ -742,7 +752,14 @@ class LLMGateway:
 
                             except Exception as ex:
                                 last_err = ex
-                                logger.warning("provider=gemini category=%s duration_ms=%d", _classify_failure(ex).category, int((time.time() - start_time) * 1000))
+                                failure = _classify_failure(ex)
+                                logger.warning("provider=gemini category=%s duration_ms=%d", failure.category, int((time.time() - start_time) * 1000))
+                                if failure.category == "Timeout":
+                                    _key_cooldowns[key] = time.time() + 60.0
+                                    llm_metrics.record_key_cooldown(masked, "gemini", 60.0)
+                                    break
+                                if failure.category == "InvalidResponse":
+                                    break
                                 continue
 
             else:
@@ -844,7 +861,14 @@ class LLMGateway:
 
                                 except Exception as ex:
                                     last_err = ex
-                                    logger.warning("provider=%s category=%s duration_ms=%d", current_provider, _classify_failure(ex).category, int((time.time() - start_time) * 1000))
+                                    failure = _classify_failure(ex)
+                                    logger.warning("provider=%s category=%s duration_ms=%d", current_provider, failure.category, int((time.time() - start_time) * 1000))
+                                    if failure.category == "Timeout":
+                                        _key_cooldowns[key] = time.time() + 60.0
+                                        llm_metrics.record_key_cooldown(masked, current_provider, 60.0)
+                                        break
+                                    if failure.category == "InvalidResponse":
+                                        break
                                     continue
 
         failure = _classify_failure(last_err) if last_err else LLMFailure("ProviderError")
