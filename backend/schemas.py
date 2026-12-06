@@ -1858,6 +1858,7 @@ class EvaluationRunCreate(BaseModel):
     dataset_id: int
     prompt_version_id: int
     candidate_model_name: Optional[str] = None
+    execution_mode: Literal["auto", "offline", "live"] = "auto"
 
 
 class EvaluationRunResponse(BaseModel):

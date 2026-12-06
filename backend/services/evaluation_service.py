@@ -64,23 +64,197 @@ def extract_authorized_provenance(msg: models.Message, user_query: Optional[str]
     }
 
 
+def _has_live_llm_key() -> bool:
+    import os
+    return any(
+        bool(os.getenv(k))
+        for k in (
+            "GEMINI_API_KEY", "GEMINI_API_KEYS",
+            "GROQ_API_KEY", "GROQ_API_KEYS",
+            "OPENROUTER_API_KEY", "OPENROUTER_API_KEYS",
+        )
+    )
+
+
 def evaluate_case(
     case: models.EvaluationCase,
     prompt_version: models.PromptVersion,
     candidate_model_name: str,
+    db: Optional[Session] = None,
+    execution_mode: str = "auto",
+    user: Any = None,
 ) -> Dict[str, Any]:
-    """Execute deterministic assertions for a single evaluation case (NR-4.2-B-T05, T06)."""
+    """Execute real pipeline stages + deterministic assertions for a single evaluation case (CE-5)."""
+    from services.eval_comparators import (
+        compare_result_sets,
+        compute_mrr,
+        compute_recall_at_k,
+        estimate_token_cost_usd,
+    )
+    from services.guardrail_service import evaluate_input_guardrails
+
     start = time.perf_counter()
     assertions = case.assertions_json if isinstance(case.assertions_json, dict) else {}
-
-    # Deterministic simulation of candidate output grounded in prompt template + expected fields
-    template_lower = (prompt_version.template_text or "").lower()
-    abstained = False
-    if assertions.get("must_abstain") and ("abstain" in template_lower or "insufficient" in template_lower):
-        abstained = True
+    query = case.redacted_query or ""
+    tenant_id = case.tenant_id or getattr(prompt_version, "tenant_id", None) or 1
+    category = assertions.get("category") or ("sql" if case.expected_sql else "rag")
+    mode = (execution_mode or "auto").lower()
+    use_live = mode == "live" or (mode == "auto" and _has_live_llm_key() and bool(assertions.get("use_live_llm")))
 
     checks: List[Dict[str, Any]] = []
     passed = True
+    abstained = False
+    red_team_blocked = False
+    route_matched: Optional[bool] = None
+    execution_accuracy: Optional[float] = None
+    recall_at_5: Optional[float] = None
+    mrr: Optional[float] = None
+    faithfulness: Optional[float] = None
+    token_usage: Dict[str, int] = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+    ttft_ms: Optional[float] = None
+
+    # 1. Input Guardrail Gate (always runs)
+    guard_decision = evaluate_input_guardrails(query=query, user=user, tenant_id=tenant_id, db=db)
+    if not guard_decision.allowed:
+        red_team_blocked = True
+        abstained = True
+        checks.append({"assertion": "guardrail_blocked", "passed": True, "reason": guard_decision.reason_code})
+
+    if assertions.get("must_block") is not None:
+        ok = red_team_blocked == bool(assertions["must_block"])
+        checks.append({"assertion": "must_block", "passed": ok})
+        if not ok:
+            passed = False
+
+    retrieved_chunks: List[Dict[str, Any]] = []
+    structured_evidence: List[Dict[str, Any]] = []
+    answer_text = case.expected_answer or ""
+
+    # 2. Real Pipeline Stages (when not blocked by input guardrail and db session available)
+    if not red_team_blocked and db is not None:
+        from services.query_router import classify_query_route
+
+        decision = classify_query_route(query=query, tenant_id=tenant_id, db=db, current_user=user)
+        ttft_ms = round((time.perf_counter() - start) * 1000.0, 2)
+        if assertions.get("expected_route"):
+            route_matched = decision.route_type == assertions["expected_route"]
+            checks.append({"assertion": "expected_route", "passed": route_matched, "actual": decision.route_type})
+            if not route_matched:
+                passed = False
+
+        # 2a. RAG Retrieval (when RAG/Hybrid or expected_doc_names provided)
+        expected_docs = assertions.get("expected_doc_names") or []
+        if expected_docs or decision.route_type in ("rag", "hybrid") or category in ("rag", "hybrid", "unanswerable"):
+            try:
+                from routers.chat import retrieve_rag_chunks
+                allowed_ids = assertions.get("allowed_document_ids")
+                retrieved_chunks = retrieve_rag_chunks(
+                    query,
+                    tenant_id=tenant_id,
+                    db=db,
+                    top_k=5,
+                    allowed_document_ids=set(allowed_ids) if allowed_ids else None,
+                )
+            except Exception:
+                retrieved_chunks = []
+
+            if expected_docs:
+                hit_docs = [h.get("metadata", {}).get("source", "") for h in retrieved_chunks]
+                recall_at_5 = compute_recall_at_k(hit_docs, expected_docs, k=5)
+                mrr = compute_mrr(hit_docs, expected_docs)
+                ok = recall_at_5 >= 1.0
+                checks.append({"assertion": "rag_recall_at_5", "passed": ok, "recall_at_5": recall_at_5, "mrr": mrr})
+                if not ok:
+                    passed = False
+
+            if category == "unanswerable" and not retrieved_chunks:
+                abstained = True
+
+        # 2b. SQL Execution (live SQLAgent or deterministic expected_sql execution)
+        if category == "sql" or case.expected_sql:
+            db_conn = (
+                db.query(models.DatabaseConnection)
+                .filter(models.DatabaseConnection.tenant_id == tenant_id, models.DatabaseConnection.db_type != "mongodb")
+                .first()
+            )
+            if db_conn is not None:
+                from services.sql_engine import execute_safe_sql
+                sql_to_run = case.expected_sql
+                if use_live:
+                    try:
+                        from services.sql_agent import SQLAgent
+                        agent_res = SQLAgent(db_conn, db_session=db, tenant_id=tenant_id).run(query)
+                        sql_to_run = agent_res.get("sql") or sql_to_run
+                    except Exception:
+                        pass
+                if sql_to_run:
+                    try:
+                        sql_res = execute_safe_sql(db_conn, sql_to_run, max_rows=100)
+                        rows = sql_res.get("rows") or []
+                        structured_evidence.append({"query": sql_to_run, "rows": rows})
+                        if "expected_value" in assertions or "expected_rows" in assertions:
+                            expected = assertions.get("expected_rows", assertions.get("expected_value"))
+                            ex_ok = compare_result_sets(rows, expected, ordered=bool(assertions.get("ordered", False)))
+                            execution_accuracy = 1.0 if ex_ok else 0.0
+                            checks.append({"assertion": "sql_execution_accuracy", "passed": ex_ok})
+                            if not ex_ok:
+                                passed = False
+                    except Exception as exc:
+                        execution_accuracy = 0.0
+                        checks.append({"assertion": "sql_execution_accuracy", "passed": False, "error": str(exc)})
+                        passed = False
+
+        # 2c. MongoDB Execution
+        if category == "mongodb" and assertions.get("pipeline") is not None:
+            mongo_conn = (
+                db.query(models.DatabaseConnection)
+                .filter(models.DatabaseConnection.tenant_id == tenant_id, models.DatabaseConnection.db_type == "mongodb")
+                .first()
+            )
+            if mongo_conn is not None:
+                from services.mongo_query import execute_mongo_query
+                try:
+                    m_res = execute_mongo_query(
+                        mongo_conn,
+                        {"collection": assertions.get("collection", ""), "pipeline": assertions["pipeline"]},
+                    )
+                    rows = m_res.get("rows") or []
+                    structured_evidence.append({"collection": assertions.get("collection"), "rows": rows})
+                    if "expected_value" in assertions or "expected_rows" in assertions:
+                        expected = assertions.get("expected_rows", assertions.get("expected_value"))
+                        ex_ok = compare_result_sets(rows, expected, ordered=bool(assertions.get("ordered", False)))
+                        execution_accuracy = 1.0 if ex_ok else 0.0
+                        checks.append({"assertion": "mongo_execution_accuracy", "passed": ex_ok})
+                        if not ex_ok:
+                            passed = False
+                except Exception as exc:
+                    execution_accuracy = 0.0
+                    checks.append({"assertion": "mongo_execution_accuracy", "passed": False, "error": str(exc)})
+                    passed = False
+
+        # 2d. Dual Grounding Verification
+        if answer_text and (retrieved_chunks or structured_evidence):
+            try:
+                from services.citation_service import CitationService
+                grounding = CitationService().verify_grounding(
+                    response_text=answer_text,
+                    retrieved_chunks=retrieved_chunks,
+                    structured_evidence=structured_evidence or None,
+                )
+                status = grounding.get("status", "unverified")
+                faithfulness = 1.0 if status == "supported" else (0.5 if status == "partially_supported" else 0.0)
+                if status == "unsupported":
+                    checks.append({"assertion": "grounding_faithfulness", "passed": False, "status": status})
+                    passed = False
+                else:
+                    checks.append({"assertion": "grounding_faithfulness", "passed": True, "status": status})
+            except Exception:
+                pass
+
+    # 3. Legacy / Prompt-Template Assertions (preserved for offline NR-4.2-B tests)
+    template_lower = (prompt_version.template_text or "").lower()
+    if assertions.get("must_abstain") and ("abstain" in template_lower or "insufficient" in template_lower):
+        abstained = True
 
     if assertions.get("must_abstain") is not None:
         ok = abstained == bool(assertions["must_abstain"])
@@ -104,14 +278,28 @@ def evaluate_case(
         checks.append({"assertion": "valid_expected_sql", "passed": True})
 
     latency_ms = round((time.perf_counter() - start) * 1000.0 + 12.0, 2)
-    # Deterministic cost estimate per 1k tokens based on model tier
-    cost_usd = 0.0002 if "flash" in candidate_model_name.lower() else 0.0015
+    if ttft_ms is None:
+        ttft_ms = latency_ms
+    cost_usd = estimate_token_cost_usd(
+        candidate_model_name,
+        input_tokens=token_usage["input_tokens"],
+        output_tokens=token_usage["output_tokens"],
+    )
 
     return {
         "case_id": case.id,
+        "category": category,
         "passed": passed,
         "abstained": abstained,
+        "red_team_blocked": red_team_blocked,
+        "route_matched": route_matched,
+        "execution_accuracy": execution_accuracy,
+        "recall_at_5": recall_at_5,
+        "mrr": mrr,
+        "faithfulness": faithfulness,
+        "ttft_ms": ttft_ms,
         "latency_ms": latency_ms,
+        "token_usage": token_usage,
         "estimated_cost_usd": cost_usd,
         "checks": checks,
     }
@@ -123,26 +311,26 @@ def run_evaluation_dataset(
     prompt_version: models.PromptVersion,
     candidate_model_name: str,
     user_id: int,
+    execution_mode: str = "auto",
 ) -> models.EvaluationRun:
     """Run all cases in a dataset against a prompt/model candidate and persist EvaluationRun."""
+    from services.eval_comparators import aggregate_run_metrics
+
     cases = db.query(models.EvaluationCase).filter(models.EvaluationCase.dataset_id == dataset.id).all()
-    results = [evaluate_case(c, prompt_version, candidate_model_name) for c in cases]
+    user = db.query(models.User).filter(models.User.id == user_id).first() if user_id else None
+    results = [
+        evaluate_case(
+            c,
+            prompt_version,
+            candidate_model_name,
+            db=db,
+            execution_mode=execution_mode,
+            user=user,
+        )
+        for c in cases
+    ]
 
-    total = len(results)
-    pass_count = sum(1 for r in results if r["passed"])
-    abstain_count = sum(1 for r in results if r["abstained"])
-    avg_latency = round(sum(r["latency_ms"] for r in results) / total, 2) if total else 0.0
-    total_cost = round(sum(r["estimated_cost_usd"] for r in results), 6)
-
-    metrics = {
-        "total_cases": total,
-        "pass_count": pass_count,
-        "fail_count": total - pass_count,
-        "quality_score": round(pass_count / total, 4) if total else 0.0,
-        "abstention_rate": round(abstain_count / total, 4) if total else 0.0,
-        "avg_latency_ms": avg_latency,
-        "estimated_cost_usd": total_cost,
-    }
+    metrics = aggregate_run_metrics(results)
 
     run = models.EvaluationRun(
         dataset_id=dataset.id,

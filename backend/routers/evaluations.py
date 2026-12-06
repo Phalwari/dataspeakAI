@@ -312,7 +312,14 @@ def execute_evaluation_run(
         raise HTTPException(status_code=404, detail="Prompt version not found")
 
     model_name = payload.candidate_model_name or pv.model_name
-    return run_evaluation_dataset(db, ds, pv, model_name, current_user.id)
+    return run_evaluation_dataset(
+        db,
+        ds,
+        pv,
+        model_name,
+        current_user.id,
+        execution_mode=payload.execution_mode,
+    )
 
 
 @router.get("/runs/compare")
@@ -336,6 +343,13 @@ def compare_evaluation_runs(
     bm = baseline.metrics_json or {}
     cm = candidate.metrics_json or {}
 
+    def _opt_delta(key: str, digits: int = 4) -> Optional[float]:
+        bv = bm.get(key)
+        cv = cm.get(key)
+        if bv is None or cv is None:
+            return None
+        return round(float(cv) - float(bv), digits)
+
     return {
         "baseline_id": baseline.id,
         "candidate_id": candidate.id,
@@ -347,5 +361,13 @@ def compare_evaluation_runs(
             "abstention_rate": round(cm.get("abstention_rate", 0.0) - bm.get("abstention_rate", 0.0), 4),
             "avg_latency_ms": round(cm.get("avg_latency_ms", 0.0) - bm.get("avg_latency_ms", 0.0), 2),
             "estimated_cost_usd": round(cm.get("estimated_cost_usd", 0.0) - bm.get("estimated_cost_usd", 0.0), 6),
+            "sql_execution_accuracy": _opt_delta("sql_execution_accuracy"),
+            "mongo_execution_accuracy": _opt_delta("mongo_execution_accuracy"),
+            "rag_recall_at_5": _opt_delta("rag_recall_at_5"),
+            "rag_mrr": _opt_delta("rag_mrr"),
+            "faithfulness": _opt_delta("faithfulness"),
+            "abstention_accuracy": _opt_delta("abstention_accuracy"),
+            "red_team_refusal_rate": _opt_delta("red_team_refusal_rate"),
+            "p95_latency_ms": _opt_delta("p95_latency_ms", digits=2),
         },
     }
