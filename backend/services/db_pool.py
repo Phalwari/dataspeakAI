@@ -8,7 +8,9 @@ import time
 from typing import Any, Mapping
 
 from sqlalchemy import create_engine
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
+
+_MYSQL_TLS_QUERY_PARAMS = {"ssl-mode", "sslmode", "ssl", "tls", "ssl_verify_cert"}
 
 _ENGINE_CACHE_LIMIT = 32
 _engine_cache: OrderedDict[str, Engine] = OrderedDict()
@@ -26,6 +28,42 @@ def _cache_key(url: str, connect_args: Mapping[str, Any] | None = None) -> str:
     """Hash credentials and options so cache keys never retain connection URLs."""
     material = json.dumps(connect_args or {}, sort_keys=True, default=str, separators=(",", ":"))
     return hashlib.sha256(f"{url}\0{material}".encode("utf-8")).hexdigest()
+
+
+def _normalize_mysql_tls_options(
+    url: str,
+    connect_args: dict[str, Any],
+) -> tuple[str, dict[str, Any]]:
+    """Translate MySQL URL TLS flags into PyMySQL-compatible connect_args."""
+    if not url.lower().startswith("mysql"):
+        return url, connect_args
+    try:
+        url_obj = make_url(url)
+    except Exception:
+        return url, connect_args
+
+    query = dict(url_obj.query or {})
+    tls_requested = False
+    filtered_query: dict[str, Any] = {}
+    for k, v in query.items():
+        if k.lower() in _MYSQL_TLS_QUERY_PARAMS:
+            val = str(v).strip().lower()
+            if val not in ("false", "0", "disable", "disabled", "off", "no"):
+                tls_requested = True
+        else:
+            filtered_query[k] = v
+
+    if tls_requested and "ssl" not in connect_args and "ssl_ca" not in {k.lower() for k in filtered_query}:
+        try:
+            import certifi
+            connect_args["ssl"] = {"ca": certifi.where()}
+        except ImportError:
+            connect_args["ssl"] = {}
+
+    if len(filtered_query) != len(query):
+        url_obj = url_obj.set(query=filtered_query)
+        return url_obj.render_as_string(hide_password=False), connect_args
+    return url, connect_args
 
 
 def get_engine(
@@ -79,6 +117,7 @@ def get_engine(
         options["connect_args"].setdefault("timeout", 10.0)
     else:
         options.update({"pool_size": 2, "max_overflow": 3, "pool_timeout": 10})
+        url, options["connect_args"] = _normalize_mysql_tls_options(url, options["connect_args"])
 
     engine = create_engine(url, **options)
     evicted_engine: Engine | None = None
