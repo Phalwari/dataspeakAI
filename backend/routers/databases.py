@@ -350,27 +350,41 @@ def get_database_stats(
         inspector = inspect(engine)
         table_names = inspector.get_table_names()
         
-        # Fast PostgreSQL metadata query using pg_class to avoid slow sequential COUNT(*) on huge tables
+        # Fast PostgreSQL metadata query using pg_class directly on the pooled engine
+        # (execute_safe_sql blocks system catalogs like pg_class/pg_namespace).
         if (db_conn.db_type or "").lower() == "postgresql":
             try:
-                pg_query = (
+                pg_query = text(
                     "SELECT c.relname AS name, GREATEST(0, CAST(c.reltuples AS BIGINT)) AS rows "
                     "FROM pg_class c "
                     "JOIN pg_namespace n ON n.oid = c.relnamespace "
                     "WHERE c.relkind = 'r' AND n.nspname NOT IN ('pg_catalog', 'information_schema') "
                     "ORDER BY rows DESC"
                 )
-                pg_res = execute_safe_sql(db_conn, pg_query, max_rows=500)
-                if pg_res.get("rows"):
-                    tables_info = pg_res["rows"]
-                    # If all row counts are 0 (e.g. newly created tables not yet analyzed by autovacuum) on a small table set:
-                    if sum(t.get("rows", 0) for t in tables_info) == 0 and len(tables_info) <= 50:
-                        for item in tables_info:
-                            try:
-                                c_res = execute_safe_sql(db_conn, f'SELECT COUNT(*) AS cnt FROM "{item["name"]}"', max_rows=1)
-                                item["rows"] = list(c_res["rows"][0].values())[0] if c_res.get("rows") else 0
-                            except Exception:
-                                pass
+                with engine.connect() as conn:
+                    with conn.begin():
+                        try:
+                            conn.execute(text("SET LOCAL statement_timeout = 5000"))
+                        except Exception:
+                            pass
+                        pg_rows = conn.execute(pg_query).mappings().all()
+                        tables_info = [
+                            {"name": str(r["name"]), "rows": int(r["rows"] or 0)}
+                            for r in pg_rows
+                        ]
+                        if tables_info and sum(t.get("rows", 0) for t in tables_info) == 0 and len(tables_info) <= 50:
+                            valid_names = set(table_names)
+                            for item in tables_info:
+                                if item["name"] in valid_names:
+                                    try:
+                                        safe_ident = item["name"].replace('"', '""')
+                                        cnt_val = conn.execute(
+                                            text(f'SELECT COUNT(*) AS cnt FROM "{safe_ident}"')
+                                        ).scalar()
+                                        item["rows"] = int(cnt_val or 0)
+                                    except Exception:
+                                        pass
+                if tables_info:
                     if db_conn.status != "connected":
                         db_conn.status = "connected"
                         db.commit()
@@ -378,8 +392,8 @@ def get_database_stats(
                         "table_count": len(tables_info),
                         "tables": tables_info
                     }
-            except Exception:
-                pass
+            except Exception as pg_err:
+                logger.warning("Fast PostgreSQL stats query fell back (%s)", type(pg_err).__name__)
 
         tables_info = []
         for t in table_names[:50]:

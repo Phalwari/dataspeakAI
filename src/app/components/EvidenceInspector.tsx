@@ -31,7 +31,21 @@ export interface EngineTraceData {
   fast_path?: boolean;
   react_steps?: number;
   partial_synthesis?: boolean;
+  router_ms?: number;
+  retrieval_ms?: number;
+  rerank_ms?: number;
+  sql_ms?: number;
+  mongo_ms?: number;
+  grounding_ms?: number;
   total_ms?: number;
+  cache_hit?: boolean;
+  abstained?: boolean;
+  guardrails_triggered?: string[];
+  token_usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    total_tokens?: number;
+  };
   step_trace?: EngineTraceStep[];
 }
 
@@ -141,7 +155,7 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
   const sources = data.sources || [];
   const hasSql = Boolean(data.sql_data || data.sql_agent);
   const traceSteps = data.engine_trace?.step_trace || [];
-  const hasTrace = traceSteps.length > 0;
+  const hasTrace = Boolean(data.engine_trace);
 
   const [activeTab, setActiveTab] = useState<"claims" | "sources" | "sql" | "trace">(
     claims.length > 0
@@ -430,8 +444,84 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
               </div>
             )}
 
+            {/* Telemetry Breakdown */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {data.engine_trace?.route_type && (
+                <div className="rounded-lg bg-muted/50 p-2">
+                  <div className="text-[10px] text-muted-foreground">Route</div>
+                  <div className="text-xs font-semibold text-foreground uppercase">
+                    {data.engine_trace.route_type}
+                  </div>
+                </div>
+              )}
+              {data.engine_trace?.router_ms !== undefined && data.engine_trace.router_ms > 0 && (
+                <div className="rounded-lg bg-muted/50 p-2">
+                  <div className="text-[10px] text-muted-foreground">Router</div>
+                  <div className="text-xs font-mono font-semibold text-foreground">
+                    {Math.round(data.engine_trace.router_ms)} ms
+                  </div>
+                </div>
+              )}
+              {data.engine_trace?.retrieval_ms !== undefined && data.engine_trace.retrieval_ms > 0 && (
+                <div className="rounded-lg bg-muted/50 p-2">
+                  <div className="text-[10px] text-muted-foreground">Retrieval</div>
+                  <div className="text-xs font-mono font-semibold text-foreground">
+                    {Math.round(data.engine_trace.retrieval_ms)} ms
+                  </div>
+                </div>
+              )}
+              {data.engine_trace?.sql_ms !== undefined && data.engine_trace.sql_ms > 0 && (
+                <div className="rounded-lg bg-muted/50 p-2">
+                  <div className="text-[10px] text-muted-foreground">SQL</div>
+                  <div className="text-xs font-mono font-semibold text-foreground">
+                    {Math.round(data.engine_trace.sql_ms)} ms
+                  </div>
+                </div>
+              )}
+              {data.engine_trace?.mongo_ms !== undefined && data.engine_trace.mongo_ms > 0 && (
+                <div className="rounded-lg bg-muted/50 p-2">
+                  <div className="text-[10px] text-muted-foreground">MongoDB</div>
+                  <div className="text-xs font-mono font-semibold text-foreground">
+                    {Math.round(data.engine_trace.mongo_ms)} ms
+                  </div>
+                </div>
+              )}
+              {data.engine_trace?.grounding_ms !== undefined && data.engine_trace.grounding_ms > 0 && (
+                <div className="rounded-lg bg-muted/50 p-2">
+                  <div className="text-[10px] text-muted-foreground">Grounding</div>
+                  <div className="text-xs font-mono font-semibold text-foreground">
+                    {Math.round(data.engine_trace.grounding_ms)} ms
+                  </div>
+                </div>
+              )}
+              {data.engine_trace?.token_usage?.total_tokens !== undefined &&
+                data.engine_trace.token_usage.total_tokens > 0 && (
+                  <div className="rounded-lg bg-muted/50 p-2">
+                    <div className="text-[10px] text-muted-foreground">Tokens</div>
+                    <div className="text-xs font-mono font-semibold text-foreground">
+                      {data.engine_trace.token_usage.total_tokens}
+                    </div>
+                  </div>
+                )}
+            </div>
+
+            {Array.isArray(data.engine_trace?.guardrails_triggered) &&
+              data.engine_trace!.guardrails_triggered!.length > 0 && (
+                <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+                  <strong>Guardrails triggered:</strong>{" "}
+                  {data.engine_trace!.guardrails_triggered!.join(", ")}
+                </div>
+              )}
+
             {/* Ordered Step Timeline */}
-            <div className="space-y-2.5">
+            {traceSteps.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-border bg-card/30 p-4 text-center text-xs text-muted-foreground">
+                {data.engine_trace?.fast_path === false
+                  ? "No tool steps completed before reasoning ended."
+                  : "Fast-path single-hop execution (no multi-step tool loop)."}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
               {traceSteps.map((s, idx) => {
                 const statusLower = (s.status || "completed").toLowerCase();
                 const statusClass =
@@ -506,7 +596,8 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
                   </div>
                 );
               })}
-            </div>
+              </div>
+            )}
           </div>
         )}
       </div>
