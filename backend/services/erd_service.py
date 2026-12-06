@@ -106,12 +106,49 @@ def validate_sqlite_path_security(path: Optional[str]) -> None:
 def build_erd_connection_url(db_conn: models.DatabaseConnection) -> str:
     """
     Constructs dialect-specific connection URL with decrypted password.
-    Performs host / path security validation beforehand.
+    Performs host / path security validation beforehand, and preserves
+    encrypted connection_string / SSL parameters (e.g., Neon sslmode=require).
     """
     from urllib.parse import quote_plus
+    from sqlalchemy.engine.url import make_url
 
     db_type = (db_conn.db_type or "").lower()
     allow_private = ALLOW_PRIVATE_DB_HOSTS or os.getenv("ALLOW_PRIVATE_DB_HOSTS", "false").lower() in ("true", "1", "yes")
+
+    if db_type not in ("sqlite", "postgresql", "mysql", "mariadb"):
+        raise ValueError(f"ERD is supported only for relational databases (got: {db_type})")
+
+    raw_conn_str = getattr(db_conn, "connection_string", None)
+    if raw_conn_str and str(raw_conn_str).strip():
+        decrypted_str = (decrypt_password(str(raw_conn_str)) or str(raw_conn_str)).strip().strip('"\'')
+        url_obj = make_url(decrypted_str)
+        backend = url_obj.get_backend_name().lower()
+        if db_type == "sqlite" or backend == "sqlite":
+            validate_sqlite_path_security(url_obj.database)
+            return url_obj.render_as_string(hide_password=False)
+
+        validate_db_host_security(url_obj.host, allow_private=allow_private)
+        if db_conn.host and db_conn.host.strip() and db_conn.host.strip() != (url_obj.host or "").strip():
+            validate_db_host_security(db_conn.host, allow_private=allow_private)
+
+        query = dict(url_obj.query or {})
+        host_lower = (url_obj.host or "").lower()
+        is_local = host_lower in ("localhost", "127.0.0.1", "::1")
+
+        if db_type == "postgresql" or backend in ("postgresql", "postgres"):
+            url_obj = url_obj.set(drivername="postgresql")
+            if not is_local and "sslmode" not in {k.lower() for k in query}:
+                query["sslmode"] = "require"
+            url_obj = url_obj.set(query=query)
+            return url_obj.render_as_string(hide_password=False)
+
+        if db_type in ("mysql", "mariadb") or backend in ("mysql", "mariadb"):
+            url_obj = url_obj.set(drivername="mysql+pymysql")
+            filtered_query = {
+                k: v for k, v in query.items() if k.lower() not in {"ssl-mode", "ssl_mode", "sslmode", "ssl"}
+            }
+            url_obj = url_obj.set(query=filtered_query)
+            return url_obj.render_as_string(hide_password=False)
 
     if db_type == "sqlite":
         db_path = (db_conn.database if db_conn.database else db_conn.host) or ""
@@ -136,7 +173,12 @@ def build_erd_connection_url(db_conn: models.DatabaseConnection) -> str:
     db_name = db_conn.database or ""
 
     if db_type == "postgresql":
-        return f"postgresql://{user_pwd_part}{host_str}{port_str}/{db_name}"
+        ssl_suffix = (
+            "?sslmode=require"
+            if any(h in host_str.lower() for h in (".neon.tech", ".supabase.co", ".rds.amazonaws.com"))
+            else ""
+        )
+        return f"postgresql://{user_pwd_part}{host_str}{port_str}/{db_name}{ssl_suffix}"
     elif db_type in ("mysql", "mariadb"):
         return f"mysql+pymysql://{user_pwd_part}{host_str}{port_str}/{db_name}"
     else:
@@ -145,7 +187,16 @@ def build_erd_connection_url(db_conn: models.DatabaseConnection) -> str:
 
 def create_erd_engine(connection_url: str, db_type: str) -> Engine:
     """Creates a temporary Engine with NullPool and strict 10s connect timeout."""
-    connect_args = {"timeout": 10} if db_type == "sqlite" else {"connect_timeout": 10}
+    connect_args: Dict[str, Any] = {"timeout": 10} if db_type == "sqlite" else {"connect_timeout": 10}
+    if db_type in ("mysql", "mariadb"):
+        try:
+            from sqlalchemy.engine.url import make_url
+            u = make_url(connection_url)
+            if (u.host or "").lower() not in ("", "localhost", "127.0.0.1", "::1"):
+                import certifi
+                connect_args["ssl"] = {"ca": certifi.where()}
+        except Exception:
+            pass
     return create_engine(connection_url, poolclass=NullPool, connect_args=connect_args)
 
 

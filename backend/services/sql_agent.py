@@ -538,7 +538,7 @@ class SQLAgent:
             if db_conn.db_type == "sqlite":
                 connect_args = {"timeout": 6.0}
             elif db_conn.db_type == "postgresql":
-                connect_args = {"options": "-c statement_timeout=6000"}
+                connect_args = {"connect_timeout": 6}
             elif db_conn.db_type in ("mysql", "mariadb"):
                 connect_args = {}
 
@@ -558,6 +558,11 @@ class SQLAgent:
                 try:
                     if db_conn.db_type == "sqlite":
                         conn.execute(text("PRAGMA query_only = ON;"))
+                    elif db_conn.db_type == "postgresql":
+                        try:
+                            conn.execute(text("SET LOCAL statement_timeout = 6000"))
+                        except Exception:
+                            pass
                     elif db_conn.db_type in ("mysql", "mariadb"):
                         try:
                             conn.execute(text("SET SESSION max_execution_time = 6000;"))
