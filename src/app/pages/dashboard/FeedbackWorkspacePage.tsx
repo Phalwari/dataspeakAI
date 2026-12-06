@@ -45,20 +45,88 @@ interface PromptVersion {
   rollback_parent_id?: number;
 }
 
-interface EvalRun {
+export interface EvalRunMetrics {
+  total_cases?: number;
+  pass_count?: number;
+  quality_score?: number;
+  abstention_rate?: number;
+  avg_latency_ms?: number;
+  estimated_cost_usd?: number;
+  router_accuracy?: number | null;
+  sql_execution_accuracy?: number | null;
+  mongo_execution_accuracy?: number | null;
+  rag_recall_at_5?: number | null;
+  rag_mrr?: number | null;
+  faithfulness?: number | null;
+  abstention_accuracy?: number | null;
+  red_team_refusal_rate?: number | null;
+  p95_latency_ms?: number | null;
+}
+
+export interface EvalRun {
   id: number;
   dataset_id: number;
   prompt_version_id: number;
   candidate_model_name: string;
   status: string;
-  metrics_json?: {
-    total_cases?: number;
-    pass_count?: number;
-    quality_score?: number;
-    abstention_rate?: number;
-    avg_latency_ms?: number;
-    estimated_cost_usd?: number;
-  };
+  metrics_json?: EvalRunMetrics;
+}
+
+export function fmtEvalPct(val: number | null | undefined): string {
+  if (val === null || val === undefined || Number.isNaN(val)) return "—";
+  return `${(val * 100).toFixed(1)}%`;
+}
+
+export function fmtEvalMs(val: number | null | undefined): string {
+  if (val === null || val === undefined || Number.isNaN(val)) return "—";
+  return `${val.toFixed(1)} ms`;
+}
+
+export function fmtEvalDelta(val: number | null | undefined, kind: "pct" | "ms" | "usd"): string {
+  if (val === null || val === undefined || Number.isNaN(val)) return "—";
+  const sign = val > 0 ? "+" : "";
+  if (kind === "pct") return `${sign}${(val * 100).toFixed(1)}%`;
+  if (kind === "ms") return `${sign}${val.toFixed(1)} ms`;
+  return `${sign}$${val.toFixed(4)}`;
+}
+
+export function EvalMetricsBadges({ metrics }: { metrics?: EvalRunMetrics }) {
+  const exVal = metrics?.sql_execution_accuracy ?? metrics?.mongo_execution_accuracy;
+  return (
+    <div className="flex flex-wrap gap-1.5 mt-2 text-[11px]">
+      <span className="px-2 py-0.5 rounded bg-muted text-foreground">
+        EX: <strong>{fmtEvalPct(exVal)}</strong>
+      </span>
+      <span className="px-2 py-0.5 rounded bg-muted text-foreground">
+        Recall@5: <strong>{fmtEvalPct(metrics?.rag_recall_at_5)}</strong>
+      </span>
+      <span className="px-2 py-0.5 rounded bg-muted text-foreground">
+        Faithfulness: <strong>{fmtEvalPct(metrics?.faithfulness)}</strong>
+      </span>
+      <span className="px-2 py-0.5 rounded bg-muted text-foreground">
+        Red-Team: <strong>{fmtEvalPct(metrics?.red_team_refusal_rate)}</strong>
+      </span>
+      <span className="px-2 py-0.5 rounded bg-muted text-foreground">
+        P95: <strong>{fmtEvalMs(metrics?.p95_latency_ms)}</strong>
+      </span>
+    </div>
+  );
+}
+
+export function EvalComparisonGrid({ comparison }: { comparison: { deltas?: Record<string, number | null | undefined> } }) {
+  const d = comparison?.deltas || {};
+  return (
+    <div className="w-full mt-2 p-3 bg-muted rounded-lg text-xs grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div>Quality Δ: <strong>{fmtEvalDelta(d.quality_score, "pct")}</strong></div>
+      <div>SQL EX Δ: <strong>{fmtEvalDelta(d.sql_execution_accuracy, "pct")}</strong></div>
+      <div>Recall@5 Δ: <strong>{fmtEvalDelta(d.rag_recall_at_5, "pct")}</strong></div>
+      <div>Faithfulness Δ: <strong>{fmtEvalDelta(d.faithfulness, "pct")}</strong></div>
+      <div>Red-Team Δ: <strong>{fmtEvalDelta(d.red_team_refusal_rate, "pct")}</strong></div>
+      <div>Abstention Δ: <strong>{fmtEvalDelta(d.abstention_rate, "pct")}</strong></div>
+      <div>P95 Latency Δ: <strong>{fmtEvalDelta(d.p95_latency_ms ?? d.avg_latency_ms, "ms")}</strong></div>
+      <div>Cost Δ: <strong>{fmtEvalDelta(d.estimated_cost_usd, "usd")}</strong></div>
+    </div>
+  );
 }
 
 export function FeedbackWorkspacePage() {
@@ -392,27 +460,31 @@ export function FeedbackWorkspacePage() {
             </button>
           </form>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {datasets.map((ds) => (
-              <div key={ds.id} className="p-4 border rounded-xl bg-white dark:bg-slate-900 flex justify-between items-center">
-                <div>
-                  <div className="font-semibold flex items-center gap-2">
-                    <Database className="w-4 h-4 text-indigo-600" />
-                    {ds.name} ({ds.version})
+            {datasets.map((ds) => {
+              const latestRun = runs.find((r) => r.dataset_id === ds.id);
+              return (
+                <div key={ds.id} className="p-4 border rounded-xl bg-white dark:bg-slate-900 flex justify-between items-start gap-3">
+                  <div>
+                    <div className="font-semibold flex items-center gap-2">
+                      <Database className="w-4 h-4 text-indigo-600" />
+                      {ds.name} ({ds.version})
+                    </div>
+                    <div className="text-xs text-slate-500 mt-1">
+                      Scope: {ds.scope} • Cases: {ds.case_count} • {ds.is_frozen ? "Frozen" : "Mutable"}
+                    </div>
+                    {latestRun && <EvalMetricsBadges metrics={latestRun.metrics_json} />}
                   </div>
-                  <div className="text-xs text-slate-500 mt-1">
-                    Scope: {ds.scope} • Cases: {ds.case_count} • {ds.is_frozen ? "Frozen" : "Mutable"}
-                  </div>
+                  {!ds.is_frozen && (
+                    <button
+                      onClick={() => handleFreezeDataset(ds.id)}
+                      className="px-3 py-1.5 text-xs border rounded-lg flex items-center gap-1 hover:bg-slate-50"
+                    >
+                      <Lock className="w-3 h-3" /> Freeze
+                    </button>
+                  )}
                 </div>
-                {!ds.is_frozen && (
-                  <button
-                    onClick={() => handleFreezeDataset(ds.id)}
-                    className="px-3 py-1.5 text-xs border rounded-lg flex items-center gap-1 hover:bg-slate-50"
-                  >
-                    <Lock className="w-3 h-3" /> Freeze
-                  </button>
-                )}
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
@@ -517,14 +589,24 @@ export function FeedbackWorkspacePage() {
                 <button onClick={handleCompareRuns} className="px-3 py-1.5 bg-slate-800 text-white rounded text-sm">
                   Compare
                 </button>
-                {comparison && (
-                  <div className="w-full mt-2 p-3 bg-muted rounded-lg text-xs grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <div>Quality Δ: <strong>{comparison.deltas.quality_score}</strong></div>
-                    <div>Abstention Δ: <strong>{comparison.deltas.abstention_rate}</strong></div>
-                    <div>Latency Δ: <strong>{comparison.deltas.avg_latency_ms} ms</strong></div>
-                    <div>Cost Δ: <strong>${comparison.deltas.estimated_cost_usd}</strong></div>
-                  </div>
-                )}
+                {comparison && <EvalComparisonGrid comparison={comparison} />}
+              </div>
+            )}
+
+            {runs.length > 0 && (
+              <div className="pt-3 border-t space-y-2">
+                <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide">Recent Evaluation Runs</div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {runs.slice(0, 4).map((r) => (
+                    <div key={r.id} className="p-2.5 border rounded-lg text-xs">
+                      <div className="flex justify-between font-medium">
+                        <span>Run #{r.id} • {r.candidate_model_name}</span>
+                        <span>Quality: {fmtEvalPct(r.metrics_json?.quality_score)}</span>
+                      </div>
+                      <EvalMetricsBadges metrics={r.metrics_json} />
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>
