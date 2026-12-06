@@ -77,6 +77,12 @@ ROLE_CAPABILITIES = {
         CAP_QUERY_EXECUTE,
         CAP_CONV_SHARE,
     },
+    "Analyst": {
+        CAP_QUERY_EXECUTE,
+    },
+    "Member": {
+        CAP_QUERY_EXECUTE,
+    },
     "Viewer": set(),
 }
 
@@ -124,13 +130,13 @@ def can_manage_sources(user) -> bool:
 def can_execute_queries(user) -> bool:
     """
     Check if user can execute queries, inspect schema, and run KPI recipes.
-    Granted to: Platform Superadmin, Tenant Admin, Developer, Business Owner.
+    Granted to: Platform Superadmin, Tenant Admin, Developer, Business Owner, Analyst, Member.
     """
     if not is_user_active(user):
         return False
     if getattr(user, "is_platform_admin", False):
         return True
-    return _get_user_role(user) in ("admin", "developer", "business owner", "business_owner", "owner")
+    return _get_user_role(user) in ("admin", "developer", "business owner", "business_owner", "owner", "analyst", "member")
 
 def can_manage_keys(user) -> bool:
     """
@@ -169,6 +175,8 @@ def has_capability(user, capability: str) -> bool:
         "developer": ROLE_CAPABILITIES.get("Developer", set()),
         "business owner": ROLE_CAPABILITIES.get("Business Owner", set()),
         "business_owner": ROLE_CAPABILITIES.get("Business Owner", set()),
+        "analyst": ROLE_CAPABILITIES.get("Analyst", set()),
+        "member": ROLE_CAPABILITIES.get("Member", set()),
         "viewer": ROLE_CAPABILITIES.get("Viewer", set()),
     }
     return capability in role_caps_map.get(role, set())
