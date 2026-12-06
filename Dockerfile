@@ -1,5 +1,14 @@
 # syntax=docker/dockerfile:1
 
+FROM node:20-slim AS widget-builder
+
+WORKDIR /frontend
+COPY package.json package-lock.json tsconfig.json postcss.config.mjs vite.widget.config.ts ./
+RUN npm ci --ignore-scripts
+COPY src/ ./src/
+RUN npx vite build --config vite.widget.config.ts
+
+
 FROM python:3.11-slim AS builder
 
 RUN apt-get update \
@@ -25,6 +34,7 @@ WORKDIR /app
 
 COPY --from=builder /opt/venv /opt/venv
 COPY --chown=appuser:appuser backend/ /app/backend/
+COPY --from=widget-builder --chown=appuser:appuser /frontend/dist/widget.js /app/backend/static/widget.js
 
 RUN mkdir -p /home/appuser/.cache/huggingface \
     && chown -R appuser:appuser /home/appuser/.cache /app
@@ -37,4 +47,4 @@ ENV PATH="/opt/venv/bin:$PATH" \
 
 EXPOSE 8000
 
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*"]

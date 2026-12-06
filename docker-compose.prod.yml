@@ -1,7 +1,7 @@
 services:
   api:
     build: .
-    command: sh -c "python backend/scripts/migrate.py upgrade && uvicorn backend.main:app --host 0.0.0.0 --port 8000"
+    command: sh -c "python backend/scripts/migrate.py upgrade && uvicorn backend.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*"
     ports:
       - "8000:8000"
     restart: unless-stopped

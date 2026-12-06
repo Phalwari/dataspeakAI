@@ -1178,6 +1178,31 @@ def widget_chat_endpoint(
     return process_widget_chat(req, request, db)
 
 
+def _resolve_public_api_origin(request: Request) -> str:
+    """Resolve external HTTPS-safe API origin behind reverse proxies."""
+    explicit_public = os.getenv("PUBLIC_API_URL", "").strip().rstrip("/")
+    if explicit_public:
+        return explicit_public
+
+    proto_hdr = request.headers.get("x-forwarded-proto", "")
+    forwarded_scheme = proto_hdr.split(",")[0].strip().lower() if proto_hdr else ""
+    scheme = forwarded_scheme if forwarded_scheme in {"http", "https"} else (request.url.scheme or "http").lower()
+
+    raw_host = (
+        request.headers.get("x-forwarded-host")
+        or request.headers.get("host")
+        or request.url.netloc
+        or "localhost:8000"
+    )
+    host = raw_host.split(",")[0].strip()
+
+    is_local_host = host.lower().startswith(("localhost", "127.0.0.1", "[::1]"))
+    if os.getenv("ENVIRONMENT", "development").strip().lower() == "production" and not is_local_host:
+        scheme = "https"
+
+    return f"{scheme}://{host}"
+
+
 @router.get("/embed/{public_key}", response_class=HTMLResponse)
 def get_widget_embed_page(public_key: str, request: Request, db: Session = Depends(get_db)):
     """
@@ -1220,7 +1245,7 @@ def get_widget_embed_page(public_key: str, request: Request, db: Session = Depen
         denied_res.headers["Content-Security-Policy"] = "frame-ancestors 'none';"
         return denied_res
 
-    api_origin = str(request.base_url).rstrip("/")
+    api_origin = _resolve_public_api_origin(request)
     ancestors_str = f"'self' {' '.join(valid_origins)}"
     html_content = f"""<!DOCTYPE html>
 <html lang="en">

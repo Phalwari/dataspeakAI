@@ -430,3 +430,58 @@ def test_chat_streaming_static_fallback_emits_engine_trace_in_done_event(in_memo
     assert done_frames
     assert done_frames[-1].get("engine_trace") is not None
     assert done_frames[-1]["engine_trace"]["route_type"] == "rag"
+
+
+# ---------------------------------------------------------------------------
+# Task 3: Multi-Stage Docker Widget Bundle & Proxy-Aware HTTPS /embed
+# ---------------------------------------------------------------------------
+
+
+def test_widget_embed_page_uses_https_from_forwarded_proto_chain(in_memory_db, monkeypatch):
+    from fastapi import Request
+    from routers.widget import get_widget_embed_page
+
+    monkeypatch.delenv("PUBLIC_API_URL", raising=False)
+    tenant = models.Tenant(name="EmbedCo")
+    in_memory_db.add(tenant)
+    in_memory_db.flush()
+    wk = models.WidgetKey(
+        tenant_id=tenant.id,
+        name="Embed Key",
+        public_key="pk_live_embed_test_12345",
+        allowed_origins=["https://dataspeak-ai.vercel.app"],
+        enabled=True,
+    )
+    in_memory_db.add(wk)
+    in_memory_db.commit()
+
+    scope = {
+        "type": "http",
+        "scheme": "http",
+        "server": ("13.237.205.10.sslip.io", 8000),
+        "path": "/embed/pk_live_embed_test_12345",
+        "headers": [
+            (b"host", b"13.237.205.10.sslip.io"),
+            (b"x-forwarded-proto", b"https, http"),
+            (b"x-forwarded-host", b"13.237.205.10.sslip.io"),
+        ],
+    }
+    req = Request(scope)
+    resp = get_widget_embed_page("pk_live_embed_test_12345", req, in_memory_db)
+    body = resp.body.decode("utf-8")
+    assert 'src="https://13.237.205.10.sslip.io/widget.js"' in body
+    assert 'data-api="https://13.237.205.10.sslip.io"' in body
+    assert "http://13.237.205.10.sslip.io/widget.js" not in body
+
+    # Production environment without X-Forwarded-Proto on non-localhost host also upgrades to https
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    scope_no_hdr = {
+        "type": "http",
+        "scheme": "http",
+        "server": ("13.237.205.10.sslip.io", 8000),
+        "path": "/embed/pk_live_embed_test_12345",
+        "headers": [(b"host", b"13.237.205.10.sslip.io")],
+    }
+    resp_prod = get_widget_embed_page("pk_live_embed_test_12345", Request(scope_no_hdr), in_memory_db)
+    body_prod = resp_prod.body.decode("utf-8")
+    assert 'src="https://13.237.205.10.sslip.io/widget.js"' in body_prod
