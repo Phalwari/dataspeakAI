@@ -291,3 +291,143 @@ def test_run_core_evals_offline_gate_and_cwd_independence():
         assert evaluate_gates(summary, tier="ci-offline") == []
     finally:
         db.close()
+
+
+def test_run_live_e2e_covers_sql_mongo_rag_hybrid_and_gates(monkeypatch):
+    from scripts.run_core_evals import evaluate_gates, run_live_e2e
+    from database import SessionLocal
+    from services.hybrid_agent_service import HybridAgentOrchestrator, HybridAgentResult, HybridAgentStep
+    from services.llm_generation_service import llm_gateway
+    from services.sql_agent import SQLAgent
+    import services.mongo_query as mongo_mod
+
+    monkeypatch.setenv("GEMINI_API_KEY", "dummy-live-e2e-test-key")
+
+    monkeypatch.setattr(
+        SQLAgent,
+        "run",
+        lambda self, db_conn, user_question, **kwargs: {
+            "sql": "SELECT SUM(total_amount) FROM invoices",
+            "answer": "The total invoiced amount is 148000.0.",
+        },
+    )
+    monkeypatch.setattr(
+        mongo_mod,
+        "generate_mongo_query",
+        lambda *args, **kwargs: {
+            "plan": {"collection": "product_events", "pipeline": [{"$count": "cnt"}]}
+        },
+    )
+    monkeypatch.setattr(
+        llm_gateway,
+        "generate_sync",
+        lambda *args, **kwargs: "Enterprise Gold SLA guarantees 99.95% uptime with 25% credit.",
+    )
+    monkeypatch.setattr(
+        HybridAgentOrchestrator,
+        "run",
+        lambda self, **kwargs: HybridAgentResult(
+            steps=[
+                HybridAgentStep(
+                    step=1,
+                    tool="search_knowledge_base",
+                    status="completed",
+                    summary="Retrieved SLA policy",
+                    duration_ms=5.0,
+                )
+            ],
+            retrieved_chunks=[
+                {
+                    "document_name": "2026_Enterprise_SLA_Policy.pdf",
+                    "text": "Enterprise Gold SLA guarantees 99.95% uptime and 25% credit.",
+                }
+            ],
+            structured_evidence_chunks=[],
+            synthesis_prompt="",
+            fallback_answer="Enterprise Gold SLA guarantees 99.95% uptime with 25% credit.",
+        ),
+    )
+
+    from services.citation_service import CitationService
+    monkeypatch.setattr(
+        CitationService,
+        "verify_grounding",
+        lambda self, **kwargs: {"grounding_status": "supported", "citations": []},
+    )
+
+    db = SessionLocal()
+    try:
+        summary = run_live_e2e(db, max_per_category=1)
+        assert summary["tier"] == "live-e2e"
+        assert summary["sql_total"] == 1
+        assert summary["mongo_total"] == 1
+        assert summary["rag_live_total"] == 1
+        assert summary["hybrid_total"] == 1
+        assert summary["hybrid_success_rate"] == 1.0
+        assert summary["faithfulness"] >= 0.8
+        assert "live_fast_path_p50_ms" in summary
+        assert "live_fast_path_p95_ms" in summary
+        assert "live_hybrid_p50_ms" in summary
+        assert "live_hybrid_p95_ms" in summary
+        assert evaluate_gates(summary, tier="live-e2e") == []
+    finally:
+        db.close()
+
+
+def test_verify_grounding_handles_string_structured_chunk_id():
+    from services.citation_service import CitationService
+
+    class _DummyEmbed:
+        def embed_documents(self, texts):
+            return [[1.0, 0.0] for _ in texts]
+
+    res = CitationService().verify_grounding(
+        response_text="Total revenue is 148000.",
+        retrieved_chunks=[
+            {
+                "id": "sql_step_1",
+                "content": "Total revenue is 148000.",
+                "metadata": {"source": "cloudpulse_billing", "chunk_id": "sql_step_1"},
+            }
+        ],
+        embedding_model=_DummyEmbed(),
+    )
+    assert res["grounding_status"] == "supported"
+    assert res["citations"]
+    assert res["citations"][0].chunk_id is None
+
+
+def test_verify_grounding_pairs_markdown_table_headers_with_rows():
+    from services.citation_service import CitationService
+
+    class _HeaderAwareEmbed:
+        def embed_documents(self, texts):
+            vecs = []
+            for t in texts:
+                low = t.lower()
+                if "sev1 response" in low and "growth" in low and "60 minutes" in low:
+                    vecs.append([1.0, 0.0])
+                else:
+                    vecs.append([0.0, 1.0])
+            return vecs
+
+    res = CitationService().verify_grounding(
+        response_text="Growth Pro has a 60 minutes SEV1 response time.",
+        retrieved_chunks=[
+            {
+                "id": 1,
+                "content": (
+                    "Tier | Uptime Target | SEV1 Response | Monthly Credit\n"
+                    "ENTERPRISE | 99.95% | 15 minutes | 15%\n"
+                    "GROWTH | 99.90% | 60 minutes | 10%"
+                ),
+                "metadata": {"source": "2026_Enterprise_SLA_Policy.pdf"},
+            }
+        ],
+        embedding_model=_HeaderAwareEmbed(),
+    )
+    assert res["grounding_status"] == "supported"
+    assert res["contradicted_claims"] == []
+
+
+

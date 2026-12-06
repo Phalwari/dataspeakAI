@@ -44,3 +44,4 @@ qa_app.db
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
 data/sqlite_dbs/ce_testbed/
+backend/data/sqlite_dbs/ce_testbed/

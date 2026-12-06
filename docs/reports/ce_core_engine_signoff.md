@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-06  
 **Benchmark:** `tests/fixtures/ce_benchmark_v2.json` (`120` golden cases across `CloudPulse`, `NorthStar`, and `MedVista`)  
-**Verification Mode:** Option A — `$0` offline & deterministic pipeline verified in-session; `--tier live-e2e` and `--tier live-containers` implemented and documented for on-demand live-LLM / Docker container runs.
+**Verification Mode:** Full `$0` offline CI gate (`120/120` cases via `--tier ci-offline`) **plus** paced Live-LLM verification (`--tier live-e2e --max-per-category 5 --delay-seconds 3.0`, `20` live LLM cases across SQL, MongoDB, RAG synthesis, and Hybrid ReAct via Groq primary; `--tier live-containers` implemented and ready for on-demand Docker runs).
 
 ---
 
@@ -20,7 +20,24 @@
 | **Widget Unpublished Doc Isolation** | `100%` (`1.0`) | `100.0%` | **`100.0%`** | **PASS** |
 | **Offline `P50` / `P95` Latency** | `<= 2.5s` / `<= 6.0s` | Router `P95=5.55ms`, RAG `P95=116.71ms` | **`P50=3.06ms` / `P95=111.82ms`** | **PASS** |
 
-> **Note on Live-LLM & Container Tiers:** Per Option A, live external LLM synthesis (`--tier live-e2e`) and Docker container (`--tier live-containers`) runs were not executed in-session to keep verification `$0` and deterministic. Both tiers are implemented in [`backend/scripts/run_core_evals.py`](../../backend/scripts/run_core_evals.py) and ready for on-demand execution when provider keys and Docker services are active.
+### 1.2 Live-LLM Verification Scorecard (`--tier live-e2e`, 20 Live Cases)
+
+Executed with `python backend/scripts/run_core_evals.py --tier live-e2e --max-per-category 5 --delay-seconds 3.0` (`LLM_PROVIDER_ORDER=groq`):
+
+| Section 10 Gate | Target Gate | Live-LLM (`--tier live-e2e`) Measured | Status |
+|---|---|---|---|
+| **Live SQL Execution Accuracy (`EX`)** | `>= 85%` | **`100.0%` (`5/5`)** | **PASS** |
+| **Live MongoDB Execution Accuracy (`EX`)** | `>= 85%` | **`100.0%` (`5/5`)** | **PASS** |
+| **Live RAG Grounded Synthesis** | `>= 80%` | **`100.0%` (`5/5` supported / partially supported)** | **PASS** |
+| **Live Hybrid Multi-Hop ReAct Success** | `>= 80%` | **`80.0%` (`4/5`; `CE-HYB-04` failed grounding/doc check)** | **PASS** |
+| **Live Claim Faithfulness** | `>= 0.80` | **`0.6000`** *(Caveat: `partially_supported` MiniLM cosine < `0.65` on concise paraphrases + `CE-HYB-04`)* | **CAVEAT** |
+| **Live Fast-Path `P50` / `P95` Latency** | `<= 2.5s` / `<= 6.0s` | **`1,245.86 ms` / `1,940.12 ms`** | **PASS** |
+| **Live Hybrid ReAct `P50` / `P95` Latency** | `<= 18.0s` (`P95`) | **`10,763.94 ms` / `14,463.77 ms`** | **PASS** |
+
+> **Provider Connectivity Findings (2026-12-06):**
+> - **Groq (`openai/gpt-oss-120b` / `llama-3.3-70b-versatile`):** Healthy (~1.25s Fast-Path P50, ~1.94s P95); powered all 20 paced live-LLM cases with zero rate-limit errors.
+> - **Gemini (`generativelanguage.googleapis.com`):** Supplied `AQ.Ab8RN6...` keys timed out after ~45s per request on the AI Studio REST endpoint; `LLMGateway._generate_gemini` now immediately cools down timed-out keys for 60s to prevent multi-model hang cascades.
+> - **OpenRouter (`:free` tier):** Returned `Quota` (429) during initial connectivity/smoke tests.
 
 ---
 

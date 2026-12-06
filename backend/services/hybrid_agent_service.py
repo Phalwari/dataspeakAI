@@ -27,6 +27,7 @@ _TOOL_DESCRIPTIONS = """Available tools (respond with ONE JSON object only):
    {"action": "tool", "tool": "search_knowledge_base", "args": {"query": "<search query>", "top_k": 5}, "thought": "<why>"}
 2. query_structured_source: Query a connected SQL or MongoDB database using natural language.
    {"action": "tool", "tool": "query_structured_source", "args": {"question": "<natural language data question>", "database_id": null}, "thought": "<why>"}
+   Note: "database_id" must be an integer ID or null (never a database name string).
 3. lookup_glossary_and_joins: Look up approved business glossary terms, formulas, and governed table joins.
    {"action": "tool", "tool": "lookup_glossary_and_joins", "args": {"terms": ["<term1>"], "database_id": null}, "thought": "<why>"}
 4. check_column_enum_values: Inspect non-PII sample/enum values for a specific table column.
@@ -109,6 +110,48 @@ def _normalize_tool_args(value: Any) -> Any:
 def _canonical_tool_key(tool_name: str, args: Dict[str, Any]) -> str:
     normalized = _normalize_tool_args(args or {})
     return f"{(tool_name or '').strip().lower()}:{json.dumps(normalized, sort_keys=True, separators=(',', ':'), default=str)}"
+
+
+def _coerce_tool_args(
+    tool_name: str,
+    raw_args: Dict[str, Any],
+    conns: List[models.DatabaseConnection],
+) -> Dict[str, Any]:
+    """Coerce common LLM argument drift (query<->question, string database_id) before validation."""
+    args = dict(raw_args or {})
+    if tool_name == "query_structured_source":
+        if not args.get("question") and args.get("query"):
+            args["question"] = args.pop("query")
+    elif tool_name == "search_knowledge_base":
+        if not args.get("query") and args.get("question"):
+            args["query"] = args.pop("question")
+    elif tool_name == "lookup_glossary_and_joins":
+        if isinstance(args.get("terms"), str):
+            args["terms"] = [args["terms"]]
+
+    if tool_name in ("query_structured_source", "lookup_glossary_and_joins", "check_column_enum_values") and "database_id" in args:
+        val = args.get("database_id")
+        if val is not None and not isinstance(val, int):
+            if isinstance(val, bool):
+                args["database_id"] = None
+            else:
+                s = str(val).strip()
+                if s.lower() in ("", "null", "none"):
+                    args["database_id"] = None
+                else:
+                    m = re.match(r"^(\d+)(?:\s*[:(]|$)", s)
+                    if m:
+                        args["database_id"] = int(m.group(1))
+                    else:
+                        s_low = s.lower()
+                        matched_id = None
+                        for c in conns:
+                            cname = (getattr(c, "name", None) or "").lower()
+                            if cname and (cname == s_low or s_low in cname or cname in s_low):
+                                matched_id = c.id
+                                break
+                        args["database_id"] = matched_id
+    return args
 
 
 def _resolve_authorized_databases(
@@ -693,15 +736,16 @@ class HybridAgentOrchestrator:
                 truncation_reason = "invalid_tool_args"
                 break
 
+            coerced_args = _coerce_tool_args(tool_name, raw_args, conns)
             try:
                 if tool_name == "search_knowledge_base":
-                    parsed_args = SearchKnowledgeBaseArgs(**raw_args)
+                    parsed_args = SearchKnowledgeBaseArgs(**coerced_args)
                 elif tool_name == "query_structured_source":
-                    parsed_args = QueryStructuredSourceArgs(**raw_args)
+                    parsed_args = QueryStructuredSourceArgs(**coerced_args)
                 elif tool_name == "lookup_glossary_and_joins":
-                    parsed_args = LookupGlossaryAndJoinsArgs(**raw_args)
+                    parsed_args = LookupGlossaryAndJoinsArgs(**coerced_args)
                 elif tool_name == "check_column_enum_values":
-                    parsed_args = CheckColumnEnumValuesArgs(**raw_args)
+                    parsed_args = CheckColumnEnumValuesArgs(**coerced_args)
                 else:
                     truncated = True
                     truncation_reason = f"unknown_tool:{tool_name}"

@@ -458,6 +458,10 @@ class LLMGateway:
                     except Exception as ex:
                         last_err = _classify_failure(ex)
                         logger.warning("provider=gemini category=%s duration_ms=%d", last_err.category, int((time.time() - start_time) * 1000))
+                        if last_err.category == "Timeout":
+                            _key_cooldowns[key] = time.time() + 60.0
+                            llm_metrics.record_key_cooldown(masked, "gemini", 60.0)
+                            break
                         if last_err.category == "InvalidResponse":
                             break
                         continue

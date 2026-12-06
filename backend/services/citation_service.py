@@ -95,6 +95,16 @@ def extract_numbers_and_dates(text: str) -> Set[str]:
     return tokens
 
 
+def _safe_int_chunk_id(val: Any) -> Optional[int]:
+    if isinstance(val, bool) or val is None:
+        return None
+    if isinstance(val, int):
+        return val
+    if isinstance(val, str) and val.strip().isdigit():
+        return int(val.strip())
+    return None
+
+
 def has_negation(text: str) -> bool:
     """Checks whether the text contains explicit negation tokens."""
     words = set(re.findall(r'\b\w+\b', text.lower()))
@@ -354,7 +364,7 @@ class CitationService:
         verifies numerical and negation constraints, and constructs verifiable citation metadata.
         Honors unverified states and never produces positive confidence on embedding failures.
         """
-        actual_text = answer or response_text or ""
+        actual_text = re.sub(r"[\u00a0\u202f]", " ", answer or response_text or "")
         chunks = list(retrieved_chunks or []) + self._format_structured_evidence_chunks(structured_evidence)
         # Match atomic claims to passages, not a long chapter embedding. Keep
         # whole contexts too for claims that legitimately span several sentences.
@@ -362,7 +372,17 @@ class CitationService:
         for chunk in chunks:
             evidence = chunk.get("evidence_content") or chunk.get("content", "")
             candidates.append({**chunk, "content": evidence})
-            passages = [*re.split(r'\n\s*\n', evidence), *re.split(r'(?<=[.!?])\s+|\n+', evidence)]
+            lines = [ln.strip() for ln in evidence.splitlines() if ln.strip()]
+            table_header = next(
+                (ln for ln in lines if "|" in ln and re.search(r"[A-Za-z]", ln)),
+                None,
+            )
+            paired_rows = []
+            if table_header:
+                for ln in lines:
+                    if "|" in ln and ln != table_header and not re.fullmatch(r"[\s|:\-]+", ln):
+                        paired_rows.append(f"{table_header}\n{ln}")
+            passages = [*paired_rows, *re.split(r'\n\s*\n', evidence), *re.split(r'(?<=[.!?])\s+|\n+', evidence)]
             for passage in dict.fromkeys(p.strip() for p in passages if len(p.strip()) > 12):
                 if len(candidates) >= 256:
                     break
@@ -406,7 +426,7 @@ class CitationService:
                     retrieval_similarity=ret_sim,
                     claim_support_score=0.0,
                     document_id=meta.get("document_id"),
-                    chunk_id=meta.get("chunk_id") or c.get("id"),
+                    chunk_id=_safe_int_chunk_id(meta.get("chunk_id") or c.get("id")),
                     document_version=meta.get("version", 1),
                     grounding_status=schemas.GroundingStatus.NO_CLAIMS.value,
                     is_grounded=False
@@ -496,7 +516,7 @@ class CitationService:
                     retrieval_similarity=ret_sim,
                     claim_support_score=0.0,
                     document_id=meta.get("document_id"),
-                    chunk_id=meta.get("chunk_id") or c.get("id"),
+                    chunk_id=_safe_int_chunk_id(meta.get("chunk_id") or c.get("id")),
                     document_version=meta.get("version", 1),
                     grounding_status=schemas.GroundingStatus.UNVERIFIED.value,
                     grounding_score=0.0,
@@ -539,8 +559,14 @@ class CitationService:
                 if valid and sim > best_valid_score:
                     best_valid_score, best_valid_idx = sim, ch_idx
 
-            if best_valid_idx >= 0 and best_valid_score >= self.threshold:
-                best_score, best_chunk_idx = best_valid_score, best_valid_idx
+            if best_valid_idx >= 0:
+                if best_valid_score >= self.threshold:
+                    best_score, best_chunk_idx = best_valid_score, best_valid_idx
+                elif best_chunk_idx >= 0:
+                    best_ev = chunks[best_chunk_idx].get("evidence_content") or chunks[best_chunk_idx].get("content", "")
+                    best_ok, _ = verify_numerical_and_negation(claim_text, best_ev)
+                    if not best_ok:
+                        best_score, best_chunk_idx = best_valid_score, best_valid_idx
 
             matched_chunk = chunks[best_chunk_idx] if best_chunk_idx >= 0 else {}
             chunk_content = matched_chunk.get("evidence_content") or matched_chunk.get("content", "")
@@ -611,7 +637,7 @@ class CitationService:
                 claim_support_score=round(hit_score, 3),
                 grounding_score=round(hit_score, 3),
                 document_id=meta.get("document_id"),
-                chunk_id=meta.get("chunk_id") or ch.get("id"),
+                chunk_id=_safe_int_chunk_id(meta.get("chunk_id") or ch.get("id")),
                 document_version=meta.get("version", 1),
                 grounding_status=schemas.GroundingStatus.SUPPORTED.value if hit_score >= self.threshold else schemas.GroundingStatus.PARTIALLY_SUPPORTED.value,
                 is_grounded=True
@@ -633,7 +659,7 @@ class CitationService:
                     claim_support_score=0.0,
                     grounding_score=0.0,
                     document_id=meta.get("document_id"),
-                    chunk_id=meta.get("chunk_id") or ch.get("id"),
+                    chunk_id=_safe_int_chunk_id(meta.get("chunk_id") or ch.get("id")),
                     document_version=meta.get("version", 1),
                     grounding_status=schemas.GroundingStatus.UNSUPPORTED.value,
                     is_grounded=False

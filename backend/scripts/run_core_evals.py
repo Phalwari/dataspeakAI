@@ -78,6 +78,11 @@ def evaluate_gates(summary: Dict[str, Any], tier: str = "ci-offline") -> List[st
             failures.append("faithfulness missing (expected >= 0.8000)")
         elif float(faith) < 0.80:
             failures.append(f"faithfulness={faith:.4f} < gate 0.8000")
+        hyb = summary.get("hybrid_success_rate")
+        if hyb is None:
+            failures.append("hybrid_success_rate missing (expected >= 0.8000)")
+        elif float(hyb) < 0.80:
+            failures.append(f"hybrid_success_rate={hyb:.4f} < gate 0.8000")
     return failures
 
 
@@ -197,14 +202,14 @@ def run_ci_offline(db, benchmark_path: Path = BENCHMARK_PATH) -> Dict[str, Any]:
     prev_sqlite_root = connection_factory.DEFAULT_SQLITE_ROOT
     resolved_benchmark = Path(benchmark_path).resolve()
     os.chdir(BACKEND_DIR)
-    connection_factory.DEFAULT_SQLITE_ROOT = (BACKEND_DIR / "data" / "sqlite_dbs").resolve()
+    connection_factory.DEFAULT_SQLITE_ROOT = (REPO_ROOT / "data" / "sqlite_dbs").resolve()
     try:
         Base.metadata.create_all(bind=engine)
         seed_enterprise_tenants(
             db=db,
             mode="local",
             reset=False,
-            data_dir=(BACKEND_DIR / "data" / "sqlite_dbs" / "ce_testbed").resolve(),
+            data_dir=(REPO_ROOT / "data" / "sqlite_dbs" / "ce_testbed").resolve(),
         )
 
         benchmark = json.loads(resolved_benchmark.read_text(encoding="utf-8"))
@@ -360,77 +365,266 @@ def run_ci_offline(db, benchmark_path: Path = BENCHMARK_PATH) -> Dict[str, Any]:
         os.chdir(prev_cwd)
 
 
-def run_live_e2e(db, benchmark_path: Path = BENCHMARK_PATH) -> Dict[str, Any]:
-    """Run live-LLM evaluation across ce_benchmark_v2.json using SQLAgent, mongo_query, and CitationService."""
-    os.chdir(BACKEND_DIR)
+def run_live_e2e(
+    db,
+    benchmark_path: Path = BENCHMARK_PATH,
+    max_per_category: Optional[int] = None,
+    delay_seconds: float = 0.0,
+) -> Dict[str, Any]:
+    """Run live-LLM evaluation across ce_benchmark_v2.json (SQL, MongoDB, RAG synthesis, Hybrid ReAct)."""
     has_key = any(
         bool(os.getenv(k))
         for k in ("GEMINI_API_KEY", "GEMINI_API_KEYS", "GROQ_API_KEY", "GROQ_API_KEYS", "OPENROUTER_API_KEY", "OPENROUTER_API_KEYS")
     )
     if not has_key:
         raise RuntimeError("No live LLM API keys configured in environment for --tier live-e2e.")
-    Base.metadata.create_all(bind=engine)
-    seed_enterprise_tenants(db=db, mode="local", reset=False)
 
+    resolved_benchmark = Path(benchmark_path).resolve()
+    summary = run_ci_offline(db, benchmark_path=resolved_benchmark)
+
+    from routers.chat import get_embeddings
     from services.citation_service import CitationService
+    from services.hybrid_agent_service import HybridAgentOrchestrator
+    from services.llm_generation_service import llm_gateway
     from services.mongo_query import generate_mongo_query
     from services.sql_agent import SQLAgent
 
-    summary = run_ci_offline(db, benchmark_path=benchmark_path)
-    benchmark = json.loads(Path(benchmark_path).read_text(encoding="utf-8"))
-    tenant_map = _load_tenants(db)
+    try:
+        embed_model = get_embeddings()
+    except Exception:
+        embed_model = None
 
-    live_sql_pass = 0
-    live_sql_total = 0
-    live_mongo_pass = 0
-    live_mongo_total = 0
-    faith_scores: List[float] = []
+    benchmark = json.loads(resolved_benchmark.read_text(encoding="utf-8"))
 
-    for c in benchmark["cases"]:
-        t = tenant_map.get(c["tenant"])
-        if not t:
-            continue
-        gt = c.get("ground_truth") or {}
-        if c["category"] == "sql" and "expected_value" in gt:
-            db_conn = (
-                db.query(models.DatabaseConnection)
-                .filter(models.DatabaseConnection.tenant_id == t.id, models.DatabaseConnection.db_type != "mongodb")
-                .first()
-            )
-            if db_conn:
-                live_sql_total += 1
+    prev_cwd = Path.cwd()
+    prev_sqlite_root = connection_factory.DEFAULT_SQLITE_ROOT
+    os.chdir(BACKEND_DIR)
+    connection_factory.DEFAULT_SQLITE_ROOT = (REPO_ROOT / "data" / "sqlite_dbs").resolve()
+    try:
+        tenant_map = _load_tenants(db)
+
+        live_sql_pass = 0
+        live_sql_total = 0
+        live_mongo_pass = 0
+        live_mongo_total = 0
+        rag_live_total = 0
+        rag_live_supported = 0
+        live_hybrid_pass = 0
+        live_hybrid_total = 0
+        faith_scores: List[float] = []
+        fast_path_latencies_ms: List[float] = []
+        hybrid_latencies_ms: List[float] = []
+        live_failures: List[Dict[str, str]] = []
+        category_counts: Dict[str, int] = {}
+
+        for c in benchmark["cases"]:
+            cat = str(c.get("category") or "")
+            if cat not in ("sql", "mongodb", "rag", "hybrid"):
+                continue
+            if max_per_category is not None and category_counts.get(cat, 0) >= max_per_category:
+                continue
+            if delay_seconds > 0 and sum(category_counts.values()) > 0:
+                time.sleep(delay_seconds)
+            t = tenant_map.get(c["tenant"])
+            if not t:
+                continue
+            gt = c.get("ground_truth") or {}
+
+            if cat == "sql" and "expected_value" in gt:
+                db_conn = (
+                    db.query(models.DatabaseConnection)
+                    .filter(models.DatabaseConnection.tenant_id == t.id, models.DatabaseConnection.db_type != "mongodb")
+                    .first()
+                )
+                if db_conn:
+                    category_counts[cat] = category_counts.get(cat, 0) + 1
+                    live_sql_total += 1
+                    t0 = time.monotonic()
+                    try:
+                        agent_res = SQLAgent().run(db_conn, c["query"], db_session=db, tenant_id=t.id)
+                        sql_q = agent_res.get("sql")
+                        if sql_q:
+                            exec_res = execute_safe_sql(db_conn, sql_q, max_rows=100)
+                            rows = exec_res.get("rows") or []
+                            expected = gt.get("expected_rows", gt.get("expected_value"))
+                            sql_matched = compare_result_sets(rows, expected)
+                            if not sql_matched and len(rows) == 1 and not isinstance(expected, (list, tuple)) and rows[0]:
+                                first_k = next(iter(rows[0]))
+                                sql_matched = compare_result_sets([{first_k: rows[0][first_k]}], expected)
+                            if sql_matched:
+                                live_sql_pass += 1
+                            else:
+                                live_failures.append({"id": c["id"], "category": "sql", "reason": "result_set_mismatch"})
+                            sql_answer = str(agent_res.get("answer") or "").strip()
+                            if sql_answer:
+                                g = CitationService().verify_grounding(
+                                    response_text=sql_answer,
+                                    structured_evidence=[{"query": sql_q, "rows": rows}],
+                                    embedding_model=embed_model,
+                                )
+                                g_status = g.get("grounding_status") or g.get("status", "unverified")
+                                faith_scores.append(
+                                    1.0 if g_status == "supported"
+                                    else (max(0.5, float(g.get("claim_coverage_ratio") or 0.5)) if g_status == "partially_supported" else 0.0)
+                                )
+                        else:
+                            live_failures.append({"id": c["id"], "category": "sql", "reason": str(agent_res.get("error") or "no_sql_generated")[:120]})
+                    except Exception as exc:
+                        live_failures.append({"id": c["id"], "category": "sql", "reason": f"{type(exc).__name__}: {str(exc)[:100]}"})
+                    fast_path_latencies_ms.append(round((time.monotonic() - t0) * 1000.0, 2))
+
+            elif cat == "mongodb" and "expected_value" in gt:
+                mongo_conn = (
+                    db.query(models.DatabaseConnection)
+                    .filter(models.DatabaseConnection.tenant_id == t.id, models.DatabaseConnection.db_type == "mongodb")
+                    .first()
+                )
+                if mongo_conn:
+                    category_counts[cat] = category_counts.get(cat, 0) + 1
+                    live_mongo_total += 1
+                    t0 = time.monotonic()
+                    try:
+                        m_plan = generate_mongo_query(mongo_conn, c["query"], db_session=db, tenant_id=t.id)
+                        if m_plan.get("plan"):
+                            exec_res = execute_mongo_query(mongo_conn, m_plan["plan"])
+                            if compare_result_sets(exec_res.get("rows") or [], gt.get("expected_rows", gt.get("expected_value"))):
+                                live_mongo_pass += 1
+                            else:
+                                live_failures.append({"id": c["id"], "category": "mongodb", "reason": "result_set_mismatch"})
+                        else:
+                            live_failures.append({"id": c["id"], "category": "mongodb", "reason": str(m_plan.get("error") or "no_plan_generated")[:120]})
+                    except Exception as exc:
+                        live_failures.append({"id": c["id"], "category": "mongodb", "reason": f"{type(exc).__name__}: {str(exc)[:100]}"})
+                    fast_path_latencies_ms.append(round((time.monotonic() - t0) * 1000.0, 2))
+
+            elif cat == "rag":
+                category_counts[cat] = category_counts.get(cat, 0) + 1
+                rag_live_total += 1
+                t0 = time.monotonic()
                 try:
-                    agent_res = SQLAgent(db_conn, db_session=db, tenant_id=t.id).run(c["query"])
-                    sql_q = agent_res.get("sql")
-                    if sql_q:
-                        exec_res = execute_safe_sql(db_conn, sql_q, max_rows=100)
-                        rows = exec_res.get("rows") or []
-                        if compare_result_sets(rows, gt.get("expected_rows", gt.get("expected_value"))):
-                            live_sql_pass += 1
+                    chunks = retrieve_rag_chunks(c["query"], t.id, db, top_k=5)
+                    evidence_lines = []
+                    for idx, ch in enumerate(chunks, 1):
+                        doc_name = ch.get("document_name") or ch.get("filename") or (ch.get("metadata") or {}).get("source") or "document"
+                        excerpt = sanitize_evidence_text(str(ch.get("text") or ch.get("content") or ""))
+                        evidence_lines.append(f"[{idx}] ({doc_name}) {excerpt[:800]}")
+                    rag_prompt = (
+                        "Answer the question concisely and strictly using only the facts and numbers in the provided evidence excerpts. "
+                        "Use the exact wording, labels, and numbers from the excerpts so every factual claim is directly verifiable. "
+                        "Do not extrapolate beyond the excerpts.\n\n"
+                        f"Question: {c['query']}\n\n"
+                        "Evidence:\n" + ("\n".join(evidence_lines) if evidence_lines else "(no evidence retrieved)")
+                    )
+                    answer = str(
+                        llm_gateway.generate_sync(prompt=rag_prompt, tenant_id=t.id, purpose="rag_chat") or ""
+                    ).strip()
+                    if not answer or answer.startswith("Sorry, all AI providers"):
+                        faith_scores.append(0.0)
+                        live_failures.append({"id": c["id"], "category": "rag", "reason": "provider_unavailable"})
+                    else:
                         g = CitationService().verify_grounding(
-                            response_text=str(agent_res.get("answer") or ""),
-                            structured_evidence=[{"query": sql_q, "rows": rows}],
+                            response_text=answer,
+                            retrieved_chunks=chunks,
+                            embedding_model=embed_model,
                         )
                         g_status = g.get("grounding_status") or g.get("status", "unverified")
-                        faith_scores.append(1.0 if g_status == "supported" else (0.5 if g_status == "partially_supported" else 0.0))
-                except Exception:
-                    pass
-        elif c["category"] == "mongodb" and "expected_value" in gt:
-            mongo_conn = (
-                db.query(models.DatabaseConnection)
-                .filter(models.DatabaseConnection.tenant_id == t.id, models.DatabaseConnection.db_type == "mongodb")
-                .first()
-            )
-            if mongo_conn:
-                live_mongo_total += 1
+                        if g_status in ("supported", "partially_supported"):
+                            rag_live_supported += 1
+                        else:
+                            live_failures.append({"id": c["id"], "category": "rag", "reason": f"grounding_{g_status}"})
+                        faith_scores.append(
+                            1.0 if g_status == "supported"
+                            else (max(0.5, float(g.get("claim_coverage_ratio") or 0.5)) if g_status == "partially_supported" else 0.0)
+                        )
+                except Exception as exc:
+                    faith_scores.append(0.0)
+                    live_failures.append({"id": c["id"], "category": "rag", "reason": f"{type(exc).__name__}: {str(exc)[:100]}"})
+                fast_path_latencies_ms.append(round((time.monotonic() - t0) * 1000.0, 2))
+
+            elif cat == "hybrid":
+                category_counts[cat] = category_counts.get(cat, 0) + 1
+                live_hybrid_total += 1
+                t0 = time.monotonic()
                 try:
-                    m_plan = generate_mongo_query(mongo_conn, c["query"], db_session=db, tenant_id=t.id)
-                    if m_plan.get("plan"):
-                        exec_res = execute_mongo_query(mongo_conn, m_plan["plan"])
-                        if compare_result_sets(exec_res.get("rows") or [], gt.get("expected_rows", gt.get("expected_value"))):
-                            live_mongo_pass += 1
-                except Exception:
-                    pass
+                    user = None
+                    if c.get("user_email"):
+                        user = (
+                            db.query(models.User)
+                            .filter(models.User.tenant_id == t.id, models.User.email == c["user_email"])
+                            .first()
+                        )
+                    if user is None:
+                        user = db.query(models.User).filter(models.User.tenant_id == t.id).first()
+
+                    agent_res = HybridAgentOrchestrator().run(
+                        query=c["query"],
+                        tenant_id=t.id,
+                        db=db,
+                        current_user=user,
+                    )
+                    if agent_res.fallback_answer:
+                        answer = str(agent_res.fallback_answer).strip()
+                    elif agent_res.synthesis_prompt:
+                        answer = str(
+                            llm_gateway.generate_sync(
+                                prompt=agent_res.synthesis_prompt,
+                                tenant_id=t.id,
+                                purpose="hybrid_chat",
+                            ) or ""
+                        ).strip()
+                    else:
+                        answer = ""
+
+                    combined_chunks = list(agent_res.retrieved_chunks or []) + list(agent_res.structured_evidence_chunks or [])
+                    if not answer or answer.startswith("Sorry, all AI providers"):
+                        faith_scores.append(0.0)
+                        live_failures.append({"id": c["id"], "category": "hybrid", "reason": "provider_unavailable"})
+                    else:
+                        g = CitationService().verify_grounding(
+                            response_text=answer,
+                            retrieved_chunks=combined_chunks,
+                            embedding_model=embed_model,
+                        )
+                        g_status = g.get("grounding_status") or g.get("status", "unverified")
+                        faith_scores.append(
+                            1.0 if g_status == "supported"
+                            else (max(0.5, float(g.get("claim_coverage_ratio") or 0.5)) if g_status == "partially_supported" else 0.0)
+                        )
+
+                        expected_docs = [str(d).lower() for d in (gt.get("expected_doc_names") or [])]
+                        doc_matched = True
+                        if c.get("subcategory") == "postgres_to_mongo":
+                            doc_matched = len(agent_res.sql_results) >= 1
+                        elif expected_docs:
+                            retrieved_names = {
+                                str(ch.get("document_name") or ch.get("filename") or (ch.get("metadata") or {}).get("source") or "").lower()
+                                for ch in (agent_res.retrieved_chunks or [])
+                            }
+                            doc_matched = any(
+                                exp in rname or rname in exp
+                                for exp in expected_docs
+                                for rname in retrieved_names
+                                if rname
+                            )
+
+                        if len(agent_res.steps) > 0 and g_status in ("supported", "partially_supported") and doc_matched:
+                            live_hybrid_pass += 1
+                        else:
+                            reason_parts = []
+                            if len(agent_res.steps) == 0:
+                                reason_parts.append("no_react_steps")
+                            if g_status not in ("supported", "partially_supported"):
+                                reason_parts.append(f"grounding_{g_status}")
+                            if not doc_matched:
+                                reason_parts.append("expected_doc_missing")
+                            live_failures.append({"id": c["id"], "category": "hybrid", "reason": ",".join(reason_parts) or "hybrid_failed"})
+                except Exception as exc:
+                    faith_scores.append(0.0)
+                    live_failures.append({"id": c["id"], "category": "hybrid", "reason": f"{type(exc).__name__}: {str(exc)[:100]}"})
+                hybrid_latencies_ms.append(round((time.monotonic() - t0) * 1000.0, 2))
+    finally:
+        os.chdir(prev_cwd)
+        connection_factory.DEFAULT_SQLITE_ROOT = prev_sqlite_root
 
     if live_sql_total:
         summary["sql_execution_accuracy"] = round(live_sql_pass / live_sql_total, 4)
@@ -440,17 +634,42 @@ def run_live_e2e(db, benchmark_path: Path = BENCHMARK_PATH) -> Dict[str, Any]:
         summary["mongo_execution_accuracy"] = round(live_mongo_pass / live_mongo_total, 4)
         summary["mongo_pass"] = live_mongo_pass
         summary["mongo_total"] = live_mongo_total
+    if rag_live_total:
+        summary["rag_live_total"] = rag_live_total
+        summary["rag_live_supported"] = rag_live_supported
+    if live_hybrid_total:
+        summary["hybrid_success_rate"] = round(live_hybrid_pass / live_hybrid_total, 4)
+        summary["hybrid_pass"] = live_hybrid_pass
+        summary["hybrid_total"] = live_hybrid_total
     if faith_scores:
         summary["faithfulness"] = round(statistics.mean(faith_scores), 4)
+    if fast_path_latencies_ms:
+        summary["live_fast_path_p50_ms"] = round(compute_percentile(fast_path_latencies_ms, 50), 2)
+        summary["live_fast_path_p95_ms"] = round(compute_percentile(fast_path_latencies_ms, 95), 2)
+    if hybrid_latencies_ms:
+        summary["live_hybrid_p50_ms"] = round(compute_percentile(hybrid_latencies_ms, 50), 2)
+        summary["live_hybrid_p95_ms"] = round(compute_percentile(hybrid_latencies_ms, 95), 2)
+    summary["live_failures"] = live_failures[:25]
     summary["tier"] = "live-e2e"
     return summary
 
 
-def run_live_containers(db, benchmark_path: Path = BENCHMARK_PATH) -> Dict[str, Any]:
+def run_live_containers(
+    db,
+    benchmark_path: Path = BENCHMARK_PATH,
+    max_per_category: Optional[int] = None,
+    delay_seconds: float = 0.0,
+) -> Dict[str, Any]:
     """Run live-container evaluation against Postgres, MySQL/MariaDB, MongoDB, Redis, and MinIO."""
+    resolved_benchmark = Path(benchmark_path).resolve()
     os.chdir(BACKEND_DIR)
     seed_enterprise_tenants(db=db, mode="live-containers", reset=False)
-    summary = run_live_e2e(db, benchmark_path=benchmark_path)
+    summary = run_live_e2e(
+        db,
+        benchmark_path=resolved_benchmark,
+        max_per_category=max_per_category,
+        delay_seconds=delay_seconds,
+    )
     summary["tier"] = "live-containers"
     return summary
 
@@ -459,6 +678,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Core Engine Evaluation Runner (CE-5)")
     parser.add_argument("--tier", choices=["ci-offline", "live-e2e", "live-containers"], default="ci-offline")
     parser.add_argument("--benchmark", type=Path, default=BENCHMARK_PATH)
+    parser.add_argument("--max-per-category", type=int, default=None)
+    parser.add_argument("--delay-seconds", type=float, default=0.0)
     parser.add_argument("--output-json", type=Path, default=None)
     parser.add_argument("--output-md", type=Path, default=None)
     parser.add_argument("--no-fail-on-gate", action="store_true")
@@ -469,9 +690,19 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.tier == "ci-offline":
             summary = run_ci_offline(db, benchmark_path=args.benchmark)
         elif args.tier == "live-e2e":
-            summary = run_live_e2e(db, benchmark_path=args.benchmark)
+            summary = run_live_e2e(
+                db,
+                benchmark_path=args.benchmark,
+                max_per_category=args.max_per_category,
+                delay_seconds=args.delay_seconds,
+            )
         else:
-            summary = run_live_containers(db, benchmark_path=args.benchmark)
+            summary = run_live_containers(
+                db,
+                benchmark_path=args.benchmark,
+                max_per_category=args.max_per_category,
+                delay_seconds=args.delay_seconds,
+            )
     finally:
         db.close()
 
