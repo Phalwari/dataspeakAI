@@ -217,3 +217,28 @@ def test_docker_compose_prod_forwards_core_engine_rollback_env_vars():
     for var in worker_vars:
         assert var in worker_env, f"docker-compose.prod.yml services.worker.environment must forward {var}"
 
+
+def test_docker_compose_prod_has_no_duplicate_yaml_keys():
+    class _StrictSafeLoader(yaml.SafeLoader):
+        pass
+
+    def _construct_mapping_no_dups(loader, node, deep=False):
+        mapping = {}
+        for key_node, value_node in node.value:
+            key = loader.construct_object(key_node, deep=deep)
+            if key in mapping:
+                raise ValueError(f"Duplicate YAML key detected: {key!r}")
+            mapping[key] = loader.construct_object(value_node, deep=deep)
+        return mapping
+
+    _StrictSafeLoader.add_constructor(
+        yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+        _construct_mapping_no_dups,
+    )
+
+    for fname in ("docker-compose.prod.yml", "docker-compose.yml"):
+        fpath = REPO_ROOT / fname
+        if fpath.is_file():
+            yaml.load(fpath.read_text(encoding="utf-8"), Loader=_StrictSafeLoader)
+
+
