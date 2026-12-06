@@ -1,9 +1,12 @@
 """Tests for $0 production demo seeding (Option A: Neon + MySQL + MongoDB Atlas + R2)."""
 from __future__ import annotations
 
+import json
 import os
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -17,8 +20,12 @@ from scripts.ce_demo_data.remote_loaders import (
     _convert_iso_dates,
     _read_sqlite_fixture,
     normalize_cloud_db_url,
+    populate_remote_mongodb,
 )
-from scripts.ce_demo_data.schemas_and_data import build_sqlite_databases
+from scripts.ce_demo_data.schemas_and_data import (
+    build_mongo_fixture,
+    build_sqlite_databases,
+)
 from scripts.seed_enterprise_tenants import (
     DEFAULT_SEED_PASSWORD,
     _resolve_widget_origins,
@@ -202,3 +209,100 @@ def test_seed_enterprise_tenants_prod_cloud_end_to_end(monkeypatch, tmp_path: Pa
         allow_production_demo_seed=True,
     )
     assert verify_res["ok"] is True
+
+
+class _FakeMongoCollection:
+    def __init__(self) -> None:
+        self.dropped = False
+        self.docs = []
+
+    def drop(self) -> None:
+        self.dropped = True
+        self.docs.clear()
+
+    def count_documents(self, _query) -> int:
+        return len(self.docs)
+
+    def insert_many(self, docs) -> None:
+        self.docs.extend(docs)
+
+
+class _FakeMongoDatabase:
+    def __init__(self) -> None:
+        self.collections: dict[str, _FakeMongoCollection] = {}
+
+    def __getitem__(self, name: str) -> _FakeMongoCollection:
+        return self.collections.setdefault(name, _FakeMongoCollection())
+
+
+class _FakeMongoClient:
+    def __init__(self) -> None:
+        self.databases: dict[str, _FakeMongoDatabase] = {}
+        self.closed = False
+
+    def __getitem__(self, name: str) -> _FakeMongoDatabase:
+        return self.databases.setdefault(name, _FakeMongoDatabase())
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_populate_remote_mongodb_unwraps_databases_fixture(tmp_path: Path):
+    fixture_path = build_mongo_fixture(tmp_path)
+    fake_client = _FakeMongoClient()
+    fake_pymongo = SimpleNamespace(MongoClient=MagicMock(return_value=fake_client))
+
+    with patch.dict(sys.modules, {"pymongo": fake_pymongo}):
+        counts = populate_remote_mongodb(
+            fixture_path,
+            "mongodb+srv://u:p@cluster0.mongodb.net/cloudpulse_telemetry",
+            "cloudpulse_telemetry",
+            reset=True,
+        )
+
+    assert "databases" not in counts
+    assert counts == {
+        "product_events": 12,
+        "support_ticket_threads": 6,
+        "feature_flag_evaluations": 3,
+        "webhook_delivery_logs": 3,
+    }
+    assert fake_client.closed is True
+
+    fake_db = fake_client.databases["cloudpulse_telemetry"]
+    assert set(fake_db.collections.keys()) == set(counts.keys())
+    assert all(coll.dropped for coll in fake_db.collections.values())
+
+    first_event = fake_db.collections["product_events"].docs[0]
+    assert isinstance(first_event["created_at"], datetime)
+    assert first_event["created_at"].tzinfo == timezone.utc
+
+    first_webhook = fake_db.collections["webhook_delivery_logs"].docs[0]
+    assert isinstance(first_webhook["delivered_at"], datetime)
+    assert first_webhook["delivered_at"].tzinfo == timezone.utc
+
+    # Flat {coll_name: [docs]} fixture format remains supported
+    flat_path = tmp_path / "flat_mongo.json"
+    flat_path.write_text(json.dumps({"events": [{"_id": "1", "ts": "2026-09-01T00:00:00Z"}]}), encoding="utf-8")
+    flat_client = _FakeMongoClient()
+    fake_pymongo_flat = SimpleNamespace(MongoClient=MagicMock(return_value=flat_client))
+    with patch.dict(sys.modules, {"pymongo": fake_pymongo_flat}):
+        flat_counts = populate_remote_mongodb(
+            flat_path,
+            "mongodb+srv://u:p@cluster0.mongodb.net/custom_db",
+            "custom_db",
+            reset=True,
+        )
+    assert flat_counts == {"events": 1}
+
+    # Multi-database fixture without matching db_name raises ValueError
+    multi_path = tmp_path / "multi_mongo.json"
+    multi_path.write_text(json.dumps({"databases": {"db_a": {}, "db_b": {}}}), encoding="utf-8")
+    with patch.dict(sys.modules, {"pymongo": fake_pymongo_flat}):
+        with pytest.raises(ValueError, match="missing database 'missing_db'"):
+            populate_remote_mongodb(
+                multi_path,
+                "mongodb+srv://u:p@cluster0.mongodb.net/missing_db",
+                "missing_db",
+                reset=True,
+            )

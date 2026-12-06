@@ -306,13 +306,28 @@ def populate_remote_mongodb(
     import pymongo
 
     norm_uri, _ = normalize_cloud_db_url(mongo_uri, "mongodb")
-    raw_collections = json.loads(mongo_fixture_path.read_text(encoding="utf-8"))
+    raw_payload = json.loads(mongo_fixture_path.read_text(encoding="utf-8"))
+    if isinstance(raw_payload, dict) and isinstance(raw_payload.get("databases"), dict):
+        databases = raw_payload["databases"]
+        if db_name in databases and isinstance(databases[db_name], dict):
+            raw_collections = databases[db_name]
+        elif len(databases) == 1:
+            raw_collections = next(iter(databases.values()))
+        else:
+            raise ValueError(f"Mongo fixture missing database '{db_name}' in 'databases' map.")
+    else:
+        raw_collections = raw_payload
+
+    if not isinstance(raw_collections, dict):
+        raise ValueError("Mongo fixture must resolve to a mapping of collection name -> document list.")
 
     client = pymongo.MongoClient(norm_uri, serverSelectionTimeoutMS=10000)
     counts: Dict[str, int] = {}
     try:
         mdb = client[db_name]
         for coll_name, docs in raw_collections.items():
+            if not isinstance(docs, list):
+                raise ValueError(f"Expected list of documents for collection '{coll_name}', got {type(docs).__name__}.")
             coll = mdb[coll_name]
             if reset:
                 coll.drop()
