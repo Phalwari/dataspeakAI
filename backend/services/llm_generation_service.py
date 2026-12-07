@@ -227,17 +227,21 @@ DEFAULT_PROVIDER_ORDER = ("gemini", "groq", "openrouter")
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
-def _resolve_provider_order(provider: Optional[str] = "auto") -> List[str]:
-    """
-    Resolve provider execution order from LLM_PROVIDER_ORDER env var (default: gemini,groq,openrouter).
-    If an explicit provider is requested, prioritize it first while preserving the remaining fallback order.
-    """
-    raw = os.getenv("LLM_PROVIDER_ORDER", "")
+def _parse_provider_list(raw: str) -> List[str]:
     configured: List[str] = []
     for part in raw.replace(";", ",").split(","):
         p = part.strip().lower()
         if p in DEFAULT_PROVIDER_ORDER and p not in configured:
             configured.append(p)
+    return configured
+
+
+def _resolve_provider_order(provider: Optional[str] = "auto") -> List[str]:
+    """
+    Resolve provider execution order from LLM_PROVIDER_ORDER env var (default: gemini,groq,openrouter).
+    If an explicit provider is requested, prioritize it first while preserving the remaining fallback order.
+    """
+    configured = _parse_provider_list(os.getenv("LLM_PROVIDER_ORDER", ""))
     if not configured:
         configured = list(DEFAULT_PROVIDER_ORDER)
     else:
@@ -249,6 +253,48 @@ def _resolve_provider_order(provider: Optional[str] = "auto") -> List[str]:
     if prov in DEFAULT_PROVIDER_ORDER:
         return [prov] + [p for p in configured if p != prov]
     return configured
+
+
+def _resolve_vision_provider_order(provider_order: Optional[List[str]] = None) -> List[str]:
+    """Resolve vision provider execution order from explicit list, VISION_PROVIDER_ORDER, or LLM_PROVIDER_ORDER."""
+    if provider_order is not None:
+        explicit: List[str] = []
+        for item in provider_order:
+            p = (item or "").strip().lower()
+            if p in DEFAULT_PROVIDER_ORDER and p not in explicit:
+                explicit.append(p)
+        return explicit
+
+    configured = _parse_provider_list(os.getenv("VISION_PROVIDER_ORDER", ""))
+    if configured:
+        for p in DEFAULT_PROVIDER_ORDER:
+            if p not in configured:
+                configured.append(p)
+        return configured
+
+    return _resolve_provider_order("auto")
+
+
+def _openai_provider_config(provider_name: str, key: str) -> tuple[str, Dict[str, str]]:
+    """Build endpoint URL and auth headers for OpenAI-compatible providers (Groq / OpenRouter)."""
+    if provider_name == "openrouter":
+        referer = os.getenv("FRONTEND_URL") or "https://dataspeak-ai.vercel.app"
+        return (
+            "https://openrouter.ai/api/v1/chat/completions",
+            {
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": referer,
+                "X-Title": "DataSpeakAI",
+            },
+        )
+    return (
+        "https://api.groq.com/openai/v1/chat/completions",
+        {
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+        },
+    )
 
 
 # ── Unified Non-Blocking Async LLMGateway ────────────────────────────────────
@@ -353,24 +399,7 @@ class LLMGateway:
         return ordered_keys, models_to_try
 
     def _openai_provider_config(self, provider_name: str, key: str) -> tuple[str, Dict[str, str]]:
-        if provider_name == "openrouter":
-            referer = os.getenv("FRONTEND_URL") or "https://dataspeak-ai.vercel.app"
-            return (
-                "https://openrouter.ai/api/v1/chat/completions",
-                {
-                    "Authorization": f"Bearer {key}",
-                    "Content-Type": "application/json",
-                    "HTTP-Referer": referer,
-                    "X-Title": "DataSpeakAI",
-                },
-            )
-        return (
-            "https://api.groq.com/openai/v1/chat/completions",
-            {
-                "Authorization": f"Bearer {key}",
-                "Content-Type": "application/json",
-            },
-        )
+        return _openai_provider_config(provider_name, key)
 
     async def _generate_gemini(
         self,
@@ -1054,6 +1083,7 @@ def generate_multimodal_with_gemini(
         try:
             resp = httpx.post(url, json=payload, timeout=_remaining(deadline, 120.0))
             if resp.status_code == 200:
+                _key_cooldowns.pop(key, None)
                 data = resp.json()
                 candidates = data.get("candidates", [])
                 if candidates and "content" in candidates[0]:
@@ -1072,10 +1102,176 @@ def generate_multimodal_with_gemini(
                 resp.raise_for_status()
         except Exception as e:
             last_err = e
-            logger.warning("provider=gemini category=%s duration_ms=0", _classify_failure(e).category)
+            failure = _classify_failure(e)
+            if failure.category == "timeout" or isinstance(e, httpx.TimeoutException):
+                _key_cooldowns[key] = time.time() + 60.0
+            logger.warning("provider=gemini category=%s duration_ms=0", failure.category)
             continue
 
     raise last_err or RuntimeError("All Gemini keys failed for multimodal")
+
+
+def has_any_vision_key(gemini_api_key: Optional[str] = None) -> bool:
+    """Return True if any Gemini, Groq, or OpenRouter API key is configured for vision."""
+    return bool(
+        _extract_keys(gemini_api_key)
+        or _get_all_gemini_keys()
+        or _get_all_groq_keys()
+        or _get_all_openrouter_keys()
+    )
+
+
+def _generate_multimodal_openai_compat(
+    provider_name: str,
+    prompt: str,
+    image_b64_list: List[str],
+    *,
+    user: Optional[Any] = None,
+    deadline: Optional[float] = None,
+    req_timeout: float = 15.0,
+) -> str:
+    """Send multimodal text + Base64 PNG images to Groq or OpenRouter with multi-key failover."""
+    keys: List[str] = []
+    if provider_name == "openrouter":
+        if user and getattr(user, "openrouter_api_key", None):
+            keys.extend(_extract_keys(user.openrouter_api_key))
+        keys.extend(_get_all_openrouter_keys())
+        vision_model = os.getenv("OPENROUTER_VISION_MODEL") or "google/gemini-2.0-flash-exp:free"
+    else:
+        if user and getattr(user, "groq_api_key", None):
+            keys.extend(_extract_keys(user.groq_api_key))
+        keys.extend(_get_all_groq_keys())
+        vision_model = os.getenv("GROQ_VISION_MODEL") or "meta-llama/llama-4-scout-17b-16e-instruct"
+
+    keys = list(dict.fromkeys(k for k in keys if k))
+    if not keys:
+        raise RuntimeError(f"No {provider_name} API keys available for multimodal vision")
+
+    ordered_keys = _get_active_ordered_keys(keys, provider_name)
+    content_parts: List[Dict[str, Any]] = [{"type": "text", "text": prompt}]
+    for b64 in (image_b64_list or []):
+        content_parts.append({
+            "type": "image_url",
+            "image_url": {"url": f"data:image/png;base64,{b64}"},
+        })
+
+    payload = {
+        "model": vision_model,
+        "messages": [{"role": "user", "content": content_parts}],
+        "temperature": 0.2,
+    }
+
+    last_err: Optional[Exception] = None
+    for key in ordered_keys:
+        url, headers = _openai_provider_config(provider_name, key)
+        try:
+            resp = httpx.post(
+                url,
+                json=payload,
+                headers=headers,
+                timeout=_remaining(deadline, req_timeout),
+            )
+            if resp.status_code == 200:
+                _key_cooldowns.pop(key, None)
+                return _provider_text(resp, provider_name)
+            elif resp.status_code in {429, 403}:
+                _key_cooldowns[key] = time.time() + 60.0
+                last_err = RuntimeError(f"{provider_name} vision rate-limited ({resp.status_code})")
+                continue
+            elif resp.status_code in RETRYABLE_STATUS_CODES:
+                last_err = RuntimeError(f"{provider_name} vision {resp.status_code}")
+                continue
+            else:
+                if hasattr(resp, "raise_for_status"):
+                    resp.raise_for_status()
+                raise RuntimeError(f"{provider_name} vision HTTP {resp.status_code}")
+        except Exception as exc:
+            last_err = exc
+            failure = _classify_failure(exc)
+            if failure.category == "timeout" or isinstance(exc, httpx.TimeoutException):
+                _key_cooldowns[key] = time.time() + 60.0
+            logger.warning(
+                "provider=%s category=%s duration_ms=0",
+                provider_name,
+                failure.category,
+            )
+            continue
+
+    raise last_err or RuntimeError(f"All {provider_name} keys failed for multimodal vision")
+
+
+def generate_multimodal_vision(
+    prompt: str,
+    image_b64_list: List[str],
+    *,
+    api_key: Optional[str] = None,
+    user: Optional[Any] = None,
+    timeout: Optional[float] = None,
+    provider_order: Optional[List[str]] = None,
+) -> str:
+    """
+    Generate multimodal vision output with multi-provider failover (gemini -> groq -> openrouter).
+    Delegates Gemini execution to generate_multimodal_with_gemini to preserve monkeypatch contracts.
+    """
+    order = _resolve_vision_provider_order(provider_order)
+    if not order:
+        raise RuntimeError("No valid vision providers configured")
+
+    req_timeout = (
+        float(timeout)
+        if timeout is not None
+        else _configured_seconds("VISION_REQUEST_TIMEOUT", 15.0)
+    )
+    total_deadline = time.monotonic() + (req_timeout * len(order))
+    last_err: Optional[Exception] = None
+
+    for prov in order:
+        remaining_total = total_deadline - time.monotonic()
+        if remaining_total <= 0:
+            last_err = LLMFailure("Timeout", retryable=True)
+            break
+        provider_deadline = time.monotonic() + min(req_timeout, remaining_total)
+        started = time.monotonic()
+        try:
+            if prov == "gemini":
+                out = generate_multimodal_with_gemini(
+                    prompt,
+                    image_b64_list=image_b64_list,
+                    model=os.getenv("GEMINI_VISION_MODEL") or os.getenv("GEMINI_MODEL"),
+                    api_key=api_key,
+                    user=user,
+                    deadline=provider_deadline,
+                )
+            elif prov in {"groq", "openrouter"}:
+                out = _generate_multimodal_openai_compat(
+                    prov,
+                    prompt,
+                    image_b64_list,
+                    user=user,
+                    deadline=provider_deadline,
+                    req_timeout=req_timeout,
+                )
+            else:
+                continue
+
+            if isinstance(out, str) and out.strip():
+                return out
+            last_err = LLMFailure("InvalidResponse")
+        except Exception as exc:
+            last_err = exc
+            logger.warning(
+                "provider=%s category=%s duration_ms=%d",
+                prov,
+                _classify_failure(exc).category,
+                int((time.monotonic() - started) * 1000),
+            )
+            continue
+
+    if isinstance(last_err, RuntimeError):
+        raise last_err
+    if last_err is not None:
+        raise RuntimeError(f"All vision providers failed: {last_err}") from last_err
+    raise RuntimeError("No vision API keys available across configured providers")
 
 
 def generate(

@@ -1,7 +1,11 @@
 import os
 import re
+import base64
+import logging
 from typing import List, Dict, Any, Tuple, Optional
 from ingestion import ExtractedContent, NarrativeBlock, TableBlock, VisualBlock, DocumentStats
+
+logger = logging.getLogger(__name__)
 
 def table_to_markdown(table: List[List[Any]]) -> str:
     if not table or not table[0]:
@@ -74,21 +78,40 @@ def validate_file_magic(first_chunk: bytes, filename: str) -> Tuple[bool, str]:
 MAX_PAGE_BUDGET = 100
 PDF_DEADLINE_SECONDS = 60.0
 MAX_ROW_BUDGET = 50000
+MIN_VISION_IMAGE_WIDTH = 200
+MIN_VISION_IMAGE_HEIGHT = 120
+DEFAULT_MAX_VISION_FIGURES_PER_DOC = 8
 
-def extract_pdf_split_router(file_path: str, gemini_api_key: Optional[str] = None) -> ExtractedContent:
+def extract_pdf_split_router(
+    file_path: str,
+    gemini_api_key: Optional[str] = None,
+    enable_vision: bool = True,
+    max_vision_figures: Optional[int] = None,
+) -> ExtractedContent:
     import fitz  # PyMuPDF
     import pdfplumber
     import time
-    
+    from services.llm_generation_service import has_any_vision_key, generate_multimodal_vision
+
     content = ExtractedContent()
     doc_pdf = fitz.open(file_path)
     total_pages = len(doc_pdf)
     content.stats.total_pages = total_pages
-    
+
     table_ref_counter = 1
     figure_ref_counter = 1
+    vision_calls_used = 0
+    if max_vision_figures is None:
+        raw_max = os.getenv("MAX_VISION_FIGURES_PER_DOC", str(DEFAULT_MAX_VISION_FIGURES_PER_DOC))
+        try:
+            max_fig_budget = max(0, int(raw_max))
+        except ValueError:
+            max_fig_budget = DEFAULT_MAX_VISION_FIGURES_PER_DOC
+    else:
+        max_fig_budget = max(0, max_vision_figures)
+    seen_xrefs = set()
     start_time = time.time()
-    
+
     pages_to_process = min(total_pages, MAX_PAGE_BUDGET)
     if total_pages > MAX_PAGE_BUDGET:
         print(f"[FastPath] PDF exceeds maximum budget of {MAX_PAGE_BUDGET} pages. Processing capped at {pages_to_process} pages.")
@@ -101,11 +124,11 @@ def extract_pdf_split_router(file_path: str, gemini_api_key: Optional[str] = Non
             page_num = page_idx + 1
             fitz_page = doc_pdf[page_idx]
             plumber_page = pdf.pages[page_idx]
-            
+
             # Pre-flight check: extract text length
             raw_text: str = str(fitz_page.get_text() or "")
             clean_text_len = len(raw_text.strip())
-            
+
             # Fast-path if text length > 100
             if clean_text_len > 100:
                 # Fast CPU Path
@@ -119,7 +142,7 @@ def extract_pdf_split_router(file_path: str, gemini_api_key: Optional[str] = Non
                             if html_tbl:
                                 ref_id = f"TABLE_REF_{table_ref_counter:03d}"
                                 table_ref_counter += 1
-                                
+
                                 tbl_block = TableBlock(
                                     html_content=html_tbl,
                                     reference_id=ref_id,
@@ -130,20 +153,79 @@ def extract_pdf_split_router(file_path: str, gemini_api_key: Optional[str] = Non
                                 content.table_chunks.append(tbl_block)
                                 content.placeholders[ref_id] = html_tbl
                                 content.stats.table_count += 1
-                                
+
                                 # Anchor placeholder into text
                                 raw_text += f"\n\n[[{ref_id}]]\n\n"
                 except Exception as tbl_err:
                     print(f"[FastPath] Table extraction error on p.{page_num}: {tbl_err}")
-                
-                # Check for standalone figures / images
+
+                # Check for standalone figures / embedded charts
                 try:
                     image_list = fitz_page.get_images(full=True)
                     if image_list:
                         content.stats.image_count += len(image_list)
-                except Exception:
-                    pass
-                    
+                        for img_info in image_list:
+                            xref = img_info[0]
+                            if xref in seen_xrefs:
+                                continue
+                            seen_xrefs.add(xref)
+
+                            if not enable_vision or vision_calls_used >= max_fig_budget:
+                                continue
+
+                            base_img = doc_pdf.extract_image(xref)
+                            if not base_img:
+                                continue
+                            width = int(base_img.get("width") or 0)
+                            height = int(base_img.get("height") or 0)
+                            if width < MIN_VISION_IMAGE_WIDTH or height < MIN_VISION_IMAGE_HEIGHT:
+                                continue
+
+                            if not has_any_vision_key(gemini_api_key):
+                                continue
+
+                            img_bytes = base_img.get("image")
+                            if not img_bytes:
+                                continue
+                            ext = (base_img.get("ext") or "").lower()
+                            if ext != "png":
+                                pix = fitz.Pixmap(img_bytes)
+                                if pix.alpha or (pix.n - pix.alpha > 3):
+                                    pix = fitz.Pixmap(fitz.csRGB, pix)
+                                img_bytes = pix.tobytes("png")
+
+                            img_b64 = base64.b64encode(img_bytes).decode("utf-8")
+                            chart_prompt = (
+                                "Analyze this embedded chart, diagram, or figure from a business/technical PDF. "
+                                "Extract all visible titles, axis labels, legends, series values, percentages, "
+                                "thresholds, and key takeaways concisely in plain text or Markdown."
+                            )
+                            try:
+                                vision_calls_used += 1
+                                desc = generate_multimodal_vision(
+                                    chart_prompt,
+                                    image_b64_list=[img_b64],
+                                    api_key=gemini_api_key,
+                                )
+                                if desc and not desc.startswith("Sorry, all AI providers"):
+                                    clean_desc = desc.strip()
+                                    ref_id = f"FIGURE_REF_{figure_ref_counter:03d}"
+                                    figure_ref_counter += 1
+                                    content.visual_chunks.append(
+                                        VisualBlock(
+                                            description=clean_desc,
+                                            reference_id=ref_id,
+                                            page_number=page_num,
+                                            visual_type="chart",
+                                        )
+                                    )
+                                    content.placeholders[ref_id] = clean_desc
+                                    raw_text += f"\n\n[[{ref_id}]]\n\n"
+                            except Exception as vis_err:
+                                logger.warning(f"[FastPath] Vision figure extraction failed on p.{page_num}: {vis_err}")
+                except Exception as img_err:
+                    logger.warning(f"[FastPath] Image inspection failed on p.{page_num}: {img_err}")
+
                 content.narrative_chunks.append(NarrativeBlock(
                     text=raw_text,
                     page_number=page_num
@@ -152,36 +234,50 @@ def extract_pdf_split_router(file_path: str, gemini_api_key: Optional[str] = Non
                 # Visual Escalation Path (Scanned or visually dense page)
                 content.stats.visual_pages += 1
                 page_text: str = raw_text
-                
-                # If Gemini API Key is available, perform full page OCR & visual layout analysis
-                if gemini_api_key:
+
+                if enable_vision and has_any_vision_key(gemini_api_key):
                     try:
-                        import base64
-                        import requests
-                        
-                        pix = fitz_page.get_pixmap(dpi=200)
+                        pix = fitz_page.get_pixmap(dpi=180)
                         img_bytes = pix.tobytes("png")
-                        img_b64 = base64.b64encode(img_bytes).decode('utf-8')
-                        
-                        from services.llm_generation_service import generate_multimodal_with_gemini
-                        ocr_prompt = "Perform high-precision OCR on this document page. Reconstruct all narrative text, section headings, and tabular data into clean Markdown formatting. Describe any key visual figures or charts present."
-                        raw_ocr = generate_multimodal_with_gemini(
+                        img_b64 = base64.b64encode(img_bytes).decode("utf-8")
+
+                        ocr_prompt = (
+                            "Perform high-precision OCR on this document page. Reconstruct all narrative text, "
+                            "section headings, and tabular data into clean Markdown formatting. "
+                            "Describe any key visual figures or charts present."
+                        )
+                        raw_ocr = generate_multimodal_vision(
                             ocr_prompt,
                             image_b64_list=[img_b64],
                             api_key=gemini_api_key,
                         )
                         if raw_ocr and not raw_ocr.startswith("Sorry, all AI providers"):
-                            page_text = f"[Scanned Page {page_num} OCR & Visual Parsing (Gemini 2.5 Flash)]\n" + raw_ocr.strip()
-                    except Exception as gemini_err:
-                        print(f"[VisualPath] Gemini OCR failed on page {page_num}: {gemini_err}")
-                
+                            clean_ocr = raw_ocr.strip()
+                            ref_id = f"FIGURE_REF_{figure_ref_counter:03d}"
+                            figure_ref_counter += 1
+                            content.visual_chunks.append(
+                                VisualBlock(
+                                    description=clean_ocr,
+                                    reference_id=ref_id,
+                                    page_number=page_num,
+                                    visual_type="scanned_page",
+                                )
+                            )
+                            content.placeholders[ref_id] = clean_ocr
+                            page_text = (
+                                f"[Scanned Page {page_num} OCR & Visual Parsing]\n"
+                                f"{clean_ocr}\n\n[[{ref_id}]]\n\n"
+                            )
+                    except Exception as vis_err:
+                        logger.warning(f"[VisualPath] Vision OCR failed on page {page_num}: {vis_err}")
+
                 content.narrative_chunks.append(NarrativeBlock(
                     text=page_text,
                     page_number=page_num
                 ))
-                
+
             content.stats.pages_processed += 1
-            
+
     doc_pdf.close()
     return content
 

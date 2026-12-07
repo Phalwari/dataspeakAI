@@ -89,13 +89,13 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release CE3 / Phase CE-5 — Two-Tier Evaluation Engine, 3-Tenant Concurrency & Release Sign-Off (`docs/core_engine_hardening_pathway.md`) |
-| Planning status | **Completed & Verified (7/7)** — Releases `CE1` (`CE-0` 9/9, `CE-1` 12/12, `CE-2` 7/7), `CE2` (`CE-3` 7/7, `CE-4` 7/7), and `CE3` (`CE-5` 7/7) completed & archived. |
-| Baseline revision / working directory | `1c110f5` (`integrate_main_trail`) / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\integrate_main_trail` |
+| Selected release / phase | Core Hybrid Engine Hardening Pathway (CE-0 – CE-5) — Officially Closed (docs/core_engine_hardening_pathway.md) |
+| Planning status | **Officially Closed & Completed (49/49 tasks)** — Releases CE1 (CE-0 9/9, CE-1 12/12, CE-2 7/7), CE2 (CE-3 7/7, CE-4 7/7; v1.0.5), and CE3 (CE-5 7/7; v1.0.6) completed, verified, signed off in docs/reports/ce_core_engine_signoff.md, and archived. |
+| Baseline revision / working directory | 3cb6074 (core_engine_hardening_status / v1.1.2) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | None — Phase `CE-5` completed & archived; `CE1`–`CE3` Core Engine Hardening Pathway complete. |
-| Last update | 2026-12-06 — Completed and archived all 7 Phase `CE-5` tasks (`CE-5.1-A-T01`–`T04`, `CE-5.1-B-T01`–`T03`) with `ci-offline` gate (`120` cases) and `docs/reports/ce_core_engine_signoff.md`. |
+| First ready task | None — Core Hybrid Engine Hardening Pathway officially closed; ready to brainstorm and map the next initiative. |
+| Last update | 2026-12-07 — Officially closed docs/core_engine_hardening_pathway.md (CE-0–CE-5, 49/49 tasks) across todo.md, CHANGELOG.md, and the pathway header. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 

@@ -9,8 +9,10 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import logging
 import os
 import shutil
 import sys
@@ -42,8 +44,17 @@ from ingestion.extractors import extract_docx, extract_html_md, extract_pdf_spli
 from ingestion.semantic_chunker import SemanticHierarchicalChunker  # noqa: E402
 from search.generation_manager import IndexGenerationManager  # noqa: E402
 from services.connection_factory import DEFAULT_SQLITE_ROOT  # noqa: E402
+from services.sql_engine import evict_engine_pool  # noqa: E402
 from services.crypto_service import encrypt_secret  # noqa: E402
+from services.llm_generation_service import has_any_vision_key  # noqa: E402
 from scripts.ce_demo_data.corpus_builder import CORPUS_DIR, build_corpus  # noqa: E402
+from scripts.ce_demo_data.rich_corpus_builder import RICH_CORPUS_DIR, build_rich_corpus  # noqa: E402
+from scripts.ce_demo_data.rich_data import (  # noqa: E402
+    build_rich_mongo_fixture,
+    build_rich_sqlite_databases,
+    compute_rich_summary,
+)
+from scripts.ce_demo_data.rich_modules import seed_rich_tenant_modules  # noqa: E402
 from scripts.ce_demo_data.remote_loaders import (  # noqa: E402
     normalize_cloud_db_url,
     populate_remote_mongodb,
@@ -62,6 +73,7 @@ from scripts.ce_demo_data.schemas_and_data import (  # noqa: E402
 DEFAULT_DATA_DIR = DEFAULT_SQLITE_ROOT / "ce_testbed"
 DEFAULT_SEED_PASSWORD = "EnterprisePass123!"
 _EMBEDDINGS_CACHE: Any = None
+logger = logging.getLogger(__name__)
 
 
 def _get_cached_embeddings():
@@ -72,10 +84,14 @@ def _get_cached_embeddings():
     return _EMBEDDINGS_CACHE
 
 
-def _extract_document_text(file_path: Path, file_type: str) -> Tuple[str, int, int, int]:
-    """Extract text and stats using the real ingestion extractors."""
+def _extract_document_text(
+    file_path: Path,
+    file_type: str,
+    enable_vision: bool = False,
+) -> Tuple[Any, str, int, int, int]:
+    """Extract structured content, text, and stats using the real ingestion extractors."""
     if file_type == "pdf":
-        extracted = extract_pdf_split_router(str(file_path))
+        extracted = extract_pdf_split_router(str(file_path), enable_vision=enable_vision)
     elif file_type == "docx":
         extracted = extract_docx(str(file_path))
     else:
@@ -94,6 +110,7 @@ def _extract_document_text(file_path: Path, file_type: str) -> Tuple[str, int, i
     if not full_text:
         full_text = file_path.read_text(encoding="utf-8", errors="ignore")
     return (
+        extracted,
         full_text,
         extracted.stats.total_pages or 1,
         extracted.stats.table_count,
@@ -209,6 +226,33 @@ def _purge_tenant(db, tenant: models.Tenant, vector_store_dir: str) -> None:
     if legacy_dir.exists():
         shutil.rmtree(legacy_dir, ignore_errors=True)
 
+    # Delete rich-profile dashboard module rows in child-first FK order
+    db.query(models.AlertFeedback).filter(models.AlertFeedback.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.AlertEvent).filter(models.AlertEvent.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.AlertEvaluationRun).filter(models.AlertEvaluationRun.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.AlertRule).filter(models.AlertRule.tenant_id == tid).delete(synchronize_session=False)
+
+    db.query(models.AnalysisRun).filter(models.AnalysisRun.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.AnalysisSchedule).filter(models.AnalysisSchedule.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.SavedAnalysis).filter(models.SavedAnalysis.tenant_id == tid).delete(synchronize_session=False)
+
+    db.query(models.SourceDependency).filter(models.SourceDependency.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.SchemaDriftEvent).filter(models.SchemaDriftEvent.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.QualityRule).filter(models.QualityRule.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.SourceSchemaSnapshot).filter(models.SourceSchemaSnapshot.tenant_id == tid).delete(synchronize_session=False)
+
+    datasets = db.query(models.Dataset).filter(models.Dataset.tenant_id == tid).all()
+    if datasets:
+        try:
+            from services.storage import get_storage_service
+            storage = get_storage_service()
+            for ds in datasets:
+                if ds.file_path:
+                    storage.delete_dataset_file(ds.file_path)
+        except Exception as exc:
+            logger.warning("Failed to delete dataset file during tenant purge (tenant_id=%s): %s", tid, exc)
+        db.query(models.Dataset).filter(models.Dataset.tenant_id == tid).delete(synchronize_session=False)
+
     user_ids = [u.id for u in db.query(models.User.id).filter(models.User.tenant_id == tid).all()]
     if user_ids:
         db.query(models.UserDatabaseAccess).filter(models.UserDatabaseAccess.user_id.in_(user_ids)).delete(synchronize_session=False)
@@ -233,6 +277,10 @@ def _purge_tenant(db, tenant: models.Tenant, vector_store_dir: str) -> None:
 
     db_conns = db.query(models.DatabaseConnection).filter(models.DatabaseConnection.tenant_id == tid).all()
     for conn in db_conns:
+        try:
+            evict_engine_pool(conn.id)
+        except Exception:
+            pass
         schemas = db.query(models.DatabaseSchema).filter(models.DatabaseSchema.connection_id == conn.id).all()
         for sc in schemas:
             tbls = db.query(models.TableMetadata).filter(models.TableMetadata.schema_id == sc.id).all()
@@ -249,9 +297,13 @@ def _purge_tenant(db, tenant: models.Tenant, vector_store_dir: str) -> None:
     db.commit()
 
 
-def verify_enterprise_tenants(db) -> Dict[str, Any]:
-    """Verify all 3 tenants, 15 users, DB connections, PII columns, and WidgetKeys."""
-    summary: Dict[str, Any] = {"tenants": {}, "ok": True, "errors": []}
+def verify_enterprise_tenants(db, profile: str = "ci") -> Dict[str, Any]:
+    """Verify all 3 tenants, 15 users, DB connections, PII columns, WidgetKeys, and profile artifacts."""
+    resolved_profile = (profile or "ci").strip().lower()
+    expected_docs = 8 if resolved_profile == "rich" else 6
+    expected_published = 2 if resolved_profile == "rich" else 1
+
+    summary: Dict[str, Any] = {"profile": resolved_profile, "tenants": {}, "ok": True, "errors": []}
     for slug, spec in TENANT_SPECS.items():
         tenant = db.query(models.Tenant).filter(models.Tenant.name == spec["name"]).first()
         if not tenant:
@@ -276,15 +328,82 @@ def verify_enterprise_tenants(db) -> Dict[str, Any]:
                 .filter(models.WidgetKeyDocument.widget_key_id == wk.id)
                 .count()
             )
+            if published_docs != expected_published:
+                summary["ok"] = False
+                summary["errors"].append(
+                    f"{spec['name']}: expected {expected_published} widget-published docs, got {published_docs}"
+                )
 
         docs = db.query(models.Document).filter(models.Document.tenant_id == tenant.id, models.Document.is_deleted == False).all()
-        summary["tenants"][slug] = {
+        if len(docs) != expected_docs:
+            summary["ok"] = False
+            summary["errors"].append(
+                f"{spec['name']}: expected {expected_docs} documents, got {len(docs)}"
+            )
+
+        tenant_info: Dict[str, Any] = {
             "tenant_id": tenant.id,
             "users": len(users),
             "connections": [c.name for c in conns],
             "documents": len(docs),
             "widget_published_documents": published_docs,
         }
+
+        if resolved_profile == "rich":
+            doc_ids = [d.id for d in docs]
+            table_chunk_count = (
+                db.query(models.DocumentChunk)
+                .filter(
+                    models.DocumentChunk.document_id.in_(doc_ids),
+                    models.DocumentChunk.content_type == "table",
+                )
+                .count()
+                if doc_ids
+                else 0
+            )
+            if table_chunk_count <= 0:
+                summary["ok"] = False
+                summary["errors"].append(f"{spec['name']}: expected > 0 table DocumentChunks")
+
+            glossary_count = db.query(models.GlossaryTerm).filter(models.GlossaryTerm.tenant_id == tenant.id).count()
+            analyses_count = db.query(models.SavedAnalysis).filter(models.SavedAnalysis.tenant_id == tenant.id).count()
+            analysis_runs_count = db.query(models.AnalysisRun).filter(models.AnalysisRun.tenant_id == tenant.id).count()
+            alerts_count = db.query(models.AlertRule).filter(models.AlertRule.tenant_id == tenant.id).count()
+            alert_events_count = db.query(models.AlertEvent).filter(models.AlertEvent.tenant_id == tenant.id).count()
+            quality_count = db.query(models.QualityRule).filter(models.QualityRule.tenant_id == tenant.id).count()
+            snapshot_count = db.query(models.SourceSchemaSnapshot).filter(models.SourceSchemaSnapshot.tenant_id == tenant.id).count()
+            drift_events_count = db.query(models.SchemaDriftEvent).filter(models.SchemaDriftEvent.tenant_id == tenant.id).count()
+            dataset_count = db.query(models.Dataset).filter(models.Dataset.tenant_id == tenant.id).count()
+
+            for label, cnt, minimum in (
+                ("glossary_terms", glossary_count, 6),
+                ("saved_analyses", analyses_count, 3),
+                ("analysis_runs", analysis_runs_count, 1),
+                ("alert_rules", alerts_count, 3),
+                ("alert_events", alert_events_count, 1),
+                ("quality_rules", quality_count, 3),
+                ("schema_snapshots", snapshot_count, 2),
+                ("drift_events", drift_events_count, 1),
+                ("datasets", dataset_count, 1),
+            ):
+                if cnt < minimum:
+                    summary["ok"] = False
+                    summary["errors"].append(f"{spec['name']}: expected >= {minimum} {label}, got {cnt}")
+
+            tenant_info.update({
+                "table_chunks": table_chunk_count,
+                "glossary_terms": glossary_count,
+                "saved_analyses": analyses_count,
+                "analysis_runs": analysis_runs_count,
+                "alert_rules": alerts_count,
+                "alert_events": alert_events_count,
+                "quality_rules": quality_count,
+                "schema_snapshots": snapshot_count,
+                "drift_events": drift_events_count,
+                "datasets": dataset_count,
+            })
+
+        summary["tenants"][slug] = tenant_info
     return summary
 
 
@@ -297,11 +416,23 @@ def seed_enterprise_tenants(
     vector_store_dir: Optional[str] = None,
     skip_embeddings: bool = False,
     allow_production_demo_seed: bool = False,
+    profile: Optional[str] = None,
+    enable_vision: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """Seed or verify the 3-tenant enterprise testbed."""
     is_prod = os.getenv("ENVIRONMENT", "development").strip().lower() == "production"
     if is_prod and not (mode == "prod-cloud" and allow_production_demo_seed):
         raise RuntimeError("Enterprise testbed seeding is strictly disabled when ENVIRONMENT=production.")
+
+    resolved_profile = ("rich" if mode == "prod-cloud" else "ci") if profile is None else profile.strip().lower()
+    if resolved_profile not in ("ci", "rich"):
+        raise ValueError(f"Unsupported profile '{profile}'. Expected 'ci' or 'rich'.")
+
+    resolved_enable_vision = (
+        (mode == "prod-cloud" and has_any_vision_key())
+        if enable_vision is None
+        else bool(enable_vision)
+    )
 
     t0 = time.monotonic()
     owns_db = db is None
@@ -322,7 +453,7 @@ def seed_enterprise_tenants(
 
     try:
         if verify_only:
-            result = verify_enterprise_tenants(db)
+            result = verify_enterprise_tenants(db, profile=resolved_profile)
             result["elapsed_seconds"] = round(time.monotonic() - t0, 3)
             return result
 
@@ -338,32 +469,88 @@ def seed_enterprise_tenants(
             from services.storage import get_storage_service
             storage_svc = get_storage_service()
 
-        # Ensure corpus exists
-        manifest_path = CORPUS_DIR / "manifest.json"
-        if not manifest_path.exists():
-            manifest = build_corpus(CORPUS_DIR)
-        else:
-            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-
-        # Build local SQLite + Mongo fixtures when in local or prod-cloud mode
-        expected_sqlite = {
-            k: resolved_data_dir / f"{k}.db"
-            for k in ("cloudpulse_billing", "northstar_ops", "medvista_clinical_ops")
-        }
-        if reset or not all(p.exists() for p in expected_sqlite.values()):
-            sqlite_paths = build_sqlite_databases(resolved_data_dir)
-        else:
-            sqlite_paths = expected_sqlite
-
-        mongo_fixture_path: Optional[Path] = resolved_data_dir / "cloudpulse_telemetry.json"
-        if mode in ("local", "prod-cloud") and (reset or not mongo_fixture_path.exists()):
-            mongo_fixture_path = build_mongo_fixture(resolved_data_dir)
-
         if reset:
             for spec in TENANT_SPECS.values():
                 existing = db.query(models.Tenant).filter(models.Tenant.name == spec["name"]).first()
                 if existing:
                     _purge_tenant(db, existing, resolved_vs_dir)
+
+        # Build local SQLite + Mongo fixtures and ensure corpus exists
+        expected_sqlite = {
+            k: resolved_data_dir / f"{k}.db"
+            for k in ("cloudpulse_billing", "northstar_ops", "medvista_clinical_ops")
+        }
+        mongo_fixture_path: Optional[Path] = resolved_data_dir / "cloudpulse_telemetry.json"
+        rich_summary: Optional[Dict[str, Any]] = None
+
+        if resolved_profile == "rich":
+            if reset or not all(p.exists() for p in expected_sqlite.values()):
+                sqlite_paths = build_rich_sqlite_databases(resolved_data_dir)
+            else:
+                sqlite_paths = expected_sqlite
+            if reset or not mongo_fixture_path.exists():
+                mongo_fixture_path = build_rich_mongo_fixture(resolved_data_dir)
+            rich_summary = compute_rich_summary(sqlite_paths, mongo_fixture_path)
+            active_corpus_dir = RICH_CORPUS_DIR
+            manifest_path = active_corpus_dir / "manifest.json"
+            if reset or not manifest_path.exists():
+                manifest = build_rich_corpus(rich_summary, active_corpus_dir)
+            else:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        else:
+            if reset or not all(p.exists() for p in expected_sqlite.values()):
+                sqlite_paths = build_sqlite_databases(resolved_data_dir)
+            else:
+                sqlite_paths = expected_sqlite
+            if mode in ("local", "prod-cloud") and (reset or not mongo_fixture_path.exists()):
+                mongo_fixture_path = build_mongo_fixture(resolved_data_dir)
+            active_corpus_dir = CORPUS_DIR
+            manifest_path = active_corpus_dir / "manifest.json"
+            if not manifest_path.exists():
+                manifest = build_corpus(active_corpus_dir)
+            else:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+        # Determine which tenants actually need seeding before spending Vision budget
+        tenants_to_seed = {
+            slug
+            for slug, spec in TENANT_SPECS.items()
+            if reset or db.query(models.Tenant).filter(models.Tenant.name == spec["name"]).first() is None
+        }
+
+        # Pre-extract PDFs with vision budget when enabled (prioritizing executive visual briefs)
+        pre_extracted: Dict[str, Tuple[Any, str, int, int, int]] = {}
+        vision_budget = int(os.getenv("MAX_SEED_VISION_CALLS", "6"))
+        if resolved_enable_vision and vision_budget > 0 and tenants_to_seed:
+            pdf_entries = [
+                m for m in manifest
+                if m["file_type"] == "pdf" and m["tenant"] in tenants_to_seed
+            ]
+            if resolved_profile == "rich":
+                pdf_entries.sort(
+                    key=lambda m: (
+                        0
+                        if (
+                            "Executive_Visual_Brief" in m["filename"]
+                            or (not m.get("widget_published") and "visual" in m["filename"].lower())
+                        )
+                        else 1
+                    )
+                )
+            vision_targets = pdf_entries[:vision_budget]
+            if vision_targets:
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    futures = {
+                        m["rel_path"]: pool.submit(
+                            _extract_document_text,
+                            active_corpus_dir / m["rel_path"],
+                            m["file_type"],
+                            True,
+                        )
+                        for m in vision_targets
+                    }
+                    for rel_path, fut in futures.items():
+                        pre_extracted[rel_path] = fut.result()
 
         seeded_summary: Dict[str, Any] = {}
         chunker = SemanticHierarchicalChunker(target_chunk_size=600, chunk_overlap=80)
@@ -627,18 +814,19 @@ def seed_enterprise_tenants(
                             database_id=conn_map[db_grant].id,
                         ))
 
-            # 4. Seed GlossaryTerms
-            for g_spec in GLOSSARY_SPECS.get(slug, []):
-                db.add(models.GlossaryTerm(
-                    tenant_id=tenant.id,
-                    term=g_spec["term"],
-                    definition=g_spec["definition"],
-                    synonyms=g_spec["synonyms"],
-                    sql_expression=g_spec["sql_expression"],
-                    status="approved",
-                    created_by=admin_user.id if admin_user else None,
-                    approved_by=admin_user.id if admin_user else None,
-                ))
+            # 4. Seed GlossaryTerms (rich profile seeds executable terms via seed_rich_tenant_modules)
+            if resolved_profile != "rich":
+                for g_spec in GLOSSARY_SPECS.get(slug, []):
+                    db.add(models.GlossaryTerm(
+                        tenant_id=tenant.id,
+                        term=g_spec["term"],
+                        definition=g_spec["definition"],
+                        synonyms=g_spec["synonyms"],
+                        sql_expression=g_spec["sql_expression"],
+                        status="approved",
+                        created_by=admin_user.id if admin_user else None,
+                        approved_by=admin_user.id if admin_user else None,
+                    ))
 
             # 5. Seed WidgetKey
             wk = models.WidgetKey(
@@ -660,10 +848,17 @@ def seed_enterprise_tenants(
             all_bm25_chunks: List[Dict[str, Any]] = []
 
             for doc_meta in tenant_docs:
-                file_path = CORPUS_DIR / doc_meta["rel_path"]
+                file_path = active_corpus_dir / doc_meta["rel_path"]
                 raw_bytes = file_path.read_bytes()
                 sha256 = hashlib.sha256(raw_bytes).hexdigest()
-                full_text, total_pages, tbl_cnt, img_cnt = _extract_document_text(file_path, doc_meta["file_type"])
+                if doc_meta["rel_path"] in pre_extracted:
+                    extracted, full_text, total_pages, tbl_cnt, img_cnt = pre_extracted[doc_meta["rel_path"]]
+                else:
+                    extracted, full_text, total_pages, tbl_cnt, img_cnt = _extract_document_text(
+                        file_path,
+                        doc_meta["file_type"],
+                        enable_vision=False,
+                    )
 
                 doc_row = models.Document(
                     tenant_id=tenant.id,
@@ -698,13 +893,19 @@ def seed_enterprise_tenants(
                         document_id=doc_row.id,
                     ))
 
-                parents, children = chunker.chunk_raw_text(
-                    raw_text=full_text,
+                parents, children = chunker.chunk_extracted_content(
+                    extracted_content=extracted,
                     document_id=doc_row.id,
                     document_name=doc_meta["filename"],
-                    source_name=doc_meta["filename"],
-                    page_number=1,
                 )
+                if not parents and not children and full_text:
+                    parents, children = chunker.chunk_raw_text(
+                        raw_text=full_text,
+                        document_id=doc_row.id,
+                        document_name=doc_meta["filename"],
+                        source_name=doc_meta["filename"],
+                        page_number=1,
+                    )
 
                 parent_id_map: Dict[int, int] = {}
                 for p_idx, p_spec in enumerate(parents):
@@ -716,6 +917,7 @@ def seed_enterprise_tenants(
                         page_number=p_spec.page_number or 1,
                         content_type=p_spec.content_type or "text",
                         section_heading=p_spec.section_heading,
+                        reference_id=getattr(p_spec, "reference_id", None),
                         hierarchy_level=0,
                     )
                     db.add(p_chunk)
@@ -733,6 +935,7 @@ def seed_enterprise_tenants(
                         page_number=c_spec.page_number or 1,
                         content_type=c_spec.content_type or "text",
                         section_heading=c_spec.section_heading,
+                        reference_id=getattr(c_spec, "reference_id", None),
                         parent_chunk_id=parent_db_id,
                         hierarchy_level=1,
                     )
@@ -747,16 +950,32 @@ def seed_enterprise_tenants(
                         "page_number": c_chunk.page_number,
                         "content_type": c_chunk.content_type,
                         "section_heading": c_chunk.section_heading,
+                        "reference_id": c_chunk.reference_id,
                     }
-                    all_child_texts.append(c_spec.content)
+                    indexed_text = c_spec.indexed_content or c_spec.content
+                    all_child_texts.append(indexed_text)
                     all_child_metadatas.append(meta)
                     all_bm25_chunks.append({
                         "id": c_chunk.id,
-                        "content": c_spec.content,
+                        "content": indexed_text,
                         "metadata": meta,
                     })
 
                 doc_row.embeddings_count = leaf_count
+
+            module_counts: Optional[Dict[str, int]] = None
+            if resolved_profile == "rich" and rich_summary is not None:
+                module_counts = seed_rich_tenant_modules(
+                    db,
+                    tenant,
+                    slug,
+                    user_map=user_map,
+                    conn_map=conn_map,
+                    summary=rich_summary,
+                    sqlite_paths=sqlite_paths,
+                    storage_svc=storage_svc,
+                    data_dir=resolved_data_dir,
+                )
 
             db.commit()
 
@@ -774,16 +993,21 @@ def seed_enterprise_tenants(
                     full_rebuild=True,
                 )
 
-            seeded_summary[slug] = {
+            tenant_summary: Dict[str, Any] = {
                 "tenant_id": tenant.id,
                 "users": len(user_map),
                 "connections": list(conn_map.keys()),
                 "documents": len(tenant_docs),
+                "document_count": len(tenant_docs),
                 "indexed_chunks": len(all_child_texts),
             }
+            if module_counts is not None:
+                tenant_summary["modules"] = module_counts
+            seeded_summary[slug] = tenant_summary
 
         return {
             "mode": mode,
+            "profile": resolved_profile,
             "ok": True,
             "elapsed_seconds": round(time.monotonic() - t0, 3),
             "tenants": seeded_summary,
@@ -803,6 +1027,26 @@ def main() -> int:
     parser.add_argument("--data-dir", type=Path, default=None, help="Directory for local SQLite/MongoDB fixture files.")
     parser.add_argument("--skip-embeddings", action="store_true", help="Skip FAISS/BM25 index generation.")
     parser.add_argument(
+        "--profile",
+        choices=["ci", "rich"],
+        default=None,
+        help="Seed profile ('ci' or 'rich'). Defaults to 'rich' for prod-cloud, 'ci' otherwise.",
+    )
+    vision_group = parser.add_mutually_exclusive_group()
+    vision_group.add_argument(
+        "--enable-vision",
+        dest="enable_vision",
+        action="store_true",
+        default=None,
+        help="Enable multimodal vision captioning during PDF extraction (subject to MAX_SEED_VISION_CALLS).",
+    )
+    vision_group.add_argument(
+        "--no-vision",
+        dest="enable_vision",
+        action="store_false",
+        help="Disable multimodal vision captioning during PDF extraction.",
+    )
+    parser.add_argument(
         "--allow-production-demo-seed",
         action="store_true",
         help="Explicitly allow --mode prod-cloud when ENVIRONMENT=production.",
@@ -816,6 +1060,8 @@ def main() -> int:
         data_dir=args.data_dir,
         skip_embeddings=args.skip_embeddings,
         allow_production_demo_seed=args.allow_production_demo_seed,
+        profile=args.profile,
+        enable_vision=args.enable_vision,
     )
     print(json.dumps(result, indent=2))
     return 0 if result.get("ok", False) else 1
