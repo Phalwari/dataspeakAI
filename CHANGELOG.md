@@ -17,6 +17,12 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Added — Three Standalone Enterprise Tenant Demo Websites (2026-12-06)
+- **CloudPulse B2B SaaS (`demo-sites/cloudpulse`, `pk_live_cloudpulse`)**: Self-contained Vite + React + Tailwind v4 customer website featuring an interactive Billing & SLA Telemetry Inspector with SVG latency chart, tier filtering, working CSV export, Monthly/Annual plan comparator (`Starter`, `Growth Pro`, `Enterprise Gold`), compliance/FAQ ledger, and discreet `Alt+D` Demo Guide (`SQL + MongoDB + RAG`).
+- **NorthStar Commerce (`demo-sites/northstar`, `pk_live_northstar`)**: Self-contained Seattle technical outfitter storefront with bespoke SVG gear plates, category-filterable SKU catalog, slide-over Dispatch Bag drawer (quantity controls, subtotal, FedEx AMER 2–4d estimate), Freight & 30-Day Unopened Returns matrix, and `Alt+D` Demo Guide (`MySQL + RAG`).
+- **MedVista Clinical Group (`demo-sites/medvista`, `pk_live_medvista`)**: Self-contained Boston & Cambridge outpatient clinic portal with clinic wayfinding board (`Mon–Fri, 8:00 AM–6:00 PM`), filterable Clinic & Specialty Directory, 24-hour fee-free Patient Portal rescheduling checklist, HIPAA Minimum-Necessary (`allow_sql=False`) privacy posture band, and `Alt+D` Demo Guide (`RAG-Only · HIPAA PII Protected`).
+- **Design Spec & Deployment Runbook (`docs/superpowers/specs/2026-12-06-three-tenant-demo-websites-design.md`, `docs/setup/DEMO_TENANT_WEBSITES.md`)**: Documented the Impeccable-audited brand worlds, local dev ports (`5174`–`5176`), 3-project Vercel Root Directory deployment steps, and `WidgetKey.allowed_origins` setup (zero backend changes).
+
 ---
 
 ## [v1.1.1] - 2026-12-07
