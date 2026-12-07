@@ -454,7 +454,7 @@ export function ChatPage() {
       if (res.ok) {
         const data: ConversationItem[] = await res.json();
         setConversations(data);
-        if (data.length > 0 && activeConvId === null) {
+        if (data.length > 0 && activeConvIdRef.current === null) {
           setActiveConvId(data[0].id);
         }
       }
@@ -946,7 +946,7 @@ export function ChatPage() {
         />
       )}
       <aside
-        className={`absolute inset-y-0 left-0 z-30 flex w-[min(20rem,calc(100vw-1rem))] flex-col border-r border-border bg-gray-50 shadow-xl transition-transform duration-200 lg:static lg:z-auto lg:w-80 lg:translate-x-0 lg:shadow-none ${
+        className={`absolute inset-y-0 left-0 z-30 flex w-[min(20rem,calc(100vw-1rem))] flex-col border-r border-border bg-muted/30 shadow-xl transition-transform duration-200 lg:static lg:z-auto lg:w-80 lg:translate-x-0 lg:shadow-none ${
           isChatHistoryOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -1737,7 +1737,7 @@ export function ChatPage() {
                   onChange={(e) => setInputText(e.target.value)}
                   placeholder="Ask about your documents or databases..."
                   disabled={isLoading}
-                  className="pr-12 py-3 h-12 rounded-xl text-xs bg-gray-50 border-border focus:bg-card shadow-xs"
+                  className="pr-12 py-3 h-12 rounded-xl text-xs bg-muted/40 border-border focus:bg-card shadow-xs"
                 />
                 {isLoading ? (
                   <Button
@@ -1787,24 +1787,24 @@ export function ChatPage() {
 
           {selectedCitation && (
             <div className="space-y-3 pt-2 text-xs">
-              <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-gray-50 border border-border text-[11px]">
+              <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-muted/40 border border-border text-[11px]">
                 <div>
                   <span className="text-muted-foreground">Document:</span>
-                  <p className="font-semibold text-gray-800">{selectedCitation.document_name}</p>
+                  <p className="font-semibold text-foreground">{selectedCitation.document_name}</p>
                 </div>
                 <div>
                   <span className="text-muted-foreground">Page Number:</span>
-                  <p className="font-semibold text-gray-800">
+                  <p className="font-semibold text-foreground">
                     {selectedCitation.page_number ? `Page ${selectedCitation.page_number}` : "N/A"}
                   </p>
                 </div>
                 <div>
                   <span className="text-muted-foreground">Content Type:</span>
-                  <p className="font-semibold text-gray-800 capitalize">{selectedCitation.content_type}</p>
+                  <p className="font-semibold text-foreground capitalize">{selectedCitation.content_type}</p>
                 </div>
                 <div>
                   <span className="text-muted-foreground">Relevance Score:</span>
-                  <p className="font-semibold text-gray-800">{selectedCitation.score || "N/A"}</p>
+                  <p className="font-semibold text-foreground">{selectedCitation.score || "N/A"}</p>
                 </div>
               </div>
 

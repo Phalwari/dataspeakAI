@@ -641,8 +641,10 @@ def execute_safe_sql(
         actual_query = req.sql_query
         max_rows = req.max_rows
         timeout_ceiling = req.timeout_ceiling
+        effective_statement_timeout_ms = max(1000, int(getattr(req, "statement_timeout_ms", 10000) or 10000))
     else:
         actual_query = sql_query
+        effective_statement_timeout_ms = 10000
 
     if str(db_conn.db_type).lower() == "mongodb":
         from services.mongo_query import execute_mongo_query
@@ -688,7 +690,7 @@ def execute_safe_sql(
                 conn_handle.execute(text("PRAGMA busy_timeout = 10000;"))
             elif "postgres" in db_type:
                 try:
-                    conn_handle.execute(text("SET LOCAL statement_timeout = 10000;"))
+                    conn_handle.execute(text(f"SET LOCAL statement_timeout = {effective_statement_timeout_ms};"))
                 except Exception as timeout_err:
                     logger.error("PostgreSQL statement timeout could not be applied (%s)", type(timeout_err).__name__)
                 conn_handle.execute(text("SET TRANSACTION READ ONLY;"))

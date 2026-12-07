@@ -372,9 +372,11 @@ class DatabaseConnectionFactory:
         if connection_string:
             try:
                 validated_url = cls.validate_connection_string(connection_string)
-                engine = create_engine(validated_url, poolclass=NullPool)
+                timeout_sec = max(1, int(statement_timeout_ms / 1000))
+                conn_args = {} if "sqlite" in validated_url.lower() else {"connect_timeout": timeout_sec}
+                engine = create_engine(validated_url, poolclass=NullPool, connect_args=conn_args)
                 with engine.begin() as conn:
-                    if db_type.lower() == "postgresql":
+                    if "postgres" in (db_type or "").lower():
                         conn.execute(text(f"SET LOCAL statement_timeout = {int(statement_timeout_ms)}"))
                     conn.execute(text("SELECT 1"))
                 engine.dispose()

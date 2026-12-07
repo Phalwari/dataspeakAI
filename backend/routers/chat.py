@@ -1138,7 +1138,10 @@ def chat_endpoint(
     if not user_query:
         raise HTTPException(status_code=400, detail="Query cannot be empty")
 
-    if (req.source_preference == "database" or req.database_id is not None) and not auth.can_execute_queries(current_user):
+    if (
+        (req.source_preference or "").strip().lower() == "database"
+        or req.database_id is not None
+    ) and not auth.can_execute_queries(current_user):
         raise HTTPException(status_code=403, detail="Insufficient permissions to execute queries")
 
     is_stream = bool(req.stream) or bool(request and request.headers.get("accept") == "text/event-stream")

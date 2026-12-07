@@ -104,6 +104,10 @@ async def stream_chat_response(
                         returned_msg_id = res
                     elif isinstance(res, dict):
                         returned_msg_id = res.get("message_id", returned_msg_id)
+                        if res.get("sql_agent") is not None:
+                            err_extra_fields["sql_agent"] = res["sql_agent"]
+                        if res.get("suggestions") is not None:
+                            err_extra_fields["suggestions"] = res["suggestions"]
                         for k in _EXTRA_CONTEXT_KEYS:
                             if k in res and res[k] is not None:
                                 err_extra_fields[k] = res[k]

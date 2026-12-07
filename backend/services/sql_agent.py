@@ -534,12 +534,13 @@ class SQLAgent:
         engine = None
         try:
             # Set a fast 6.0 second timeout for dry-run verification
+            db_type_lower = (db_conn.db_type or "").lower()
             connect_args = {}
-            if db_conn.db_type == "sqlite":
+            if db_type_lower == "sqlite":
                 connect_args = {"timeout": 6.0}
-            elif db_conn.db_type == "postgresql":
+            elif "postgres" in db_type_lower:
                 connect_args = {"connect_timeout": 6}
-            elif db_conn.db_type in ("mysql", "mariadb"):
+            elif db_type_lower in ("mysql", "mariadb"):
                 connect_args = {}
 
             from services.sql_engine import get_pooled_engine
@@ -556,9 +557,9 @@ class SQLAgent:
             with engine.connect() as conn:
                 nested = conn.begin_nested()
                 try:
-                    if db_conn.db_type == "sqlite":
+                    if db_type_lower == "sqlite":
                         conn.execute(text("PRAGMA query_only = ON;"))
-                    elif db_conn.db_type == "postgresql":
+                    elif "postgres" in db_type_lower:
                         try:
                             conn.execute(text("SET LOCAL statement_timeout = 6000"))
                         except Exception:

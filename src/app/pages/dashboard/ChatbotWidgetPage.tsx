@@ -1298,11 +1298,13 @@ export function ChatbotWidgetPage() {
                         type="color"
                         value={themeColor}
                         onChange={(e) => setThemeColor(e.target.value)}
+                        disabled={!userCanManageKeys}
                         className="w-14 h-9 p-1 cursor-pointer"
                       />
                       <Input
                         value={themeColor}
                         onChange={(e) => setThemeColor(e.target.value)}
+                        disabled={!userCanManageKeys}
                         className="font-mono text-xs flex-1"
                       />
                     </div>
@@ -1316,6 +1318,7 @@ export function ChatbotWidgetPage() {
                         type="button"
                         variant={position === "bottom-right" ? "default" : "outline"}
                         size="sm"
+                        disabled={!userCanManageKeys}
                         onClick={() => setPosition("bottom-right")}
                         className="text-xs"
                       >
@@ -1325,6 +1328,7 @@ export function ChatbotWidgetPage() {
                         type="button"
                         variant={position === "bottom-left" ? "default" : "outline"}
                         size="sm"
+                        disabled={!userCanManageKeys}
                         onClick={() => setPosition("bottom-left")}
                         className="text-xs"
                       >
@@ -1342,6 +1346,7 @@ export function ChatbotWidgetPage() {
                       id="title"
                       value={widgetTitle}
                       onChange={(e) => setWidgetTitle(e.target.value)}
+                      disabled={!userCanManageKeys}
                       placeholder="AI Data Assistant"
                       className="text-xs"
                     />
@@ -1356,6 +1361,7 @@ export function ChatbotWidgetPage() {
                       id="greeting"
                       value={greetingMessage}
                       onChange={(e) => setGreetingMessage(e.target.value)}
+                      disabled={!userCanManageKeys}
                       rows={3}
                       className="text-xs"
                     />
@@ -1374,6 +1380,7 @@ export function ChatbotWidgetPage() {
                         max="30"
                         value={welcomeDelay}
                         onChange={(e) => setWelcomeDelay(Number(e.target.value))}
+                        disabled={!userCanManageKeys}
                         className="text-xs"
                       />
                     </div>
@@ -1388,6 +1395,7 @@ export function ChatbotWidgetPage() {
                         max="50"
                         value={maxHistory}
                         onChange={(e) => setMaxHistory(Number(e.target.value))}
+                        disabled={!userCanManageKeys}
                         className="text-xs"
                       />
                     </div>
@@ -1398,7 +1406,7 @@ export function ChatbotWidgetPage() {
                       <Label className="text-xs font-semibold">Sound Notifications</Label>
                       <p className="text-[11px] text-slate-500">Play chime when responses complete</p>
                     </div>
-                    <Switch checked={soundEnabled} onCheckedChange={setSoundEnabled} />
+                    <Switch checked={soundEnabled} onCheckedChange={setSoundEnabled} disabled={!userCanManageKeys} />
                   </div>
 
                   {userCanManageKeys && (

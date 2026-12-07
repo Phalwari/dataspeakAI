@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo } from "react";
 import { API_BASE_URL } from "../../config/api";
-import { canManageSources, getStoredUser } from "../../utils/permissions";
+import { canManageKeys, canManageSources, getStoredUser } from "../../utils/permissions";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import {
@@ -137,22 +137,24 @@ export function KnowledgeBasePage() {
         setDocuments(data);
       }
 
-      // Check published status against active widget key
-      const keysRes = await fetch(`${API_BASE_URL}/api/keys/widget`, {
-        headers: { "Authorization": `Bearer ${token}` }
-      });
-      if (keysRes.ok) {
-        const keys = await keysRes.json();
-        if (keys && keys.length > 0) {
-          const pubRes = await fetch(`${API_BASE_URL}/api/keys/widget/${keys[0].id}/documents`, {
-            headers: { "Authorization": `Bearer ${token}` }
-          });
-          if (pubRes.ok) {
-            const pubData = await pubRes.json();
-            const ids = Array.isArray(pubData)
-              ? pubData.map((d: any) => (typeof d === "number" ? d : d.id))
-              : (pubData?.published_document_ids || []);
-            setPublishedDocIds(ids);
+      // Check published status against active widget key (Admin / Developer only)
+      if (canManageKeys(currentUser)) {
+        const keysRes = await fetch(`${API_BASE_URL}/api/keys/widget`, {
+          headers: { "Authorization": `Bearer ${token}` }
+        });
+        if (keysRes.ok) {
+          const keys = await keysRes.json();
+          if (keys && keys.length > 0) {
+            const pubRes = await fetch(`${API_BASE_URL}/api/keys/widget/${keys[0].id}/documents`, {
+              headers: { "Authorization": `Bearer ${token}` }
+            });
+            if (pubRes.ok) {
+              const pubData = await pubRes.json();
+              const ids = Array.isArray(pubData)
+                ? pubData.map((d: any) => (typeof d === "number" ? d : d.id))
+                : (pubData?.published_document_ids || []);
+              setPublishedDocIds(ids);
+            }
           }
         }
       }
