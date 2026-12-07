@@ -1,7 +1,8 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect } from "react";
 import { API_BASE_URL } from "../../config/api";
 import { canManageKeys, canManageSources, getStoredUser } from "../../utils/permissions";
-import { Link } from "react-router";
+import { Link, useOutletContext } from "react-router";
+import type { DashboardOutletContext } from "../../components/DashboardLayout";
 import { toast } from "sonner";
 import {
   FileText,
@@ -53,7 +54,8 @@ import { ScrollArea } from "../../components/ui/scroll-area";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 
 export function KnowledgeBasePage() {
-  const currentUser = useMemo(() => getStoredUser(), []);
+  const outletCtx = useOutletContext<DashboardOutletContext | undefined>();
+  const currentUser = outletCtx?.currentUser ?? getStoredUser();
   const userCanManageSources = canManageSources(currentUser);
   const [searchQuery, setSearchQuery] = useState("");
   const [documents, setDocuments] = useState<any[]>([]);

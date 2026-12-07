@@ -1,4 +1,6 @@
 import { useState, useEffect, useMemo, useRef } from "react";
+import { useOutletContext } from "react-router";
+import type { DashboardOutletContext } from "../../components/DashboardLayout";
 import { API_BASE_URL } from "../../config/api";
 import {
   Copy,
@@ -57,7 +59,8 @@ interface DatabaseConnection {
 }
 
 export function ChatbotWidgetPage() {
-  const currentUser = useMemo(() => getStoredUser(), []);
+  const outletCtx = useOutletContext<DashboardOutletContext | undefined>();
+  const currentUser = outletCtx?.currentUser ?? getStoredUser();
   const userCanManageKeys = canManageKeys(currentUser);
   // Widget Appearance & Behavior Config
   const [themeColor, setThemeColor] = useState("#3b82f6");
@@ -103,7 +106,7 @@ export function ChatbotWidgetPage() {
   // Fetch initial data: Config, Widget Key, Databases
   useEffect(() => {
     loadAllData();
-  }, []);
+  }, [userCanManageKeys]);
 
   const loadAllData = async () => {
     setIsLoading(true);

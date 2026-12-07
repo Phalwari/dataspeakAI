@@ -99,6 +99,17 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
+<!-- hotfix-v112-plan:start -->
+### Hotfix v1.1.2 — Frontend RBAC `currentUser` Hydration (COMPLETED & VERIFIED — 1/1)
+
+- **Root Cause (`v1.1.1` live QA regression):** `getStoredUser()` (`src/app/utils/permissions.ts`) read `localStorage.getItem("user")`, which was never written by `LoginPage.tsx`, `LandingPage.tsx`, or `DashboardLayout.tsx`. Because `DatabasesPage`, `ChatPage`, `ChatbotWidgetPage`, and `KnowledgeBasePage` cached `useMemo(() => getStoredUser(), [])`, `currentUser` was permanently `null` and even `Admin` (`admin@cloudpulse.io`) rendered in read-only `Viewer` UI mode (no ERD/Add/Edit/Delete buttons, disabled `Database (SQL)` toggle, and `"Read-Only View"` on Chatbot Widget with `data-key=""`).
+- **Implementation (`HOTFIX-1.1.2-T01`):**
+  - Exported `setStoredUser()` in `src/app/utils/permissions.ts` and added unit tests in `src/app/utils/permissions.test.ts`.
+  - Hydrated `currentUser` in `DashboardLayout.tsx` from `GET /api/auth/me`, synced `setStoredUser()`, cleared on 401/logout and on fresh login (`LoginPage.tsx`, `LandingPage.tsx`), and exposed `{ currentUser }` via `<Outlet context={{ currentUser } satisfies DashboardOutletContext} />`.
+  - Updated `DatabasesPage.tsx`, `ChatPage.tsx`, `ChatbotWidgetPage.tsx` (including `useEffect(..., [userCanManageKeys])` reload), and `KnowledgeBasePage.tsx` to read `useOutletContext()` with `getStoredUser()` fallback.
+- **Verification:** `npx.cmd vitest run src/app/utils/permissions.test.ts`, `npm.cmd run build`, and `trail.cmd check` passed with 0 errors; archived in `## 📦 Archived / Completed Tasks`.
+<!-- hotfix-v112-plan:end -->
+
 <!-- phase-ce5-plan:start -->
 ### Phase CE-5 — Two-Tier Evaluation Engine, 3-Tenant Concurrency & Release Sign-Off (COMPLETED & VERIFIED — 7/7)
 
@@ -2146,3 +2157,4 @@ Historical completion claims are retained. The [current verification record](doc
 - [x] **CE-5.1-B-T01 — Execute simultaneous multi-user API, SSE & widget stress test with mid-query `TenantIndexCache` invalidation across all 3 tenants** [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce5_multitenant_e2e.py -k concurrency` passed (`0` bleed)]
 - [x] **CE-5.1-B-T02 — Verify all 15 user personas and 3 `pk_live_...` widgets enforce `UserDatabaseAccess`, PII masking, private chat boundaries, and unpublished doc exclusion** [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce5_multitenant_e2e.py` 2/2 passed]
 - [x] **CE-5.1-B-T03 — Publish final Core Engine Sign-Off Report (`docs/reports/ce_core_engine_signoff.md`)** [Completed: 2026-12-06 | Antigravity AI Engineer | `CE-0` vs `CE-5` scorecard verified against Section 10 gates]
+- [x] **HOTFIX-1.1.2-T01 — Hydrate `currentUser` via `DashboardLayout` `<Outlet context>` + `localStorage` sync to fix `v1.1.1` Admin/Viewer UI gating regression** [Completed: 2026-12-07 | Antigravity AI Engineer | `npx.cmd vitest run src/app/utils/permissions.test.ts` + `npm.cmd run build` + `trail.cmd check` passed]
