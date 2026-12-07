@@ -167,6 +167,9 @@ def test_seed_enterprise_tenants_prod_cloud_end_to_end(monkeypatch, tmp_path: Pa
     mock_storage.store_file.side_effect = lambda tenant_id, doc_id, source_path, sha256_hash, filename=None: (
         f"documents/{tenant_id}/{doc_id}_{sha256_hash}.bin"
     )
+    mock_storage.store_dataset_file.side_effect = (
+        lambda tenant_id, safe_filename, source_path: f"datasets/{tenant_id}/{safe_filename}"
+    )
 
     with (
         patch("scripts.seed_enterprise_tenants.populate_remote_relational_db", return_value={"ok": 1}) as mock_rel,
@@ -181,13 +184,14 @@ def test_seed_enterprise_tenants_prod_cloud_end_to_end(monkeypatch, tmp_path: Pa
             vector_store_dir=str(tmp_path / "vs"),
             skip_embeddings=True,
             allow_production_demo_seed=True,
+            enable_vision=False,
         )
 
     assert res["ok"] is True
     assert res["mode"] == "prod-cloud"
     assert mock_rel.call_count == 3
     assert mock_mongo.call_count == 1
-    assert mock_storage.store_file.call_count == 18
+    assert mock_storage.store_file.call_count == 24
 
     conns = db.query(models.DatabaseConnection).all()
     assert {c.db_type for c in conns} == {"postgresql", "mysql", "mongodb"}
@@ -199,7 +203,7 @@ def test_seed_enterprise_tenants_prod_cloud_end_to_end(monkeypatch, tmp_path: Pa
     assert all(w.allowed_origins == ["https://dataspeak-ai.vercel.app"] for w in widgets)
 
     docs = db.query(models.Document).all()
-    assert len(docs) == 18
+    assert len(docs) == 24
     assert all(d.storage_key and d.storage_key.startswith("documents/") for d in docs)
 
     verify_res = seed_enterprise_tenants(
@@ -223,7 +227,7 @@ class _FakeMongoCollection:
     def count_documents(self, _query) -> int:
         return len(self.docs)
 
-    def insert_many(self, docs) -> None:
+    def insert_many(self, docs, ordered: bool = True) -> None:
         self.docs.extend(docs)
 
 
