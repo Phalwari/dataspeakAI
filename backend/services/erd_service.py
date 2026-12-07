@@ -121,28 +121,47 @@ def build_erd_connection_url(db_conn: models.DatabaseConnection) -> str:
     raw_conn_str = getattr(db_conn, "connection_string", None)
     if raw_conn_str and str(raw_conn_str).strip():
         decrypted_str = (decrypt_password(str(raw_conn_str)) or str(raw_conn_str)).strip().strip('"\'')
-        url_obj = make_url(decrypted_str)
+        try:
+            url_obj = make_url(decrypted_str)
+        except Exception:
+            raise ValueError("Invalid database connection string format") from None
         backend = url_obj.get_backend_name().lower()
-        if db_type == "sqlite" or backend == "sqlite":
+        if db_type == "sqlite":
+            if backend != "sqlite":
+                raise ValueError(f"Dialect mismatch: expected sqlite connection string, got {backend}")
             validate_sqlite_path_security(url_obj.database)
             return url_obj.render_as_string(hide_password=False)
+
+        if backend == "sqlite":
+            raise ValueError(f"Dialect mismatch: expected {db_type} connection string, got sqlite")
+
+        if not url_obj.host or not str(url_obj.host).strip():
+            raise ValueError("Database connection string must include a valid host")
+
+        query = dict(url_obj.query or {})
+        forbidden_query_keys = {"host", "hostaddr", "unix_socket", "socket", "socket_path"}
+        if any(str(k).lower() in forbidden_query_keys for k in query):
+            raise ValueError("Query parameter host/socket overrides are not permitted for ERD")
 
         validate_db_host_security(url_obj.host, allow_private=allow_private)
         if db_conn.host and db_conn.host.strip() and db_conn.host.strip() != (url_obj.host or "").strip():
             validate_db_host_security(db_conn.host, allow_private=allow_private)
 
-        query = dict(url_obj.query or {})
         host_lower = (url_obj.host or "").lower()
         is_local = host_lower in ("localhost", "127.0.0.1", "::1")
 
-        if db_type == "postgresql" or backend in ("postgresql", "postgres"):
+        if db_type == "postgresql":
+            if backend not in ("postgresql", "postgres"):
+                raise ValueError(f"Dialect mismatch: expected postgresql connection string, got {backend}")
             url_obj = url_obj.set(drivername="postgresql")
             if not is_local and "sslmode" not in {k.lower() for k in query}:
                 query["sslmode"] = "require"
             url_obj = url_obj.set(query=query)
             return url_obj.render_as_string(hide_password=False)
 
-        if db_type in ("mysql", "mariadb") or backend in ("mysql", "mariadb"):
+        if db_type in ("mysql", "mariadb"):
+            if backend not in ("mysql", "mariadb"):
+                raise ValueError(f"Dialect mismatch: expected {db_type} connection string, got {backend}")
             url_obj = url_obj.set(drivername="mysql+pymysql")
             filtered_query = {
                 k: v for k, v in query.items() if k.lower() not in {"ssl-mode", "ssl_mode", "sslmode", "ssl"}

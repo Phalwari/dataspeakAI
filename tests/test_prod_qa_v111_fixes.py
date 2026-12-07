@@ -629,3 +629,94 @@ def test_viewer_rbac_allows_rag_and_kb_search_while_blocking_db_execution_and_ch
         assert len(ov_admin["recent_queries"]) == 2
     finally:
         app.dependency_overrides.pop(get_db, None)
+
+
+# ---------------------------------------------------------------------------
+# Final Review Fix Pass: Critical #1 (Widget Origin) & Important #2 (ERD SSRF)
+# ---------------------------------------------------------------------------
+
+
+def test_widget_embed_rejects_untrusted_x_forwarded_host_and_malicious_host(in_memory_db, monkeypatch):
+    from fastapi import Request
+    from routers.widget import get_widget_embed_page
+
+    monkeypatch.delenv("PUBLIC_API_URL", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("TRUSTED_PROXIES", "10.0.0.1")
+
+    tenant = models.Tenant(name="SecEmbedCo")
+    in_memory_db.add(tenant)
+    in_memory_db.flush()
+    wk = models.WidgetKey(
+        tenant_id=tenant.id,
+        name="Sec Embed Key",
+        public_key="pk_live_sec_embed_12345",
+        allowed_origins=["https://dataspeak-ai.vercel.app"],
+        enabled=True,
+    )
+    in_memory_db.add(wk)
+    in_memory_db.commit()
+
+    # 1. Untrusted client spoofing X-Forwarded-Host must be ignored
+    scope_spoof = {
+        "type": "http",
+        "scheme": "http",
+        "client": ("198.51.100.44", 54321),
+        "server": ("13.237.205.10.sslip.io", 8000),
+        "path": "/embed/pk_live_sec_embed_12345",
+        "headers": [
+            (b"host", b"13.237.205.10.sslip.io"),
+            (b"x-forwarded-host", b"attacker.example"),
+            (b"x-forwarded-proto", b"https"),
+        ],
+    }
+    resp = get_widget_embed_page("pk_live_sec_embed_12345", Request(scope_spoof), in_memory_db)
+    body = resp.body.decode("utf-8")
+    assert "attacker.example" not in body
+    assert 'src="https://13.237.205.10.sslip.io/widget.js"' in body
+
+    # 2. Malicious Host header with quotes/script injection must not be reflected
+    scope_xss = {
+        "type": "http",
+        "scheme": "http",
+        "client": ("10.0.0.1", 54321),
+        "server": ("13.237.205.10.sslip.io", 8000),
+        "path": "/embed/pk_live_sec_embed_12345",
+        "headers": [
+            (b"host", b'evil.com"><script>alert(1)</script>'),
+        ],
+    }
+    resp_xss = get_widget_embed_page("pk_live_sec_embed_12345", Request(scope_xss), in_memory_db)
+    body_xss = resp_xss.body.decode("utf-8")
+    assert "evil.com" not in body_xss
+    assert "<script>alert(1)</script>" not in body_xss
+
+
+def test_build_erd_connection_url_blocks_query_param_ssrf_and_dialect_mismatch(monkeypatch):
+    monkeypatch.setenv("ALLOW_PRIVATE_DB_HOSTS", "false")
+    monkeypatch.setattr("services.erd_service.ALLOW_PRIVATE_DB_HOSTS", False)
+    monkeypatch.setattr("services.erd_service.validate_db_host_security", lambda host, allow_private=False: None)
+
+    # 1. hostaddr=169.254.169.254 in query params with empty/public host must raise ValueError
+    enc_hostaddr = encrypt_password("postgresql://u:p@public.example.com/db?hostaddr=169.254.169.254")
+    conn_hostaddr = models.DatabaseConnection(
+        db_type="postgresql", host="public.example.com", connection_string=enc_hostaddr
+    )
+    with pytest.raises(ValueError):
+        build_erd_connection_url(conn_hostaddr)
+
+    # 2. Dialect mismatch (sqlite URI inside postgresql connection_string) must raise ValueError
+    enc_sqlite = encrypt_password("sqlite:///tmp/other.db")
+    conn_mismatch = models.DatabaseConnection(
+        db_type="postgresql", host="public.example.com", connection_string=enc_sqlite
+    )
+    with pytest.raises(ValueError, match="mismatch|dialect|Invalid"):
+        build_erd_connection_url(conn_mismatch)
+
+    # 3. Malformed URI must raise ValueError (not sqlalchemy.exc.ArgumentError)
+    enc_bad = encrypt_password("not-a-valid-uri")
+    conn_bad = models.DatabaseConnection(
+        db_type="postgresql", host="public.example.com", connection_string=enc_bad
+    )
+    with pytest.raises(ValueError):
+        build_erd_connection_url(conn_bad)
