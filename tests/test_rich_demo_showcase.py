@@ -426,6 +426,10 @@ def test_rich_modules_seeding_and_csv_zero_pii(isolated_app, tmp_path):
         assert not re.search(r"\b\d{3}-\d{2}-\d{4}\b", raw_csv)
         assert not re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", raw_csv)
     finally:
+        try:
+            db.execute(text("PRAGMA foreign_keys = OFF"))
+        except Exception:
+            pass
         db.close()
 
 
@@ -499,6 +503,10 @@ def test_seed_enterprise_tenants_rich_profile_and_reset_purge(isolated_app, tmp_
         finally:
             sq.close()
     finally:
+        try:
+            db.execute(text("PRAGMA foreign_keys = OFF"))
+        except Exception:
+            pass
         db.close()
 
     # Verify reset=False idempotency
@@ -547,6 +555,10 @@ def test_seed_enterprise_tenants_rich_profile_and_reset_purge(isolated_app, tmp_
         ):
             assert db.query(model_cls).filter(model_cls.tenant_id == mv_tid).count() == 0
     finally:
+        try:
+            db.execute(text("PRAGMA foreign_keys = OFF"))
+        except Exception:
+            pass
         db.close()
 
 
@@ -604,6 +616,10 @@ def test_seed_enterprise_tenants_vision_budget_and_image_chunks(isolated_app, tm
         assert len(img_chunks) > 0
         assert any(c.reference_id == "FIGURE_REF_001" for c in img_chunks)
     finally:
+        try:
+            db.execute(text("PRAGMA foreign_keys = OFF"))
+        except Exception:
+            pass
         db.close()
 
     # Subsequent reset=False should skip Vision pre-extraction
@@ -681,4 +697,8 @@ def test_purge_tenant_handles_postgres_style_non_cascade_fks(isolated_app, tmp_p
         assert db.query(models.ApiKey).filter(models.ApiKey.tenant_id == tid).count() == 0
         assert db.query(models.TenantInvite).filter(models.TenantInvite.tenant_id == tid).count() == 0
     finally:
+        try:
+            db.execute(text("PRAGMA foreign_keys = OFF"))
+        except Exception:
+            pass
         db.close()
