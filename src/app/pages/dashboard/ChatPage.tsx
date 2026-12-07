@@ -1,4 +1,6 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef } from "react";
+import { useOutletContext } from "react-router";
+import type { DashboardOutletContext } from "../../components/DashboardLayout";
 import { API_BASE_URL } from "../../config/api";
 import {
   EvidenceInspector,
@@ -283,7 +285,8 @@ interface ConversationItem {
 }
 
 export function ChatPage() {
-  const currentUser = useMemo(() => getStoredUser(), []);
+  const outletCtx = useOutletContext<DashboardOutletContext | undefined>();
+  const currentUser = outletCtx?.currentUser ?? getStoredUser();
   const userCanExecuteQueries = canExecuteQueries(currentUser);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);

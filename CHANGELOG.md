@@ -25,6 +25,14 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ---
 
+## [v1.1.2] - 2026-12-07
+
+### Fixed — Frontend RBAC User Hydration (`Admin` / `Viewer` UI Gating)
+- **Hydrate & Share `currentUser` Across Dashboard Routes (`src/app/utils/permissions.ts`, `src/app/components/DashboardLayout.tsx`, `src/app/pages/LoginPage.tsx`, `src/app/pages/LandingPage.tsx`)**: Added `setStoredUser()` in `permissions.ts`, persisted/cleared `localStorage.getItem("user")` in `DashboardLayout.fetchProfile()` and `handleLogout()`, passed reactive `{ currentUser }` via `<Outlet context={{ currentUser } satisfies DashboardOutletContext} />`, and cleared any stale `"user"` cache on fresh login/SSO/OAuth token acquisition so account switches never inherit a previous user's role. Fixes the `v1.1.1` production QA regression where `getStoredUser()` returned `null` and forced `Admin` accounts (`admin@cloudpulse.io`) into read-only `Viewer` UI mode.
+- **Reactive Role-Gated Page Consumption & Widget Preview Hydration (`src/app/pages/dashboard/DatabasesPage.tsx`, `ChatPage.tsx`, `ChatbotWidgetPage.tsx`, `KnowledgeBasePage.tsx`, `src/app/utils/permissions.test.ts`)**: Switched role-gated pages from `useMemo(() => getStoredUser(), [])` to `useOutletContext<DashboardOutletContext | undefined>()?.currentUser ?? getStoredUser()`, re-ran `ChatbotWidgetPage.loadAllData()` when `userCanManageKeys` hydrates so widget keys and live sandbox preview load automatically for `Admin`/`Developer`, and added unit test coverage for `setStoredUser`/`getStoredUser` persistence and clearing.
+
+---
+
 ## [v1.1.1] - 2026-12-07
 
 ### Fixed — Live Production CloudPulse QA Remediation & Security Hardening

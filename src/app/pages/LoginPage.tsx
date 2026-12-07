@@ -13,6 +13,7 @@ import { Label } from "../components/ui/label";
 import { AuthShell } from "../components/AuthShell";
 import { useState, useEffect } from "react";
 import { API_BASE_URL } from "../config/api";
+import { setStoredUser } from "../utils/permissions";
 
 interface DiscoveredOIDCProvider {
   provider_id: number;
@@ -146,6 +147,7 @@ export function LoginPage() {
             // ignore
           }
           localStorage.setItem("token", data.access_token);
+          setStoredUser(null);
           window.history.replaceState({}, document.title, window.location.pathname);
           navigate("/dashboard");
         } catch (err: any) {
@@ -182,6 +184,7 @@ export function LoginPage() {
 
           const data = await response.json();
           localStorage.setItem("token", data.access_token);
+          setStoredUser(null);
           window.history.replaceState({}, document.title, window.location.pathname);
           navigate("/dashboard");
         } catch (err: any) {
@@ -223,6 +226,7 @@ export function LoginPage() {
 
       const data = await response.json();
       localStorage.setItem("token", data.access_token);
+      setStoredUser(null);
 
       if (pendingLinkToken) {
         const linkRes = await fetch(`${API_BASE_URL}/api/enterprise/oidc/link`, {
@@ -288,6 +292,7 @@ export function LoginPage() {
       const authData = await authRes.json();
       if (authData.access_token) {
         localStorage.setItem("token", authData.access_token);
+        setStoredUser(null);
         navigate("/dashboard");
         return;
       }
@@ -339,6 +344,7 @@ export function LoginPage() {
         throw new Error(data.detail || "Invalid or expired recovery code");
       }
       localStorage.setItem("token", data.access_token);
+      setStoredUser(null);
       setRecoveryCode("");
       navigate("/dashboard");
     } catch (err: any) {

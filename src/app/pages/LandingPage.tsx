@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE_URL } from '../config/api';
+import { setStoredUser } from '../utils/permissions';
 
 type StageTab = 'sql' | 'rag' | 'erd' | 'widget';
 
@@ -412,6 +413,7 @@ export function LandingPage() {
         const data = await response.json();
         if (!data.access_token) throw new Error('Missing token');
         localStorage.setItem('token', data.access_token);
+        setStoredUser(null);
         window.history.replaceState({}, document.title, window.location.pathname);
         navigate('/dashboard');
       } catch {

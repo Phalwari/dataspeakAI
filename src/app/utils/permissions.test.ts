@@ -4,6 +4,7 @@ import {
   canManageKeys,
   canManageSources,
   getStoredUser,
+  setStoredUser,
 } from "./permissions";
 
 describe("RBAC role helpers", () => {
@@ -40,5 +41,48 @@ describe("RBAC role helpers", () => {
 
   it("safely parses stored user from localStorage", () => {
     expect(typeof getStoredUser).toBe("function");
+  });
+
+  it("persists and clears stored user via setStoredUser and getStoredUser", () => {
+    const store = new Map<string, string>();
+    const prevWindow = (globalThis as { window?: unknown }).window;
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      writable: true,
+      value: {
+        localStorage: {
+          getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+          setItem: (k: string, v: string) => {
+            store.set(k, v);
+          },
+          removeItem: (k: string) => {
+            store.delete(k);
+          },
+        },
+      },
+    });
+
+    try {
+      const admin = { id: 1, email: "admin@cloudpulse.io", role: "Admin", is_platform_admin: false };
+      setStoredUser(admin);
+      const loaded = getStoredUser();
+      expect(loaded).toEqual(admin);
+      expect(canManageSources(loaded)).toBe(true);
+      expect(canManageKeys(loaded)).toBe(true);
+      expect(canExecuteQueries(loaded)).toBe(true);
+
+      setStoredUser(null);
+      expect(getStoredUser()).toBeNull();
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        Object.defineProperty(globalThis, "window", {
+          configurable: true,
+          writable: true,
+          value: prevWindow,
+        });
+      }
+    }
   });
 });

@@ -1,5 +1,6 @@
-import { useState, useEffect, useMemo } from "react";
-import { useNavigate } from "react-router";
+import { useState, useEffect } from "react";
+import { useNavigate, useOutletContext } from "react-router";
+import type { DashboardOutletContext } from "../../components/DashboardLayout";
 import { API_BASE_URL } from "../../config/api";
 import { canExecuteQueries, canManageSources, getStoredUser } from "../../utils/permissions";
 import { toast } from "sonner";
@@ -63,7 +64,8 @@ const databases = [
 
 export function DatabasesPage() {
   const navigate = useNavigate();
-  const currentUser = useMemo(() => getStoredUser(), []);
+  const outletCtx = useOutletContext<DashboardOutletContext | undefined>();
+  const currentUser = outletCtx?.currentUser ?? getStoredUser();
   const userCanManageSources = canManageSources(currentUser);
   const userCanExecuteQueries = canExecuteQueries(currentUser);
   const [isDialogOpen, setIsDialogOpen] = useState(false);

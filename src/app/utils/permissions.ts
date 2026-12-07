@@ -42,6 +42,22 @@ export function getStoredUser(): PermissionUser | null {
   }
 }
 
+/**
+ * Persists or clears the authenticated user profile in browser localStorage.
+ */
+export function setStoredUser(user: PermissionUser | null): void {
+  if (typeof window === "undefined" || !window.localStorage) return;
+  try {
+    if (user) {
+      window.localStorage.setItem("user", JSON.stringify(user));
+    } else {
+      window.localStorage.removeItem("user");
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
 function normalizeRole(user: PermissionUser | null | undefined): string {
   return String(user?.role || "").trim().toLowerCase();
 }

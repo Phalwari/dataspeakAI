@@ -2,6 +2,7 @@ import { Outlet, NavLink, Link, useNavigate, useLocation } from "react-router";
 import { useState, useEffect, useMemo } from "react";
 import { useTheme } from "next-themes";
 import { API_BASE_URL } from "../config/api";
+import { PermissionUser, getStoredUser, setStoredUser } from "../utils/permissions";
 import {
   LayoutDashboard,
   Database,
@@ -117,6 +118,10 @@ const navigationGroups: NavSection[] = [
   },
 ];
 
+export interface DashboardOutletContext {
+  currentUser: PermissionUser | null;
+}
+
 export function DashboardLayout() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
@@ -128,6 +133,7 @@ export function DashboardLayout() {
   const [userRole, setUserRole] = useState("Member");
   const [userAvatar, setUserAvatar] = useState("");
   const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
+  const [currentUser, setCurrentUser] = useState<PermissionUser | null>(() => getStoredUser());
   const [organizationName, setOrganizationName] = useState("Loading...");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
@@ -212,11 +218,15 @@ export function DashboardLayout() {
 
         if (!userRes.ok) {
           localStorage.removeItem("token");
+          setStoredUser(null);
+          setCurrentUser(null);
           navigate("/login");
           return;
         }
 
         const userData = await userRes.json();
+        setCurrentUser(userData);
+        setStoredUser(userData);
         setUserName(userData.full_name || userData.email);
         setUserRole(userData.role || "Member");
         setUserAvatar(userData.avatar_url || "");
@@ -241,6 +251,8 @@ export function DashboardLayout() {
 
   const handleLogout = () => {
     localStorage.removeItem("token");
+    setStoredUser(null);
+    setCurrentUser(null);
     navigate("/login");
   };
 
@@ -623,7 +635,7 @@ export function DashboardLayout() {
             isChatRoute ? "overflow-hidden p-0" : "overflow-auto p-3 sm:p-6"
           }`}
         >
-          <Outlet />
+          <Outlet context={{ currentUser } satisfies DashboardOutletContext} />
         </main>
       </div>
 
