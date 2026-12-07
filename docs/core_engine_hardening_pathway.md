@@ -2,7 +2,7 @@
 
 **Document date:** 2026-12-05  
 **Baseline:** Git revision `3c6f8d1` (`v1.0.3`, PR #46 merged; Alembic head `022_structured_conversation_context`; `NR1` + `NR2` + `NR3` officially completed)  
-**Document status:** Implementation roadmap for the Core Hybrid RAG + NL-to-SQL/MongoDB Engine; product tasks are planned, not completed  
+**Document status:** **Officially Closed & Completed (2026-12-07)** — Releases CE1 (CE-0–CE-2), CE2 (CE-3–CE-4, v1.0.5), and CE3 (CE-5, v1.0.6) completed, verified (49/49 tasks), and signed off in docs/reports/ce_core_engine_signoff.md (baseline synced at 3cb6074 / v1.1.2)  
 **Audience:** Project owner, backend/AI engineers, frontend engineers, QA engineers, and AI coding agents  
 **Planning method:** Dependency-based sprints; no promised calendar dates  
 **Task namespace:** `CE-` (`Core Engine`), e.g. `CE-1.1-A-T02` (Phase `CE-1`, Milestone `1.1`, Sprint `A`, Task `02`) — zero collision with archived `NR-` or legacy Phase 6/7 IDs in `todo.md`  

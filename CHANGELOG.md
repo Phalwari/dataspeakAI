@@ -17,6 +17,9 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Changed — Core Hybrid Engine Hardening Pathway Official Closure (2026-12-07)
+- **Core Hybrid Engine Hardening Pathway Closed (`docs/core_engine_hardening_pathway.md`, `todo.md`, `CHANGELOG.md`, `docs/reports/ce_core_engine_signoff.md`)**: Officially marked Releases `CE1` (`CE-0`–`CE-2`), `CE2` (`CE-3`–`CE-4`, `v1.0.5`), and `CE3` (`CE-5`, `v1.0.6`) — all 49/49 tasks and `CE-I01`–`CE-I16` gap resolutions — complete and closed at `3cb6074` (`v1.1.2`).
+
 ### Added — Three Standalone Enterprise Tenant Demo Websites (2026-12-06)
 - **CloudPulse B2B SaaS (`demo-sites/cloudpulse`, `pk_live_cloudpulse`)**: Self-contained Vite + React + Tailwind v4 customer website featuring an interactive Billing & SLA Telemetry Inspector with SVG latency chart, tier filtering, working CSV export, Monthly/Annual plan comparator (`Starter`, `Growth Pro`, `Enterprise Gold`), compliance/FAQ ledger, and discreet `Alt+D` Demo Guide (`SQL + MongoDB + RAG`).
 - **NorthStar Commerce (`demo-sites/northstar`, `pk_live_northstar`)**: Self-contained Seattle technical outfitter storefront with bespoke SVG gear plates, category-filterable SKU catalog, slide-over Dispatch Bag drawer (quantity controls, subtotal, FedEx AMER 2–4d estimate), Freight & 30-Day Unopened Returns matrix, and `Alt+D` Demo Guide (`MySQL + RAG`).
