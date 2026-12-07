@@ -1,6 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router";
 import { API_BASE_URL } from "../../config/api";
+import { canExecuteQueries, canManageSources, getStoredUser } from "../../utils/permissions";
 import { toast } from "sonner";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 import { Plus, CheckCircle, XCircle, Trash2, Database, Table, Search, Loader2, Sparkles, Network } from "lucide-react";
@@ -62,6 +63,9 @@ const databases = [
 
 export function DatabasesPage() {
   const navigate = useNavigate();
+  const currentUser = useMemo(() => getStoredUser(), []);
+  const userCanManageSources = canManageSources(currentUser);
+  const userCanExecuteQueries = canExecuteQueries(currentUser);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [databases, setDatabases] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -326,22 +330,25 @@ export function DatabasesPage() {
         </div>
 
         <div className="flex items-center gap-3">
-          <Button
-            variant="outline"
-            className="gap-2 border-blue-200 text-blue-700 bg-blue-50/50 hover:bg-blue-100"
-            onClick={() => openAiQuery()}
-          >
-            <Sparkles className="w-4 h-4 text-blue-600" />
-            AI Query Assistant
-          </Button>
+          {userCanExecuteQueries && (
+            <Button
+              variant="outline"
+              className="gap-2 border-primary/30 text-primary bg-primary/10 hover:bg-primary/20"
+              onClick={() => openAiQuery()}
+            >
+              <Sparkles className="w-4 h-4 text-primary" />
+              AI Query Assistant
+            </Button>
+          )}
 
-          <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-            <DialogTrigger asChild>
-              <Button className="gap-2">
-                <Plus className="w-4 h-4" />
-                Add Database
-              </Button>
-            </DialogTrigger>
+          {userCanManageSources && (
+            <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+              <DialogTrigger asChild>
+                <Button className="gap-2">
+                  <Plus className="w-4 h-4" />
+                  Add Database
+                </Button>
+              </DialogTrigger>
           <DialogContent className="sm:max-w-[550px]">
             <DialogHeader>
               <DialogTitle>Add New Database</DialogTitle>
@@ -478,6 +485,7 @@ export function DatabasesPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+          )}
       </div>
     </div>
 
@@ -485,8 +493,12 @@ export function DatabasesPage() {
       {/* Database List */}
       <div className="grid gap-6">
         {databases.length === 0 && !isLoading && (
-          <div className="text-center p-8 border border-dashed rounded-lg bg-gray-50">
-            <p className="text-muted-foreground">No databases connected yet. Click "Add Database" to get started.</p>
+          <div className="text-center p-8 border border-dashed rounded-lg bg-muted/40">
+            <p className="text-muted-foreground">
+              {userCanManageSources
+                ? 'No databases connected yet. Click "Add Database" to get started.'
+                : "No databases are assigned to your account."}
+            </p>
           </div>
         )}
         {databases.map((db) => (
@@ -509,29 +521,29 @@ export function DatabasesPage() {
                     )}
                   </div>
 
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-                    <div>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm min-w-0">
+                    <div className="min-w-0">
                       <p className="text-muted-foreground mb-1">Type</p>
-                      <p className="font-medium">{db.db_type}</p>
+                      <p className="font-medium truncate">{db.db_type}</p>
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-muted-foreground mb-1">Host</p>
-                      <p className="font-medium">{db.host}</p>
+                      <p className="font-medium truncate" title={db.host || "Managed Cloud"}>{db.host || "Managed Cloud"}</p>
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <p className="text-muted-foreground mb-1">DB Name</p>
-                      <p className="font-medium">{db.database}</p>
+                      <p className="font-medium truncate" title={db.database}>{db.database}</p>
                     </div>
                     {db.stats && (
-                      <div className="bg-blue-50 px-3 py-2 rounded-md border border-blue-100 flex items-center gap-4 col-span-2 md:col-span-1">
-                        <div>
-                          <p className="text-[10px] uppercase tracking-wider text-blue-600 font-bold">Tables</p>
-                          <p className="text-sm font-semibold text-blue-900">{db.stats.table_count}</p>
+                      <div className="bg-muted/60 px-3 py-2 rounded-md border border-border flex items-center gap-3 shrink-0 col-span-2 md:col-span-1">
+                        <div className="shrink-0">
+                          <p className="text-[10px] uppercase tracking-wider text-primary font-bold">Tables</p>
+                          <p className="text-sm font-semibold text-foreground">{db.stats.table_count}</p>
                         </div>
-                        <div className="h-8 w-[1px] bg-blue-200"></div>
-                        <div>
-                          <p className="text-[10px] uppercase tracking-wider text-blue-600 font-bold">Rows</p>
-                          <p className="text-sm font-semibold text-blue-900">
+                        <div className="h-8 w-[1px] bg-border shrink-0"></div>
+                        <div className="shrink-0">
+                          <p className="text-[10px] uppercase tracking-wider text-primary font-bold">Rows</p>
+                          <p className="text-sm font-semibold text-foreground">
                             {db.stats.tables?.reduce((acc: number, t: any) => acc + (t.rows || 0), 0).toLocaleString()}
                           </p>
                         </div>
@@ -540,42 +552,48 @@ export function DatabasesPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="default"
-                    size="sm"
-                    onClick={() => openAiQuery(db)}
-                    className="gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm hover:from-blue-700 hover:to-indigo-700"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Query AI
-                  </Button>
-                  <Button variant="outline" size="sm" onClick={() => openExplorer(db)}>
-                    View Data
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={db.db_type?.toLowerCase() === "mongodb"}
-                    title={
-                      db.db_type?.toLowerCase() === "mongodb"
-                        ? "ERD is available for relational SQL databases"
-                        : "View Entity-Relationship Diagram"
-                    }
-                    onClick={() => navigate(`/dashboard/databases/${db.id}/erd`)}
-                    className="gap-1.5"
-                  >
-                    <Network className="w-3.5 h-3.5" />
-                    View ERD
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Delete ${db.name}`}
-                    onClick={() => setDbToDelete(db)}
-                  >
-                    <Trash2 className="w-4 h-4 text-red-500" />
-                  </Button>
+                <div className="flex items-center gap-2 shrink-0 ml-4">
+                  {userCanExecuteQueries && (
+                    <>
+                      <Button
+                        variant="default"
+                        size="sm"
+                        onClick={() => openAiQuery(db)}
+                        className="gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm hover:from-blue-700 hover:to-indigo-700"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Query AI
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => openExplorer(db)}>
+                        View Data
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={db.db_type?.toLowerCase() === "mongodb"}
+                        title={
+                          db.db_type?.toLowerCase() === "mongodb"
+                            ? "ERD is available for relational SQL databases"
+                            : "View Entity-Relationship Diagram"
+                        }
+                        onClick={() => navigate(`/dashboard/databases/${db.id}/erd`)}
+                        className="gap-1.5"
+                      >
+                        <Network className="w-3.5 h-3.5" />
+                        View ERD
+                      </Button>
+                    </>
+                  )}
+                  {userCanManageSources && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`Delete ${db.name}`}
+                      onClick={() => setDbToDelete(db)}
+                    >
+                      <Trash2 className="w-4 h-4 text-red-500" />
+                    </Button>
+                  )}
                 </div>
               </div>
             </CardContent>
@@ -597,7 +615,7 @@ export function DatabasesPage() {
                 <DialogDescription className="flex items-center gap-4">
                   <span>Browse tables and preview data in your {liveDb?.db_type} database.</span>
                   {liveDb?.stats && (
-                    <div className="flex items-center gap-3 bg-blue-50 px-2 py-0.5 rounded border border-blue-100 text-[10px] font-bold text-blue-700 uppercase">
+                    <div className="flex items-center gap-3 bg-primary/10 px-2 py-0.5 rounded border border-primary/30 text-[10px] font-bold text-primary uppercase">
                       <span>{liveDb.stats.table_count} Total Tables</span>
                     </div>
                   )}
@@ -632,8 +650,8 @@ export function DatabasesPage() {
                       onClick={() => fetchTableData(table)}
                       className={`w-full text-left px-3 py-2 rounded-md text-sm font-medium transition-colors flex items-center gap-2 ${
                         selectedTable === table 
-                          ? "bg-blue-50 text-blue-700" 
-                          : "text-gray-700 hover:bg-gray-100"
+                          ? "bg-accent text-accent-foreground" 
+                          : "text-foreground hover:bg-muted/60"
                       }`}
                     >
                       <Table className="w-4 h-4 opacity-70" />
@@ -657,14 +675,14 @@ export function DatabasesPage() {
 
               {selectedTable ? (
                 <div className="flex-1 flex flex-col overflow-hidden bg-card border rounded-lg shadow-sm">
-                  <div className="p-3 border-b bg-gray-50 flex items-center justify-between">
+                  <div className="p-3 border-b bg-muted/40 flex items-center justify-between">
                     <div className="flex items-center gap-3">
-                      <span className="text-sm font-semibold flex items-center gap-2">
+                      <span className="text-sm font-semibold text-foreground flex items-center gap-2">
                         <Table className="w-4 h-4" />
                         Preview: {selectedTable}
                       </span>
                       {tableStats && (
-                        <div className="flex items-center gap-2 text-[10px] font-bold text-muted-foreground uppercase bg-gray-100 px-2 py-0.5 rounded">
+                        <div className="flex items-center gap-2 text-[10px] font-bold text-muted-foreground uppercase bg-muted px-2 py-0.5 rounded">
                           <span>{tableStats.rows.toLocaleString()} Rows</span>
                           <span>{tableStats.columns} Columns</span>
                         </div>
@@ -682,10 +700,10 @@ export function DatabasesPage() {
                     ) : tableData.length > 0 ? (
                       <div className="w-full overflow-x-auto">
                       <table className="w-full text-sm text-left border-collapse">
-                        <thead className="bg-gray-50 sticky top-0 z-10 shadow-sm">
+                        <thead className="bg-muted/60 sticky top-0 z-10 shadow-sm">
                           <tr>
                             {Object.keys(tableData[0]).map((header) => (
-                              <th key={header} className="px-4 py-2 border-b font-semibold text-gray-700 whitespace-nowrap">
+                              <th key={header} className="px-4 py-2 border-b font-semibold text-foreground whitespace-nowrap">
                                 {header}
                               </th>
                             ))}
@@ -693,7 +711,7 @@ export function DatabasesPage() {
                         </thead>
                         <tbody>
                           {tableData.map((row, i) => (
-                            <tr key={i} className="hover:bg-gray-50 border-b">
+                            <tr key={i} className="hover:bg-muted/40 border-b">
                               {Object.values(row).map((val: any, j) => (
                                 <td key={j} className="px-4 py-2 text-muted-foreground truncate max-w-[250px]">
                                   {val === null || val === undefined ? (
@@ -720,15 +738,15 @@ export function DatabasesPage() {
                   </div>
                 </div>
               ) : (
-                <div className="flex-1 flex flex-col items-center justify-center border-2 border-dashed rounded-lg bg-gray-50">
-                  <Database className="w-12 h-12 text-gray-300 mb-3" />
+                <div className="flex-1 flex flex-col items-center justify-center border-2 border-dashed rounded-lg bg-muted/30">
+                  <Database className="w-12 h-12 text-muted-foreground mb-3" />
                   <p className="text-muted-foreground font-medium">Select a table from the sidebar to preview data</p>
                 </div>
               )}
             </div>
           </div>
 
-          <DialogFooter className="p-4 border-t bg-gray-50">
+          <DialogFooter className="p-4 border-t bg-muted/40">
             <Button onClick={() => setIsExplorerOpen(false)}>Close Explorer</Button>
           </DialogFooter>
         </DialogContent>

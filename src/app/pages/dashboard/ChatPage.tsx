@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { API_BASE_URL } from "../../config/api";
 import {
   EvidenceInspector,
@@ -47,8 +47,10 @@ import {
   DialogDescription,
 } from "../../components/ui/dialog";
 import {
+  canExecuteQueries,
   canModifyConversation,
   getConversationAccessBadge,
+  getStoredUser,
 } from "../../utils/permissions";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
@@ -281,6 +283,8 @@ interface ConversationItem {
 }
 
 export function ChatPage() {
+  const currentUser = useMemo(() => getStoredUser(), []);
+  const userCanExecuteQueries = canExecuteQueries(currentUser);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -346,6 +350,7 @@ export function ChatPage() {
   const abortControllerRef = useRef<AbortController | null>(null);
   const activeRequestIdRef = useRef<string | null>(null);
   const activeConvIdRef = useRef<number | null>(activeConvId);
+  const skipNextFetchConvIdRef = useRef<number | null>(null);
   const token = localStorage.getItem("token");
 
   const getMessageSuggestions = (msg: ChatMessage): string[] => {
@@ -468,6 +473,11 @@ export function ChatPage() {
       setMessages([]);
       setActiveContext(null);
       setContextVersion(0);
+      return;
+    }
+
+    if (skipNextFetchConvIdRef.current === activeConvId) {
+      skipNextFetchConvIdRef.current = null;
       return;
     }
 
@@ -779,6 +789,9 @@ export function ChatPage() {
                 parsed.conversation_id &&
                 (!activeConvIdRef.current || activeConvIdRef.current === initialConvId)
               ) {
+                if (initialConvId === null) {
+                  skipNextFetchConvIdRef.current = parsed.conversation_id;
+                }
                 setActiveConvId(parsed.conversation_id);
               }
               fetchConversations();
@@ -989,8 +1002,8 @@ export function ChatPage() {
                   }}
                   className={`group relative flex flex-col gap-1 p-3 rounded-lg cursor-pointer transition-all border text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     isActive
-                      ? "bg-card border-blue-200 shadow-sm ring-1 ring-blue-500/20"
-                      : "border-transparent hover:bg-gray-100/80 hover:border-border"
+                      ? "bg-accent border-primary/40 shadow-sm ring-1 ring-primary/20"
+                      : "border-transparent hover:bg-muted/60 hover:border-border"
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -1019,7 +1032,7 @@ export function ChatPage() {
                       <>
                         <div className="flex items-center gap-2 min-w-0 flex-1">
                           <MessageSquare className={`w-3.5 h-3.5 flex-shrink-0 ${isActive ? "text-blue-600" : "text-muted-foreground"}`} />
-                          <span className="text-xs font-semibold text-gray-800 truncate">
+                          <span className="text-xs font-semibold text-foreground truncate">
                             {conv.title}
                           </span>
                         </div>
@@ -1123,20 +1136,20 @@ export function ChatPage() {
           </div>
 
           {/* Source Preference Selector */}
-          <div className="w-full overflow-x-auto lg:w-auto lg:max-w-[52%]">
-            <div className="flex w-max items-center gap-2 sm:ml-auto">
+          <div className="w-full lg:w-auto">
+            <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
             <span className="text-xs text-muted-foreground font-medium hidden sm:inline">Source Engine:</span>
-            <div className="inline-flex rounded-lg border border-border p-0.5 bg-gray-50 text-xs">
+            <div className="inline-flex flex-wrap rounded-lg border border-border p-0.5 bg-muted/60 text-xs">
               <button
                 type="button"
                 onClick={() => setSourcePreference("auto")}
                 className={`px-2.5 py-1 rounded-md font-medium transition-colors flex items-center gap-1.5 ${
                   sourcePreference === "auto"
-                    ? "bg-card text-blue-700 shadow-xs border border-border"
+                    ? "bg-card text-primary shadow-xs border border-border"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                <Sparkles className="w-3 h-3 text-blue-600" />
+                <Sparkles className="w-3 h-3 text-blue-500" />
                 Auto
               </button>
               <button
@@ -1144,23 +1157,31 @@ export function ChatPage() {
                 onClick={() => setSourcePreference("documents")}
                 className={`px-2.5 py-1 rounded-md font-medium transition-colors flex items-center gap-1.5 ${
                   sourcePreference === "documents"
-                    ? "bg-card text-blue-700 shadow-xs border border-border"
+                    ? "bg-card text-primary shadow-xs border border-border"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                <FileText className="w-3 h-3 text-emerald-600" />
+                <FileText className="w-3 h-3 text-emerald-500" />
                 Knowledge Base (RAG)
               </button>
               <button
                 type="button"
+                disabled={!userCanExecuteQueries}
+                title={
+                  userCanExecuteQueries
+                    ? "Query connected databases"
+                    : "Your Viewer role has read-only Knowledge Base access"
+                }
                 onClick={() => setSourcePreference("database")}
                 className={`px-2.5 py-1 rounded-md font-medium transition-colors flex items-center gap-1.5 ${
-                  sourcePreference === "database"
-                    ? "bg-card text-blue-700 shadow-xs border border-border"
+                  !userCanExecuteQueries
+                    ? "opacity-45 cursor-not-allowed text-muted-foreground"
+                    : sourcePreference === "database"
+                    ? "bg-card text-primary shadow-xs border border-border"
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                <Database className="w-3 h-3 text-purple-600" />
+                <Database className="w-3 h-3 text-purple-500" />
                 Database (SQL)
               </button>
             </div>
@@ -1189,12 +1210,14 @@ export function ChatPage() {
                     <button
                       key={idx}
                       onClick={() => {
-                        setSourcePreference(p.pref as any);
+                        const effectivePref =
+                          !userCanExecuteQueries && p.pref === "database" ? "documents" : p.pref;
+                        setSourcePreference(effectivePref as any);
                         handleSendMessage(p.text);
                       }}
-                      className="p-3.5 rounded-xl border border-border hover:border-blue-300 hover:bg-blue-50/40 transition-all text-left group bg-card shadow-xs"
+                      className="p-3.5 rounded-xl border border-border hover:border-primary/40 hover:bg-accent/50 transition-all text-left group bg-card shadow-xs"
                     >
-                      <div className="flex items-center gap-2 mb-1.5 text-xs font-semibold text-gray-700 group-hover:text-blue-600">
+                      <div className="flex items-center gap-2 mb-1.5 text-xs font-semibold text-foreground group-hover:text-primary">
                         <Icon className="w-3.5 h-3.5 text-blue-500" />
                         <span>Prompt Suggestion</span>
                       </div>
@@ -1235,7 +1258,7 @@ export function ChatPage() {
                       className={`p-4 rounded-2xl text-xs leading-relaxed ${
                         isUser
                           ? "bg-blue-600 text-white rounded-tr-xs"
-                          : "bg-gray-50 border border-border text-gray-800 rounded-tl-xs shadow-xs"
+                          : "bg-muted/40 border border-border text-foreground rounded-tl-xs shadow-xs"
                       }`}
                     >
                       {/* Engine Tag for Assistant */}
@@ -1420,7 +1443,7 @@ export function ChatPage() {
                         {sqlData.rows.length > 0 && (
                           <div className="overflow-x-auto max-h-56 border border-border rounded-lg">
                             <table className="w-full text-left text-[11px] border-collapse">
-                              <thead className="bg-gray-50 border-b border-border text-gray-700 font-semibold sticky top-0">
+                              <thead className="bg-muted/60 border-b border-border text-foreground font-semibold sticky top-0">
                                 <tr>
                                   {sqlData.columns.map((col, cIdx) => (
                                     <th key={cIdx} className="p-2 border-r border-border last:border-r-0 whitespace-nowrap">
@@ -1429,9 +1452,9 @@ export function ChatPage() {
                                   ))}
                                 </tr>
                               </thead>
-                              <tbody className="divide-y divide-gray-100">
+                              <tbody className="divide-y divide-border">
                                 {sqlData.rows.slice(0, 15).map((row, rIdx) => (
-                                  <tr key={rIdx} className="hover:bg-gray-50/80">
+                                  <tr key={rIdx} className="hover:bg-muted/40">
                                     {sqlData.columns.map((col, cIdx) => (
                                       <td key={cIdx} className="p-2 border-r border-border last:border-r-0 text-muted-foreground whitespace-nowrap">
                                         {row[col] !== null ? String(row[col]) : <span className="text-gray-300">NULL</span>}
@@ -1453,7 +1476,7 @@ export function ChatPage() {
                           type="button"
                           onClick={() => toggleSourceExpand(msg.id)}
                           aria-expanded={isSourcesExpanded}
-                          className="w-full flex items-center justify-between cursor-pointer text-xs font-semibold text-gray-700 hover:text-blue-600 transition-colors select-none text-left"
+                          className="w-full flex items-center justify-between cursor-pointer text-xs font-semibold text-foreground hover:text-primary transition-colors select-none text-left"
                         >
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <FileText className="w-3.5 h-3.5 text-blue-600" />
@@ -1516,9 +1539,9 @@ export function ChatPage() {
                                     setSelectedCitation(src);
                                   }
                                 }}
-                                className="w-full p-2.5 rounded-lg border border-border hover:border-blue-400 bg-gray-50/50 hover:bg-blue-50/30 cursor-pointer transition-all space-y-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="w-full p-2.5 rounded-lg border border-border hover:border-primary/40 bg-muted/40 hover:bg-accent/40 cursor-pointer transition-all space-y-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               >
-                                <div className="flex items-center justify-between text-[11px] font-semibold text-gray-800">
+                                <div className="flex items-center justify-between text-[11px] font-semibold text-foreground">
                                   <span className="truncate max-w-[140px]">{src.document_name}</span>
                                   <div className="flex items-center gap-1">
                                     {src.page_number && (
@@ -1619,10 +1642,10 @@ export function ChatPage() {
                               setInputText(sugg);
                               inputRef.current?.focus();
                             }}
-                            className={`text-[11px] bg-card text-gray-700 border border-border rounded-full px-2.5 py-1 transition-all shadow-xs flex items-center gap-1 group text-left ${
+                            className={`text-[11px] bg-card text-foreground border border-border rounded-full px-2.5 py-1 transition-all shadow-xs flex items-center gap-1 group text-left ${
                               isLoading
                                 ? "opacity-50 cursor-not-allowed"
-                                : "hover:bg-blue-50 hover:text-blue-700 hover:border-blue-300 cursor-pointer"
+                                : "hover:bg-accent hover:text-accent-foreground hover:border-primary/40 cursor-pointer"
                             }`}
                             title={isLoading ? "Please wait for response" : "Click to populate chat input"}
                           >
@@ -1644,7 +1667,7 @@ export function ChatPage() {
               <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-blue-500 to-indigo-600 text-white flex items-center justify-center shadow-xs">
                 <Bot className="w-4 h-4 animate-spin" />
               </div>
-              <div className="p-3.5 rounded-2xl bg-gray-50 border border-border rounded-tl-xs shadow-xs flex items-center gap-2">
+              <div className="p-3.5 rounded-2xl bg-muted/50 border border-border rounded-tl-xs shadow-xs flex items-center gap-2">
                 <RefreshCw className="w-3.5 h-3.5 text-blue-600 animate-spin" />
                 <span className="text-xs text-muted-foreground font-medium">
                   {deepAnalysis

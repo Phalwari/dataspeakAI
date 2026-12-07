@@ -30,6 +30,7 @@ import { Badge } from "../../components/ui/badge";
 import { Checkbox } from "../../components/ui/checkbox";
 import { toast } from "sonner";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
+import { canManageKeys, getStoredUser } from "../../utils/permissions";
 
 interface WidgetKeyData {
   id: number;
@@ -56,6 +57,8 @@ interface DatabaseConnection {
 }
 
 export function ChatbotWidgetPage() {
+  const currentUser = useMemo(() => getStoredUser(), []);
+  const userCanManageKeys = canManageKeys(currentUser);
   // Widget Appearance & Behavior Config
   const [themeColor, setThemeColor] = useState("#3b82f6");
   const [greetingMessage, setGreetingMessage] = useState(
@@ -135,7 +138,11 @@ export function ChatbotWidgetPage() {
         setConnectedDatabases(dbs || []);
       }
 
-      // 3. Fetch or Initialize Widget Publishable Key
+      // 3. Fetch or Initialize Widget Publishable Key (Admin / Developer only)
+      if (!userCanManageKeys) {
+        setIsLoading(false);
+        return;
+      }
       const keysRes = await fetch(`${API_BASE_URL}/api/keys/widget`, {
         headers: { Authorization: `Bearer ${token}` }
       });
@@ -756,22 +763,27 @@ export function ChatbotWidgetPage() {
   return (
     <div className="space-y-6 max-w-7xl mx-auto pb-12">
       {/* Page Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b pb-5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-border pb-5">
         <div>
           <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold tracking-tight text-gray-900">Standalone Chatbot Widget</h1>
-            <Badge variant="outline" className="border-blue-200 text-blue-700 bg-blue-50/50">
+            <h1 className="text-2xl font-bold tracking-tight text-foreground">Standalone Chatbot Widget</h1>
+            <Badge variant="outline" className="border-primary/30 text-primary bg-primary/10">
               Phase 2 Enterprise
             </Badge>
           </div>
-          <p className="text-sm text-gray-600 mt-1">
+          <p className="text-sm text-muted-foreground mt-1">
             Embed an ultra-lightweight (&lt;32 KB), non-invasive AI chatbot onto any website with strict origin allowlisting and multi-tenant security.
           </p>
         </div>
 
         {/* Public Key Display & Actions */}
-        {widgetKey ? (
-          <div className="flex flex-wrap items-center gap-2 bg-gray-50 border rounded-xl p-2.5 shadow-sm">
+        {!userCanManageKeys ? (
+          <Badge variant="outline" className="text-xs bg-muted/60 text-muted-foreground border-border gap-1.5 py-1.5 px-3">
+            <Lock className="w-3.5 h-3.5" />
+            Read-Only View
+          </Badge>
+        ) : widgetKey ? (
+          <div className="flex flex-wrap items-center gap-2 bg-muted/50 border border-border rounded-xl p-2.5 shadow-sm">
             <div className="flex items-center gap-2 mr-1">
               <Badge
                 variant="outline"
@@ -783,15 +795,15 @@ export function ChatbotWidgetPage() {
                 {widgetKey.enabled ? "Active" : "Disabled"}
               </Badge>
               <div className="flex flex-col text-right">
-                <span className="text-[10px] uppercase font-bold text-gray-400 tracking-wider">Publishable Key</span>
-                <span className="font-mono text-xs font-semibold text-gray-700">
+                <span className="text-[10px] uppercase font-bold text-muted-foreground tracking-wider">Publishable Key</span>
+                <span className="font-mono text-xs font-semibold text-foreground">
                   {widgetKey.public_key.substring(0, 14)}...{widgetKey.public_key.slice(-6)}
                 </span>
               </div>
             </div>
 
             <Button size="sm" variant="ghost" className="h-8 px-2" onClick={copyPublicKey} title="Copy Key">
-              {copiedKey ? <Check className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5 text-gray-600" />}
+              {copiedKey ? <Check className="w-3.5 h-3.5 text-green-600" /> : <Copy className="w-3.5 h-3.5 text-muted-foreground" />}
             </Button>
 
             <Button
@@ -849,15 +861,24 @@ export function ChatbotWidgetPage() {
         )}
       </div>
 
+      {!userCanManageKeys && (
+        <div className="p-4 bg-muted/50 border border-border rounded-xl flex items-start gap-3 text-foreground">
+          <Lock className="w-5 h-5 text-primary shrink-0 mt-0.5" />
+          <div className="text-sm">
+            <span className="font-semibold">Read-only view:</span> Tenant Admin or Developer privileges are required to modify widget keys and configuration.
+          </div>
+        </div>
+      )}
+
       {/* Warning Banner: Allowlist is Empty */}
-      {originsList.length === 0 && (
-        <div className="p-4 bg-amber-50 border border-amber-300 rounded-xl flex items-start gap-3 text-amber-900 animate-in fade-in">
-          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+      {userCanManageKeys && originsList.length === 0 && (
+        <div className="p-4 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-start gap-3 text-foreground animate-in fade-in">
+          <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
           <div className="flex-1 text-sm">
             <span className="font-bold">Widget Allowlist is Empty! </span>
             Requests from all external websites will be blocked with HTTP 403. Add your production domain or click below to enable the widget.
             <div className="mt-2">
-              <Button size="sm" variant="outline" className="bg-white text-xs h-7 gap-1" onClick={handleAddCurrentOrigin}>
+              <Button size="sm" variant="secondary" className="bg-card text-foreground border border-border hover:bg-muted text-xs h-7 gap-1" onClick={handleAddCurrentOrigin}>
                 <Plus className="w-3 h-3" /> Add Current Origin ({window.location.origin})
               </Button>
             </div>
@@ -933,28 +954,28 @@ export function ChatbotWidgetPage() {
 
                   {/* Architecture & Security Guarantees */}
                   <div className="grid grid-cols-2 gap-3 pt-2">
-                    <div className="p-3 bg-slate-50 border rounded-lg text-xs space-y-1">
-                      <div className="font-semibold text-slate-800 flex items-center gap-1.5">
-                        <Lock className="w-3.5 h-3.5 text-blue-600" /> Zero Secret Leakage
+                    <div className="p-3 bg-muted/40 border border-border rounded-lg text-xs space-y-1">
+                      <div className="font-semibold text-foreground flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-blue-500" /> Zero Secret Leakage
                       </div>
-                      <p className="text-slate-500 text-[11px] leading-relaxed">
+                      <p className="text-muted-foreground text-[11px] leading-relaxed">
                         Uses a publishable key (<code>pk_live_</code>). Your database credentials and tenant secret tokens are never exposed.
                       </p>
                     </div>
-                    <div className="p-3 bg-slate-50 border rounded-lg text-xs space-y-1">
-                      <div className="font-semibold text-slate-800 flex items-center gap-1.5">
-                        <Shield className="w-3.5 h-3.5 text-emerald-600" /> CSS Isolation
+                    <div className="p-3 bg-muted/40 border border-border rounded-lg text-xs space-y-1">
+                      <div className="font-semibold text-foreground flex items-center gap-1.5">
+                        <Shield className="w-3.5 h-3.5 text-emerald-500" /> CSS Isolation
                       </div>
-                      <p className="text-slate-500 text-[11px] leading-relaxed">
+                      <p className="text-muted-foreground text-[11px] leading-relaxed">
                         Mounted inside an open Shadow DOM root with pixel-pinned sizing. Host styles cannot break the widget.
                       </p>
                     </div>
                   </div>
 
                   {/* Iframe Fallback Section */}
-                  <div className="border-t pt-4 space-y-2">
+                  <div className="border-t border-border pt-4 space-y-2">
                     <div className="flex items-center justify-between">
-                      <Label className="text-xs font-medium text-slate-700">Optional Fallback: Full Iframe Embed</Label>
+                      <Label className="text-xs font-medium text-foreground">Optional Fallback: Full Iframe Embed</Label>
                       <Button size="sm" variant="ghost" className="h-8 text-xs text-primary px-2" onClick={copyIframeSnippet}>
                         {copiedIframe ? "Copied" : "Copy Iframe"}
                       </Button>
@@ -983,34 +1004,38 @@ export function ChatbotWidgetPage() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   {/* Add Origin Input */}
-                  <div className="flex gap-2">
-                    <Input
-                      placeholder="https://example.com or http://localhost:3000"
-                      value={newOriginInput}
-                      onChange={(e) => setNewOriginInput(e.target.value)}
-                      onKeyDown={(e) => e.key === "Enter" && handleAddOrigin()}
-                      className="text-xs"
-                    />
-                    <Button size="sm" onClick={handleAddOrigin} className="gap-1 shrink-0">
-                      <Plus className="w-3.5 h-3.5" /> Add
-                    </Button>
-                  </div>
+                  {userCanManageKeys && (
+                    <>
+                      <div className="flex gap-2">
+                        <Input
+                          placeholder="https://example.com or http://localhost:3000"
+                          value={newOriginInput}
+                          onChange={(e) => setNewOriginInput(e.target.value)}
+                          onKeyDown={(e) => e.key === "Enter" && handleAddOrigin()}
+                          className="text-xs"
+                        />
+                        <Button size="sm" onClick={handleAddOrigin} className="gap-1 shrink-0">
+                          <Plus className="w-3.5 h-3.5" /> Add
+                        </Button>
+                      </div>
 
-                  <div className="flex items-center justify-between">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="text-xs h-7 gap-1 text-slate-600"
-                      onClick={handleAddCurrentOrigin}
-                    >
-                      <Plus className="w-3 h-3" /> Quick Add Current Origin ({window.location.origin})
-                    </Button>
-                  </div>
+                      <div className="flex items-center justify-between">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="text-xs h-7 gap-1 bg-card text-foreground border border-border hover:bg-muted"
+                          onClick={handleAddCurrentOrigin}
+                        >
+                          <Plus className="w-3 h-3" /> Quick Add Current Origin ({window.location.origin})
+                        </Button>
+                      </div>
+                    </>
+                  )}
 
                   {/* Current List */}
-                  <div className="border rounded-xl divide-y bg-slate-50/50 max-h-56 overflow-y-auto">
+                  <div className="border border-border rounded-xl divide-y divide-border bg-muted/30 max-h-56 overflow-y-auto">
                     {originsList.length === 0 ? (
-                      <div className="p-4 text-center text-xs text-slate-400">
+                      <div className="p-4 text-center text-xs text-muted-foreground">
                         No origins configured. Widget is currently blocked on all external domains.
                       </div>
                     ) : (
@@ -1018,24 +1043,28 @@ export function ChatbotWidgetPage() {
                         <div key={idx} className="flex items-center justify-between p-3 text-xs">
                           <div className="flex items-center gap-2">
                             <Globe className="w-3.5 h-3.5 text-blue-500" />
-                            <span className="font-mono font-medium text-slate-700">{origin}</span>
+                            <span className="font-mono font-medium text-foreground">{origin}</span>
                           </div>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-7 w-7 p-0 text-slate-400 hover:text-red-600"
-                            onClick={() => handleRemoveOrigin(idx)}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </Button>
+                          {userCanManageKeys && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 w-7 p-0 text-muted-foreground hover:text-red-600"
+                              onClick={() => handleRemoveOrigin(idx)}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </Button>
+                          )}
                         </div>
                       ))
                     )}
                   </div>
 
-                  <Button className="w-full" onClick={handleSaveSecurity} disabled={isSavingSecurity}>
-                    {isSavingSecurity ? "Saving Allowlist..." : "Save Origin Allowlist"}
-                  </Button>
+                  {userCanManageKeys && (
+                    <Button className="w-full" onClick={handleSaveSecurity} disabled={isSavingSecurity}>
+                      {isSavingSecurity ? "Saving Allowlist..." : "Save Origin Allowlist"}
+                    </Button>
+                  )}
                 </CardContent>
               </Card>
             </TabsContent>
@@ -1056,14 +1085,14 @@ export function ChatbotWidgetPage() {
                 </CardHeader>
                 <CardContent className="space-y-5">
                   {/* Allow SQL Switch */}
-                  <div className="flex items-center justify-between p-4 bg-slate-50 border rounded-xl">
+                  <div className="flex items-center justify-between p-4 bg-muted/40 border border-border rounded-xl">
                     <div className="space-y-0.5 pr-4">
-                      <Label className="text-sm font-semibold text-slate-900">Enable Natural Language SQL Mode</Label>
-                      <p className="text-xs text-slate-500 leading-relaxed">
+                      <Label className="text-sm font-semibold text-foreground">Enable Natural Language SQL Mode</Label>
+                      <p className="text-xs text-muted-foreground leading-relaxed">
                         When enabled, visitors can ask questions that trigger natural language queries against selected databases.
                       </p>
                     </div>
-                    <Switch checked={allowSql} onCheckedChange={setAllowSql} />
+                    <Switch checked={allowSql} onCheckedChange={setAllowSql} disabled={!userCanManageKeys} />
                   </div>
 
                   {/* Warning / Guardrail Notice */}
@@ -1123,9 +1152,11 @@ export function ChatbotWidgetPage() {
                     </div>
                   )}
 
-                  <Button className="w-full" onClick={handleSaveSecurity} disabled={isSavingSecurity}>
-                    {isSavingSecurity ? "Saving Security..." : "Save Data-Access Policy"}
-                  </Button>
+                  {userCanManageKeys && (
+                    <Button className="w-full" onClick={handleSaveSecurity} disabled={isSavingSecurity}>
+                      {isSavingSecurity ? "Saving Security..." : "Save Data-Access Policy"}
+                    </Button>
+                  )}
                 </CardContent>
               </Card>
             </TabsContent>
@@ -1146,31 +1177,33 @@ export function ChatbotWidgetPage() {
                 </CardHeader>
                 <CardContent className="space-y-4">
                   {/* Bulk Action Controls */}
-                  <div className="flex items-center justify-between gap-2 border-b pb-3">
-                    <div className="text-xs text-slate-500">
-                      Toggle individual documents or bulk publish to this widget key.
+                  {userCanManageKeys && (
+                    <div className="flex items-center justify-between gap-2 border-b border-border pb-3">
+                      <div className="text-xs text-muted-foreground">
+                        Toggle individual documents or bulk publish to this widget key.
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs"
+                          onClick={handlePublishAll}
+                          disabled={isLoadingDocs || documents.length === 0}
+                        >
+                          Publish All
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-500/10"
+                          onClick={handleUnpublishAll}
+                          disabled={isLoadingDocs || publishedDocIds.length === 0}
+                        >
+                          Unpublish All
+                        </Button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-xs"
-                        onClick={handlePublishAll}
-                        disabled={isLoadingDocs || documents.length === 0}
-                      >
-                        Publish All
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-xs text-rose-600 hover:text-rose-700 hover:bg-rose-50"
-                        onClick={handleUnpublishAll}
-                        disabled={isLoadingDocs || publishedDocIds.length === 0}
-                      >
-                        Unpublish All
-                      </Button>
-                    </div>
-                  </div>
+                  )}
 
                   {/* Documents List */}
                   {isLoadingDocs ? (
@@ -1224,7 +1257,7 @@ export function ChatbotWidgetPage() {
                               </Badge>
                               <Switch
                                 checked={isPublished}
-                                disabled={!isReady || togglingDocId === doc.id}
+                                disabled={!userCanManageKeys || !isReady || togglingDocId === doc.id}
                                 onCheckedChange={() => handleToggleDocument(doc.id)}
                               />
                             </div>
@@ -1368,9 +1401,11 @@ export function ChatbotWidgetPage() {
                     <Switch checked={soundEnabled} onCheckedChange={setSoundEnabled} />
                   </div>
 
-                  <Button className="w-full mt-2" onClick={handleSaveConfig} disabled={isSavingConfig}>
-                    {isSavingConfig ? "Saving Configuration..." : "Save Appearance & Branding"}
-                  </Button>
+                  {userCanManageKeys && (
+                    <Button className="w-full mt-2" onClick={handleSaveConfig} disabled={isSavingConfig}>
+                      {isSavingConfig ? "Saving Configuration..." : "Save Appearance & Branding"}
+                    </Button>
+                  )}
                 </CardContent>
               </Card>
             </TabsContent>
@@ -1379,21 +1414,21 @@ export function ChatbotWidgetPage() {
 
         {/* Right Side: Real Standalone /widget.js Live Preview (5 cols) */}
         <div className="lg:col-span-5 sticky top-6 space-y-3">
-          <Card className="overflow-hidden shadow-lg border-slate-200">
-            <CardHeader className="bg-slate-50 border-b py-3 px-4 flex flex-row items-center justify-between">
+          <Card className="overflow-hidden shadow-lg border-border">
+            <CardHeader className="bg-muted/50 border-b border-border py-3 px-4 flex flex-row items-center justify-between">
               <div>
-                <CardTitle className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                <CardTitle className="text-xs font-bold uppercase tracking-wider text-foreground">
                   Live Sandbox Preview
                 </CardTitle>
-                <p className="text-[10px] text-slate-500 mt-0.5">Powered by real /widget.js bundle</p>
+                <p className="text-[10px] text-muted-foreground mt-0.5">Powered by real /widget.js bundle</p>
               </div>
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 text-xs gap-1.5 px-2 bg-white"
+                className="h-7 text-xs gap-1.5 px-2 bg-card text-foreground hover:bg-muted"
                 onClick={() => setPreviewReloadKey((k) => k + 1)}
               >
-                <RefreshCw className="w-3 h-3 text-slate-500" />
+                <RefreshCw className="w-3 h-3 text-muted-foreground" />
                 Reload
               </Button>
             </CardHeader>
