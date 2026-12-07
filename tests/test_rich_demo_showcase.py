@@ -405,6 +405,108 @@ def test_rich_modules_seeding_and_csv_zero_pii(isolated_app, tmp_path):
         db.close()
 
 
+def test_seed_enterprise_tenants_rich_profile_and_reset_purge(isolated_app, tmp_path, monkeypatch):
+    from database import SessionLocal
+    import models
+    from scripts.seed_enterprise_tenants import seed_enterprise_tenants, verify_enterprise_tenants
+    from services.storage import LocalStorageAdapter
+
+    local_store = LocalStorageAdapter(base_dir=str(tmp_path / "storage"))
+    monkeypatch.setattr("services.storage.get_storage_service", lambda: local_store)
+    monkeypatch.setattr("services.storage.storage_service", local_store)
+
+    res = seed_enterprise_tenants(
+        mode="local",
+        profile="rich",
+        reset=True,
+        data_dir=tmp_path / "data",
+        vector_store_dir=str(tmp_path / "vs"),
+        skip_embeddings=True,
+        enable_vision=False,
+    )
+    assert res["profile"] == "rich"
+    assert res["tenants"]["cloudpulse"]["document_count"] == 8
+    assert res["tenants"]["northstar"]["document_count"] == 8
+    assert res["tenants"]["medvista"]["document_count"] == 8
+
+    db = SessionLocal()
+    try:
+        v = verify_enterprise_tenants(db, profile="rich")
+        assert v["ok"] is True, v["errors"]
+        assert db.query(models.DocumentChunk).filter(models.DocumentChunk.content_type == "table").count() > 0
+        pii_cols = db.query(models.ColumnMetadata).filter(models.ColumnMetadata.is_pii == True).all()
+        assert len(pii_cols) > 0
+        assert all(not c.sample_data for c in pii_cols)
+    finally:
+        db.close()
+
+    res2 = seed_enterprise_tenants(
+        mode="local",
+        profile="rich",
+        reset=True,
+        data_dir=tmp_path / "data",
+        vector_store_dir=str(tmp_path / "vs"),
+        skip_embeddings=True,
+        enable_vision=False,
+    )
+    assert res2["tenants"]["medvista"]["document_count"] == 8
+
+
+def test_seed_enterprise_tenants_vision_budget_and_image_chunks(isolated_app, tmp_path, monkeypatch):
+    from database import SessionLocal
+    import models
+    from ingestion import ExtractedContent, NarrativeBlock, VisualBlock, DocumentStats
+    from scripts import seed_enterprise_tenants as seeder
+    from services.storage import LocalStorageAdapter
+
+    local_store = LocalStorageAdapter(base_dir=str(tmp_path / "storage"))
+    monkeypatch.setattr("services.storage.get_storage_service", lambda: local_store)
+    monkeypatch.setattr("services.storage.storage_service", local_store)
+    monkeypatch.setenv("MAX_SEED_VISION_CALLS", "4")
+
+    vision_called_files = []
+
+    def fake_pdf_router(path_str, enable_vision=False):
+        name = path_str.replace("\\", "/").split("/")[-1]
+        if enable_vision:
+            vision_called_files.append(name)
+            return ExtractedContent(
+                narrative_chunks=[NarrativeBlock(text=f"Summary for {name} [[FIGURE_REF_001]]", page_number=1)],
+                visual_chunks=[VisualBlock(reference_id="FIGURE_REF_001", description=f"Vision chart for {name}", page_number=1, visual_type="chart")],
+                placeholders={"FIGURE_REF_001": f"Vision chart for {name}"},
+                stats=DocumentStats(total_pages=2, image_count=1),
+            )
+        return ExtractedContent(
+            narrative_chunks=[NarrativeBlock(text=f"Offline text for {name}", page_number=1)],
+            stats=DocumentStats(total_pages=2, image_count=1),
+        )
+
+    monkeypatch.setattr(seeder, "extract_pdf_split_router", fake_pdf_router)
+
+    res = seeder.seed_enterprise_tenants(
+        mode="local",
+        profile="rich",
+        reset=True,
+        data_dir=tmp_path / "data",
+        vector_store_dir=str(tmp_path / "vs"),
+        skip_embeddings=True,
+        enable_vision=True,
+    )
+    assert res["ok"] is True
+    assert len(vision_called_files) == 4
+    briefs = [f for f in vision_called_files if "Executive_Visual_Brief" in f]
+    assert len(briefs) == 3
+
+    db = SessionLocal()
+    try:
+        img_chunks = db.query(models.DocumentChunk).filter(models.DocumentChunk.content_type == "image").all()
+        assert len(img_chunks) > 0
+    finally:
+        db.close()
+
+
+
+
 
 
 
