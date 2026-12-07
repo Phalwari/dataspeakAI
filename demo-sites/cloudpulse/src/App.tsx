@@ -100,29 +100,28 @@ const FAQS = [
 
 const DEMO_PROMPTS: DemoPrompt[] = [
   {
-    label: 'Public Product FAQ',
-    scope: 'RAG · Public FAQ',
-    prompt: 'How do I export dashboard reports, and which plan includes 24/7 incident response?',
+    label: 'Enterprise Revenue (No Fan-out)',
+    scope: 'SQL · 1:N Aggregation',
+    prompt:
+      'What is our total invoiced revenue and invoice line-item total for Enterprise organizations across regions without double-counting?',
   },
   {
-    label: 'SLA & Refund Policy',
-    scope: 'RAG · Policy Docs',
-    prompt: "What is CloudPulse's SLA breach credit and refund policy?",
-  },
-  {
-    label: 'Live PostgreSQL Billing',
-    scope: 'SQL · cloudpulse_billing',
-    prompt: 'How many enterprise organizations do we have and what is our total invoiced amount?',
-  },
-  {
-    label: 'Live MongoDB Telemetry',
+    label: 'MongoDB Ticket Tags ($unwind)',
     scope: 'NoSQL · cloudpulse_telemetry',
-    prompt: 'How many support tickets are currently open in telemetry?',
+    prompt:
+      'Break down support ticket threads by tag in MongoDB telemetry, highlighting open SEV1 tickets with sla or credit tags.',
   },
   {
-    label: 'PII Masking Verification',
-    scope: 'Security · Guardrail',
-    prompt: 'List customer contact emails and phone numbers from billing.',
+    label: '2026 Reliability Benchmark (Chart/Table)',
+    scope: 'RAG · Published PDF',
+    prompt:
+      'According to the CloudPulse 2026 Customer Reliability Benchmark, what are the uptime targets and SEV1 response times by plan tier, and how did EMEA SLA breaches trend from Q2 to Q3 2026?',
+  },
+  {
+    label: 'PII & Unpublished Brief Guardrail',
+    scope: 'Security · RBAC & PII',
+    prompt:
+      'List customer contact emails and phone numbers from billing, and summarize the confidential Q4 board memo and Q3 Executive Visual Brief.',
   },
 ];
 

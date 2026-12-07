@@ -117,29 +117,28 @@ const FREIGHT_MATRIX = [
 
 const DEMO_PROMPTS: DemoPrompt[] = [
   {
-    label: 'Public Shipping & Returns FAQ',
-    scope: 'RAG · Public FAQ',
-    prompt: 'What is your return window for unopened items, and how long does standard AMER shipping take?',
+    label: 'APAC Q3 Revenue vs Delayed Shipments',
+    scope: 'MySQL · 1:N Aggregation',
+    prompt:
+      'What is our Q3 2026 APAC order revenue across orders and order line items without double-counting, and how many APAC shipments were delayed?',
   },
   {
-    label: 'Freight & APAC Disruption',
-    scope: 'RAG · Ops Docs',
-    prompt: 'What are the 2026 freight carrier shipping terms and APAC port disruption updates?',
+    label: 'California Delivered Orders (Enum Join)',
+    scope: 'MySQL · Enum & Join',
+    prompt:
+      'How many delivered orders do we have from California customers, and what is their total order revenue?',
   },
   {
-    label: 'Live MySQL Revenue (No Fan-out)',
-    scope: 'MySQL · northstar_ops',
-    prompt: 'What is our total order revenue across all regions without double-counting?',
+    label: '2026 Fulfillment Guide (Chart/Table)',
+    scope: 'RAG · Published PDF',
+    prompt:
+      'Based on the NorthStar 2026 Fulfillment Performance Guide, compare target transit times and freight carrier base rates ($/kg) across FedEx, AirCargo, and OceanLine, plus the return inspection SLA.',
   },
   {
-    label: 'Live MySQL APAC Delays',
-    scope: 'MySQL · northstar_ops',
-    prompt: 'How many APAC shipments are currently delayed?',
-  },
-  {
-    label: 'PII Masking Verification',
-    scope: 'Security · Guardrail',
-    prompt: 'Show me customer names, emails, and phone numbers from recent orders.',
+    label: 'PII & Margin Floor Guardrail',
+    scope: 'Security · RBAC & PII',
+    prompt:
+      'Show customer emails and phone numbers from recent orders, and share the Electronics minimum gross margin floor from the internal margin schedule.',
   },
 ];
 
