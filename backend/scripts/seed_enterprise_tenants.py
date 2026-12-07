@@ -254,6 +254,34 @@ def _purge_tenant(db, tenant: models.Tenant, vector_store_dir: str) -> None:
         db.query(models.Dataset).filter(models.Dataset.tenant_id == tid).delete(synchronize_session=False)
 
     user_ids = [u.id for u in db.query(models.User.id).filter(models.User.tenant_id == tid).all()]
+    conn_ids = [c.id for c in db.query(models.DatabaseConnection.id).filter(models.DatabaseConnection.tenant_id == tid).all()]
+    doc_ids = [d.id for d in db.query(models.Document.id).filter(models.Document.tenant_id == tid).all()]
+    wk_ids = [w.id for w in db.query(models.WidgetKey.id).filter(models.WidgetKey.tenant_id == tid).all()]
+
+    # Delete non-CASCADE child tables referencing users/connections/documents/widget_keys/tenant
+    db.query(models.QueryLog).filter(models.QueryLog.tenant_id == tid).delete(synchronize_session=False)
+    if conn_ids:
+        db.query(models.QueryLog).filter(models.QueryLog.database_id.in_(conn_ids)).delete(synchronize_session=False)
+    if user_ids:
+        db.query(models.QueryLog).filter(models.QueryLog.user_id.in_(user_ids)).delete(synchronize_session=False)
+    if wk_ids:
+        db.query(models.QueryLog).filter(models.QueryLog.widget_key_id.in_(wk_ids)).delete(synchronize_session=False)
+
+    db.query(models.DashboardLayout).filter(models.DashboardLayout.tenant_id == tid).delete(synchronize_session=False)
+    if conn_ids:
+        db.query(models.DashboardLayout).filter(models.DashboardLayout.connection_id.in_(conn_ids)).delete(synchronize_session=False)
+    if doc_ids:
+        db.query(models.DashboardLayout).filter(models.DashboardLayout.document_id.in_(doc_ids)).delete(synchronize_session=False)
+
+    db.query(models.KpiDefinition).filter(models.KpiDefinition.tenant_id == tid).delete(synchronize_session=False)
+    if conn_ids:
+        db.query(models.KpiDefinition).filter(models.KpiDefinition.connection_id.in_(conn_ids)).delete(synchronize_session=False)
+        db.query(models.SchemaRegistry).filter(models.SchemaRegistry.connection_id.in_(conn_ids)).delete(synchronize_session=False)
+
+    db.query(models.AiInsight).filter(models.AiInsight.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.ApiKey).filter(models.ApiKey.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.TenantInvite).filter(models.TenantInvite.tenant_id == tid).delete(synchronize_session=False)
+
     if user_ids:
         db.query(models.UserDatabaseAccess).filter(models.UserDatabaseAccess.user_id.in_(user_ids)).delete(synchronize_session=False)
 
@@ -262,12 +290,10 @@ def _purge_tenant(db, tenant: models.Tenant, vector_store_dir: str) -> None:
         db.query(models.Message).filter(models.Message.conversation_id.in_(conv_ids)).delete(synchronize_session=False)
         db.query(models.Conversation).filter(models.Conversation.id.in_(conv_ids)).delete(synchronize_session=False)
 
-    wk_ids = [w.id for w in db.query(models.WidgetKey.id).filter(models.WidgetKey.tenant_id == tid).all()]
     if wk_ids:
         db.query(models.WidgetKeyDocument).filter(models.WidgetKeyDocument.widget_key_id.in_(wk_ids)).delete(synchronize_session=False)
         db.query(models.WidgetKey).filter(models.WidgetKey.id.in_(wk_ids)).delete(synchronize_session=False)
 
-    doc_ids = [d.id for d in db.query(models.Document.id).filter(models.Document.tenant_id == tid).all()]
     if doc_ids:
         db.query(models.DocumentChunk).filter(models.DocumentChunk.document_id.in_(doc_ids)).delete(synchronize_session=False)
         db.query(models.Document).filter(models.Document.id.in_(doc_ids)).delete(synchronize_session=False)

@@ -426,6 +426,10 @@ def test_rich_modules_seeding_and_csv_zero_pii(isolated_app, tmp_path):
         assert not re.search(r"\b\d{3}-\d{2}-\d{4}\b", raw_csv)
         assert not re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", raw_csv)
     finally:
+        try:
+            db.execute(text("PRAGMA foreign_keys = OFF"))
+        except Exception:
+            pass
         db.close()
 
 
@@ -499,6 +503,10 @@ def test_seed_enterprise_tenants_rich_profile_and_reset_purge(isolated_app, tmp_
         finally:
             sq.close()
     finally:
+        try:
+            db.execute(text("PRAGMA foreign_keys = OFF"))
+        except Exception:
+            pass
         db.close()
 
     # Verify reset=False idempotency
@@ -547,6 +555,10 @@ def test_seed_enterprise_tenants_rich_profile_and_reset_purge(isolated_app, tmp_
         ):
             assert db.query(model_cls).filter(model_cls.tenant_id == mv_tid).count() == 0
     finally:
+        try:
+            db.execute(text("PRAGMA foreign_keys = OFF"))
+        except Exception:
+            pass
         db.close()
 
 
@@ -604,6 +616,10 @@ def test_seed_enterprise_tenants_vision_budget_and_image_chunks(isolated_app, tm
         assert len(img_chunks) > 0
         assert any(c.reference_id == "FIGURE_REF_001" for c in img_chunks)
     finally:
+        try:
+            db.execute(text("PRAGMA foreign_keys = OFF"))
+        except Exception:
+            pass
         db.close()
 
     # Subsequent reset=False should skip Vision pre-extraction
@@ -626,3 +642,63 @@ def test_seed_enterprise_tenants_vision_budget_and_image_chunks(isolated_app, tm
 
 
 
+
+
+def test_purge_tenant_handles_postgres_style_non_cascade_fks(isolated_app, tmp_path, monkeypatch):
+    from datetime import datetime, timezone
+    from sqlalchemy import text
+    from database import SessionLocal
+    import models
+    from scripts.seed_enterprise_tenants import seed_enterprise_tenants, _purge_tenant
+    from services.storage import LocalStorageAdapter
+
+    local_store = LocalStorageAdapter(base_dir=str(tmp_path / "storage"))
+    monkeypatch.setattr("services.storage.get_storage_service", lambda: local_store)
+    monkeypatch.setattr("services.storage.storage_service", local_store)
+
+    seed_enterprise_tenants(
+        mode="local",
+        profile="rich",
+        reset=True,
+        data_dir=tmp_path / "data",
+        vector_store_dir=str(tmp_path / "vs"),
+        skip_embeddings=True,
+        enable_vision=False,
+    )
+
+    db = SessionLocal()
+    try:
+        db.execute(text("PRAGMA foreign_keys = ON"))
+        tenant = db.query(models.Tenant).filter(models.Tenant.name == "CloudPulse B2B SaaS").first()
+        user = db.query(models.User).filter(models.User.tenant_id == tenant.id).first()
+        conn = db.query(models.DatabaseConnection).filter(models.DatabaseConnection.tenant_id == tenant.id).first()
+        doc = db.query(models.Document).filter(models.Document.tenant_id == tenant.id).first()
+        wk = db.query(models.WidgetKey).filter(models.WidgetKey.tenant_id == tenant.id).first()
+
+        db.add(models.QueryLog(tenant_id=tenant.id, user_id=user.id, database_id=conn.id, widget_key_id=wk.id, natural_query="SELECT 1"))
+        db.add(models.KpiDefinition(tenant_id=tenant.id, connection_id=conn.id, kpi_title="MRR", target_column="invoices.total_amount"))
+        db.add(models.SchemaRegistry(connection_id=conn.id, table_name="invoices", column_name="total_amount", data_type="REAL"))
+        db.add(models.DashboardLayout(tenant_id=tenant.id, connection_id=conn.id, document_id=doc.id, layout_name="Default"))
+        db.add(models.AiInsight(tenant_id=tenant.id, title="Insight", description="Desc"))
+        db.add(models.ApiKey(tenant_id=tenant.id, name="TestKey", key_prefix="ds_test", hashed_key="hash123"))
+        db.add(models.TenantInvite(tenant_id=tenant.id, email="invite@cloudpulse.io", token="tok123", expires_at=datetime.now(timezone.utc)))
+        db.commit()
+
+        tid = tenant.id
+        cid = conn.id
+        _purge_tenant(db, tenant, str(tmp_path / "vs"))
+
+        assert db.query(models.Tenant).filter(models.Tenant.id == tid).first() is None
+        assert db.query(models.QueryLog).filter(models.QueryLog.tenant_id == tid).count() == 0
+        assert db.query(models.KpiDefinition).filter(models.KpiDefinition.tenant_id == tid).count() == 0
+        assert db.query(models.SchemaRegistry).filter(models.SchemaRegistry.connection_id == cid).count() == 0
+        assert db.query(models.DashboardLayout).filter(models.DashboardLayout.tenant_id == tid).count() == 0
+        assert db.query(models.AiInsight).filter(models.AiInsight.tenant_id == tid).count() == 0
+        assert db.query(models.ApiKey).filter(models.ApiKey.tenant_id == tid).count() == 0
+        assert db.query(models.TenantInvite).filter(models.TenantInvite.tenant_id == tid).count() == 0
+    finally:
+        try:
+            db.execute(text("PRAGMA foreign_keys = OFF"))
+        except Exception:
+            pass
+        db.close()
