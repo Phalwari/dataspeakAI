@@ -646,7 +646,9 @@ def seed_enterprise_tenants(
                     )
                 elif mode == "prod-cloud" and prod_cfg is not None:
                     pg_url = prod_cfg["cloudpulse_pg_url"]
+                    print(f"[SEED] Populating remote PostgreSQL: {rel_key}...", flush=True)
                     populate_remote_relational_db(rel_path, pg_url, "postgresql", reset=reset)
+                    print(f"[SEED] Finished remote PostgreSQL: {rel_key}.", flush=True)
                     rel_conn = _build_cloud_db_connection(tenant.id, rel_key, pg_url, "postgresql")
                 else:
                     pg_host = os.getenv("CE_PG_HOST", "localhost")
@@ -681,7 +683,9 @@ def seed_enterprise_tenants(
                     )
                 elif mode == "prod-cloud" and prod_cfg is not None:
                     mongo_uri = prod_cfg["cloudpulse_mongo_url"]
+                    print(f"[SEED] Populating remote MongoDB: {mongo_key}...", flush=True)
                     populate_remote_mongodb(mongo_fixture_path, mongo_uri, mongo_key, reset=reset)
+                    print(f"[SEED] Finished remote MongoDB: {mongo_key}.", flush=True)
                     mongo_conn = _build_cloud_db_connection(tenant.id, mongo_key, mongo_uri, "mongodb")
                 else:
                     mongo_uri = os.getenv("CE_MONGO_URI", f"mongodb://localhost:27017/{mongo_key}")
@@ -711,7 +715,9 @@ def seed_enterprise_tenants(
                     )
                 elif mode == "prod-cloud" and prod_cfg is not None:
                     mysql_url = prod_cfg["northstar_mysql_url"]
+                    print(f"[SEED] Populating remote MySQL: {rel_key}...", flush=True)
                     populate_remote_relational_db(rel_path, mysql_url, "mysql", reset=reset)
+                    print(f"[SEED] Finished remote MySQL: {rel_key}.", flush=True)
                     rel_conn = _build_cloud_db_connection(tenant.id, rel_key, mysql_url, "mysql")
                 else:
                     # Note: MariaDB connections never set init_command: MAX_EXECUTION_TIME
@@ -748,7 +754,9 @@ def seed_enterprise_tenants(
                     )
                 elif mode == "prod-cloud" and prod_cfg is not None:
                     pg_url = prod_cfg["medvista_pg_url"]
+                    print(f"[SEED] Populating remote PostgreSQL: {rel_key}...", flush=True)
                     populate_remote_relational_db(rel_path, pg_url, "postgresql", reset=reset)
+                    print(f"[SEED] Finished remote PostgreSQL: {rel_key}.", flush=True)
                     rel_conn = _build_cloud_db_connection(tenant.id, rel_key, pg_url, "postgresql")
                 else:
                     pg_host = os.getenv("CE_PG_HOST", "localhost")

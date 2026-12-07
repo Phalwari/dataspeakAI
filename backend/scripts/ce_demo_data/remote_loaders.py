@@ -282,12 +282,22 @@ def populate_remote_relational_db(
                 if rows:
                     col_names = [c["name"] for c in cols_by_tbl[tbl]]
                     cols_sql = ", ".join(_quote_ident(c, dialect) for c in col_names)
-                    params_sql = ", ".join(f":{c}" for c in col_names)
-                    insert_sql = text(
-                        f"INSERT INTO {_quote_ident(tbl, dialect)} ({cols_sql}) VALUES ({params_sql})"
-                    )
-                    for i in range(0, len(rows), batch_size):
-                        conn.execute(insert_sql, rows[i : i + batch_size])
+                    quoted_tbl = _quote_ident(tbl, dialect)
+                    # Cap bind params per multi-row INSERT at 900 (safe on SQLite/Postgres/MySQL)
+                    max_rows_per_stmt = max(1, min(batch_size, 900 // max(1, len(col_names))))
+                    for i in range(0, len(rows), max_rows_per_stmt):
+                        chunk = rows[i : i + max_rows_per_stmt]
+                        value_tuples: List[str] = []
+                        flat_params: Dict[str, Any] = {}
+                        for r_idx, row_dict in enumerate(chunk):
+                            row_placeholders = []
+                            for c_idx, col_name in enumerate(col_names):
+                                param_key = f"r{r_idx}_c{c_idx}"
+                                row_placeholders.append(f":{param_key}")
+                                flat_params[param_key] = row_dict.get(col_name)
+                            value_tuples.append(f"({', '.join(row_placeholders)})")
+                        multi_sql = f"INSERT INTO {quoted_tbl} ({cols_sql}) VALUES {', '.join(value_tuples)}"
+                        conn.execute(text(multi_sql), flat_params)
                 inserted_counts[tbl] = len(rows)
     finally:
         engine.dispose()
