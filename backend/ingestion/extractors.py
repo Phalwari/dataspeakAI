@@ -101,11 +101,14 @@ def extract_pdf_split_router(
     table_ref_counter = 1
     figure_ref_counter = 1
     vision_calls_used = 0
-    max_fig_budget = (
-        DEFAULT_MAX_VISION_FIGURES_PER_DOC
-        if max_vision_figures is None
-        else max(0, max_vision_figures)
-    )
+    if max_vision_figures is None:
+        raw_max = os.getenv("MAX_VISION_FIGURES_PER_DOC", str(DEFAULT_MAX_VISION_FIGURES_PER_DOC))
+        try:
+            max_fig_budget = max(0, int(raw_max))
+        except ValueError:
+            max_fig_budget = DEFAULT_MAX_VISION_FIGURES_PER_DOC
+    else:
+        max_fig_budget = max(0, max_vision_figures)
     seen_xrefs = set()
     start_time = time.time()
 

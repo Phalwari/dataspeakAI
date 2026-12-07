@@ -841,7 +841,7 @@ def _create_medvista_rich_sqlite(db_path: Path, rng: random.Random) -> None:
         (2, "Aetna Commercial", 78.0),
         (3, "UnitedHealthcare", 76.5),
         (4, "Cigna HealthCare", 80.0),
-        (5, "Medicare Part B", 74.0),
+        (5, "Medicare Part B", 71.0),
         (6, "Tufts Health Plan", 81.5),
     ]
     cur.executemany("INSERT INTO payer_contracts VALUES (?, ?, ?)", payers)
@@ -1076,10 +1076,17 @@ def build_rich_mongo_fixture(output_dir: Path) -> Path:
         for _ in range(11):
             if wh_num > 200:
                 break
-            http_st = 502 if rng.random() < 0.08 else 200
+            is_q3 = "2026-07" <= month <= "2026-09"
+            if is_q3 and rng.random() < 0.50:
+                org_id = rng.choice([o for o in range(1, 37) if (o in (2, 4)) or (o >= 7 and o % 3 == 1)])
+            else:
+                org_id = rng.randint(1, 36)
+            is_emea = (org_id in (2, 4)) or (org_id >= 7 and org_id % 3 == 1)
+            fail_prob = 0.45 if (is_q3 and is_emea) else 0.05
+            http_st = 502 if rng.random() < fail_prob else 200
             webhook_logs.append({
                 "_id": f"wh-{wh_num:04d}",
-                "org_id": rng.randint(1, 36),
+                "org_id": org_id,
                 "http_status": http_st,
                 "attempt": 3 if http_st != 200 else 1,
                 "delivered_at": f"{_pick_day(rng, month)}T12:05:00Z",

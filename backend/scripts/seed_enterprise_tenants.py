@@ -12,6 +12,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import logging
 import os
 import shutil
 import sys
@@ -72,6 +73,7 @@ from scripts.ce_demo_data.schemas_and_data import (  # noqa: E402
 DEFAULT_DATA_DIR = DEFAULT_SQLITE_ROOT / "ce_testbed"
 DEFAULT_SEED_PASSWORD = "EnterprisePass123!"
 _EMBEDDINGS_CACHE: Any = None
+logger = logging.getLogger(__name__)
 
 
 def _get_cached_embeddings():
@@ -225,6 +227,7 @@ def _purge_tenant(db, tenant: models.Tenant, vector_store_dir: str) -> None:
         shutil.rmtree(legacy_dir, ignore_errors=True)
 
     # Delete rich-profile dashboard module rows in child-first FK order
+    db.query(models.AlertFeedback).filter(models.AlertFeedback.tenant_id == tid).delete(synchronize_session=False)
     db.query(models.AlertEvent).filter(models.AlertEvent.tenant_id == tid).delete(synchronize_session=False)
     db.query(models.AlertEvaluationRun).filter(models.AlertEvaluationRun.tenant_id == tid).delete(synchronize_session=False)
     db.query(models.AlertRule).filter(models.AlertRule.tenant_id == tid).delete(synchronize_session=False)
@@ -246,8 +249,8 @@ def _purge_tenant(db, tenant: models.Tenant, vector_store_dir: str) -> None:
             for ds in datasets:
                 if ds.file_path:
                     storage.delete_dataset_file(ds.file_path)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to delete dataset file during tenant purge (tenant_id=%s): %s", tid, exc)
         db.query(models.Dataset).filter(models.Dataset.tenant_id == tid).delete(synchronize_session=False)
 
     user_ids = [u.id for u in db.query(models.User.id).filter(models.User.tenant_id == tid).all()]
@@ -364,17 +367,23 @@ def verify_enterprise_tenants(db, profile: str = "ci") -> Dict[str, Any]:
 
             glossary_count = db.query(models.GlossaryTerm).filter(models.GlossaryTerm.tenant_id == tenant.id).count()
             analyses_count = db.query(models.SavedAnalysis).filter(models.SavedAnalysis.tenant_id == tenant.id).count()
+            analysis_runs_count = db.query(models.AnalysisRun).filter(models.AnalysisRun.tenant_id == tenant.id).count()
             alerts_count = db.query(models.AlertRule).filter(models.AlertRule.tenant_id == tenant.id).count()
+            alert_events_count = db.query(models.AlertEvent).filter(models.AlertEvent.tenant_id == tenant.id).count()
             quality_count = db.query(models.QualityRule).filter(models.QualityRule.tenant_id == tenant.id).count()
             snapshot_count = db.query(models.SourceSchemaSnapshot).filter(models.SourceSchemaSnapshot.tenant_id == tenant.id).count()
+            drift_events_count = db.query(models.SchemaDriftEvent).filter(models.SchemaDriftEvent.tenant_id == tenant.id).count()
             dataset_count = db.query(models.Dataset).filter(models.Dataset.tenant_id == tenant.id).count()
 
             for label, cnt, minimum in (
                 ("glossary_terms", glossary_count, 6),
                 ("saved_analyses", analyses_count, 3),
+                ("analysis_runs", analysis_runs_count, 1),
                 ("alert_rules", alerts_count, 3),
+                ("alert_events", alert_events_count, 1),
                 ("quality_rules", quality_count, 3),
                 ("schema_snapshots", snapshot_count, 2),
+                ("drift_events", drift_events_count, 1),
                 ("datasets", dataset_count, 1),
             ):
                 if cnt < minimum:
@@ -385,9 +394,12 @@ def verify_enterprise_tenants(db, profile: str = "ci") -> Dict[str, Any]:
                 "table_chunks": table_chunk_count,
                 "glossary_terms": glossary_count,
                 "saved_analyses": analyses_count,
+                "analysis_runs": analysis_runs_count,
                 "alert_rules": alerts_count,
+                "alert_events": alert_events_count,
                 "quality_rules": quality_count,
                 "schema_snapshots": snapshot_count,
+                "drift_events": drift_events_count,
                 "datasets": dataset_count,
             })
 
@@ -476,7 +488,7 @@ def seed_enterprise_tenants(
                 sqlite_paths = build_rich_sqlite_databases(resolved_data_dir)
             else:
                 sqlite_paths = expected_sqlite
-            if mode in ("local", "prod-cloud") and (reset or not mongo_fixture_path.exists()):
+            if reset or not mongo_fixture_path.exists():
                 mongo_fixture_path = build_rich_mongo_fixture(resolved_data_dir)
             rich_summary = compute_rich_summary(sqlite_paths, mongo_fixture_path)
             active_corpus_dir = RICH_CORPUS_DIR
@@ -499,11 +511,21 @@ def seed_enterprise_tenants(
             else:
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
+        # Determine which tenants actually need seeding before spending Vision budget
+        tenants_to_seed = {
+            slug
+            for slug, spec in TENANT_SPECS.items()
+            if reset or db.query(models.Tenant).filter(models.Tenant.name == spec["name"]).first() is None
+        }
+
         # Pre-extract PDFs with vision budget when enabled (prioritizing executive visual briefs)
         pre_extracted: Dict[str, Tuple[Any, str, int, int, int]] = {}
         vision_budget = int(os.getenv("MAX_SEED_VISION_CALLS", "6"))
-        if resolved_enable_vision and vision_budget > 0:
-            pdf_entries = [m for m in manifest if m["file_type"] == "pdf"]
+        if resolved_enable_vision and vision_budget > 0 and tenants_to_seed:
+            pdf_entries = [
+                m for m in manifest
+                if m["file_type"] == "pdf" and m["tenant"] in tenants_to_seed
+            ]
             if resolved_profile == "rich":
                 pdf_entries.sort(
                     key=lambda m: (
@@ -792,18 +814,19 @@ def seed_enterprise_tenants(
                             database_id=conn_map[db_grant].id,
                         ))
 
-            # 4. Seed GlossaryTerms
-            for g_spec in GLOSSARY_SPECS.get(slug, []):
-                db.add(models.GlossaryTerm(
-                    tenant_id=tenant.id,
-                    term=g_spec["term"],
-                    definition=g_spec["definition"],
-                    synonyms=g_spec["synonyms"],
-                    sql_expression=g_spec["sql_expression"],
-                    status="approved",
-                    created_by=admin_user.id if admin_user else None,
-                    approved_by=admin_user.id if admin_user else None,
-                ))
+            # 4. Seed GlossaryTerms (rich profile seeds executable terms via seed_rich_tenant_modules)
+            if resolved_profile != "rich":
+                for g_spec in GLOSSARY_SPECS.get(slug, []):
+                    db.add(models.GlossaryTerm(
+                        tenant_id=tenant.id,
+                        term=g_spec["term"],
+                        definition=g_spec["definition"],
+                        synonyms=g_spec["synonyms"],
+                        sql_expression=g_spec["sql_expression"],
+                        status="approved",
+                        created_by=admin_user.id if admin_user else None,
+                        approved_by=admin_user.id if admin_user else None,
+                    ))
 
             # 5. Seed WidgetKey
             wk = models.WidgetKey(
@@ -894,6 +917,7 @@ def seed_enterprise_tenants(
                         page_number=p_spec.page_number or 1,
                         content_type=p_spec.content_type or "text",
                         section_heading=p_spec.section_heading,
+                        reference_id=getattr(p_spec, "reference_id", None),
                         hierarchy_level=0,
                     )
                     db.add(p_chunk)
@@ -911,6 +935,7 @@ def seed_enterprise_tenants(
                         page_number=c_spec.page_number or 1,
                         content_type=c_spec.content_type or "text",
                         section_heading=c_spec.section_heading,
+                        reference_id=getattr(c_spec, "reference_id", None),
                         parent_chunk_id=parent_db_id,
                         hierarchy_level=1,
                     )
@@ -925,6 +950,7 @@ def seed_enterprise_tenants(
                         "page_number": c_chunk.page_number,
                         "content_type": c_chunk.content_type,
                         "section_heading": c_chunk.section_heading,
+                        "reference_id": c_chunk.reference_id,
                     }
                     indexed_text = c_spec.indexed_content or c_spec.content
                     all_child_texts.append(indexed_text)

@@ -135,13 +135,22 @@ def test_extract_pdf_mixed_page_charts_skips_small_and_duplicates(tmp_path, monk
     pdf = fitz.open()
     page = pdf.new_page(width=595, height=842)
     page.insert_text((50, 50), "CloudPulse Q3 Revenue & SLA Latency Analysis. " * 6)
-    page.insert_image(fitz.Rect(50, 120, 370, 300), stream=chart_png)
+    chart_xref = page.insert_image(fitz.Rect(50, 120, 370, 300), stream=chart_png)
     page.insert_image(fitz.Rect(50, 320, 130, 400), stream=icon_png)
+    page2 = pdf.new_page(width=595, height=842)
+    page2.insert_text((50, 50), "CloudPulse Q3 Latency Breakdown Continued. " * 6)
+    # Reuse same xref (should be deduplicated by seen_xrefs) + a second distinct chart (capped by MAX_VISION_FIGURES_PER_DOC=1)
+    page2.insert_image(fitz.Rect(50, 120, 370, 300), xref=chart_xref)
+    chart2_doc = fitz.open("svg", b'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#0F766E"/></svg>')
+    chart2_png = chart2_doc[0].get_pixmap().tobytes("png")
+    chart2_doc.close()
+    page2.insert_image(fitz.Rect(50, 340, 370, 520), stream=chart2_png)
     pdf_path = tmp_path / "mixed_chart.pdf"
     pdf.save(str(pdf_path))
     pdf.close()
 
     vision_calls = []
+    monkeypatch.setenv("MAX_VISION_FIGURES_PER_DOC", "1")
     monkeypatch.setattr("services.llm_generation_service.has_any_vision_key", lambda *a, **kw: True)
     monkeypatch.setattr("services.llm_generation_service.generate_multimodal_vision", lambda prompt, image_b64_list, **kw: (vision_calls.append(len(image_b64_list)), "Bar chart: EU p99 latency peaked at 1420ms")[1])
 
@@ -346,6 +355,21 @@ def test_rich_corpus_branded_pdfs_charts_tables_and_ci_isolation(tmp_path):
             assert sum(len(p.extract_tables() or []) for p in pdoc.pages) >= 1
 
     assert visual_brief_count >= 3
+    # Verify DB <-> PDF numerical parity for MedVista Medicare Part B (71.0%)
+    import sqlite3
+    mv_conn = sqlite3.connect(str(sqlite_paths["medvista_clinical_ops"]))
+    try:
+        medicare_pct = mv_conn.execute(
+            "SELECT reimbursement_pct FROM payer_contracts WHERE payer_name = 'Medicare Part B'"
+        ).fetchone()[0]
+        assert medicare_pct == 71.0
+    finally:
+        mv_conn.close()
+    payer_pdf = fitz.open(str(corpus_dir / "medvista" / "2026_Payer_Reimbursement_Schedule.pdf"))
+    payer_txt = "\n".join(p.get_text() for p in payer_pdf)
+    payer_pdf.close()
+    assert "Medicare Part B" in payer_txt and "71.0%" in payer_txt
+
     if ci_manifest_before is not None:
         assert (CORPUS_DIR / "manifest.json").read_text(encoding="utf-8") == ci_manifest_before
 
@@ -433,12 +457,61 @@ def test_seed_enterprise_tenants_rich_profile_and_reset_purge(isolated_app, tmp_
     try:
         v = verify_enterprise_tenants(db, profile="rich")
         assert v["ok"] is True, v["errors"]
+        for slug in ("cloudpulse", "northstar", "medvista"):
+            assert v["tenants"][slug]["alert_events"] >= 1
+            assert v["tenants"][slug]["drift_events"] >= 1
+            assert v["tenants"][slug]["analysis_runs"] >= 1
         assert db.query(models.DocumentChunk).filter(models.DocumentChunk.content_type == "table").count() > 0
         pii_cols = db.query(models.ColumnMetadata).filter(models.ColumnMetadata.is_pii == True).all()
         assert len(pii_cols) > 0
         assert all(not c.sample_data for c in pii_cols)
+
+        # Verify Snapshot FK format, freshness_age_hours, and v1 != v2 diff
+        snaps = db.query(models.SourceSchemaSnapshot).order_by(models.SourceSchemaSnapshot.version.asc()).all()
+        assert len(snaps) >= 6
+        v1_snap = snaps[0]
+        v2_snap = next(s for s in snaps if s.connection_id == v1_snap.connection_id and s.version == 2)
+        assert v1_snap.schema_hash != v2_snap.schema_hash
+        assert v1_snap.tables_json != v2_snap.tables_json
+        any_fk_tbl = next(t for t in v2_snap.tables_json.values() if t.get("fks"))
+        assert {"referred_table", "constrained_columns", "referred_columns"}.issubset(any_fk_tbl["fks"][0].keys())
+        any_prof = next(iter(v2_snap.profile_json.values()))
+        assert "freshness_age_hours" in any_prof
+
+        # Verify AlertEvent contributors_json shape
+        ev = db.query(models.AlertEvent).first()
+        assert ev is not None and ev.contributors_json
+        assert {"segment", "current_value", "baseline_value", "delta", "pct_change"}.issubset(ev.contributors_json[0].keys())
+
+        # Verify CloudPulse Glossary SQL executes against seeded SQLite DB with >0 results
+        import sqlite3
+        from scripts.ce_demo_data.schemas_and_data import TENANT_SPECS
+        cp_tenant = db.query(models.Tenant).filter(models.Tenant.name == TENANT_SPECS["cloudpulse"]["name"]).first()
+        cp_conn = db.query(models.DatabaseConnection).filter(models.DatabaseConnection.tenant_id == cp_tenant.id, models.DatabaseConnection.db_type == "sqlite").first()
+        cp_terms = {g.term: g for g in db.query(models.GlossaryTerm).filter(models.GlossaryTerm.tenant_id == cp_tenant.id).all()}
+        assert cp_terms["Monthly Recurring Revenue (MRR)"].connection_id == cp_conn.id
+        sq = sqlite3.connect(cp_conn.database)
+        try:
+            mrr_val = sq.execute(cp_terms["Monthly Recurring Revenue (MRR)"].sql_expression).fetchone()[0]
+            eu_val = sq.execute(cp_terms["EU SLA Breach Rate"].sql_expression).fetchone()[0]
+            assert mrr_val > 0
+            assert eu_val > 0
+        finally:
+            sq.close()
     finally:
         db.close()
+
+    # Verify reset=False idempotency
+    res_noop = seed_enterprise_tenants(
+        mode="local",
+        profile="rich",
+        reset=False,
+        data_dir=tmp_path / "data",
+        vector_store_dir=str(tmp_path / "vs"),
+        skip_embeddings=True,
+        enable_vision=False,
+    )
+    assert res_noop["tenants"]["cloudpulse"]["status"] == "already_exists"
 
     res2 = seed_enterprise_tenants(
         mode="local",
@@ -450,6 +523,31 @@ def test_seed_enterprise_tenants_rich_profile_and_reset_purge(isolated_app, tmp_
         enable_vision=False,
     )
     assert res2["tenants"]["medvista"]["document_count"] == 8
+
+    # Verify _purge_tenant leaves zero rich module rows for purged tenant
+    from scripts.ce_demo_data.schemas_and_data import TENANT_SPECS
+    from scripts.seed_enterprise_tenants import _purge_tenant
+    db = SessionLocal()
+    try:
+        mv_tenant = db.query(models.Tenant).filter(models.Tenant.name == TENANT_SPECS["medvista"]["name"]).first()
+        mv_tid = mv_tenant.id
+        _purge_tenant(db, mv_tenant, str(tmp_path / "vs"))
+        for model_cls in (
+            models.GlossaryTerm,
+            models.SavedAnalysis,
+            models.AnalysisRun,
+            models.AlertRule,
+            models.AlertEvaluationRun,
+            models.AlertEvent,
+            models.SourceSchemaSnapshot,
+            models.QualityRule,
+            models.SchemaDriftEvent,
+            models.SourceDependency,
+            models.Dataset,
+        ):
+            assert db.query(model_cls).filter(model_cls.tenant_id == mv_tid).count() == 0
+    finally:
+        db.close()
 
 
 def test_seed_enterprise_tenants_vision_budget_and_image_chunks(isolated_app, tmp_path, monkeypatch):
@@ -464,12 +562,15 @@ def test_seed_enterprise_tenants_vision_budget_and_image_chunks(isolated_app, tm
     monkeypatch.setattr("services.storage.storage_service", local_store)
     monkeypatch.setenv("MAX_SEED_VISION_CALLS", "4")
 
+    import threading
     vision_called_files = []
+    vision_lock = threading.Lock()
 
     def fake_pdf_router(path_str, enable_vision=False):
         name = path_str.replace("\\", "/").split("/")[-1]
         if enable_vision:
-            vision_called_files.append(name)
+            with vision_lock:
+                vision_called_files.append(name)
             return ExtractedContent(
                 narrative_chunks=[NarrativeBlock(text=f"Summary for {name} [[FIGURE_REF_001]]", page_number=1)],
                 visual_chunks=[VisualBlock(reference_id="FIGURE_REF_001", description=f"Vision chart for {name}", page_number=1, visual_type="chart")],
@@ -501,8 +602,23 @@ def test_seed_enterprise_tenants_vision_budget_and_image_chunks(isolated_app, tm
     try:
         img_chunks = db.query(models.DocumentChunk).filter(models.DocumentChunk.content_type == "image").all()
         assert len(img_chunks) > 0
+        assert any(c.reference_id == "FIGURE_REF_001" for c in img_chunks)
     finally:
         db.close()
+
+    # Subsequent reset=False should skip Vision pre-extraction
+    calls_before_noop = len(vision_called_files)
+    res_noop = seeder.seed_enterprise_tenants(
+        mode="local",
+        profile="rich",
+        reset=False,
+        data_dir=tmp_path / "data",
+        vector_store_dir=str(tmp_path / "vs"),
+        skip_embeddings=True,
+        enable_vision=True,
+    )
+    assert res_noop["ok"] is True
+    assert len(vision_called_files) == calls_before_noop
 
 
 

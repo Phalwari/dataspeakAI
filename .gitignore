@@ -45,3 +45,4 @@ qa_app.db
 /graft/
 data/sqlite_dbs/ce_testbed/
 backend/data/sqlite_dbs/ce_testbed/
+backend/scripts/ce_demo_data/corpus_rich/

@@ -1083,6 +1083,7 @@ def generate_multimodal_with_gemini(
         try:
             resp = httpx.post(url, json=payload, timeout=_remaining(deadline, 120.0))
             if resp.status_code == 200:
+                _key_cooldowns.pop(key, None)
                 data = resp.json()
                 candidates = data.get("candidates", [])
                 if candidates and "content" in candidates[0]:
@@ -1101,7 +1102,10 @@ def generate_multimodal_with_gemini(
                 resp.raise_for_status()
         except Exception as e:
             last_err = e
-            logger.warning("provider=gemini category=%s duration_ms=0", _classify_failure(e).category)
+            failure = _classify_failure(e)
+            if failure.category == "timeout" or isinstance(e, httpx.TimeoutException):
+                _key_cooldowns[key] = time.time() + 60.0
+            logger.warning("provider=gemini category=%s duration_ms=0", failure.category)
             continue
 
     raise last_err or RuntimeError("All Gemini keys failed for multimodal")
@@ -1183,10 +1187,13 @@ def _generate_multimodal_openai_compat(
                 raise RuntimeError(f"{provider_name} vision HTTP {resp.status_code}")
         except Exception as exc:
             last_err = exc
+            failure = _classify_failure(exc)
+            if failure.category == "timeout" or isinstance(exc, httpx.TimeoutException):
+                _key_cooldowns[key] = time.time() + 60.0
             logger.warning(
                 "provider=%s category=%s duration_ms=0",
                 provider_name,
-                _classify_failure(exc).category,
+                failure.category,
             )
             continue
 

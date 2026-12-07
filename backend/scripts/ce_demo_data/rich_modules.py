@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import models
+from services.alert_service import compute_segment_contributors
 
 
 RELATIONAL_DB_TYPES = {"sqlite", "postgresql", "mysql", "mariadb"}
@@ -65,7 +66,7 @@ def _glossary_specs(slug: str, db_type: str, summary: Dict[str, Any]) -> List[Di
                 "term": "Monthly Recurring Revenue (MRR)",
                 "definition": "Total active subscription recurring revenue across all paying CloudPulse organizations.",
                 "synonyms": ["MRR", "recurring revenue", "active subscription run rate"],
-                "sql_expression": "SELECT COALESCE(SUM(mrr), 0) AS mrr FROM subscriptions WHERE status = 'active'",
+                "sql_expression": "SELECT COALESCE(SUM(mrr), 0) AS mrr FROM subscriptions WHERE UPPER(status) = 'ACTIVE'",
             },
             {
                 "term": "Net Collected Revenue",
@@ -83,7 +84,7 @@ def _glossary_specs(slug: str, db_type: str, summary: Dict[str, Any]) -> List[Di
                 "term": "EU SLA Breach Rate",
                 "definition": "Count of SLA breaches affecting organizations in the EU region.",
                 "synonyms": ["EU breaches", "European SLA incidents"],
-                "sql_expression": "SELECT COUNT(*) AS eu_breaches FROM sla_incidents s JOIN organizations o ON s.org_id = o.id WHERE s.breached = 1 AND o.region = 'EU'",
+                "sql_expression": "SELECT COUNT(*) AS eu_breaches FROM sla_incidents s JOIN organizations o ON s.org_id = o.id WHERE s.breached = 1 AND o.region = 'EMEA'",
             },
             {
                 "term": "Invoice Collection Rate",
@@ -295,7 +296,10 @@ def _alert_specs(slug: str, summary: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "severity": "high",
                 "event_title": "Q3 EU SLA Breaches Spiked Above Baseline",
                 "event_summary": f"EU SLA breaches rose from {int(q2_b)} in Q2 to {int(q3_b)} in Q3 (z=3.42).",
-                "contributors": [{"segment": "EU-West", "share": 0.68}, {"segment": "EU-Central", "share": 0.32}],
+                "contributors": compute_segment_contributors([
+                    {"segment": "EMEA", "current_value": q3_b, "baseline_value": q2_b},
+                    {"segment": "AMER", "current_value": 4.0, "baseline_value": 4.0},
+                ]),
             },
             {
                 "name": "Total SLA Incidents Threshold",
@@ -311,7 +315,10 @@ def _alert_specs(slug: str, summary: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "severity": "medium",
                 "event_title": "SLA Incident Volume Exceeded Monthly Threshold",
                 "event_summary": f"Total SLA incidents reached {t_sum.get('sla_incident_count', 35)} against threshold 15.",
-                "contributors": [{"segment": "sev-1", "share": 0.45}, {"segment": "sev-2", "share": 0.55}],
+                "contributors": compute_segment_contributors([
+                    {"segment": "SEV1", "current_value": 16.0, "baseline_value": 5.0},
+                    {"segment": "SEV2", "current_value": 19.0, "baseline_value": 7.0},
+                ]),
             },
             {
                 "name": "Invoice Collection Rate Floor",
@@ -349,7 +356,10 @@ def _alert_specs(slug: str, summary: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "severity": "high",
                 "event_title": "Q3 APAC Shipment Delay Rate Breached SLA",
                 "event_summary": f"APAC delay rate jumped from {q2_d:.1%} in Q2 to {q3_d:.1%} in Q3 (z=3.65).",
-                "contributors": [{"segment": "PacificFreight", "share": 0.62}, {"segment": "SkyLine Air", "share": 0.38}],
+                "contributors": compute_segment_contributors([
+                    {"segment": "PacificRim Freight", "current_value": round(q3_d * 0.62, 4), "baseline_value": round(q2_d * 0.50, 4)},
+                    {"segment": "AirCargo", "current_value": round(q3_d * 0.38, 4), "baseline_value": round(q2_d * 0.50, 4)},
+                ]),
             },
             {
                 "name": "Return Refund Exposure Guardrail",
@@ -365,7 +375,10 @@ def _alert_specs(slug: str, summary: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "severity": "medium",
                 "event_title": "Return Refund Exposure Exceeded Guardrail",
                 "event_summary": "Cumulative return refunds exceeded the $1,000 review threshold.",
-                "contributors": [{"segment": "DAMAGED_IN_TRANSIT", "share": 0.54}, {"segment": "LATE_ARRIVAL", "share": 0.46}],
+                "contributors": compute_segment_contributors([
+                    {"segment": "DAMAGED", "current_value": 2295.0, "baseline_value": 510.0},
+                    {"segment": "LATE_DELIVERY", "current_value": 1955.0, "baseline_value": 440.0},
+                ]),
             },
             {
                 "name": "Average Order Value Floor",
@@ -403,7 +416,10 @@ def _alert_specs(slug: str, summary: Dict[str, Any]) -> List[Dict[str, Any]]:
             "severity": "high",
             "event_title": "Q3 Boston & Cambridge Clinical Overtime Surge",
             "event_summary": f"Q3 overtime reached {q3_ot:.1f} hrs across Boston & Cambridge clinics (z=3.51).",
-            "contributors": [{"segment": "Boston Main", "share": 0.58}, {"segment": "Cambridge", "share": 0.42}],
+                "contributors": compute_segment_contributors([
+                    {"segment": "MedVista Boston Central", "current_value": round(q3_ot * 0.58, 2), "baseline_value": 81.2},
+                    {"segment": "MedVista Cambridge Clinic", "current_value": round(q3_ot * 0.42, 2), "baseline_value": 58.8},
+                ]),
         },
         {
             "name": "Claim Denial Rate Threshold",
@@ -419,7 +435,10 @@ def _alert_specs(slug: str, summary: Dict[str, Any]) -> List[Dict[str, Any]]:
             "severity": "high",
             "event_title": "Claim Denial Rate Above 12% Target",
             "event_summary": f"Observed claim denial rate is {den_rate:.1%}, exceeding the 12.0% operational ceiling.",
-            "contributors": [{"segment": "CO-45 Coding", "share": 0.51}, {"segment": "CO-16 Missing Info", "share": 0.49}],
+                "contributors": compute_segment_contributors([
+                    {"segment": "CO-45", "current_value": round(den_rate * 0.51, 4), "baseline_value": 0.051},
+                    {"segment": "CO-16", "current_value": round(den_rate * 0.49, 4), "baseline_value": 0.049},
+                ]),
         },
         {
             "name": "Patient Satisfaction Score Floor",
@@ -457,19 +476,30 @@ def _inspect_sqlite_schema(sqlite_path: Path) -> Tuple[Dict[str, Any], Dict[str,
             cols = cur.execute(f'PRAGMA table_info("{tbl_name}")').fetchall()
             fks = cur.execute(f'PRAGMA foreign_key_list("{tbl_name}")').fetchall()
             row_cnt = int(cur.execute(f'SELECT COUNT(*) FROM "{tbl_name}"').fetchone()[0])
+            fk_groups: Dict[int, Dict[str, Any]] = {}
+            for fk in sorted(fks, key=lambda r: (r[0], r[1])):
+                fk_id = fk[0]
+                grp = fk_groups.setdefault(
+                    fk_id,
+                    {
+                        "referred_table": fk[2],
+                        "constrained_columns": [],
+                        "referred_columns": [],
+                    },
+                )
+                grp["constrained_columns"].append(fk[3])
+                grp["referred_columns"].append(fk[4])
             tables_json[tbl_name] = {
                 "columns": [
                     {"name": c[1], "type": str(c[2] or "TEXT"), "nullable": not bool(c[3])}
                     for c in cols
                 ],
-                "fks": [
-                    {"from": fk[3], "to_table": fk[2], "to_column": fk[4]}
-                    for fk in fks
-                ],
+                "fks": list(fk_groups.values()),
             }
             profile_json[tbl_name] = {
                 "row_count": row_cnt,
                 "null_rates": {c[1]: 0.0 for c in cols},
+                "freshness_age_hours": 0.0,
                 "last_updated_at": now_iso,
             }
     finally:
@@ -489,9 +519,9 @@ def _quality_and_drift_specs(slug: str) -> Dict[str, Any]:
                 "event_type": "column_added",
                 "severity": "info",
                 "target_table": "sla_incidents",
-                "target_column": "root_cause_tag",
-                "summary": "Column 'root_cause_tag' (TEXT) added to 'sla_incidents' in snapshot v2.",
-                "measurements_json": {"new_type": "TEXT", "nullable": True},
+                "target_column": "downtime_minutes",
+                "summary": "Column 'downtime_minutes' (INTEGER) added to 'sla_incidents' in snapshot v2.",
+                "measurements_json": {"new_type": "INTEGER", "nullable": False},
                 "status": "acknowledged",
             },
             "dep_tables": [
@@ -532,9 +562,9 @@ def _quality_and_drift_specs(slug: str) -> Dict[str, Any]:
             "event_type": "column_added",
             "severity": "warning",
             "target_table": "claim_denials",
-            "target_column": "payer_appeal_window_days",
-            "summary": "Column 'payer_appeal_window_days' (INTEGER) added to 'claim_denials' in snapshot v2.",
-            "measurements_json": {"new_type": "INTEGER", "nullable": True},
+            "target_column": "appealed",
+            "summary": "Column 'appealed' (INTEGER) added to 'claim_denials' in snapshot v2.",
+            "measurements_json": {"new_type": "INTEGER", "nullable": False},
             "status": "open",
         },
         "dep_tables": [
@@ -703,6 +733,15 @@ def seed_rich_tenant_modules(
     term_map: Dict[str, models.GlossaryTerm] = dict(existing_terms)
     for spec in _glossary_specs(slug, primary_db_type, summary):
         if spec["term"] in term_map:
+            existing_term = term_map[spec["term"]]
+            existing_term.connection_id = primary_conn.id if primary_conn else existing_term.connection_id
+            existing_term.definition = spec["definition"]
+            existing_term.synonyms = spec["synonyms"]
+            existing_term.sql_expression = spec["sql_expression"]
+            existing_term.status = "approved"
+            existing_term.approved_by = admin_user.id
+            existing_term.approved_at = existing_term.approved_at or (now - timedelta(days=14))
+            db.flush()
             continue
         term_obj = models.GlossaryTerm(
             tenant_id=tenant.id,
