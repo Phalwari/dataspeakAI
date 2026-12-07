@@ -119,3 +119,66 @@ def test_generate_multimodal_vision_env_order_and_gemini_model(monkeypatch):
     assert captured["gemini_kwargs"]["image_b64_list"] == ["QUJD"]
     assert captured["gemini_kwargs"]["api_key"] == "explicit-gem"
     assert captured["gemini_kwargs"]["deadline"] is not None
+
+
+def test_extract_pdf_mixed_page_charts_skips_small_and_duplicates(tmp_path, monkeypatch):
+    import fitz
+    from ingestion.extractors import extract_pdf_split_router
+
+    chart_doc = fitz.open("svg", b'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#1438B8"/></svg>')
+    chart_png = chart_doc[0].get_pixmap().tobytes("png")
+    chart_doc.close()
+    icon_doc = fitz.open("svg", b'<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="#D94826"/></svg>')
+    icon_png = icon_doc[0].get_pixmap().tobytes("png")
+    icon_doc.close()
+
+    pdf = fitz.open()
+    page = pdf.new_page(width=595, height=842)
+    page.insert_text((50, 50), "CloudPulse Q3 Revenue & SLA Latency Analysis. " * 6)
+    page.insert_image(fitz.Rect(50, 120, 370, 300), stream=chart_png)
+    page.insert_image(fitz.Rect(50, 320, 130, 400), stream=icon_png)
+    pdf_path = tmp_path / "mixed_chart.pdf"
+    pdf.save(str(pdf_path))
+    pdf.close()
+
+    vision_calls = []
+    monkeypatch.setattr("services.llm_generation_service.has_any_vision_key", lambda *a, **kw: True)
+    monkeypatch.setattr("services.llm_generation_service.generate_multimodal_vision", lambda prompt, image_b64_list, **kw: (vision_calls.append(len(image_b64_list)), "Bar chart: EU p99 latency peaked at 1420ms")[1])
+
+    extracted = extract_pdf_split_router(str(pdf_path), enable_vision=True)
+    assert len(vision_calls) == 1
+    assert len(extracted.visual_chunks) == 1
+    assert extracted.visual_chunks[0].reference_id == "FIGURE_REF_001"
+    assert extracted.visual_chunks[0].visual_type == "chart"
+    assert "[[FIGURE_REF_001]]" in extracted.narrative_chunks[0].text
+    assert "1420ms" in extracted.placeholders["FIGURE_REF_001"]
+
+
+def test_extract_pdf_visual_only_page_and_offline_fallback(tmp_path, monkeypatch):
+    import fitz
+    from ingestion.extractors import extract_pdf_split_router
+
+    chart_doc = fitz.open("svg", b'<svg xmlns="http://www.w3.org/2000/svg" width="400" height="220"><rect width="400" height="220" fill="#123524"/></svg>')
+    chart_png = chart_doc[0].get_pixmap().tobytes("png")
+    chart_doc.close()
+
+    pdf = fitz.open()
+    page = pdf.new_page(width=595, height=842)
+    page.insert_text((50, 40), "Fig 1. Q3 APAC Delay")  # <= 100 chars
+    page.insert_image(fitz.Rect(50, 80, 450, 300), stream=chart_png)
+    pdf_path = tmp_path / "visual_only.pdf"
+    pdf.save(str(pdf_path))
+    pdf.close()
+
+    monkeypatch.setattr("services.llm_generation_service.has_any_vision_key", lambda *a, **kw: False)
+    offline = extract_pdf_split_router(str(pdf_path), enable_vision=True)
+    assert offline.stats.visual_pages == 1
+    assert len(offline.narrative_chunks) == 1
+
+    monkeypatch.setattr("services.llm_generation_service.has_any_vision_key", lambda *a, **kw: True)
+    monkeypatch.setattr("services.llm_generation_service.generate_multimodal_vision", lambda *a, **kw: "APAC delayed rate 38.2%")
+    online = extract_pdf_split_router(str(pdf_path), enable_vision=True)
+    assert len(online.visual_chunks) == 1
+    assert online.visual_chunks[0].visual_type == "scanned_page"
+    assert "38.2%" in online.narrative_chunks[0].text
+
