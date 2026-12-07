@@ -182,3 +182,112 @@ def test_extract_pdf_visual_only_page_and_offline_fallback(tmp_path, monkeypatch
     assert online.visual_chunks[0].visual_type == "scanned_page"
     assert "38.2%" in online.narrative_chunks[0].text
 
+
+def test_rich_data_determinism_volumes_and_narratives(tmp_path):
+    from scripts.ce_demo_data.rich_data import (
+        build_rich_sqlite_databases,
+        build_rich_mongo_fixture,
+        compute_rich_summary,
+    )
+    d1 = tmp_path / "run1"
+    d2 = tmp_path / "run2"
+    s1 = build_rich_sqlite_databases(d1)
+    m1 = build_rich_mongo_fixture(d1)
+    s2 = build_rich_sqlite_databases(d2)
+    m2 = build_rich_mongo_fixture(d2)
+
+    sum1 = compute_rich_summary(s1, m1)
+    sum2 = compute_rich_summary(s2, m2)
+    assert sum1 == sum2
+    assert sum1["cloudpulse"]["org_count"] == 36
+    assert sum1["cloudpulse"]["invoice_count"] >= 600
+    assert sum1["cloudpulse"]["line_item_count"] >= 1500
+    assert sum1["cloudpulse"]["mongo_event_count"] >= 550
+    assert sum1["cloudpulse"]["mongo_ticket_count"] >= 160
+    assert sum1["cloudpulse"]["q3_eu_sla_breach_count"] > sum1["cloudpulse"]["q2_eu_sla_breach_count"]
+
+    assert sum1["northstar"]["customer_count"] == 80
+    assert sum1["northstar"]["product_count"] == 45
+    assert sum1["northstar"]["order_count"] >= 650
+    assert sum1["northstar"]["q3_apac_delay_rate"] > 0.30
+
+    assert sum1["medvista"]["clinic_count"] == 4
+    assert sum1["medvista"]["patient_count"] == 150
+    assert sum1["medvista"]["claim_count"] >= 700
+    assert sum1["medvista"]["denial_count"] >= 120
+
+
+def test_remote_loaders_batched_inserts(tmp_path):
+    import sqlite3
+    from scripts.ce_demo_data.remote_loaders import populate_remote_relational_db
+
+    src = tmp_path / "src.db"
+    dst = tmp_path / "dst.db"
+    conn = sqlite3.connect(str(src))
+    conn.execute("CREATE TABLE items (id INTEGER PRIMARY KEY, label TEXT NOT NULL)")
+    conn.executemany("INSERT INTO items VALUES (?, ?)", [(i, f"item-{i}") for i in range(1, 126)])
+    conn.commit()
+    conn.close()
+
+    counts = populate_remote_relational_db(src, f"sqlite:///{dst.as_posix()}", "sqlite", reset=True, batch_size=50)
+    assert counts["items"] == 125
+
+
+def test_remote_loaders_batch_boundaries_and_mongo(tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    import sys
+    import types
+    from scripts.ce_demo_data.remote_loaders import (
+        populate_remote_mongodb,
+        populate_remote_relational_db,
+    )
+
+    # Test < 500, == 500, > 500 with FK ordering (parent -> child)
+    src = tmp_path / "src_fk.db"
+    dst = tmp_path / "dst_fk.db"
+    conn = sqlite3.connect(str(src))
+    conn.execute("CREATE TABLE parents (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+    conn.execute("CREATE TABLE children (id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL REFERENCES parents(id))")
+    conn.executemany("INSERT INTO parents VALUES (?, ?)", [(i, f"p-{i}") for i in range(1, 501)])  # == 500
+    conn.executemany("INSERT INTO children VALUES (?, ?)", [(i, ((i - 1) % 500) + 1) for i in range(1, 1003)])  # > 500
+    conn.commit()
+    conn.close()
+
+    counts = populate_remote_relational_db(src, f"sqlite:///{dst.as_posix()}", "sqlite", reset=True, batch_size=500)
+    assert counts["parents"] == 500
+    assert counts["children"] == 1002
+
+    # Verify MongoDB batching (chunked insert_many(..., ordered=False))
+    batch_sizes = []
+
+    class FakeColl:
+        def drop(self):
+            pass
+        def count_documents(self, _q):
+            return 0
+        def insert_many(self, docs, ordered=True):
+            assert ordered is False
+            batch_sizes.append(len(docs))
+
+    class FakeDB:
+        def __getitem__(self, _name):
+            return FakeColl()
+
+    class FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+        def __getitem__(self, _name):
+            return FakeDB()
+        def close(self):
+            pass
+
+    monkeypatch.setitem(sys.modules, "pymongo", types.SimpleNamespace(MongoClient=FakeClient))
+    mongo_path = tmp_path / "mongo.json"
+    mongo_path.write_text(json.dumps({"databases": {"db": {"events": [{"_id": f"e-{i}"} for i in range(1002)]}}}), encoding="utf-8")
+    mcounts = populate_remote_mongodb(mongo_path, "mongodb://localhost:27017", "db", reset=True, batch_size=500)
+    assert mcounts["events"] == 1002
+    assert batch_sizes == [500, 500, 2]
+
+
+

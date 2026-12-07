@@ -91,6 +91,11 @@ def normalize_cloud_db_url(
         url_obj = url_obj.set(query=filtered_query)
         return url_obj.render_as_string(hide_password=False), connect_args
 
+    if dialect == "sqlite":
+        if backend != "sqlite":
+            raise ValueError(f"Expected SQLite URI, got backend '{backend}'.")
+        return url_obj.render_as_string(hide_password=False), connect_args
+
     raise ValueError(f"Unsupported remote dialect '{expected_dialect}'.")
 
 
@@ -236,8 +241,11 @@ def populate_remote_relational_db(
     target_url: str,
     dialect: str,
     reset: bool = False,
+    batch_size: int = 500,
 ) -> Dict[str, int]:
-    """Create tables and bulk-insert deterministic fixture data into PostgreSQL or MySQL."""
+    """Create tables and bulk-insert deterministic fixture data into PostgreSQL, MySQL, or SQLite."""
+    if batch_size < 1:
+        raise ValueError("batch_size must be >= 1")
     norm_url, connect_args = normalize_cloud_db_url(target_url, dialect)
     ordered_tables, cols_by_tbl, fks_by_tbl, rows_by_tbl = _read_sqlite_fixture(sqlite_path)
 
@@ -251,6 +259,9 @@ def populate_remote_relational_db(
                     for tbl in reversed(ordered_tables):
                         conn.execute(text(f"DROP TABLE IF EXISTS {_quote_ident(tbl, dialect)}"))
                     conn.execute(text("SET FOREIGN_KEY_CHECKS=1"))
+                elif dialect == "sqlite":
+                    for tbl in reversed(ordered_tables):
+                        conn.execute(text(f"DROP TABLE IF EXISTS {_quote_ident(tbl, dialect)}"))
                 else:
                     for tbl in reversed(ordered_tables):
                         conn.execute(text(f"DROP TABLE IF EXISTS {_quote_ident(tbl, dialect)} CASCADE"))
@@ -275,7 +286,8 @@ def populate_remote_relational_db(
                     insert_sql = text(
                         f"INSERT INTO {_quote_ident(tbl, dialect)} ({cols_sql}) VALUES ({params_sql})"
                     )
-                    conn.execute(insert_sql, rows)
+                    for i in range(0, len(rows), batch_size):
+                        conn.execute(insert_sql, rows[i : i + batch_size])
                 inserted_counts[tbl] = len(rows)
     finally:
         engine.dispose()
@@ -300,11 +312,14 @@ def populate_remote_mongodb(
     mongo_uri: str,
     db_name: str,
     reset: bool = False,
+    batch_size: int = 500,
 ) -> Dict[str, int]:
     """Populate a remote MongoDB Atlas database from the deterministic JSON fixture."""
     import json
     import pymongo
 
+    if batch_size < 1:
+        raise ValueError("batch_size must be >= 1")
     norm_uri, _ = normalize_cloud_db_url(mongo_uri, "mongodb")
     raw_payload = json.loads(mongo_fixture_path.read_text(encoding="utf-8"))
     if isinstance(raw_payload, dict) and isinstance(raw_payload.get("databases"), dict):
@@ -337,7 +352,8 @@ def populate_remote_mongodb(
 
             if docs:
                 converted = [_convert_iso_dates(dict(doc)) for doc in docs]
-                coll.insert_many(converted)
+                for i in range(0, len(converted), batch_size):
+                    coll.insert_many(converted[i : i + batch_size], ordered=False)
             counts[coll_name] = len(docs)
     finally:
         client.close()
