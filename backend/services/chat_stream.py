@@ -76,24 +76,6 @@ async def stream_chat_response(
             if status_val == "failed":
                 is_sql_error = True
 
-        if is_sql_error:
-            user_safe_err = "Unable to execute query on the database. An internal database error occurred."
-            err_payload = {
-                "chunk": "",
-                "done": True,
-                "error": user_safe_err,
-                "conversation_id": conversation_id
-            }
-            if message_id is not None:
-                err_payload["message_id"] = message_id
-            if sql_data is not None:
-                safe_sql_data = sql_data.model_dump() if hasattr(sql_data, "model_dump") else dict(sql_data)
-                safe_sql_data["error_detail"] = user_safe_err
-                err_payload["sql_data"] = safe_sql_data
-            yield f"data: {json.dumps(err_payload)}\n\n"
-            return
-
-        # Handle pre-synthesized or non-LLM static answers
         _EXTRA_CONTEXT_KEYS = (
             "context_state",
             "context_version",
@@ -106,6 +88,50 @@ async def stream_chat_response(
             "replaced_answer",
             "guardrail_blocked",
         )
+
+        if is_sql_error:
+            user_safe_err = "Unable to execute query on the database. An internal database error occurred."
+            returned_msg_id = message_id
+            err_extra_fields: Dict[str, Any] = {}
+            if on_complete:
+                try:
+                    err_text = f"*(Error: {user_safe_err})*"
+                    if inspect.iscoroutinefunction(on_complete):
+                        res = await on_complete(err_text)
+                    else:
+                        res = await asyncio.to_thread(on_complete, err_text)
+                    if isinstance(res, int):
+                        returned_msg_id = res
+                    elif isinstance(res, dict):
+                        returned_msg_id = res.get("message_id", returned_msg_id)
+                        if res.get("sql_agent") is not None:
+                            err_extra_fields["sql_agent"] = res["sql_agent"]
+                        if res.get("suggestions") is not None:
+                            err_extra_fields["suggestions"] = res["suggestions"]
+                        for k in _EXTRA_CONTEXT_KEYS:
+                            if k in res and res[k] is not None:
+                                err_extra_fields[k] = res[k]
+                    completed_normally = True
+                except Exception as cb_err:
+                    logger.error(f"[ChatStream Callback Error in SQL error fallback] {cb_err}")
+
+            err_payload: Dict[str, Any] = {
+                "chunk": "",
+                "done": True,
+                "error": user_safe_err,
+                "conversation_id": conversation_id
+            }
+            if returned_msg_id is not None:
+                err_payload["message_id"] = returned_msg_id
+            if sql_data is not None:
+                safe_sql_data = sql_data.model_dump() if hasattr(sql_data, "model_dump") else dict(sql_data)
+                safe_sql_data["error_detail"] = user_safe_err
+                err_payload["sql_data"] = safe_sql_data
+            err_payload.update(err_extra_fields)
+            yield f"data: {json.dumps(err_payload)}\n\n"
+            return
+
+        # Handle pre-synthesized or non-LLM static answers
         if not prompt and static_fallback:
             chunk_payload = json.dumps({"chunk": static_fallback, "done": False})
             yield f"data: {chunk_payload}\n\n"

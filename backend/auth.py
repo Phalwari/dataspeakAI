@@ -58,6 +58,7 @@ CAP_SOURCE_GRANTS = "source:grants"      # Add/edit/delete DB connections, uploa
 CAP_QUERY_EXECUTE = "query:execute"      # Run SQL queries, execute KPI recipes, preview data
 CAP_KEY_MANAGEMENT = "key:management"    # Create/revoke/delete API keys and widget keys
 CAP_CONV_SHARE = "conv:share"            # Grant/revoke chat conversation read access
+CAP_RAG_READ = "rag:read"                # Read-only Knowledge Base search & RAG chat
 
 # Role Capabilities Mapping
 ROLE_CAPABILITIES = {
@@ -67,23 +68,30 @@ ROLE_CAPABILITIES = {
         CAP_QUERY_EXECUTE,
         CAP_KEY_MANAGEMENT,
         CAP_CONV_SHARE,
+        CAP_RAG_READ,
     },
     "Developer": {
         CAP_SOURCE_GRANTS,
         CAP_QUERY_EXECUTE,
         CAP_KEY_MANAGEMENT,
+        CAP_RAG_READ,
     },
     "Business Owner": {
         CAP_QUERY_EXECUTE,
         CAP_CONV_SHARE,
+        CAP_RAG_READ,
     },
     "Analyst": {
         CAP_QUERY_EXECUTE,
+        CAP_RAG_READ,
     },
     "Member": {
         CAP_QUERY_EXECUTE,
+        CAP_RAG_READ,
     },
-    "Viewer": set(),
+    "Viewer": {
+        CAP_RAG_READ,
+    },
 }
 
 def is_user_active(user) -> bool:
@@ -137,6 +145,14 @@ def can_execute_queries(user) -> bool:
     if getattr(user, "is_platform_admin", False):
         return True
     return _get_user_role(user) in ("admin", "developer", "business owner", "business_owner", "owner", "analyst", "member")
+
+
+def can_read_rag(user) -> bool:
+    """
+    Check if user can run read-only Knowledge Base search and RAG/conversational chat.
+    Granted to all active tenant roles including Viewer.
+    """
+    return has_capability(user, CAP_RAG_READ)
 
 def can_manage_keys(user) -> bool:
     """
@@ -204,6 +220,37 @@ def get_accessible_databases(
         models.DatabaseConnection.tenant_id == int(effective_tenant_id)
     )
     if _is_db_admin_user(current_user):
+        return base_q.order_by(models.DatabaseConnection.id.asc()).all()
+
+    user_id = getattr(current_user, "id", None)
+    if user_id is None:
+        return []
+
+    return (
+        base_q.join(
+            models.UserDatabaseAccess,
+            models.DatabaseConnection.id == models.UserDatabaseAccess.database_id,
+        )
+        .filter(models.UserDatabaseAccess.user_id == int(user_id))
+        .order_by(models.DatabaseConnection.id.asc())
+        .all()
+    )
+
+
+def get_visible_databases(
+    db: Session,
+    current_user: Any,
+    tenant_id: Optional[int] = None,
+) -> List[models.DatabaseConnection]:
+    """Return tenant DatabaseConnections visible on /databases and /overview."""
+    effective_tenant_id = tenant_id if tenant_id is not None else getattr(current_user, "tenant_id", None)
+    if effective_tenant_id is None:
+        return []
+
+    base_q = db.query(models.DatabaseConnection).filter(
+        models.DatabaseConnection.tenant_id == int(effective_tenant_id)
+    )
+    if can_manage_sources(current_user):
         return base_q.order_by(models.DatabaseConnection.id.asc()).all()
 
     user_id = getattr(current_user, "id", None)

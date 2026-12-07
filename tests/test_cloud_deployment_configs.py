@@ -242,3 +242,13 @@ def test_docker_compose_prod_has_no_duplicate_yaml_keys():
             yaml.load(fpath.read_text(encoding="utf-8"), Loader=_StrictSafeLoader)
 
 
+
+
+def test_dockerfile_builds_and_copies_widget_bundle():
+    dockerfile = REPO_ROOT / "Dockerfile"
+    assert dockerfile.is_file(), "Dockerfile must exist at repository root"
+    df_text = dockerfile.read_text(encoding="utf-8")
+    assert "AS widget-builder" in df_text
+    assert "vite.widget.config.ts" in df_text
+    assert "/app/backend/static/widget.js" in df_text
+    assert "FROM python:3.11-slim AS runtime" in df_text

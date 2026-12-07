@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 import models, schemas
 from database import get_db
-from dependencies import get_current_user
+from dependencies import get_current_user, require_key_manager
 
 router = APIRouter(prefix="/api/chatbot-config", tags=["chatbot_config"])
 
@@ -28,7 +28,7 @@ def get_chatbot_config(
 @router.put("", response_model=schemas.ChatbotConfigResponse)
 def update_chatbot_config(
     config_update: schemas.ChatbotConfigCreate,
-    current_user: models.User = Depends(get_current_user), 
+    current_user: models.User = Depends(require_key_manager), 
     db: Session = Depends(get_db)
 ):
     if not current_user.tenant_id:

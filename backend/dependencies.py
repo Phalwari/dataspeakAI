@@ -95,6 +95,19 @@ def require_query_executor(current_user: models.User = Depends(get_current_user)
         )
     return current_user
 
+
+def require_rag_reader(current_user: models.User = Depends(get_current_user)) -> models.User:
+    """
+    Dependency that enforces read-only Knowledge Base search and RAG chat privileges.
+    Allows all active tenant roles including Viewer.
+    """
+    if not auth.can_read_rag(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Insufficient permissions to access Knowledge Base"
+        )
+    return current_user
+
 def require_key_manager(current_user: models.User = Depends(get_current_user)) -> models.User:
     """
     Dependency that enforces API key and widget key management privileges.

@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { API_BASE_URL } from "../../config/api";
+import { canManageKeys, canManageSources, getStoredUser } from "../../utils/permissions";
 import { Link } from "react-router";
 import { toast } from "sonner";
 import {
@@ -52,6 +53,8 @@ import { ScrollArea } from "../../components/ui/scroll-area";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 
 export function KnowledgeBasePage() {
+  const currentUser = useMemo(() => getStoredUser(), []);
+  const userCanManageSources = canManageSources(currentUser);
   const [searchQuery, setSearchQuery] = useState("");
   const [documents, setDocuments] = useState<any[]>([]);
   const [publishedDocIds, setPublishedDocIds] = useState<number[]>([]);
@@ -110,7 +113,8 @@ export function KnowledgeBasePage() {
         setTestResults(data.results || []);
         setTestAnswer(data.answer || null);
       } else {
-        toast.error("Search query failed");
+        const errData = await response.json().catch(() => ({}));
+        toast.error(errData.detail || "Search query failed");
       }
     } catch (error) {
       console.error("Failed to execute test query:", error);
@@ -133,22 +137,24 @@ export function KnowledgeBasePage() {
         setDocuments(data);
       }
 
-      // Check published status against active widget key
-      const keysRes = await fetch(`${API_BASE_URL}/api/keys/widget`, {
-        headers: { "Authorization": `Bearer ${token}` }
-      });
-      if (keysRes.ok) {
-        const keys = await keysRes.json();
-        if (keys && keys.length > 0) {
-          const pubRes = await fetch(`${API_BASE_URL}/api/keys/widget/${keys[0].id}/documents`, {
-            headers: { "Authorization": `Bearer ${token}` }
-          });
-          if (pubRes.ok) {
-            const pubData = await pubRes.json();
-            const ids = Array.isArray(pubData)
-              ? pubData.map((d: any) => (typeof d === "number" ? d : d.id))
-              : (pubData?.published_document_ids || []);
-            setPublishedDocIds(ids);
+      // Check published status against active widget key (Admin / Developer only)
+      if (canManageKeys(currentUser)) {
+        const keysRes = await fetch(`${API_BASE_URL}/api/keys/widget`, {
+          headers: { "Authorization": `Bearer ${token}` }
+        });
+        if (keysRes.ok) {
+          const keys = await keysRes.json();
+          if (keys && keys.length > 0) {
+            const pubRes = await fetch(`${API_BASE_URL}/api/keys/widget/${keys[0].id}/documents`, {
+              headers: { "Authorization": `Bearer ${token}` }
+            });
+            if (pubRes.ok) {
+              const pubData = await pubRes.json();
+              const ids = Array.isArray(pubData)
+                ? pubData.map((d: any) => (typeof d === "number" ? d : d.id))
+                : (pubData?.published_document_ids || []);
+              setPublishedDocIds(ids);
+            }
           }
         }
       }
@@ -405,12 +411,14 @@ export function KnowledgeBasePage() {
                 <Search className="w-4 h-4" />
                 Test AI Query
               </Button>
-              <Link to="/dashboard/upload-documents">
-                <Button className="gap-2">
-                  <Plus className="w-4 h-4" />
-                  Upload Documents
-                </Button>
-              </Link>
+              {userCanManageSources && (
+                <Link to="/dashboard/upload-documents">
+                  <Button className="gap-2">
+                    <Plus className="w-4 h-4" />
+                    Upload Documents
+                  </Button>
+                </Link>
+              )}
             </div>
           </div>
         </CardHeader>
@@ -445,11 +453,11 @@ export function KnowledgeBasePage() {
                         <FileText className="w-4 h-4 text-muted-foreground shrink-0" />
                         <span className="truncate max-w-xs">{doc.name}</span>
                         {publishedDocIds.includes(doc.id) ? (
-                          <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-blue-50 text-blue-700 border-blue-200">
+                          <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-primary/10 text-primary border-primary/30">
                             Widget Published
                           </Badge>
                         ) : (
-                          <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-slate-50 text-muted-foreground border-slate-200">
+                          <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-muted text-muted-foreground border-border">
                             Private
                           </Badge>
                         )}
@@ -476,7 +484,7 @@ export function KnowledgeBasePage() {
                   </TableCell>
                   <TableCell>
                     <div className="flex items-center justify-end gap-2">
-                      {doc.status === "Failed" && (
+                      {userCanManageSources && doc.status === "Failed" && (
                         <Button 
                           variant="outline" 
                           size="sm" 
@@ -488,16 +496,18 @@ export function KnowledgeBasePage() {
                           Retry
                         </Button>
                       )}
-                      <Button 
-                        variant="ghost" 
-                        size="icon" 
-                        className="text-red-500 hover:text-red-600 hover:bg-red-50"
-                        onClick={() => setDocToDelete(doc)}
-                        aria-label={`Delete ${doc.name}`}
-                        title="Delete Document"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
+                      {userCanManageSources && (
+                        <Button 
+                          variant="ghost" 
+                          size="icon" 
+                          className="text-red-500 hover:text-red-600 hover:bg-red-500/10"
+                          onClick={() => setDocToDelete(doc)}
+                          aria-label={`Delete ${doc.name}`}
+                          title="Delete Document"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      )}
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="icon" aria-label={`Actions for ${doc.name}`}>
@@ -513,16 +523,18 @@ export function KnowledgeBasePage() {
                             <Info className="w-4 h-4 mr-2" />
                             View Details
                           </DropdownMenuItem>
-                          {doc.status === "Failed" && (
+                          {userCanManageSources && doc.status === "Failed" && (
                             <DropdownMenuItem onClick={() => handleRetryIngestion(doc.id)}>
                               <RefreshCw className="w-4 h-4 mr-2 text-amber-600" />
                               Retry Ingestion
                             </DropdownMenuItem>
                           )}
-                          <DropdownMenuItem onClick={() => handleReindex(doc.id)}>
-                            <RefreshCw className="w-4 h-4 mr-2" />
-                            Re-index
-                          </DropdownMenuItem>
+                          {userCanManageSources && (
+                            <DropdownMenuItem onClick={() => handleReindex(doc.id)}>
+                              <RefreshCw className="w-4 h-4 mr-2" />
+                              Re-index
+                            </DropdownMenuItem>
+                          )}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>
@@ -558,14 +570,14 @@ export function KnowledgeBasePage() {
               <ScrollArea className="h-[400px] rounded-md border p-4">
                 <div className="space-y-4">
                   {documentChunks.map((chunk, index) => (
-                    <div key={chunk.id} className="p-4 bg-gray-50 rounded-lg border border-border">
+                    <div key={chunk.id} className="p-4 bg-muted/40 rounded-lg border border-border">
                       <div className="flex items-center justify-between mb-2">
                         <Badge variant="secondary">Chunk {index + 1}</Badge>
                         <span className="text-xs text-muted-foreground font-mono" title={chunk.id}>
                           {chunk.id.toString().substring(0, 8)}...
                         </span>
                       </div>
-                      <p className="text-sm text-gray-700 whitespace-pre-wrap">
+                      <p className="text-sm text-foreground whitespace-pre-wrap">
                         {chunk.content}
                       </p>
                     </div>
@@ -579,7 +591,7 @@ export function KnowledgeBasePage() {
 
       {/* Test AI Query Dialog */}
       <Dialog open={isTestQueryOpen} onOpenChange={setIsTestQueryOpen}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="max-w-3xl max-h-[85vh] overflow-y-auto bg-card text-card-foreground border-border">
           <DialogHeader>
             <DialogTitle>Test AI Knowledge Base</DialogTitle>
             <DialogDescription>
@@ -589,9 +601,9 @@ export function KnowledgeBasePage() {
           
           <div className="mt-4 space-y-4">
             {/* Search Filter Panel */}
-            <div className="bg-gray-50 border border-border rounded-lg p-4 space-y-4">
+            <div className="bg-muted/40 border border-border rounded-lg p-4 space-y-4">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-gray-700 uppercase tracking-wider flex items-center gap-1.5">
+                <span className="text-xs font-semibold text-foreground uppercase tracking-wider flex items-center gap-1.5">
                   <Filter className="w-3.5 h-3.5 text-muted-foreground" /> Search Filters
                 </span>
                 <div className="flex items-center gap-2">
@@ -609,7 +621,7 @@ export function KnowledgeBasePage() {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1 border-t border-border">
                 {/* Document Multi-select */}
                 <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-gray-700">Filter Documents</Label>
+                  <Label className="text-xs font-medium text-foreground">Filter Documents</Label>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                       <Button variant="outline" size="sm" className="w-full justify-between text-xs bg-card">
@@ -629,7 +641,7 @@ export function KnowledgeBasePage() {
                         documents.map((doc) => (
                           <label
                             key={doc.id}
-                            className="flex items-center gap-2 p-1.5 text-xs hover:bg-gray-100 rounded cursor-pointer"
+                            className="flex items-center gap-2 p-1.5 text-xs hover:bg-muted/60 rounded cursor-pointer"
                           >
                             <Checkbox
                               checked={selectedDocIds.includes(doc.id)}
@@ -641,7 +653,7 @@ export function KnowledgeBasePage() {
                                 }
                               }}
                             />
-                            <span className="truncate font-medium text-gray-800">{doc.name}</span>
+                            <span className="truncate font-medium text-foreground">{doc.name}</span>
                           </label>
                         ))
                       )}
@@ -650,10 +662,10 @@ export function KnowledgeBasePage() {
                 </div>
 
                 {/* Content Type Toggles */}
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-gray-700">Content Types</Label>
-                  <div className="flex items-center gap-3 pt-1">
-                    <label className="flex items-center gap-1.5 text-xs text-gray-700 cursor-pointer">
+                <div className="space-y-1.5 min-w-0">
+                  <Label className="text-xs font-medium text-foreground">Content Types</Label>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1">
+                    <label className="flex items-center gap-1.5 text-xs text-foreground cursor-pointer">
                       <Checkbox
                         checked={selectedContentTypes.includes("text")}
                         onCheckedChange={(checked) => {
@@ -663,7 +675,7 @@ export function KnowledgeBasePage() {
                       />
                       📄 Text
                     </label>
-                    <label className="flex items-center gap-1.5 text-xs text-gray-700 cursor-pointer">
+                    <label className="flex items-center gap-1.5 text-xs text-foreground cursor-pointer">
                       <Checkbox
                         checked={selectedContentTypes.includes("table")}
                         onCheckedChange={(checked) => {
@@ -673,7 +685,7 @@ export function KnowledgeBasePage() {
                       />
                       📊 Table
                     </label>
-                    <label className="flex items-center gap-1.5 text-xs text-gray-700 cursor-pointer">
+                    <label className="flex items-center gap-1.5 text-xs text-foreground cursor-pointer">
                       <Checkbox
                         checked={selectedContentTypes.includes("image")}
                         onCheckedChange={(checked) => {
@@ -687,8 +699,8 @@ export function KnowledgeBasePage() {
                 </div>
 
                 {/* Page Range */}
-                <div className="space-y-1.5">
-                  <Label className="text-xs font-medium text-gray-700">Page Range</Label>
+                <div className="space-y-1.5 min-w-0">
+                  <Label className="text-xs font-medium text-foreground">Page Range</Label>
                   <div className="flex items-center gap-2">
                     <Input
                       type="number"
@@ -733,23 +745,23 @@ export function KnowledgeBasePage() {
               ) : (
                 <>
                   {testAnswer && (
-                    <Card className="border-blue-200 bg-gradient-to-br from-blue-50/80 to-indigo-50/40 shadow-sm">
+                    <Card className="border-primary/30 bg-primary/10 shadow-sm">
                       <CardHeader className="pb-2 pt-4 px-5">
                         <div className="flex items-center justify-between">
                           <div className="flex items-center gap-2">
-                            <Sparkles className="w-5 h-5 text-blue-600" />
-                            <CardTitle className="text-base font-semibold text-blue-950">
+                            <Sparkles className="w-5 h-5 text-primary" />
+                            <CardTitle className="text-base font-semibold text-foreground">
                               AI Synthesized Answer
                             </CardTitle>
                           </div>
-                          <Badge variant="outline" className="bg-blue-100/90 text-blue-700 border-blue-200 text-xs font-medium gap-1">
+                          <Badge variant="outline" className="bg-primary/15 text-primary border-primary/30 text-xs font-medium gap-1">
                             <Bot className="w-3.5 h-3.5" />
-                            Gemini 2.5 Flash
+                            AI Grounded Synthesis
                           </Badge>
                         </div>
                       </CardHeader>
                       <CardContent className="px-5 pb-4">
-                        <p className="text-sm text-gray-800 leading-relaxed whitespace-pre-wrap">
+                        <p className="text-sm text-foreground leading-relaxed whitespace-pre-wrap">
                           {testAnswer}
                         </p>
                       </CardContent>
@@ -761,13 +773,13 @@ export function KnowledgeBasePage() {
                       <h4 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">
                         Source Document Chunks ({testResults.length} matches via {searchMode === "hybrid" ? "Hybrid Search" : "Semantic Search"})
                       </h4>
-                      <ScrollArea className="h-[300px] rounded-md border p-4">
+                      <ScrollArea className="h-[260px] rounded-md border p-4">
                         <div className="space-y-4">
                           {testResults.map((result, index) => (
-                            <div key={index} className="p-4 bg-gray-50 rounded-lg border border-border">
-                              <div className="flex items-center justify-between mb-2">
-                                <div className="flex items-center gap-2">
-                                  <Badge variant="default" className="bg-blue-600">Match #{index + 1}</Badge>
+                            <div key={index} className="p-4 bg-muted/40 rounded-lg border border-border">
+                              <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <Badge variant="default" className="bg-blue-600 text-white">Match #{index + 1}</Badge>
                                   <Badge variant="outline" className="capitalize text-xs">
                                     {result.metadata?.content_type || "text"}
                                   </Badge>
@@ -777,11 +789,11 @@ export function KnowledgeBasePage() {
                                     {result.metadata?.page_number ? ` (p. ${result.metadata.page_number})` : ""}
                                   </span>
                                 </div>
-                                <span className="text-xs font-mono bg-card px-2 py-1 rounded border border-border">
+                                <span className="text-xs font-mono bg-card text-foreground px-2 py-1 rounded border border-border">
                                   Score: {result.score ? result.score.toFixed(4) : "N/A"}
                                 </span>
                               </div>
-                              <p className="text-sm text-gray-700 whitespace-pre-wrap mt-3 pl-2 border-l-2 border-blue-200">
+                              <p className="text-sm text-foreground whitespace-pre-wrap mt-3 pl-2 border-l-2 border-primary/40">
                                 {result.content}
                               </p>
                             </div>
@@ -813,29 +825,29 @@ export function KnowledgeBasePage() {
           
           <div className="mt-4 space-y-4">
             <div className="grid grid-cols-2 gap-4">
-              <div className="p-4 bg-gray-50 rounded-lg border border-border">
+              <div className="p-4 bg-muted/40 rounded-lg border border-border">
                 <p className="text-sm text-muted-foreground mb-1">File Type</p>
                 <p className="font-medium">{selectedStatsDocument?.file_type}</p>
               </div>
-              <div className="p-4 bg-gray-50 rounded-lg border border-border">
+              <div className="p-4 bg-muted/40 rounded-lg border border-border">
                 <p className="text-sm text-muted-foreground mb-1">File Size</p>
                 <p className="font-medium">
                   {selectedStatsDocument ? (selectedStatsDocument.size / 1024).toFixed(2) : 0} KB
                 </p>
               </div>
-              <div className="p-4 bg-gray-50 rounded-lg border border-border">
+              <div className="p-4 bg-muted/40 rounded-lg border border-border">
                 <p className="text-sm text-muted-foreground mb-1">Total Pages</p>
                 <p className="font-medium">{selectedStatsDocument?.total_pages || 0}</p>
               </div>
-              <div className="p-4 bg-gray-50 rounded-lg border border-border">
+              <div className="p-4 bg-muted/40 rounded-lg border border-border">
                 <p className="text-sm text-muted-foreground mb-1">Visual Vision Pages</p>
                 <p className="font-medium">{selectedStatsDocument?.visual_pages || 0}</p>
               </div>
-              <div className="p-4 bg-gray-50 rounded-lg border border-border">
+              <div className="p-4 bg-muted/40 rounded-lg border border-border">
                 <p className="text-sm text-muted-foreground mb-1">Total Tables</p>
                 <p className="font-medium">{selectedStatsDocument?.table_count || 0}</p>
               </div>
-              <div className="p-4 bg-gray-50 rounded-lg border border-border">
+              <div className="p-4 bg-muted/40 rounded-lg border border-border">
                 <p className="text-sm text-muted-foreground mb-1">Total Images</p>
                 <p className="font-medium">{selectedStatsDocument?.image_count || 0}</p>
               </div>

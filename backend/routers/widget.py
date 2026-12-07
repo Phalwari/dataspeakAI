@@ -1,4 +1,5 @@
 import os
+import re
 import time
 import json
 import uuid
@@ -1178,6 +1179,54 @@ def widget_chat_endpoint(
     return process_widget_chat(req, request, db)
 
 
+_VALID_HOST_HEADER_RE = re.compile(
+    r"^(?:\[[0-9a-fA-F:]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?)(?::\d{1,5})?$"
+)
+
+
+def _resolve_public_api_origin(request: Request) -> str:
+    """Resolve external HTTPS-safe API origin behind trusted reverse proxies."""
+    import html
+    from urllib.parse import urlsplit
+
+    explicit_public = os.getenv("PUBLIC_API_URL", "").strip().rstrip("/")
+    if explicit_public:
+        return html.escape(explicit_public, quote=True)
+
+    peer_ip = request.client.host if getattr(request, "client", None) else None
+    trusted_proxy = bool(peer_ip and _is_ip_in_trusted_proxies(peer_ip))
+
+    proto_hdr = request.headers.get("x-forwarded-proto", "") if (trusted_proxy or peer_ip is None) else ""
+    forwarded_scheme = proto_hdr.split(",")[0].strip().lower() if proto_hdr else ""
+    scheme = forwarded_scheme if forwarded_scheme in {"http", "https"} else (request.url.scheme or "http").lower()
+    if scheme not in {"http", "https"}:
+        scheme = "http"
+
+    candidate_hosts = []
+    if trusted_proxy:
+        xfh = request.headers.get("x-forwarded-host", "")
+        if xfh:
+            candidate_hosts.append(xfh.split(",")[0].strip())
+    host_hdr = request.headers.get("host", "")
+    if host_hdr:
+        candidate_hosts.append(host_hdr.split(",")[0].strip())
+    if request.url.netloc:
+        candidate_hosts.append(str(request.url.netloc).strip())
+
+    host = "localhost:8000"
+    for cand in candidate_hosts:
+        if cand and _VALID_HOST_HEADER_RE.match(cand):
+            host = cand
+            break
+
+    parsed_hostname = (urlsplit(f"{scheme}://{host}").hostname or "").lower()
+    is_local_host = parsed_hostname in {"localhost", "127.0.0.1", "::1"}
+    if os.getenv("ENVIRONMENT", "development").strip().lower() == "production" and not is_local_host:
+        scheme = "https"
+
+    return html.escape(f"{scheme}://{host}", quote=True)
+
+
 @router.get("/embed/{public_key}", response_class=HTMLResponse)
 def get_widget_embed_page(public_key: str, request: Request, db: Session = Depends(get_db)):
     """
@@ -1220,7 +1269,7 @@ def get_widget_embed_page(public_key: str, request: Request, db: Session = Depen
         denied_res.headers["Content-Security-Policy"] = "frame-ancestors 'none';"
         return denied_res
 
-    api_origin = str(request.base_url).rstrip("/")
+    api_origin = _resolve_public_api_origin(request)
     ancestors_str = f"'self' {' '.join(valid_origins)}"
     html_content = f"""<!DOCTYPE html>
 <html lang="en">

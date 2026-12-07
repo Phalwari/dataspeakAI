@@ -1,7 +1,7 @@
 services:
   api:
     build: .
-    command: sh -c "python backend/scripts/migrate.py upgrade && uvicorn backend.main:app --host 0.0.0.0 --port 8000"
+    command: sh -c "python backend/scripts/migrate.py upgrade && uvicorn backend.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips=*"
     ports:
       - "8000:8000"
     restart: unless-stopped
@@ -34,7 +34,7 @@ services:
       OPENROUTER_API_KEYS: ${OPENROUTER_API_KEYS:-}
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
       LLM_PROVIDER_ORDER: ${LLM_PROVIDER_ORDER:-}
-      LLM_REQUEST_TIMEOUT: ${LLM_REQUEST_TIMEOUT:-15}
+      LLM_REQUEST_TIMEOUT: ${LLM_REQUEST_TIMEOUT:-10}
       EMAIL_USER: ${EMAIL_USER:-}
       EMAIL_PASS: ${EMAIL_PASS:-}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
@@ -92,7 +92,7 @@ services:
       OPENROUTER_API_KEYS: ${OPENROUTER_API_KEYS:-}
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
       LLM_PROVIDER_ORDER: ${LLM_PROVIDER_ORDER:-}
-      LLM_REQUEST_TIMEOUT: ${LLM_REQUEST_TIMEOUT:-15}
+      LLM_REQUEST_TIMEOUT: ${LLM_REQUEST_TIMEOUT:-10}
       RAG_INDEX_CACHE_ENABLED: ${RAG_INDEX_CACHE_ENABLED:-true}
       RAG_INDEX_CACHE_MAX_TENANTS: ${RAG_INDEX_CACHE_MAX_TENANTS:-16}
       RAG_RERANK_MIN_SCORE: ${RAG_RERANK_MIN_SCORE:--4.0}

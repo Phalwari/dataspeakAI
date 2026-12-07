@@ -641,8 +641,10 @@ def execute_safe_sql(
         actual_query = req.sql_query
         max_rows = req.max_rows
         timeout_ceiling = req.timeout_ceiling
+        effective_statement_timeout_ms = max(1000, int(getattr(req, "statement_timeout_ms", 10000) or 10000))
     else:
         actual_query = sql_query
+        effective_statement_timeout_ms = 10000
 
     if str(db_conn.db_type).lower() == "mongodb":
         from services.mongo_query import execute_mongo_query
@@ -671,11 +673,7 @@ def execute_safe_sql(
     if "sqlite" in db_type:
         connect_args = {"timeout": 10.0}
     elif "postgres" in db_type:
-        conn_str_repr = (str(connection_url) + " " + str(getattr(db_conn, "host", ""))).lower()
-        if "pooler" in conn_str_repr or "pgbouncer" in conn_str_repr:
-            connect_args = {"connect_timeout": 10}
-        else:
-            connect_args = {"options": "-c default_transaction_read_only=on -c statement_timeout=10000", "connect_timeout": 10}
+        connect_args = {"connect_timeout": 10}
     elif "mariadb" in db_type:
         connect_args = {
             "connect_timeout": 10
@@ -692,7 +690,7 @@ def execute_safe_sql(
                 conn_handle.execute(text("PRAGMA busy_timeout = 10000;"))
             elif "postgres" in db_type:
                 try:
-                    conn_handle.execute(text("SET statement_timeout = 10000;"))
+                    conn_handle.execute(text(f"SET LOCAL statement_timeout = {effective_statement_timeout_ms};"))
                 except Exception as timeout_err:
                     logger.error("PostgreSQL statement timeout could not be applied (%s)", type(timeout_err).__name__)
                 conn_handle.execute(text("SET TRANSACTION READ ONLY;"))

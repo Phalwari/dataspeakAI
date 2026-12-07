@@ -196,6 +196,8 @@ def _parse_date_range_from_query(query: str, tz_name: str = "UTC") -> Optional[D
 def _accessible_databases_for_user(
     db: Session, tenant_id: int, current_user: models.User
 ) -> List[models.DatabaseConnection]:
+    if not auth.can_execute_queries(current_user):
+        return []
     return auth.get_accessible_databases(db, current_user, tenant_id)
 
 

@@ -6,7 +6,7 @@ import re
 import hashlib
 import models, schemas
 from database import get_db, SessionLocal
-from dependencies import get_current_user, require_source_manager, require_query_executor
+from dependencies import get_current_user, require_source_manager, require_query_executor, require_rag_reader
 import os
 import io
 
@@ -796,7 +796,7 @@ def get_document_chunks(
 @router.post("/search", response_model=schemas.SearchSynthesisResponse)
 def search_documents(
     query: schemas.SearchQuery,
-    current_user: models.User = Depends(require_query_executor), 
+    current_user: models.User = Depends(require_rag_reader), 
     db: Session = Depends(get_db)
 ):
     if not current_user.tenant_id:

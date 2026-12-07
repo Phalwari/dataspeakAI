@@ -28,6 +28,66 @@ export function canAccessPlatformAdmin(user: PermissionUser | null | undefined):
 }
 
 /**
+ * Safely reads the authenticated user profile from browser localStorage.
+ */
+export function getStoredUser(): PermissionUser | null {
+  if (typeof window === "undefined" || !window.localStorage) return null;
+  try {
+    const raw = window.localStorage.getItem("user");
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as PermissionUser) : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeRole(user: PermissionUser | null | undefined): string {
+  return String(user?.role || "").trim().toLowerCase();
+}
+
+/**
+ * Checks whether the user can add/edit/delete database connections or upload/delete documents.
+ * Matches backend auth.can_manage_sources (Admin, Owner, Superadmin, Developer, or Platform Admin).
+ */
+export function canManageSources(user: PermissionUser | null | undefined): boolean {
+  if (!user) return false;
+  if (user.is_platform_admin === true) return true;
+  return ["admin", "owner", "superadmin", "developer"].includes(normalizeRole(user));
+}
+
+/**
+ * Checks whether the user can create/rotate/revoke/update API keys, widget keys, and chatbot config.
+ * Matches backend auth.can_manage_keys (Admin, Owner, Superadmin, Developer, or Platform Admin).
+ */
+export function canManageKeys(user: PermissionUser | null | undefined): boolean {
+  if (!user) return false;
+  if (user.is_platform_admin === true) return true;
+  return ["admin", "owner", "superadmin", "developer"].includes(normalizeRole(user));
+}
+
+/**
+ * Checks whether the user can execute direct database queries (SQL / MongoDB) and inspect schemas.
+ * Matches backend auth.can_execute_queries (false for Viewer).
+ */
+export function canExecuteQueries(user: PermissionUser | null | undefined): boolean {
+  if (!user) return false;
+  if (user.is_platform_admin === true) return true;
+  return [
+    "admin",
+    "owner",
+    "superadmin",
+    "developer",
+    "business owner",
+    "business_owner",
+    "analyst",
+    "business_analyst",
+    "business analyst",
+    "member",
+  ].includes(normalizeRole(user));
+}
+
+/**
  * Checks whether the user can modify (rename, delete, write messages to) a conversation.
  * Shared conversations granted to non-owners are strictly read-only.
  */

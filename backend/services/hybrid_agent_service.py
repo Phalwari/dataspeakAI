@@ -161,6 +161,8 @@ def _resolve_authorized_databases(
 ) -> List[models.DatabaseConnection]:
     import auth
 
+    if current_user is not None and not auth.can_execute_queries(current_user):
+        return []
     return auth.get_accessible_databases(db, current_user, tenant_id)
 
 
