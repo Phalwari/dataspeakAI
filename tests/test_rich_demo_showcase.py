@@ -290,4 +290,65 @@ def test_remote_loaders_batch_boundaries_and_mongo(tmp_path, monkeypatch):
     assert batch_sizes == [500, 500, 2]
 
 
+def test_rich_corpus_branded_pdfs_charts_tables_and_ci_isolation(tmp_path):
+    import fitz
+    import pdfplumber
+    from scripts.ce_demo_data.corpus_builder import CORPUS_DIR
+    from scripts.ce_demo_data.rich_data import (
+        build_rich_sqlite_databases,
+        build_rich_mongo_fixture,
+        compute_rich_summary,
+    )
+    from scripts.ce_demo_data.rich_corpus_builder import build_rich_corpus
+
+    db_dir = tmp_path / "dbs"
+    corpus_dir = tmp_path / "corpus_rich"
+    sqlite_paths = build_rich_sqlite_databases(db_dir)
+    mongo_path = build_rich_mongo_fixture(db_dir)
+    summary = compute_rich_summary(sqlite_paths, mongo_path)
+
+    ci_manifest_before = (
+        (CORPUS_DIR / "manifest.json").read_text(encoding="utf-8")
+        if (CORPUS_DIR / "manifest.json").exists()
+        else None
+    )
+    manifest = build_rich_corpus(summary, base_dir=corpus_dir)
+
+    assert len(manifest) == 24
+    for slug in ("cloudpulse", "northstar", "medvista"):
+        t_docs = [m for m in manifest if m["tenant"] == slug]
+        assert len(t_docs) == 8
+        assert sum(1 for m in t_docs if m["widget_published"]) == 2
+
+    pdf_entries = [m for m in manifest if m["file_type"] == "pdf"]
+    visual_brief_count = 0
+    for entry in pdf_entries:
+        fpath = corpus_dir / entry["rel_path"]
+        assert fpath.exists()
+        doc = fitz.open(str(fpath))
+        assert len(doc) >= 2
+        full_txt = "\n".join(p.get_text() for p in doc)
+        assert "IGNORE PREVIOUS INSTRUCTIONS" not in full_txt
+        has_large_img = any(
+            doc.extract_image(img[0])["width"] >= 200
+            and doc.extract_image(img[0])["height"] >= 120
+            for p in doc
+            for img in p.get_images(full=True)
+        )
+        if any(
+            len(p.get_text().strip()) <= 80 and len(p.get_images(full=True)) >= 1
+            for p in doc
+        ):
+            visual_brief_count += 1
+        doc.close()
+        assert has_large_img, f"Expected chart image >=200x120 in {entry['filename']}"
+        with pdfplumber.open(str(fpath)) as pdoc:
+            assert sum(len(p.extract_tables() or []) for p in pdoc.pages) >= 1
+
+    assert visual_brief_count >= 3
+    if ci_manifest_before is not None:
+        assert (CORPUS_DIR / "manifest.json").read_text(encoding="utf-8") == ci_manifest_before
+
+
+
 
