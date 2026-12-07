@@ -350,5 +350,61 @@ def test_rich_corpus_branded_pdfs_charts_tables_and_ci_isolation(tmp_path):
         assert (CORPUS_DIR / "manifest.json").read_text(encoding="utf-8") == ci_manifest_before
 
 
+def test_rich_modules_seeding_and_csv_zero_pii(isolated_app, tmp_path):
+    import re
+    from database import SessionLocal
+    import models
+    from services.storage import LocalStorageAdapter
+    from scripts.ce_demo_data.rich_data import build_rich_sqlite_databases, build_rich_mongo_fixture, compute_rich_summary
+    from scripts.ce_demo_data.rich_modules import seed_rich_tenant_modules
+
+    db_dir = tmp_path / "dbs"
+    sqlite_paths = build_rich_sqlite_databases(db_dir)
+    mongo_path = build_rich_mongo_fixture(db_dir)
+    summary = compute_rich_summary(sqlite_paths, mongo_path)
+    storage = LocalStorageAdapter(base_dir=str(tmp_path / "storage"))
+
+    db = SessionLocal()
+    try:
+        tenant = models.Tenant(name="MedVista Rich Test", industry="Healthcare")
+        db.add(tenant)
+        db.flush()
+        admin = models.User(tenant_id=tenant.id, email="admin@mvtest.io", hashed_password="x", role="Admin", is_verified=True)
+        db.add(admin)
+        db.flush()
+        conn = models.DatabaseConnection(tenant_id=tenant.id, name="medvista_clinical_ops", db_type="sqlite", database=str(sqlite_paths["medvista_clinical_ops"]), status="active")
+        db.add(conn)
+        db.flush()
+
+        counts = seed_rich_tenant_modules(
+            db, tenant, "medvista",
+            user_map={"admin@mvtest.io": admin},
+            conn_map={"medvista_clinical_ops": conn},
+            summary=summary, sqlite_paths=sqlite_paths,
+            storage_svc=storage, data_dir=tmp_path,
+        )
+        db.commit()
+        assert counts["glossary_terms"] >= 6
+        assert counts["saved_analyses"] == 3
+        assert counts["alert_rules"] == 3
+        assert counts["alert_events"] >= 1
+        assert counts["schema_snapshots"] >= 2
+        assert counts["quality_rules"] == 3
+        assert counts["drift_events"] >= 1
+        assert counts["datasets"] == 1
+
+        ds = db.query(models.Dataset).filter(models.Dataset.tenant_id == tenant.id).first()
+        assert ds is not None and ds.row_count >= 350
+        csv_path = storage.materialize_dataset_file(ds.file_path)
+        assert csv_path is not None
+        with open(csv_path, "r", encoding="utf-8") as fh:
+            raw_csv = fh.read()
+        assert not re.search(r"\b\d{3}-\d{2}-\d{4}\b", raw_csv)
+        assert not re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", raw_csv)
+    finally:
+        db.close()
+
+
+
 
 
