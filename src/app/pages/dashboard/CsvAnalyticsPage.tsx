@@ -20,6 +20,28 @@ const pageVariants = {
   exit: { opacity: 0, y: -10 }
 };
 
+export function formatDatasetSize(fileSize: string | number | null | undefined): string {
+  if (fileSize == null || fileSize === '') {
+    return 'Auto Size';
+  }
+  if (typeof fileSize === 'number') {
+    return Number.isFinite(fileSize) && fileSize > 0
+      ? `${Math.max(1, Math.round(fileSize / 1024))} KB`
+      : 'Auto Size';
+  }
+  const trimmed = String(fileSize).trim();
+  if (!trimmed) {
+    return 'Auto Size';
+  }
+  if (/^\d+(\.\d+)?$/.test(trimmed)) {
+    const numeric = Number(trimmed);
+    return Number.isFinite(numeric) && numeric > 0
+      ? `${Math.max(1, Math.round(numeric / 1024))} KB`
+      : 'Auto Size';
+  }
+  return trimmed;
+}
+
 export function CsvAnalyticsPage() {
   const token = localStorage.getItem('token') || localStorage.getItem('access_token') || '';
   const {
@@ -411,7 +433,7 @@ export function CsvAnalyticsPage() {
                         <div>
                           <p className="dataset-name">{ds.name}</p>
                           <span className="dataset-meta">
-                            {ds.file_size ? `${(ds.file_size / 1024).toFixed(0)} KB` : 'Auto Size'} · {(ds.created_at || '').split('T')[0]}
+                            {formatDatasetSize(ds.file_size)} · {(ds.created_at || '').split('T')[0]}
                           </span>
                         </div>
                       </div>

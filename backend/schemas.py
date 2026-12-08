@@ -2,7 +2,7 @@ import json
 from enum import Enum
 import re
 from pydantic import BaseModel, EmailStr, model_validator, field_validator, Field, ConfigDict
-from typing import Optional, List, Any, Dict, Literal
+from typing import Optional, List, Any, Dict, Literal, Union
 from datetime import datetime
 from urllib.parse import urlparse, unquote
 
@@ -1989,7 +1989,7 @@ class AlertEventResponse(BaseModel):
     contributors_json: Optional[List[Dict[str, Any]]] = None
     evidence_json: Optional[Dict[str, Any]] = None
     delivery_status: str
-    delivered_to_json: Optional[List[int]] = None
+    delivered_to_json: Optional[List[Union[int, str]]] = None
     status: str
     acknowledged_by_user_id: Optional[int] = None
     acknowledged_at: Optional[datetime] = None
