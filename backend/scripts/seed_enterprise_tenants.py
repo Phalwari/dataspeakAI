@@ -279,6 +279,9 @@ def _purge_tenant(db, tenant: models.Tenant, vector_store_dir: str) -> None:
         db.query(models.SchemaRegistry).filter(models.SchemaRegistry.connection_id.in_(conn_ids)).delete(synchronize_session=False)
 
     db.query(models.AiInsight).filter(models.AiInsight.tenant_id == tid).delete(synchronize_session=False)
+    # FE-0.1-A-T01 governance rows (PlatformAuditLog keeps operator history via SET NULL)
+    db.query(models.KnowledgeGap).filter(models.KnowledgeGap.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.TenantQuotaOverride).filter(models.TenantQuotaOverride.tenant_id == tid).delete(synchronize_session=False)
     db.query(models.ApiKey).filter(models.ApiKey.tenant_id == tid).delete(synchronize_session=False)
     db.query(models.TenantInvite).filter(models.TenantInvite.tenant_id == tid).delete(synchronize_session=False)
 

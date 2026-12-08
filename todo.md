@@ -93,131 +93,200 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release FE1 — Platform Governance & Self-Improving Support / Phase FE-0 — Governance Schema Foundation & Thin Scheduler/Alert Hooks (docs/feature_expansion_pathway.md) |
-| Planning status | **Ready for implementation (0/5 tasks)** — Phase FE-0 mapped (Sprint FE-0.1-A: 3 tasks, Sprint FE-0.1-B: 2 tasks); companion alignment audit published in docs/reports/feature_expansion_proposal_alignment.md. |
-| Baseline revision / working directory | `67ba436` (`v1.3.1` / `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\fetch_main_into_trail`, branch `fetch_main_into_trail`) |
+| Selected release / phase | Release FE1 — Platform Governance & Self-Improving Support / Phase FE-1 — DataSpeak Team Dashboard (Platform Superadmin Console) (docs/feature_expansion_pathway.md); previous: Phase FE-0 (completed 5/5) |
+| Planning status | **Ready for implementation (0/8 tasks)** — Phase FE-1 mapped (Sprint FE-1.1-A: 4 tasks, Sprint FE-1.1-B: 4 tasks). Phase FE-0 completed & verified (5/5). |
+| Baseline revision / working directory | `main` @ `d24d8ca` + Phase FE-0 (branch `feat/fe-0-governance-foundation`, Alembic head `024_platform_governance_and_knowledge_gaps`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `FE-0.1-A-T01` — Author additive Alembic migration `024_platform_governance_and_knowledge_gaps` and matching ORM/Pydantic schemas |
-| Last update | 2026-12-08 — Officially launched Feature Expansion Pathway (`FE-0`–`FE-5`) and mapped Phase `FE-0` (5 tasks) into Selected phase work area. |
+| First ready task | `FE-1.1-A-T01` — Real per-tenant status, quota & cost telemetry (also ready in parallel: `FE-1.1-A-T02`, `FE-1.1-B-T01`) |
+| Last update | 2026-12-09 — Phase `FE-0` implemented and verified (5/5, archived); Phase `FE-1` mapped (8 tasks). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
 <!-- phase-fe0-plan:start -->
-### Phase FE-0 — Governance Schema Foundation & Thin Scheduler/Alert Hooks
+### Phase FE-0 — Governance Schema Foundation & Thin Scheduler/Alert Hooks (COMPLETED & VERIFIED — 5/5)
 - Release: `FE1` — Platform Governance & Self-Improving Support
-- Source: [Feature Expansion Pathway — Section 4](docs/feature_expansion_pathway.md#4-release-fe1--phase-fe-0--governance-schema-foundation--thin-scheduleralert-hooks) & [Feature Expansion Proposal Alignment](docs/reports/feature_expansion_proposal_alignment.md)
-- Goal and scope: Establish additive migration `024_platform_governance_and_knowledge_gaps` (`Tenant.status`, `TenantQuotaOverride`, `PlatformAuditLog`, `KnowledgeGap`), enforce hard `403 TENANT_SUSPENDED` kill-switch isolation across authenticated, API-key, widget, and background job paths (without locking out `is_platform_admin`), and wire thin Celery Beat + alert email delivery hooks for already-built Feature `#7`.
+- Source: [Feature Expansion Pathway — Section 4](docs/feature_expansion_pathway.md#4-release-fe1--phase-fe-0--governance-schema-foundation--thin-scheduleralert-hooks)
+- Branch / baseline: `feat/fe-0-governance-foundation` from `d24d8ca` (`main`, Alembic head `023_tenant_llm_byok_and_privacy`)
+- Progress summary: `Milestone FE-0.1`: `5/5` completed (`Sprint FE-0.1-A`: `3/3`; `Sprint FE-0.1-B`: `2/2`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- Exit criteria (MET): single Alembic head `024_platform_governance_and_knowledge_gaps` (upgrade → downgrade -1 → upgrade verified on SQLite); `403 TENANT_SUSPENDED` enforced across `get_current_user` (platform-admin bypass), `get_authenticated_api_key`, widget `/session`, `/api/widget/chat`, `/api/chat/widget`, and the `file_insights` SSE stream; scheduler/alert jobs skip suspended tenants; Celery Beat registers 3 periodic entries; non-preview triggered `AlertEvent`s send email via `email_service.send_email()`.
+- Verification: `tests/test_fe0_governance_foundation.py` 22/22; with `test_saved_analyses.py`, `test_kpi_alerts.py`, `test_nr1_widget_isolation.py`, `test_nr1_platform_admin.py`, `test_celery_recovery_config.py` 51/51; full backend suite 1144 passed / 5 skipped / 1 failed (`test_secret_key_fail_close.py::test_auth_fails_closed_in_production_when_secret_missing` — environmental: a local `backend/.env` supplies `SECRET_KEY`; reproduced identically on clean `main` with the same `.env`). `tests/test_ce3_hybrid_react.py::test_sse_steps_emits_step_frames_and_persists_trace` is intermittently flaky and also fails on clean `main`.
+- Open follow-ups: `trail.cmd check` not run (tool not installed in this environment). `KpiDefinition` has no `sql_query` column, so `evaluate_alert_rule`'s KPI-bound live-metric path never yields a value (pre-existing; glossary-term-bound rules evaluate live).
+- Next phase: `FE-1` (Superadmin Console) and `FE-2` (Knowledge Gap Loop) are now unblocked by `FE-0.1-A`.
+<!-- phase-fe0-plan:end -->
+
+<!-- phase-fe1-plan:start -->
+### Phase FE-1 — DataSpeak Team Dashboard (Platform Superadmin Console)
+- Release: `FE1` — Platform Governance & Self-Improving Support
+- Source: [Feature Expansion Pathway — Section 5](docs/feature_expansion_pathway.md#5-release-fe1--phase-fe-1--dataspeak-team-dashboard-platform-superadmin-console) (`FE-1.1-A`, `FE-1.1-B`); gaps `FE-I02`, `FE-I03`, `FE-I04`.
+- Goal and scope: Turn `AdminPanel.tsx` + `/api/admin/*` into a live, dual-theme Platform Superadmin console: real per-tenant status/quota/cost telemetry, live LLM Gateway health, and audited write controls (suspend/reactivate, quota override, revoke keys, rebuild index) — with a strict zero-content privacy boundary (never tenant chat messages, SQL rows, document text, or BYOK/OAuth secrets).
 - Planning status: `Ready for implementation`
-- Baseline: `67ba436` (`v1.3.1`, Alembic head `023_tenant_llm_byok_and_privacy`, worktree `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\fetch_main_into_trail`, 2026-12-08)
-- Owner / reviewer: Unassigned (claim before implementation) / Antigravity AI Engineer
-- Brought-forward prerequisites: None (`P-01`–`P-04`, `NR1`–`NR3`, and `CE1`–`CE3` verified complete)
-- Exit criteria: Single linear Alembic head `024_platform_governance_and_knowledge_gaps`; `assert_tenant_active` blocks suspended tenants (`403 TENANT_SUSPENDED`) across `get_current_user`, `get_authenticated_api_key`, `widget.py` (`/session`, `/chat`), `analysis_scheduler.py`, and `alert_service.py` while allowing `User.is_platform_admin == True` to manage/reactivate tenants; Celery Beat registers due schedule/alert polling tasks; triggered non-preview `AlertEvent` rows send email notifications via `email_service.send_email()`; `tests/test_fe0_governance_foundation.py` and `trail.cmd check` pass.
-- Progress summary: `Milestone FE-0.1`: `0/5` completed (`Sprint FE-0.1-A`: `0/3`; `Sprint FE-0.1-B`: `0/2`).
+- Baseline: Phase `FE-0` complete on branch `feat/fe-0-governance-foundation` (Alembic head `024_platform_governance_and_knowledge_gaps`, 2026-12-09). Verified: `backend/routers/admin.py` does not exist; `AdminPanel.tsx` (617 lines) renders hardcoded `systemMetrics` under `"Simulated Resource Telemetry"` (L96, L387) with 39 light-only `bg-gray-*`/`bg-white`/`text-gray-*` classes; no `AdminPanel.test.tsx`; existing read routes `GET /api/admin/stats`, `/api/admin/tenants`, `/api/admin/system-health` (`analytics.py` L2165–L2167) and `GET /api/system/llm-metrics` (`main.py` L377).
+- Owner / reviewer: Unassigned (claim before implementation) / Unassigned
+- Brought-forward prerequisites: None. Consumes archived `FE-0.1-A-T01` (`Tenant.status`, `TenantQuotaOverride`, `PlatformAuditLog`) and `FE-0.1-A-T02` (`assert_tenant_active`, platform-admin bypass).
+- Exit criteria: Every new `/api/admin/*` endpoint rejects tenant `"Admin"` users with `403` (via `get_current_admin_user`); every mutation requires a non-empty `reason` and writes exactly one `PlatformAuditLog` row in the same transaction; no admin response contains tenant chat/SQL/document/secret content; `AdminPanel.tsx` contains zero `"Simulated"` telemetry and uses only semantic theme tokens; `tests/test_fe1_superadmin_console.py`, `npx.cmd vitest run src/app/pages/admin/AdminPanel.test.tsx`, `cmd.exe /c "npm run build"` pass.
+- Progress summary: `Milestone FE-1.1`: `0/8` completed (`Sprint FE-1.1-A`: `0/4`; `Sprint FE-1.1-B`: `0/4`).
 
-#### Milestone FE-0.1 — Governance Contracts & Thin Operational Hooks
-- Outcome: Additive governance schema (`024`), universal `403 TENANT_SUSPENDED` kill-switch, and automated Beat/email hooks for scheduled reports and KPI alerts.
+#### Milestone FE-1.1 — Superadmin Telemetry, Write Controls & Dual-Theme Console
+- Outcome: Platform operators see real tenant health, usage cost, and LLM provider status, and can safely suspend/reactivate tenants, override quotas, revoke keys, and rebuild indexes with an immutable audit trail.
 
-##### Sprint FE-0.1-A — Governance Migration `024` & Hard Tenant Suspension Guard
-- Prerequisites: None (`67ba436` baseline; Alembic head `023_tenant_llm_byok_and_privacy`).
-- Exit checks: `alembic heads` reports a single head (`024_platform_governance_and_knowledge_gaps`); `tests/test_fe0_governance_foundation.py` passes suspended-tenant blocks across JWT, API key, Widget, and background jobs while preserving `is_platform_admin` access.
+##### Sprint FE-1.1-A — Superadmin Telemetry & Governance Write APIs
+- Prerequisites: `FE-0.1-A-T01`, `FE-0.1-A-T02` (archived, verified 2026-12-09).
+- Exit checks: `tests/test_fe1_superadmin_console.py` passes; `tests/test_nr1_platform_admin.py` still passes (tenant Admin on `GET /api/admin/tenants` keeps seeing only its own tenant).
 
-- [ ] **FE-0.1-A-T01 — Author additive Alembic migration `024_platform_governance_and_knowledge_gaps` and matching ORM/Pydantic schemas**
-  - Priority / state: `P0` / `Ready`
-  - Owner / reviewer / last update: Unassigned / Antigravity AI Engineer / `2026-12-08`
-  - Depends on: None (`023_tenant_llm_byok_and_privacy` verified single head)
-  - Dependency evidence: `backend/migrations/versions/023_tenant_llm_byok_and_privacy.py`, `docs/reports/feature_expansion_proposal_alignment.md` (`P-01`–`P-04` verified)
-  - Blocks: `FE-0.1-A-T02`, `FE-0.1-A-T03`, `FE-0.1-B-T01`, `FE-1.1-A-T01`, `FE-2.1-A-T01`, `FE-3.1-A-T01`, `FE-4.1-A-T01`
-  - Source / related work: `docs/feature_expansion_pathway.md` `FE-0.1-A-T01`; gaps `FE-I01`, `FE-I02`
-  - Problem and expected outcome: `Tenant` (`backend/models.py:L9–L36`) lacks `status`/`suspended_at`/`suspended_reason`, `AuditLog.tenant_id` (`L797`) is `NOT NULL`, and no `TenantQuotaOverride` or `KnowledgeGap` persistence exists. Add migration `024` and ORM/Pydantic contracts with `ondelete="CASCADE"` on `tenant_quota_overrides.tenant_id` and `knowledge_gaps.tenant_id`, and `ondelete="SET NULL"` (`nullable=True`) on `platform_audit_logs.target_tenant_id` so cross-tenant operator logs survive tenant purges (`_purge_tenant` in `backend/scripts/seed_enterprise_tenants.py`).
-  - Target files / shared ownership: `backend/migrations/versions/024_platform_governance_and_knowledge_gaps.py`, `backend/models.py`, `backend/schemas.py`, `backend/scripts/seed_enterprise_tenants.py`
+- [ ] **FE-1.1-A-T01 — Real per-tenant status, quota & cost telemetry (`GET /api/admin/tenants`, `GET /api/admin/tenants/{id}`)**
+  - Priority / state: `P1` / `Ready`
+  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
+  - Depends on: `FE-0.1-A-T01`
+  - Dependency evidence: `Tenant.status`, `TenantQuotaOverride` in `backend/models.py` (migration `024`).
+  - Blocks: `FE-1.1-A-T03`, `FE-1.1-B-T02`, `FE-1.1-B-T03`
+  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-A-T01`; gap `FE-I03`
+  - Problem and expected outcome: `get_admin_tenants` (`analytics.py` ~L2111) uses static `500000`/`50000` quotas and query counts as "usage"; there is no per-tenant detail endpoint. Return real status, effective limits, and current-period cost.
+  - Target files / shared ownership: `backend/routers/analytics.py`, new `backend/routers/admin.py`, `backend/schemas.py`, `backend/main.py` (router registration), `backend/services/usage_ledger_service.py` (read-only reuse)
   - Implementation:
-    1. Create `backend/migrations/versions/024_platform_governance_and_knowledge_gaps.py` chained onto `023_tenant_llm_byok_and_privacy`, guarding every table/column with `sa.inspect(bind)` (`has_table` / `has_column`) and `op.batch_alter_table`, and preserving existing logger configuration in `backend/migrations/env.py`.
-    2. Add `status` (`String(24)`, default `"active"`, indexed), `suspended_at` (`DateTime`), and `suspended_reason` (`Text`) to `tenants`, plus `TenantQuotaOverride`, `PlatformAuditLog` (zero tenant-content columns), and `KnowledgeGap` ORM models in `backend/models.py` and corresponding Pydantic schemas in `backend/schemas.py`.
-    3. Update `_purge_tenant` in `backend/scripts/seed_enterprise_tenants.py` if needed so `tenant_quota_overrides` and `knowledge_gaps` clean up cleanly during Postgres tenant resets.
-  - Acceptance criteria: `upgrade head` and `downgrade -1` -> `upgrade head` succeed cleanly on SQLite; `PlatformAuditLog` has no chat/SQL/BYOK content columns; `alembic heads` returns one head (`024_platform_governance_and_knowledge_gaps`).
-  - Verification: `python -m alembic -c backend/alembic.ini heads`, `python -m alembic -c backend/alembic.ini upgrade head`, `python -m alembic -c backend/alembic.ini downgrade -1`, `python -m alembic -c backend/alembic.ini upgrade head`.
-  - Migration / rollout / recovery: Additive nullable/defaulted columns and new tables only; reversible via `alembic downgrade 023_tenant_llm_byok_and_privacy`.
+    1. Replace static quotas in `get_admin_tenants` with `usage_ledger_service.get_tenant_plan_limits()` overlaid by `TenantQuotaOverride`; add `suspended_at`, current billing-period `UsageLedgerEntry` token sum and `operational_cost_usd` to `AdminTenantItem` (additive fields only).
+    2. Create `backend/routers/admin.py` (`prefix="/api/admin"`, every route `Depends(get_current_admin_user)`) with `GET /tenants/{tenant_id}` returning status, plan/override limits, period usage & cost, and counts of users, database connections, documents, widget keys, API keys.
+    3. Register the router in `backend/main.py` without shadowing existing `/api/admin/stats|tenants|system-health` routes.
+  - Acceptance criteria: Detail endpoint returns counts/aggregates only (no message text, SQL, document content, encrypted keys); `404` for unknown tenant; tenant `"Admin"` gets `403` on the detail route and still sees only its own tenant on the list route.
+  - Verification: `python -m pytest tests/test_fe1_superadmin_console.py -k telemetry tests/test_nr1_platform_admin.py -q`
+  - Migration / rollout / recovery: No migration; additive response fields.
   - Blocker / next action: None — Ready to claim.
   - Evidence / handoff: Pending implementation.
 
-- [ ] **FE-0.1-A-T02 — Implement centralized `assert_tenant_active` kill-switch across JWT, API-key, and Widget entrypoints**
-  - Priority / state: `P0` / `Blocked` (waiting on `FE-0.1-A-T01`)
-  - Owner / reviewer / last update: Unassigned / Antigravity AI Engineer / `2026-12-08`
-  - Depends on: `FE-0.1-A-T01`
-  - Dependency evidence: `Tenant.status` column & model from `FE-0.1-A-T01`.
-  - Blocks: `FE-0.1-A-T03`, `FE-1.1-A-T03`, `FE-3.1-B-T03`, `FE-4.1-B-T03`
-  - Source / related work: `docs/feature_expansion_pathway.md` `FE-0.1-A-T02`; gap `FE-I01`
-  - Problem and expected outcome: No request dependency checks whether a tenant is suspended. Add `assert_tenant_active(db, tenant_id)` in `backend/dependencies.py` raising `HTTPException(403, detail={"code": "TENANT_SUSPENDED", "detail": "Organization account is suspended. Contact platform support."})` when `tenant.status == "suspended"`, while bypassing the block when `getattr(current_user, "is_platform_admin", False) is True` so Platform Superadmins are never locked out of `/api/admin/*`.
-  - Target files / shared ownership: `backend/dependencies.py`, `backend/routers/widget.py`
+- [ ] **FE-1.1-A-T02 — Live LLM Gateway & cost analytics API (`GET /api/admin/llm-telemetry`)**
+  - Priority / state: `P1` / `Ready`
+  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
+  - Depends on: None (uses existing `llm_metrics` and `UsageLedgerEntry`)
+  - Dependency evidence: `backend/services/llm_metrics.py` `get_summary()` (L162: P95 latency/TTFT, per-key `in_cooldown`/`cooldown_remaining_sec`), `_requests_by_tier` (L24); `UsageLedgerEntry.operational_cost_usd`.
+  - Blocks: `FE-1.1-B-T02`
+  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-A-T02`; gap `FE-I03`; supersedes the UI's use of `GET /api/system/llm-metrics` (keep that route for compatibility).
+  - Problem and expected outcome: The console has no combined view of provider health and spend. Expose one admin-only payload.
+  - Target files / shared ownership: `backend/routers/admin.py`, `backend/schemas.py`, `backend/services/llm_metrics.py` (read-only unless `requests_by_tier` needs exposing in `get_summary()`)
   - Implementation:
-    1. Implement `assert_tenant_active(db: Session, tenant_id: Optional[int]) -> None` in `backend/dependencies.py`.
-    2. Wire it into `get_current_user` (skipping when `user.is_platform_admin is True`) and `get_authenticated_api_key` in `backend/dependencies.py`.
-    3. Wire `assert_tenant_active(db, key_row.tenant_id)` into `POST /api/widget/session`, `POST /api/widget/chat`, and `POST /api/chat/widget` in `backend/routers/widget.py`.
-  - Acceptance criteria: Requests for a suspended tenant via JWT, `omq_live_` API key, or `pk_live_` Widget session/chat return `403` with `code == "TENANT_SUSPENDED"`, while `is_platform_admin` operators retain full `/api/admin/*` access.
-  - Verification: `python -m pytest tests/test_fe0_governance_foundation.py tests/test_nr1_widget_isolation.py tests/test_nr1_platform_admin.py -q`.
-  - Migration / rollout / recovery: Requires `024` schema from `FE-0.1-A-T01`.
-  - Blocker / next action: Blocked on `FE-0.1-A-T01`.
+    1. Add `GET /api/admin/llm-telemetry` returning `llm_metrics.get_summary()` (masked keys + cooldowns, P50/P95 latency, error rate, `requests_by_tier`) plus a 30-day daily series of `UsageLedgerEntry` tokens and `operational_cost_usd` (bound date filter; aggregate with SQLAlchemy `func`, no raw SQL strings).
+    2. Define a `LlmTelemetryResponse` Pydantic schema; never return unmasked keys.
+  - Acceptance criteria: `401` unauthenticated, `403` tenant Admin, `200` platform admin; keys appear only in masked form; daily series has one entry per day for 30 days (zero-filled).
+  - Verification: `python -m pytest tests/test_fe1_superadmin_console.py -k llm -q`
+  - Migration / rollout / recovery: No migration.
+  - Blocker / next action: None — Ready to claim.
   - Evidence / handoff: Pending implementation.
 
-- [ ] **FE-0.1-A-T03 — Enforce suspended-tenant skip in background schedulers/alerts and add governance foundation test suite**
-  - Priority / state: `P0` / `Blocked` (waiting on `FE-0.1-A-T01`, `FE-0.1-A-T02`)
-  - Owner / reviewer / last update: Unassigned / Antigravity AI Engineer / `2026-12-08`
-  - Depends on: `FE-0.1-A-T01`, `FE-0.1-A-T02`
-  - Dependency evidence: `Tenant.status` (`FE-0.1-A-T01`) and `assert_tenant_active` (`FE-0.1-A-T02`).
-  - Blocks: `FE-0.1-B-T01`, `FE-0.1-B-T02`, `FE-1.1-A-T03`
-  - Source / related work: `docs/feature_expansion_pathway.md` `FE-0.1-A-T03`; gap `FE-I01`
-  - Problem and expected outcome: Background scheduled analyses and KPI alert evaluations could continue executing queries for suspended tenants. Guard `execute_scheduled_run` and `evaluate_alert_rule` to skip suspended tenants cleanly, and create `tests/test_fe0_governance_foundation.py`.
-  - Target files / shared ownership: `backend/services/analysis_scheduler.py`, `backend/services/alert_service.py`, `tests/test_fe0_governance_foundation.py`
+- [ ] **FE-1.1-A-T03 — Audited superadmin write controls (suspend, reactivate, quota override, revoke keys, rebuild index)**
+  - Priority / state: `P0` / `Blocked` (waiting on `FE-1.1-A-T01` for `admin.py`)
+  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
+  - Depends on: `FE-1.1-A-T01`, `FE-0.1-A-T02`
+  - Dependency evidence: `admin.py` router (`FE-1.1-A-T01`); `assert_tenant_active` + platform-admin bypass (`FE-0.1-A-T02`); `PlatformAuditLog` (`FE-0.1-A-T01`).
+  - Blocks: `FE-1.1-A-T04`, `FE-1.1-B-T03`
+  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-A-T03`; gaps `FE-I02`, `FE-I04`; runtime flag `SUPERADMIN_WRITE_ACTIONS_ENABLED` (pathway §12.2)
+  - Problem and expected outcome: Suspension exists only as a DB column; operators have no audited way to act. Add write endpoints that each require a reason and log atomically.
+  - Target files / shared ownership: `backend/routers/admin.py`, `backend/schemas.py`, `backend/routers/documents.py` / `backend/ingestion/task_queue.py` (reuse `reindex_document_task`), `backend/services/llm_cache_service.py` (reuse `bump_tenant_doc_epoch`)
   - Implementation:
-    1. Check tenant `status != "suspended"` at the start of `execute_scheduled_run` (`backend/services/analysis_scheduler.py`) and `evaluate_alert_rule` (`backend/services/alert_service.py`), logging and returning cleanly without executing SQL or LLM calls.
-    2. Create `tests/test_fe0_governance_foundation.py` covering migration `024` tables/columns, `403 TENANT_SUSPENDED` across JWT / API key / Widget, `is_platform_admin` bypass, and background job skipping.
-  - Acceptance criteria: Suspended tenants execute zero scheduled analyses or alert evaluations; `tests/test_fe0_governance_foundation.py` passes `100%`.
-  - Verification: `python -m pytest tests/test_fe0_governance_foundation.py tests/test_saved_analyses.py tests/test_kpi_alerts.py -q`.
-  - Migration / rollout / recovery: Safe additive worker guard.
-  - Blocker / next action: Blocked on `FE-0.1-A-T01`, `FE-0.1-A-T02`.
+    1. `POST /api/admin/tenants/{id}/suspend` and `/reactivate` (set `status`, `suspended_at`, `suspended_reason`; idempotent; refuse to suspend a tenant that owns the acting platform admin).
+    2. `PUT /api/admin/tenants/{id}/quota-override` (upsert `TenantQuotaOverride` via existing `TenantQuotaOverrideUpsert` schema).
+    3. `POST /api/admin/tenants/{id}/revoke-keys` (set every `ApiKey.status="revoked"` and `WidgetKey.enabled=False` for the tenant; return counts).
+    4. `POST /api/admin/tenants/{id}/rebuild-index` (enqueue `reindex_document_task` per tenant document and bump `doc_epoch`; return queued count).
+    5. Every mutation takes a body with non-empty `reason`, writes one `PlatformAuditLog` (`actor_user_id`, `actor_email`, `action`, `target_tenant_id`, `target_resource`, `reason`, `metadata_json` with counts/previous values only) in the same commit, and returns `403` when `SUPERADMIN_WRITE_ACTIONS_ENABLED=false`.
+  - Acceptance criteria: Missing/blank reason → `422` and no state change; each successful call creates exactly one audit row; suspended tenant immediately receives `403 TENANT_SUSPENDED` on JWT/API-key/widget calls; reactivation restores access; tenant Admin → `403`.
+  - Verification: `python -m pytest tests/test_fe1_superadmin_console.py tests/test_fe0_governance_foundation.py -q`
+  - Migration / rollout / recovery: No migration; `SUPERADMIN_WRITE_ACTIONS_ENABLED=false` disables mutations while keeping read telemetry.
+  - Blocker / next action: Blocked on `FE-1.1-A-T01`.
   - Evidence / handoff: Pending implementation.
 
-##### Sprint FE-0.1-B — Thin Celery Beat & Alert Email Hooks (Feature `#7` Polish)
-- Prerequisites: `FE-0.1-A-T03`.
-- Exit checks: Celery Beat schedule entries resolve valid registered tasks; triggered non-preview `AlertEvent` rows invoke `email_service.send_email()` cleanly under mocked tests.
-
-- [ ] **FE-0.1-B-T01 — Register periodic Celery Beat schedule for due Saved Analysis schedules and active KPI Alert rules**
-  - Priority / state: `P2` / `Blocked` (waiting on `FE-0.1-A-T03`)
-  - Owner / reviewer / last update: Unassigned / Antigravity AI Engineer / `2026-12-08`
-  - Depends on: `FE-0.1-A-T03`
-  - Dependency evidence: `analysis_scheduler.py` & `alert_service.py` suspended-tenant guard (`FE-0.1-A-T03`).
-  - Blocks: `FE-0.1-B-T02`
-  - Source / related work: `docs/feature_expansion_pathway.md` `FE-0.1-B-T01`; gap `FE-I13`; Feature `#7` thin hook
-  - Problem and expected outcome: `backend/celery_app.py` defines no `beat_schedule`, so due `AnalysisSchedule` and `AlertRule` jobs require manual triggers. Register periodic Beat dispatcher tasks that poll due schedules/rules for active tenants only.
-  - Target files / shared ownership: `backend/celery_app.py`, `backend/services/analysis_scheduler.py`, `backend/services/alert_service.py`
+- [ ] **FE-1.1-A-T04 — Audit log API and superadmin console test suite**
+  - Priority / state: `P1` / `Blocked` (waiting on `FE-1.1-A-T03`)
+  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
+  - Depends on: `FE-1.1-A-T01`, `FE-1.1-A-T02`, `FE-1.1-A-T03`
+  - Dependency evidence: Admin read/write endpoints from `FE-1.1-A-T01`..`T03`.
+  - Blocks: `FE-1.1-B-T03`, `FE-1.1-B-T04`
+  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-A-T04`; release gate "Superadmin Authority & Privacy Boundary" (pathway §10)
+  - Problem and expected outcome: Operators need to review who did what; the release gate needs automated proof of RBAC, reason enforcement, and privacy.
+  - Target files / shared ownership: `backend/routers/admin.py`, `backend/schemas.py`, new `tests/test_fe1_superadmin_console.py`
   - Implementation:
-    1. Add idempotent `dispatch_due_analysis_schedules()` and `dispatch_due_alert_evaluations()` Celery tasks (checking `tenant.status == "active"`).
-    2. Register `beat_schedule` entries in `backend/celery_app.py` for due schedules, active alerts, and daily `cleanup_expired_analysis_runs`.
-  - Acceptance criteria: `celery_app.conf.beat_schedule` contains the registered periodic entries and dispatcher functions execute cleanly in unit tests without touching suspended tenants.
-  - Verification: `python -m pytest tests/test_fe0_governance_foundation.py -k beat -q`.
-  - Migration / rollout / recovery: No migration required; controlled by running Celery Beat worker.
-  - Blocker / next action: Blocked on `FE-0.1-A-T03`.
+    1. `GET /api/admin/audit-logs` — paginated (`limit` ≤ 200, `offset`), filters `action`, `target_tenant_id`, newest first, `PlatformAuditLogResponse` items.
+    2. Create `tests/test_fe1_superadmin_console.py`: tenant-Admin `403` on every `/api/admin/*` route added in FE-1; blank-reason `422`; one audit row per mutation; revoke-keys disables API + widget keys; suspend → `TENANT_SUSPENDED` end-to-end → reactivate; response-body scan proving no message/SQL/document/secret fields.
+  - Acceptance criteria: Suite passes `100%`; audit pagination and filters behave as specified.
+  - Verification: `python -m pytest tests/test_fe1_superadmin_console.py tests/test_nr1_platform_admin.py -q`
+  - Migration / rollout / recovery: Not applicable (read-only endpoint + tests).
+  - Blocker / next action: Blocked on `FE-1.1-A-T03`.
   - Evidence / handoff: Pending implementation.
 
-- [ ] **FE-0.1-B-T02 — Dispatch proactive KPI alert emails on triggered non-preview `AlertEvent`s via `email_service.send_email`**
-  - Priority / state: `P2` / `Blocked` (waiting on `FE-0.1-A-T03`, `FE-0.1-B-T01`)
-  - Owner / reviewer / last update: Unassigned / Antigravity AI Engineer / `2026-12-08`
-  - Depends on: `FE-0.1-A-T03`, `FE-0.1-B-T01`
-  - Dependency evidence: `evaluate_alert_rule` suspended-tenant guard (`FE-0.1-A-T03`) and Beat dispatcher (`FE-0.1-B-T01`).
-  - Blocks: None
-  - Source / related work: `docs/feature_expansion_pathway.md` `FE-0.1-B-T02`; gap `FE-I13`; Feature `#7` thin hook
-  - Problem and expected outcome: Triggered `AlertEvent` rows persist in DB without sending email notifications via `email_service.send_email()`. Wire fail-safe email dispatch on non-preview triggered alerts.
-  - Target files / shared ownership: `backend/services/alert_service.py`, `backend/routers/alerts.py`, `tests/test_fe0_governance_foundation.py`
+##### Sprint FE-1.1-B — `AdminPanel.tsx` Direction B Dual-Theme Console Upgrade
+- Prerequisites: `FE-1.1-A-T01`, `FE-1.1-A-T02` (read APIs) for `T02`; `FE-1.1-A-T03`, `FE-1.1-A-T04` (write + audit APIs) for `T03`/`T04`. `FE-1.1-B-T01` has no backend dependency.
+- Exit checks: `grep -n "Simulated" src/app/pages/admin/AdminPanel.tsx` returns nothing; no `bg-gray-*`/`bg-white`/`text-gray-*` remain; `npx.cmd vitest run src/app/pages/admin/AdminPanel.test.tsx` and `cmd.exe /c "npm run build"` pass; manual light/dark visual check.
+
+- [ ] **FE-1.1-B-T01 — Convert `AdminPanel.tsx` to Direction B dual-theme semantic tokens**
+  - Priority / state: `P2` / `Ready`
+  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
+  - Depends on: None
+  - Dependency evidence: Semantic tokens defined in `src/styles/theme.css`.
+  - Blocks: `FE-1.1-B-T02`, `FE-1.1-B-T03`
+  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-B-T01`; gap `FE-I03`; UI Design System rule (pathway §3)
+  - Problem and expected outcome: 39 hardcoded light-only classes make the console unreadable in dark mode.
+  - Target files / shared ownership: `src/app/pages/admin/AdminPanel.tsx`
   - Implementation:
-    1. When `evaluate_alert_rule(..., preview=False)` creates a new `AlertEvent`, resolve verified tenant user recipient emails from `delivered_to_json` user IDs (and legacy string emails) and call `email_service.send_email()`.
-    2. Wrap email dispatch in `try/except` so SMTP/Resend outages log a warning without rolling back `AlertEvent` persistence; add mocked tests in `tests/test_fe0_governance_foundation.py`.
-  - Acceptance criteria: Non-preview triggered alerts dispatch email digests via `email_service.send_email()`; preview evaluations and suspended tenants send `0` emails; email errors never fail alert persistence.
-  - Verification: `python -m pytest tests/test_fe0_governance_foundation.py tests/test_kpi_alerts.py -q` and `trail.cmd check`.
-  - Migration / rollout / recovery: No migration required; uses existing `RESEND_API_KEY` / SMTP config.
-  - Blocker / next action: Blocked on `FE-0.1-A-T03`, `FE-0.1-B-T01`.
+    1. Replace `bg-gray-50`/`bg-white`/`text-gray-*`/`border-gray-*` with `bg-background`, `bg-card`, `bg-muted`, `text-foreground`, `text-muted-foreground`, `border-border`.
+    2. Keep layout and behavior unchanged (pure styling refactor).
+  - Acceptance criteria: Zero hardcoded gray/white classes; readable in light and dark themes.
+  - Verification: `cmd.exe /c "npm run build"`; manual light/dark check.
+  - Migration / rollout / recovery: Not applicable (styling only).
+  - Blocker / next action: None — Ready to claim.
   - Evidence / handoff: Pending implementation.
-<!-- phase-fe0-plan:end -->
+
+- [ ] **FE-1.1-B-T02 — Replace simulated telemetry with live LLM gateway and cost panels**
+  - Priority / state: `P1` / `Blocked` (waiting on `FE-1.1-A-T02`, `FE-1.1-B-T01`)
+  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
+  - Depends on: `FE-1.1-A-T01`, `FE-1.1-A-T02`, `FE-1.1-B-T01`
+  - Dependency evidence: `GET /api/admin/llm-telemetry` and enriched `GET /api/admin/tenants`.
+  - Blocks: `FE-1.1-B-T04`
+  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-B-T02`; gap `FE-I03`
+  - Problem and expected outcome: `systemMetrics` (L96) is fake data. Show real provider/key cooldowns, fast-vs-strong tier traffic, P50/P95 latency, error rate, and a 30-day token/USD cost chart.
+  - Target files / shared ownership: `src/app/pages/admin/AdminPanel.tsx` (Recharts, `API_BASE_URL` from `src/app/config/api.ts`)
+  - Implementation:
+    1. Delete `systemMetrics` and the `"Simulated Resource Telemetry"` card.
+    2. Fetch `/api/admin/llm-telemetry`; render provider/key cooldown list, tier traffic, latency/error stat tiles, and daily cost chart; show tenant table status/cost/quota from enriched `/api/admin/tenants`.
+    3. Handle loading, empty, and error states with Sonner toasts (no silent failures).
+  - Acceptance criteria: No simulated data in the file; panels render API values; errors surface a toast.
+  - Verification: `npx.cmd vitest run src/app/pages/admin/AdminPanel.test.tsx`; `cmd.exe /c "npm run build"`
+  - Migration / rollout / recovery: Not applicable.
+  - Blocker / next action: Blocked on `FE-1.1-A-T02`, `FE-1.1-B-T01`.
+  - Evidence / handoff: Pending implementation.
+
+- [ ] **FE-1.1-B-T03 — Tenant drill-down drawer, reason-enforced confirmation modals, and audit log tab**
+  - Priority / state: `P1` / `Blocked` (waiting on `FE-1.1-A-T03`, `FE-1.1-A-T04`, `FE-1.1-B-T01`)
+  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
+  - Depends on: `FE-1.1-A-T01`, `FE-1.1-A-T03`, `FE-1.1-A-T04`, `FE-1.1-B-T01`
+  - Dependency evidence: Detail, write, and audit-log endpoints.
+  - Blocks: `FE-1.1-B-T04`
+  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-B-T03`; gap `FE-I04`
+  - Problem and expected outcome: Operators need UI to act on tenants safely.
+  - Target files / shared ownership: `src/app/pages/admin/AdminPanel.tsx` (may extract `src/app/pages/admin/components/*`), Radix/`ui/` dialog + drawer primitives
+  - Implementation:
+    1. Tenant row → drawer with `GET /api/admin/tenants/{id}` details.
+    2. Confirmation modals for Suspend/Reactivate, Quota Override, Revoke All Keys, Rebuild Index; submit disabled until `reason` is non-blank; success/error toasts; refresh data after success.
+    3. "Audit Log" tab backed by `GET /api/admin/audit-logs` with action/tenant filters and pagination.
+  - Acceptance criteria: No mutation can be sent without a reason; results reflect immediately; audit tab lists the new entry.
+  - Verification: `npx.cmd vitest run src/app/pages/admin/AdminPanel.test.tsx`; `cmd.exe /c "npm run build"`
+  - Migration / rollout / recovery: Not applicable; hide write buttons when the API returns `403` for disabled write actions.
+  - Blocker / next action: Blocked on `FE-1.1-A-T03`, `FE-1.1-A-T04`, `FE-1.1-B-T01`.
+  - Evidence / handoff: Pending implementation.
+
+- [ ] **FE-1.1-B-T04 — `AdminPanel.test.tsx` Vitest regression suite**
+  - Priority / state: `P2` / `Blocked` (waiting on `FE-1.1-B-T02`, `FE-1.1-B-T03`)
+  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
+  - Depends on: `FE-1.1-B-T02`, `FE-1.1-B-T03`
+  - Dependency evidence: Live telemetry panels and write modals.
+  - Blocks: None (closes Phase FE-1)
+  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-B-T04`
+  - Problem and expected outcome: No frontend tests cover the admin console.
+  - Target files / shared ownership: new `src/app/pages/admin/AdminPanel.test.tsx`
+  - Implementation:
+    1. Mock `fetch` for `403` (non-admin boundary screen), live telemetry rendering, and Suspend/Quota modal submissions (blank reason blocked; valid reason posts the expected body).
+  - Acceptance criteria: Suite passes; covers the three scenarios above.
+  - Verification: `npx.cmd vitest run src/app/pages/admin/AdminPanel.test.tsx`; `cmd.exe /c "npm test"`; `cmd.exe /c "npm run build"`
+  - Migration / rollout / recovery: Not applicable.
+  - Blocker / next action: Blocked on `FE-1.1-B-T02`, `FE-1.1-B-T03`.
+  - Evidence / handoff: Pending implementation.
+<!-- phase-fe1-plan:end -->
 
 <!-- hotfix-v112-plan:start -->
 ### Hotfix v1.1.2 — Frontend RBAC `currentUser` Hydration (COMPLETED & VERIFIED — 1/1)
@@ -871,6 +940,13 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **FE-0.1-A-T01..T03 & FE-0.1-B-T01..T02 (Phase FE-0 Complete — 5/5)** — Governance Schema Foundation & Thin Scheduler/Alert Hooks:
+  - [x] **FE-0.1-A-T01** (`backend/migrations/versions/024_platform_governance_and_knowledge_gaps.py`, `backend/models.py`, `backend/schemas.py`, `backend/scripts/seed_enterprise_tenants.py`, `backend/routers/analytics.py`): Additive `sa.inspect`-guarded migration `024` chained onto `023` adding `tenants.status`/`suspended_at`/`suspended_reason` and tables `tenant_quota_overrides` (CASCADE, unique tenant), `platform_audit_logs` (`target_tenant_id` SET NULL, zero tenant-content columns), `knowledge_gaps` (CASCADE, unique `(tenant_id, normalized_hash)`); ORM models + Pydantic contracts; `_purge_tenant` cleanup; `/api/admin/tenants` reports real status. [Completed: 2026-12-09 | Claude Code | single head `024`; `upgrade head` → `downgrade -1` → `upgrade head` clean on SQLite; `test_fe0_single_alembic_head_is_024`, `test_fe0_migration_024_upgrade_downgrade_roundtrip` pass]
+  - [x] **FE-0.1-A-T02** (`backend/dependencies.py`, `backend/routers/widget.py`, `backend/routers/file_insights.py`): `assert_tenant_active()` → `403 {"code": "TENANT_SUSPENDED"}` wired into `get_current_user` (platform-admin bypass), `get_authenticated_api_key` (before usage counters), widget `/session`, `process_widget_chat` (`/api/widget/chat` + `/api/chat/widget`), and the self-authenticating ML SSE stream. [Completed: 2026-12-09 | Claude Code | JWT/API-key/widget block + superadmin `/api/admin/*` access tests pass; `test_nr1_widget_isolation.py`, `test_nr1_platform_admin.py` pass]
+  - [x] **FE-0.1-A-T03** (`backend/services/analysis_scheduler.py`, `backend/services/alert_service.py`, `backend/routers/alerts.py`, `tests/test_fe0_governance_foundation.py`): `execute_scheduled_run` / `evaluate_alert_rule` skip suspended tenants before SQL/budget/LLM/event/email work; manual evaluate maps skip to `403`. [Completed: 2026-12-09 | Claude Code | `pytest tests/test_fe0_governance_foundation.py tests/test_saved_analyses.py tests/test_kpi_alerts.py` pass]
+  - [x] **FE-0.1-B-T01** (`backend/celery_app.py`, `backend/services/analysis_scheduler.py`, `backend/services/alert_service.py`, `.env.example`): `beat_schedule` entries for `dispatch_due_analysis_schedules` (slot-keyed idempotent `run_key`, advance only after successful enqueue, suspended tenants excluded), `dispatch_due_alert_evaluations` (cadence-aware, live-source rules only), daily `cleanup_expired_analysis_runs`; `BEAT_ANALYSIS_POLL_SECONDS` / `BEAT_ALERT_POLL_SECONDS`. [Completed: 2026-12-09 | Claude Code | `pytest tests/test_fe0_governance_foundation.py -k beat` 4/4]
+  - [x] **FE-0.1-B-T02** (`backend/services/alert_service.py`): Non-preview triggered `AlertEvent`s email verified, active same-tenant recipients (user IDs + legacy email strings) via `email_service.send_email()`; failures logged, never roll back persistence; preview/untriggered/suspended send 0. [Completed: 2026-12-09 | Claude Code | 4 email tests pass; full backend suite 1144 passed, 1 environmental failure reproduced on clean `main`]
 
 - [x] **CE-4.1-A-T01..T03 & CE-4.1-B-T01..T04 (Phase CE-4 Complete — 7/7)** — Defense-in-Depth Guardrails (Input, PII Shield & Dual Output Grounding):
   - [x] **CE-4.1-A-T01** (`backend/services/guardrail_service.py`, `backend/routers/chat.py`, `backend/routers/widget.py`): Implemented `$0` deterministic `evaluate_input_guardrails()` blocking prompt injection, system-prompt extraction, jailbreaks, and bulk PII exfiltration with `0` LLM calls, `0` quota burn, `EngineTrace.guardrails_triggered`, and PII-masked `AuditLog(action="guardrail.input_blocked")`. [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce4_guardrails.py` (`735bded`, `4e9e632`).]

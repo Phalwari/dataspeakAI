@@ -2,11 +2,18 @@
 
 from datetime import datetime, timedelta, timezone
 import hashlib
+import logging
 import math
 from typing import Any, Dict, List, Optional, Tuple
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
+from celery_app import celery_app
+from database import SessionLocal
 import models
+from services import email_service
+
+logger = logging.getLogger(__name__)
 
 
 def _utc_now() -> datetime:
@@ -157,6 +164,15 @@ def evaluate_alert_rule(
     Execute an alert rule evaluation (NR-5.1-A-T02..T07).
     Stale or failed sources produce `source_unhealthy` rather than a fabricated anomaly.
     """
+    # FE-0.1-A-T03: Suspended tenants execute zero alert evaluations (no SQL, events, or email).
+    from dependencies import is_tenant_suspended
+    if is_tenant_suspended(db, rule.tenant_id):
+        logger.info(
+            "Skipping alert evaluation for suspended tenant (rule_id=%s, tenant_id=%s)",
+            rule.id, rule.tenant_id,
+        )
+        return {"run": None, "event": None, "contributors": [], "skipped_reason": "tenant_suspended"}
+
     now = _utc_now()
     if not source_healthy:
         run = models.AlertEvaluationRun(
@@ -308,5 +324,133 @@ def evaluate_alert_rule(
         db.refresh(run)
         if event is not None:
             db.refresh(event)
+            # FE-0.1-B-T02: Email is best-effort and never rolls back event persistence.
+            send_alert_event_emails(db, rule, event)
 
     return {"run": run, "event": event, "contributors": contributors}
+
+
+# ---------------------------------------------------------------------------
+# FE-0.1-B-T02: Proactive KPI alert email delivery
+# ---------------------------------------------------------------------------
+
+def resolve_alert_recipient_emails(db: Session, tenant_id: int, delivered_to: Optional[List[Any]]) -> List[str]:
+    """Resolve verified, active same-tenant recipient emails from user IDs and legacy email strings."""
+    if not delivered_to:
+        return []
+    user_ids = [int(v) for v in delivered_to if isinstance(v, int) and not isinstance(v, bool)]
+    emails = sorted({v.strip().lower() for v in delivered_to if isinstance(v, str) and v.strip()})
+    criteria = []
+    if user_ids:
+        criteria.append(models.User.id.in_(user_ids))
+    if emails:
+        criteria.append(models.User.email.in_(emails))
+    if not criteria:
+        return []
+    rows = (
+        db.query(models.User.email)
+        .filter(
+            models.User.tenant_id == tenant_id,
+            models.User.is_active == True,  # noqa: E712
+            models.User.is_verified == True,  # noqa: E712
+            or_(*criteria),
+        )
+        .all()
+    )
+    return sorted({r.email for r in rows if r.email})
+
+
+def send_alert_event_emails(db: Session, rule: models.AlertRule, event: models.AlertEvent) -> int:
+    """Send one email per verified recipient for a triggered alert event. Returns delivered count."""
+    try:
+        recipients = resolve_alert_recipient_emails(db, rule.tenant_id, event.delivered_to_json)
+    except Exception:
+        logger.warning("Failed to resolve alert recipients (event_id=%s)", event.id, exc_info=True)
+        return 0
+    if not recipients:
+        return 0
+
+    subject = f"[DataSpeakAI] {event.severity.upper()} alert: {rule.name}"
+    lines = [
+        f"Your KPI alert '{rule.name}' was triggered at {event.created_at.isoformat() if event.created_at else 'now'} UTC.",
+        "",
+        f"Summary: {event.summary}",
+    ]
+    evidence = event.evidence_json or {}
+    if evidence.get("observed_value") is not None:
+        lines.append(f"Observed value: {evidence.get('observed_value')}")
+    if evidence.get("baseline_value") is not None:
+        lines.append(f"Baseline / threshold: {evidence.get('baseline_value')}")
+    lines += ["", "Sign in to DataSpeakAI to acknowledge, mute, or investigate this alert."]
+    text_body = "\n".join(lines)
+
+    delivered = 0
+    for email in recipients:
+        try:
+            if email_service.send_email(to=email, subject=subject, text_body=text_body):
+                delivered += 1
+        except Exception:
+            logger.warning("Alert email delivery failed (event_id=%s)", event.id, exc_info=True)
+    return delivered
+
+
+# ---------------------------------------------------------------------------
+# FE-0.1-B-T01: Celery Beat dispatcher for active KPI alert rules
+# ---------------------------------------------------------------------------
+
+ALERT_CADENCE_INTERVALS = {
+    "hourly": timedelta(hours=1),
+    "daily": timedelta(days=1),
+    "weekly": timedelta(days=7),
+}
+
+
+def _is_rule_due(rule: models.AlertRule, now: datetime) -> bool:
+    if rule.last_evaluated_at is None:
+        return True
+    interval = ALERT_CADENCE_INTERVALS.get((rule.cadence or "daily").lower(), timedelta(days=1))
+    return rule.last_evaluated_at + interval <= now
+
+
+def dispatch_due_alert_rules(db: Session, now: Optional[datetime] = None) -> Dict[str, int]:
+    """
+    Evaluate active alert rules whose cadence window has elapsed.
+
+    Only rules bound to a live metric source (connection + glossary term or KPI)
+    are polled, and suspended tenants are excluded at query time. One failing
+    rule never blocks the rest of the batch.
+    """
+    now = now or _utc_now()
+    rules = (
+        db.query(models.AlertRule)
+        .join(models.Tenant, models.Tenant.id == models.AlertRule.tenant_id)
+        .filter(
+            models.AlertRule.status.in_(("active", "muted")),
+            models.AlertRule.connection_id != None,  # noqa: E711
+            or_(models.AlertRule.glossary_term_id != None, models.AlertRule.kpi_id != None),  # noqa: E711
+            models.Tenant.status != "suspended",
+        )
+        .all()
+    )
+    evaluated = 0
+    failed = 0
+    for rule in rules:
+        if not _is_rule_due(rule, now):
+            continue
+        try:
+            evaluate_alert_rule(db, rule)
+            evaluated += 1
+        except Exception:
+            failed += 1
+            db.rollback()
+            logger.exception("Scheduled alert evaluation failed (rule_id=%s)", rule.id)
+    return {"candidates": len(rules), "evaluated": evaluated, "failed": failed}
+
+
+@celery_app.task
+def dispatch_due_alert_evaluations():
+    db = SessionLocal()
+    try:
+        return dispatch_due_alert_rules(db)
+    finally:
+        db.close()

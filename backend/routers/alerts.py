@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 import models
 import schemas
 from database import get_db
-from dependencies import get_current_user
+from dependencies import TENANT_SUSPENDED_DETAIL, get_current_user
 from services.alert_service import evaluate_alert_rule
 
 router = APIRouter(prefix="/api/alerts", tags=["alerts"])
@@ -105,6 +105,8 @@ def evaluate_rule_endpoint(
         source_error=payload.source_error,
         preview_only=preview,
     )
+    if result.get("skipped_reason") == "tenant_suspended":
+        raise HTTPException(status_code=403, detail=dict(TENANT_SUSPENDED_DETAIL))
     run = result["run"]
     event = result["event"]
     return {

@@ -1,3 +1,5 @@
+from typing import Optional
+
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
@@ -8,6 +10,39 @@ import models
 import auth
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="api/auth/login")
+
+TENANT_SUSPENDED_DETAIL = {
+    "code": "TENANT_SUSPENDED",
+    "detail": "Organization account is suspended. Contact platform support.",
+}
+
+
+def is_tenant_suspended(db: Session, tenant_id: Optional[int]) -> bool:
+    """Return True when the tenant exists and is marked suspended (FE-0.1-A-T02)."""
+    if tenant_id is None:
+        return False
+    status_value = (
+        db.query(models.Tenant.status)
+        .filter(models.Tenant.id == tenant_id)
+        .scalar()
+    )
+    return status_value == "suspended"
+
+
+def assert_tenant_active(db: Session, tenant_id: Optional[int]) -> None:
+    """
+    Hard kill-switch for suspended tenants (FE-0.1-A-T02).
+
+    Raises ``403`` with ``{"code": "TENANT_SUSPENDED"}`` when the tenant is
+    suspended. A missing tenant id (e.g. a platform operator without a tenant)
+    is not blocked here; callers decide platform-admin bypass explicitly.
+    """
+    if is_tenant_suspended(db, tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=dict(TENANT_SUSPENDED_DETAIL),
+        )
+
 
 def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
     credentials_exception = HTTPException(
@@ -43,6 +78,11 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
             detail="Session has been revoked. Please log in again.",
             headers={"WWW-Authenticate": "Bearer"},
         )
+
+    # FE-0.1-A-T02: Suspended tenant kill-switch. Platform superadmins are never
+    # locked out so they can manage and reactivate tenants via /api/admin/*.
+    if not getattr(user, "is_platform_admin", False):
+        assert_tenant_active(db, getattr(user, "tenant_id", None))
 
     return user
 
@@ -147,6 +187,8 @@ def get_authenticated_api_key(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or revoked API key"
         )
+    # FE-0.1-A-T02: Suspended tenant API keys are rejected before usage is recorded.
+    assert_tenant_active(db, api_key.tenant_id)
     api_key.total_requests = (api_key.total_requests or 0) + 1
     api_key.last_used_at = models.utc_now()
     db.commit()
@@ -157,6 +199,9 @@ from auth import get_accessible_databases, resolve_accessible_database
 
 __all__ = [
     "oauth2_scheme",
+    "TENANT_SUSPENDED_DETAIL",
+    "is_tenant_suspended",
+    "assert_tenant_active",
     "get_current_user",
     "get_current_admin_user",
     "require_tenant_admin",

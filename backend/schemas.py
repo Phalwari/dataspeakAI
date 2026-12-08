@@ -2599,3 +2599,84 @@ class TenantLLMTestResponse(BaseModel):
     model: Optional[str] = None
     latency_ms: float = 0.0
     error_category: Optional[str] = None
+
+
+# ==========================================
+# FE-0.1-A-T01: Platform Governance & Knowledge Gap Contracts
+# ==========================================
+
+TenantStatus = Literal["active", "suspended"]
+
+
+class TenantGovernanceStatus(BaseModel):
+    tenant_id: int
+    status: TenantStatus = "active"
+    suspended_at: Optional[datetime] = None
+    suspended_reason: Optional[str] = None
+
+
+class TenantQuotaOverrideUpsert(BaseModel):
+    monthly_query_limit: Optional[int] = Field(default=None, ge=0)
+    monthly_voice_minutes_limit: Optional[int] = Field(default=None, ge=0)
+    max_databases: Optional[int] = Field(default=None, ge=0)
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, v: str) -> str:
+        if not v or not v.strip():
+            raise ValueError("A non-empty operator reason is required")
+        return v.strip()
+
+
+class TenantQuotaOverrideResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    monthly_query_limit: Optional[int] = None
+    monthly_voice_minutes_limit: Optional[int] = None
+    max_databases: Optional[int] = None
+    reason: str
+    updated_by_user_id: Optional[int] = None
+    updated_at: Optional[datetime] = None
+
+
+class PlatformAuditLogResponse(BaseModel):
+    """Operator accountability record. Carries no tenant content fields by design."""
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    actor_user_id: Optional[int] = None
+    actor_email: Optional[str] = None
+    action: str
+    target_tenant_id: Optional[int] = None
+    target_resource: Optional[str] = None
+    reason: str
+    metadata_json: Optional[Dict[str, Any]] = None
+    created_at: Optional[datetime] = None
+
+
+KnowledgeGapChannel = Literal["dashboard", "widget", "voice"]
+KnowledgeGapReason = Literal["abstained", "unsupported", "unverified", "escalated_to_human"]
+KnowledgeGapVisibility = Literal["internal", "public"]
+KnowledgeGapStatus = Literal["open", "resolved", "dismissed"]
+
+
+class KnowledgeGapResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    normalized_hash: str
+    scrubbed_question: str
+    source_channel: KnowledgeGapChannel
+    capture_reason: KnowledgeGapReason
+    visibility: KnowledgeGapVisibility
+    occurrence_count: int
+    status: KnowledgeGapStatus
+    curated_answer: Optional[str] = None
+    resolved_document_id: Optional[int] = None
+    resolved_by_user_id: Optional[int] = None
+    last_seen_at: Optional[datetime] = None
+    resolved_at: Optional[datetime] = None

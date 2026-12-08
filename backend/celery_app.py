@@ -1,4 +1,5 @@
 from celery import Celery
+from celery.schedules import crontab
 import os
 import ssl
 from typing import Any, Dict, Optional
@@ -24,7 +25,7 @@ celery_app = Celery(
     "dataspeak",
     broker=_broker_url,
     backend=_result_backend,
-    include=["ingestion.task_queue", "services.analysis_scheduler"],
+    include=["ingestion.task_queue", "services.analysis_scheduler", "services.alert_service"],
 )
 
 _conf_updates: Dict[str, Any] = {
@@ -42,6 +43,22 @@ _conf_updates: Dict[str, Any] = {
     "task_max_retries": 3,
     "broker_transport_options": {
         "visibility_timeout": int(os.getenv("CELERY_VISIBILITY_TIMEOUT", "1200")),
+    },
+    # FE-0.1-B-T01: Periodic dispatchers (run with `celery -A celery_app beat`).
+    # Dispatchers skip suspended tenants and are idempotent per schedule slot.
+    "beat_schedule": {
+        "dispatch-due-analysis-schedules": {
+            "task": "services.analysis_scheduler.dispatch_due_analysis_schedules",
+            "schedule": float(os.getenv("BEAT_ANALYSIS_POLL_SECONDS", "60")),
+        },
+        "dispatch-due-alert-evaluations": {
+            "task": "services.alert_service.dispatch_due_alert_evaluations",
+            "schedule": float(os.getenv("BEAT_ALERT_POLL_SECONDS", "300")),
+        },
+        "cleanup-expired-analysis-runs": {
+            "task": "services.analysis_scheduler.cleanup_expired_analysis_runs",
+            "schedule": crontab(hour=3, minute=15),
+        },
     },
 }
 

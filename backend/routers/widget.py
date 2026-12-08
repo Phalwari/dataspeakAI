@@ -12,6 +12,7 @@ from typing import Optional, List, Dict, Any
 import ipaddress
 import models, schemas
 from database import get_db
+from dependencies import assert_tenant_active
 from services.widget_session_service import (
     extract_request_origin,
     is_origin_allowed,
@@ -213,6 +214,9 @@ def create_widget_session(
             detail="Origin not permitted for this widget key"
         )
 
+    # FE-0.1-A-T02: Suspended tenants cannot mint new widget sessions.
+    assert_tenant_active(db, widget_key.tenant_id)
+
     visitor_id = session_req.visitor_id.strip() if (session_req.visitor_id and len(session_req.visitor_id.strip()) >= 8) else secrets.token_hex(16)
     conv = None
 
@@ -381,6 +385,8 @@ def process_widget_chat(
     claims = verify_widget_session_token(token, expected_origin=origin)
 
     tenant_id = claims["tenant_id"]
+    # FE-0.1-A-T02: Already-issued session tokens stop working the moment a tenant is suspended.
+    assert_tenant_active(db, tenant_id)
     public_key = claims["public_key"]
     session_conv_id = claims["conversation_id"]
 
