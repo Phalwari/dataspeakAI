@@ -143,7 +143,7 @@ export function SettingsPage() {
             "Authorization": `Bearer ${token}`
           }
         });
-        if response.ok) {
+        if (response.ok) {
           const data = await response.json();
           setTenantName(data.name || "");
           setWebsite(data.website || "");
