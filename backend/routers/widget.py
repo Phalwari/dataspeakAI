@@ -3,6 +3,7 @@ import re
 import time
 import json
 import uuid
+from services.knowledge_gap_service import schedule_gap_capture
 import requests
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse, HTMLResponse
@@ -1100,6 +1101,16 @@ def process_widget_chat(
                 conv.updated_at = datetime.now(timezone.utc)
                 db.commit()
                 db.refresh(assistant_msg)
+                # FE-2: capture knowledge gaps off the request path (never affects the answer)
+                schedule_gap_capture(
+                    tenant_id=tenant_id,
+                    question=user_query,
+                    source_channel="widget",
+                    abstained=bool(trace_builder.abstained),
+                    grounding_status=(grounding_data or {}).get("status"),
+                    had_rag_evidence=bool(rag_hits),
+                    bind=db.get_bind(),
+                )
                 _safe_settle(
                     "completed",
                     1,
@@ -1276,6 +1287,16 @@ def process_widget_chat(
         conv.updated_at = datetime.now(timezone.utc)
         db.commit()
         db.refresh(assistant_msg)
+        # FE-2: capture knowledge gaps off the request path (never affects the answer)
+        schedule_gap_capture(
+            tenant_id=tenant_id,
+            question=user_query,
+            source_channel="widget",
+            abstained=bool(trace_builder.abstained),
+            grounding_status=(grounding_data or {}).get("status"),
+            had_rag_evidence=bool(rag_hits),
+            bind=db.get_bind(),
+        )
         _safe_settle(
             "completed",
             1,

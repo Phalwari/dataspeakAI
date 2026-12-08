@@ -202,6 +202,10 @@ def create_widget_key(
         allowed_tables=key_data.allowed_tables or []
     )
     db.add(new_key)
+    db.flush()
+    # FE-2: curated public answers (managed public FAQ) reach every widget key.
+    from services.knowledge_gap_service import bind_public_faq_to_widget_key
+    bind_public_faq_to_widget_key(db, new_key)
     db.commit()
     db.refresh(new_key)
     return new_key
@@ -399,11 +403,19 @@ def assign_widget_key_documents(
     ).all()
     valid_doc_ids = {d[0] for d in tenant_docs}
 
+    from services.knowledge_gap_service import is_managed_internal_faq
+
     for doc_id in target_ids:
         if doc_id not in valid_doc_ids:
             raise HTTPException(
                 status_code=400,
                 detail=f"Document ID {doc_id} does not belong to your tenant or does not exist"
+            )
+        # FE-2: internal-only curated answers must never reach the public widget.
+        if is_managed_internal_faq(db, current_user.tenant_id, doc_id):
+            raise HTTPException(
+                status_code=400,
+                detail="The internal FAQ holds internal-only answers and cannot be published to a widget"
             )
         existing = db.query(models.WidgetKeyDocument).filter(
             models.WidgetKeyDocument.widget_key_id == key_id,

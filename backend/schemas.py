@@ -2829,3 +2829,33 @@ class KnowledgeGapResponse(BaseModel):
     resolved_by_user_id: Optional[int] = None
     last_seen_at: Optional[datetime] = None
     resolved_at: Optional[datetime] = None
+
+
+class KnowledgeGapListResponse(BaseModel):
+    items: List[KnowledgeGapResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+class KnowledgeGapResolveRequest(BaseModel):
+    answer_markdown: str = Field(..., min_length=1, max_length=20000)
+    visibility: KnowledgeGapVisibility
+    question_override: Optional[str] = Field(default=None, max_length=2000)
+
+    @field_validator("answer_markdown")
+    @classmethod
+    def _answer_not_blank(cls, value: str) -> str:
+        if not value or not value.strip():
+            raise ValueError("answer_markdown must not be blank")
+        return value
+
+
+class KnowledgeGapVisibilityUpdate(BaseModel):
+    visibility: KnowledgeGapVisibility
+
+
+class KnowledgeGapResolveResponse(BaseModel):
+    gap: KnowledgeGapResponse
+    document_id: int
+    index_status: str

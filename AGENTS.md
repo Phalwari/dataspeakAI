@@ -183,11 +183,11 @@ backend/
 ├── dependencies.py                    # get_current_user & get_current_admin_user dependencies
 ├── requirements.txt                   # Backend Python dependencies (+ requirements.lock)
 ├── migrations/                        # Alembic migrations (001..024, head: 024_platform_governance_and_knowledge_gaps)
-├── routers/                           # 27 API routers (admin, alerts, analyses, analytics, api_keys, billing,
+├── routers/                           # 28 API routers (admin, alerts, analyses, analytics, api_keys, billing,
 │                                      # chat, chatbot_config, connections, databases, documents,
 │                                      # enterprise_identity, erd, evaluations, evidence, feedback,
-│                                      # file_insights, files, glossary, insights, joins, monitoring,
-│                                      # query, tenants, usage, users, widget)
+│                                      # file_insights, files, glossary, insights, joins, knowledge_gaps,
+│                                      # monitoring, query, tenants, usage, users, widget)
 └── services/
     ├── insights/                      # Deterministic Insights Planner V2 (catalog, profiler, roles, compiler, runner)
     ├── llm_generation_service.py      # LLMGateway, multi-key rotation & cooldown fallback
@@ -341,6 +341,15 @@ backend/
 * **Privacy boundary:** Admin responses carry counts, limits, spend and masked key suffixes only. `tests/test_fe1_superadmin_console.py::test_fe1_privacy_*` scans response bodies; extend it when adding a route.
 * **Quota overrides:** `TenantQuotaOverride` is enforced only where a value is set: `assert_query_quota_available()` (`429 QUERY_QUOTA_EXCEEDED`, counts current-month `QueryLog` rows) guards `/api/chat`, `/api/query` and both widget chat routes; `assert_database_capacity()` (`403 DATABASE_LIMIT_EXCEEDED`) guards `POST /api/databases`. New query-executing entry points must call `assert_query_quota_available()`.
 * **Frontend:** `src/app/pages/admin/adminConsole.ts` owns request building (`buildAdminActionRequest` returns `null` for invalid input; the UI never sends what it rejects). Admin UI uses semantic theme tokens only — no `bg-gray-*`/`bg-white`/`text-gray-*`/`border-gray-*`.
+
+### 4.14 FE-2 Knowledge Gap Loop Contract
+
+* **Capture:** `backend/services/knowledge_gap_service.py` owns capture. `capture_knowledge_gap()` runs `mask_pii_text()` **before** the question is normalised (lowercase, punctuation stripped, whitespace collapsed), hashed (`sha256`) or stored, and upserts on `(tenant_id, normalized_hash)` (`occurrence_count += 1`; a `resolved` row reopens, a `dismissed` row stays dismissed). It never raises and logs only the exception class, never question text.
+* **Hooks:** `schedule_gap_capture()` is called right after the assistant `Message` commit in chat (sync, stream, hybrid stream) and widget (sync, stream). It captures only knowledge abstentions (`trace_builder.abstained`) or `unsupported`/`unverified` grounding on answers that retrieved RAG evidence. Guardrail refusals use a separate trace and are never captured. Capture runs in a fresh session bound to the request's engine (`bind=db.get_bind()`), off the answer path. `KNOWLEDGE_GAP_AUTOCAPTURE_ENABLED=false` disables capture; triage stays available. Channel decides the default visibility: `widget`/`voice` → `public`, `dashboard` → `internal`.
+* **API:** `backend/routers/knowledge_gaps.py` (`/api/knowledge-gaps`): reads use `get_current_user`; `dismiss`, `PATCH visibility` and `resolve` use `require_source_manager`. A cross-tenant id returns `404`; acting on a non-open gap returns `409`.
+* **Resolve → FAQ:** `resolve_gap_to_kb()` appends `## <question>` + the answer to the tenant's managed `Verified_Support_FAQ.md` (public) or `Verified_Internal_FAQ.md` (internal) `Document`, under one per-tenant lock that also re-checks the gap is still `open`. A managed FAQ is found via `managed_faq_document()` — it must be referenced by a gap's `resolved_document_id`, so a user-uploaded file with the same name never receives answers. These documents are created directly and **never through `upload_document`**, which auto-binds uploads to every widget key. Public FAQs are bound to every enabled `WidgetKey` via `WidgetKeyDocument`; internal FAQs have all bindings removed (an empty widget allow-list fails closed), and `POST /api/keys/widget/{id}/documents` rejects the managed internal FAQ with `400`. `create_widget_key` binds the managed public FAQ to every new widget key. The FAQ file, bindings and gap resolution commit together; `process_document()` then runs **synchronously** in the request so the next question retrieves the answer, followed by `llm_cache.bump_tenant_doc_epoch()`.
+* **Privacy:** `knowledge_gaps` never holds raw PII: `scrubbed_question` is masked at capture and `curated_answer` stores a masked copy. The FAQ document publishes the staff-written answer as written (it may contain intentional contact details).
+* **Evidence:** `tests/test_fe2_knowledge_gap_loop.py` (`-k capture|hook|api|resolve|e2e|privacy`) and `src/app/pages/dashboard/KnowledgeGapsPanel.test.tsx`.
 
 ## 5. Instructions for AI Agents
 
