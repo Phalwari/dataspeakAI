@@ -339,6 +339,11 @@ async def stream_ml_analysis(
     if not user:
         raise HTTPException(status_code=401, detail="Authentication required for SSE stream")
 
+    # FE-0.1-A-T02: this SSE route decodes its own token, so enforce the kill-switch here too.
+    if not getattr(user, "is_platform_admin", False):
+        from dependencies import assert_tenant_active
+        assert_tenant_active(db, user.tenant_id)
+
     dataset = _get_dataset_with_tenant(db, file_id, user.tenant_id)
 
     async def event_generator():

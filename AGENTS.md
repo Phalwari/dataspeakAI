@@ -64,9 +64,9 @@ All AI agents must strictly adhere to the guidelines, architectural patterns, se
   * Google Gemini API (`gemini-2.5-flash` REST endpoint for OCR and visual chart/diagram comprehension)
 
 ### 2.4 Database Architecture & Model Coverage
-* **Enterprise SQL Schema & Migrations:** Defined in `docs/database/Full_Project_Schemas.sql` and evolved through the linear Alembic migration chain `001`–`022` (head: `022_structured_conversation_context`) in `backend/migrations/versions/`.
-* **Backend ORM Implementation:** Implemented in `backend/models.py` (74 SQLAlchemy ORM models spanning multi-tenant auth/RBAC, OIDC/SCIM identity, database connections & ERD metadata, documents & chunks, conversations & structured context, glossary, evidence, saved analyses, evaluations, KPI alerts, governed joins, schema drift/quality monitoring, usage ledger/quotas, and Stripe billing/budgets).
-* **Architectural Note:** `backend/models.py` and the Alembic `001`–`022` migration chain are the runtime source of truth; additive schema changes must be authored as new Alembic revisions.
+* **Enterprise SQL Schema & Migrations:** Defined in `docs/database/Full_Project_Schemas.sql` and evolved through the linear Alembic migration chain `001`–`024` (head: `024_platform_governance_and_knowledge_gaps`) in `backend/migrations/versions/`.
+* **Backend ORM Implementation:** Implemented in `backend/models.py` (78 SQLAlchemy ORM models spanning multi-tenant auth/RBAC, platform governance (tenant suspension, quota overrides, `PlatformAuditLog`, `KnowledgeGap`), tenant BYOK LLM providers, OIDC/SCIM identity, database connections & ERD metadata, documents & chunks, conversations & structured context, glossary, evidence, saved analyses, evaluations, KPI alerts, governed joins, schema drift/quality monitoring, usage ledger/quotas, and Stripe billing/budgets).
+* **Architectural Note:** `backend/models.py` and the Alembic `001`–`024` migration chain are the runtime source of truth; additive schema changes must be authored as new Alembic revisions.
 
 ---
 
@@ -177,12 +177,12 @@ src/
 backend/
 ├── main.py                            # FastAPI app, CORS configuration, router bindings, SECRET_KEY fail-close
 ├── database.py                        # SQLAlchemy engine, SessionLocal, get_db dependency
-├── models.py                          # 74 SQLAlchemy ORM models
+├── models.py                          # 78 SQLAlchemy ORM models
 ├── schemas.py                         # Pydantic validation schemas
 ├── auth.py                            # Passlib bcrypt hashing, PyJWT tokens & centralized RBAC capabilities
 ├── dependencies.py                    # get_current_user & get_current_admin_user dependencies
 ├── requirements.txt                   # Backend Python dependencies (+ requirements.lock)
-├── migrations/                        # Alembic migrations (001..022, head: 022_structured_conversation_context)
+├── migrations/                        # Alembic migrations (001..024, head: 024_platform_governance_and_knowledge_gaps)
 ├── routers/                           # 26 API routers (alerts, analyses, analytics, api_keys, billing,
 │                                      # chat, chatbot_config, connections, databases, documents,
 │                                      # enterprise_identity, erd, evaluations, evidence, feedback,
@@ -325,6 +325,14 @@ backend/
 * **Ingestion publication:** Propagate processing errors to the task wrapper; retain durable originals for retries. Serialize duplicate document jobs. Dense and sparse indexes must share the same merged generation manifest. Never mutate a published generation or prune a generation that readers may still hold.
 * **Streaming cleanup:** Explicitly close the upstream async generator on cancellation, error, and normal completion; exiting an `async for` alone does not guarantee upstream resource cleanup.
 * **Evidence:** `tests/test_nr2_readiness.py` contains permanent remediation regressions; `tests/test_nr2_workflow_evidence.py` runs 50 synthetic-provider workflows and records optional JSON via `NR2_EVIDENCE_DIR`. Offline checks are not live-provider quality or production recovery evidence. Public database integration checks require `RUN_LIVE_DATABASE_TESTS=1`.
+
+### 4.12 FE-0 Tenant Suspension Kill-Switch & Scheduler Hooks
+
+* **Kill-switch:** `assert_tenant_active(db, tenant_id)` (`backend/dependencies.py`) raises `403 {"code": "TENANT_SUSPENDED"}` when `Tenant.status == "suspended"`. It is enforced in `get_current_user` (platform admins bypass so they can manage/reactivate tenants), `get_authenticated_api_key`, widget `/session` + `process_widget_chat` (covers `/api/widget/chat` and `/api/chat/widget`), and the self-authenticating `file_insights` SSE stream. Any new route that decodes its own JWT or widget token must call it too.
+* **Background jobs:** `execute_scheduled_run` and `evaluate_alert_rule` return early for suspended tenants (no SQL, LLM, events, or email).
+* **Celery Beat:** `celery_app.conf.beat_schedule` polls `dispatch_due_analysis_schedules` (`BEAT_ANALYSIS_POLL_SECONDS`, default 60s), `dispatch_due_alert_evaluations` (`BEAT_ALERT_POLL_SECONDS`, default 300s; only rules bound to a connection + glossary term/KPI), and a daily `cleanup_expired_analysis_runs`. Run with `celery -A celery_app beat` from `backend/`.
+* **Alert email:** Non-preview triggered `AlertEvent`s email verified, active same-tenant recipients via `email_service.send_email`; delivery failures are logged and never roll back event persistence.
+* **Privacy:** `PlatformAuditLog` stores operator metadata only — never tenant chat, SQL rows, document content, or BYOK secrets.
 
 ## 5. Instructions for AI Agents
 

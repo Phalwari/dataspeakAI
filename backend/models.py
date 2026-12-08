@@ -16,6 +16,10 @@ class Tenant(Base):
     address = Column(String, nullable=True)
     plan = Column(String(50), default="Starter")
     created_at = Column(DateTime, default=utc_now)
+    # FE-0.1-A-T01: Platform governance kill-switch state (active | suspended)
+    status = Column(String(24), default="active", server_default="active", nullable=False, index=True)
+    suspended_at = Column(DateTime, nullable=True)
+    suspended_reason = Column(Text, nullable=True)
 
     users = relationship("User", back_populates="tenant")
     settings = relationship("TenantSettings", back_populates="tenant", uselist=False, cascade="all, delete-orphan")
@@ -811,6 +815,67 @@ class AuditLog(Base):
 
     tenant = relationship("Tenant", back_populates="audit_logs")
     user = relationship("User")
+
+
+class TenantQuotaOverride(Base):
+    """Platform-operator quota overrides for a single tenant (FE-0.1-A-T01)."""
+    __tablename__ = "tenant_quota_overrides"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    monthly_query_limit = Column(Integer, nullable=True)
+    monthly_voice_minutes_limit = Column(Integer, nullable=True)
+    max_databases = Column(Integer, nullable=True)
+    reason = Column(Text, nullable=False)
+    updated_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+
+class PlatformAuditLog(Base):
+    """
+    Immutable cross-tenant Superadmin operator audit trail (FE-0.1-A-T01).
+
+    Privacy boundary: stores operator accountability metadata only. It must
+    never carry tenant chat messages, SQL result rows, document content, or
+    BYOK/OAuth secrets. ``target_tenant_id`` is SET NULL so operator records
+    survive tenant purges.
+    """
+    __tablename__ = "platform_audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    actor_email = Column(String(255), nullable=True)
+    action = Column(String(120), nullable=False, index=True)
+    target_tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="SET NULL"), nullable=True, index=True)
+    target_resource = Column(String(255), nullable=True)
+    reason = Column(Text, nullable=False)
+    metadata_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=utc_now, index=True)
+
+
+class KnowledgeGap(Base):
+    """PII-scrubbed, clustered unanswered-question record for the self-improving support loop (FE-0.1-A-T01)."""
+    __tablename__ = "knowledge_gaps"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    normalized_hash = Column(String(64), nullable=False)
+    scrubbed_question = Column(Text, nullable=False)
+    source_channel = Column(String(30), default="dashboard", nullable=False)  # dashboard | widget | voice
+    capture_reason = Column(String(40), nullable=False)  # abstained | unsupported | unverified | escalated_to_human
+    visibility = Column(String(20), default="internal", nullable=False)  # internal | public
+    occurrence_count = Column(Integer, default=1, nullable=False)
+    status = Column(String(20), default="open", nullable=False, index=True)  # open | resolved | dismissed
+    curated_answer = Column(Text, nullable=True)
+    resolved_document_id = Column(Integer, ForeignKey("documents.id", ondelete="SET NULL"), nullable=True)
+    resolved_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    last_seen_at = Column(DateTime, default=utc_now)
+    resolved_at = Column(DateTime, nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "normalized_hash", name="uq_knowledge_gaps_tenant_hash"),
+    )
+
 
 class SystemMetric(Base):
     __tablename__ = "system_metrics"

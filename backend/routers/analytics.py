@@ -2143,7 +2143,7 @@ def get_admin_tenants(
             "queries": query_count,
             "databases": db_count,
             "users_count": users_count,
-            "status": "active",
+            "status": getattr(t, "status", None) or "active",
             "joined": t.created_at.strftime("%b %d, %Y") if t.created_at else "Jan 15, 2026",
             "usage": min(100, max(0, int((query_count / max(1, quota)) * 100)))
         })
