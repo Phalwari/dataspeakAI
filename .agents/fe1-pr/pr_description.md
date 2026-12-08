@@ -149,7 +149,7 @@ While planning, we checked the plan against the current code and corrected sever
   - `forwardRef` overlays in `dialog.tsx`, `alert-dialog.tsx` and `sheet.tsx`.
 - **Dev dependencies**: `jsdom`, `@testing-library/react`, `@testing-library/dom`, `@testing-library/user-event`, and `@testing-library/jest-dom@^6` (v8 requires vitest 5; the repo is on vitest 3). The jsdom environment is per-file (`// @vitest-environment jsdom`), so the existing node-env suites are unchanged.
 - **Tests**: `tests/test_fe1_superadmin_console.py` (25), `src/app/pages/admin/AdminPanel.test.tsx` (19).
-- **`trail check`**: 1 reported conflict at `CHANGELOG.md:22`, a lexical false positive. The phrase "widget key" in the revoke-keys entry matched a learning about `WidgetKey.allowed_tables=[]` filtering in the Mongo query path, which this PR does not touch.
+- **`trail check`**: 2 lexical false positives; see "Note for reviewers" above.
 - **Learnings added**: `.trail/learnings/2026-12-08-operator-quota-overrides-are-enforced-only-waliurehman.md`, which replaces the earlier display-only note kept as the record.
 </details>
 
