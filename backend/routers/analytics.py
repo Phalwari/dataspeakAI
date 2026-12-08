@@ -3,7 +3,7 @@ from fastapi.responses import StreamingResponse
 import csv
 import io
 from sqlalchemy.orm import Session
-from typing import List, Optional, Any, Union, cast
+from typing import Dict, List, Optional, Any, Union, cast
 import models, schemas
 
 import logging
@@ -2121,31 +2121,46 @@ def get_admin_tenants(
         tenants = db.query(models.Tenant).filter(models.Tenant.id == current_user.tenant_id).all()
     else:
         tenants = db.query(models.Tenant).all()
+
+    # FE-1.1-A-T01: grouped aggregates (no per-tenant N+1) and real plan/override limits.
+    from services import platform_admin_service
+
+    tenant_ids = [t.id for t in tenants]
+    counts = platform_admin_service.tenant_resource_counts(db)
+    period_usage = platform_admin_service.period_usage_by_tenant(db, tenant_ids)
+    admin_emails: Dict[int, str] = {}
+    any_emails: Dict[int, str] = {}
+    for tid, email, role in (
+        db.query(models.User.tenant_id, models.User.email, models.User.role)
+        .filter(models.User.tenant_id.in_(tenant_ids))
+        .order_by(models.User.id)
+        .all()
+    ):
+        any_emails.setdefault(tid, email)
+        if role == "Admin":
+            admin_emails.setdefault(tid, email)
+    contact_emails = {**any_emails, **admin_emails}
+
     result = []
     for t in tenants:
-        users_count = db.query(models.User).filter(models.User.tenant_id == t.id).count()
-        db_count = db.query(models.DatabaseConnection).filter(models.DatabaseConnection.tenant_id == t.id).count()
-        query_count = db.query(models.QueryLog).filter(models.QueryLog.tenant_id == t.id).count()
-
-        admin_user = db.query(models.User).filter(
-            models.User.tenant_id == t.id,
-            models.User.role == "Admin"
-        ).first()
-
-        tenant_plan = getattr(t, "plan", None) or "Starter"
-        quota = 500000 if tenant_plan.lower() == "pro" else 50000
-
+        limits = platform_admin_service.effective_limits(db, t.id)
+        usage = period_usage.get(t.id, {"tokens": 0, "billable_units": 0, "cost_usd": 0.0})
+        period_queries = counts["period_queries"].get(t.id, 0)
         result.append({
             "id": t.id,
             "company": t.name,
-            "email": admin_user.email if admin_user else (db.query(models.User.email).filter(models.User.tenant_id == t.id).scalar() or "No users"),
-            "plan": tenant_plan,
-            "queries": query_count,
-            "databases": db_count,
-            "users_count": users_count,
+            "email": contact_emails.get(t.id) or "No users",
+            "plan": limits["plan"] or getattr(t, "plan", None) or "Starter",
+            "queries": counts["queries"].get(t.id, 0),
+            "databases": counts["databases"].get(t.id, 0),
+            "users_count": counts["users"].get(t.id, 0),
             "status": getattr(t, "status", None) or "active",
-            "joined": t.created_at.strftime("%b %d, %Y") if t.created_at else "Jan 15, 2026",
-            "usage": min(100, max(0, int((query_count / max(1, quota)) * 100)))
+            "joined": t.created_at.strftime("%b %d, %Y") if t.created_at else "—",
+            "usage": platform_admin_service.usage_percent(limits, period_queries, usage["billable_units"]),
+            "suspended_at": t.suspended_at,
+            "period_tokens": usage["tokens"],
+            "period_cost_usd": usage["cost_usd"],
+            "quota_source": limits["quota_source"],
         })
 
     return result

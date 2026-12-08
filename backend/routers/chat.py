@@ -18,7 +18,7 @@ import auth
 import models
 import schemas
 from database import get_db
-from dependencies import get_current_user, require_query_executor, require_rag_reader, resolve_accessible_database
+from dependencies import assert_query_quota_available, get_current_user, require_query_executor, require_rag_reader, resolve_accessible_database
 from services.query_router import classify_query_route, auto_select_database
 from services.connection_factory import DatabaseConnectionFactory
 from services.sql_engine import (
@@ -1137,6 +1137,9 @@ def chat_endpoint(
     user_query = req.query.strip()
     if not user_query:
         raise HTTPException(status_code=400, detail="Query cannot be empty")
+
+    # FE-1 follow-up: platform-operator monthly query limit (no-op without an override)
+    assert_query_quota_available(db, tenant_id)
 
     if (
         (req.source_preference or "").strip().lower() == "database"

@@ -93,13 +93,13 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release FE1 — Platform Governance & Self-Improving Support / Phase FE-1 — DataSpeak Team Dashboard (Platform Superadmin Console) (docs/feature_expansion_pathway.md); previous: Phase FE-0 (completed 5/5) |
-| Planning status | **Ready for implementation (0/8 tasks)** — Phase FE-1 mapped (Sprint FE-1.1-A: 4 tasks, Sprint FE-1.1-B: 4 tasks). Phase FE-0 completed & verified (5/5). |
-| Baseline revision / working directory | `main` @ `d24d8ca` + Phase FE-0 (branch `feat/fe-0-governance-foundation`, Alembic head `024_platform_governance_and_knowledge_gaps`) |
+| Selected release / phase | Release FE1 — Platform Governance & Self-Improving Support / Phase FE-2 — Knowledge Gap & Self-Improving Support Loop (docs/feature_expansion_pathway.md §6); previous: Phase FE-1 (completed 8/8), Phase FE-0 (completed 5/5) |
+| Planning status | **Ready for implementation** — Phase FE-2 mapped (7 tasks: Sprint FE-2.1-A 0/3, Sprint FE-2.1-B 0/4) and checked against current code. Phase FE-1 completed & verified (8/8). |
+| Baseline revision / working directory | `main` @ `37cb8bc` (FE-0 merged via PR #71); FE-1 on branch `feat/fe1` (Alembic head `024_platform_governance_and_knowledge_gaps`, unchanged) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `FE-1.1-A-T01` — Real per-tenant status, quota & cost telemetry (also ready in parallel: `FE-1.1-A-T02`, `FE-1.1-B-T01`) |
-| Last update | 2026-12-09 — Phase `FE-0` implemented and verified (5/5, archived); Phase `FE-1` mapped (8 tasks). |
+| First ready task | `FE-2.1-A-T01` — Knowledge gap capture service |
+| Last update | 2026-12-09 — Phase `FE-1` implemented and verified (8/8, archived); Phase `FE-2` mapped. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
@@ -116,177 +116,90 @@ Insert the selected phase's actual milestone, sprint, and task blocks here, befo
 <!-- phase-fe0-plan:end -->
 
 <!-- phase-fe1-plan:start -->
-### Phase FE-1 — DataSpeak Team Dashboard (Platform Superadmin Console)
+### Phase FE-1 — DataSpeak Team Dashboard (Platform Superadmin Console) (COMPLETED & VERIFIED — 8/8)
 - Release: `FE1` — Platform Governance & Self-Improving Support
 - Source: [Feature Expansion Pathway — Section 5](docs/feature_expansion_pathway.md#5-release-fe1--phase-fe-1--dataspeak-team-dashboard-platform-superadmin-console) (`FE-1.1-A`, `FE-1.1-B`); gaps `FE-I02`, `FE-I03`, `FE-I04`.
-- Goal and scope: Turn `AdminPanel.tsx` + `/api/admin/*` into a live, dual-theme Platform Superadmin console: real per-tenant status/quota/cost telemetry, live LLM Gateway health, and audited write controls (suspend/reactivate, quota override, revoke keys, rebuild index) — with a strict zero-content privacy boundary (never tenant chat messages, SQL rows, document text, or BYOK/OAuth secrets).
-- Planning status: `Ready for implementation`
-- Baseline: Phase `FE-0` complete on branch `feat/fe-0-governance-foundation` (Alembic head `024_platform_governance_and_knowledge_gaps`, 2026-12-09). Verified: `backend/routers/admin.py` does not exist; `AdminPanel.tsx` (617 lines) renders hardcoded `systemMetrics` under `"Simulated Resource Telemetry"` (L96, L387) with 39 light-only `bg-gray-*`/`bg-white`/`text-gray-*` classes; no `AdminPanel.test.tsx`; existing read routes `GET /api/admin/stats`, `/api/admin/tenants`, `/api/admin/system-health` (`analytics.py` L2165–L2167) and `GET /api/system/llm-metrics` (`main.py` L377).
-- Owner / reviewer: Unassigned (claim before implementation) / Unassigned
-- Brought-forward prerequisites: None. Consumes archived `FE-0.1-A-T01` (`Tenant.status`, `TenantQuotaOverride`, `PlatformAuditLog`) and `FE-0.1-A-T02` (`assert_tenant_active`, platform-admin bypass).
-- Exit criteria: Every new `/api/admin/*` endpoint rejects tenant `"Admin"` users with `403` (via `get_current_admin_user`); every mutation requires a non-empty `reason` and writes exactly one `PlatformAuditLog` row in the same transaction; no admin response contains tenant chat/SQL/document/secret content; `AdminPanel.tsx` contains zero `"Simulated"` telemetry and uses only semantic theme tokens; `tests/test_fe1_superadmin_console.py`, `npx.cmd vitest run src/app/pages/admin/AdminPanel.test.tsx`, `cmd.exe /c "npm run build"` pass.
-- Progress summary: `Milestone FE-1.1`: `0/8` completed (`Sprint FE-1.1-A`: `0/4`; `Sprint FE-1.1-B`: `0/4`).
-
-#### Milestone FE-1.1 — Superadmin Telemetry, Write Controls & Dual-Theme Console
-- Outcome: Platform operators see real tenant health, usage cost, and LLM provider status, and can safely suspend/reactivate tenants, override quotas, revoke keys, and rebuild indexes with an immutable audit trail.
-
-##### Sprint FE-1.1-A — Superadmin Telemetry & Governance Write APIs
-- Prerequisites: `FE-0.1-A-T01`, `FE-0.1-A-T02` (archived, verified 2026-12-09).
-- Exit checks: `tests/test_fe1_superadmin_console.py` passes; `tests/test_nr1_platform_admin.py` still passes (tenant Admin on `GET /api/admin/tenants` keeps seeing only its own tenant).
-
-- [ ] **FE-1.1-A-T01 — Real per-tenant status, quota & cost telemetry (`GET /api/admin/tenants`, `GET /api/admin/tenants/{id}`)**
-  - Priority / state: `P1` / `Ready`
-  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
-  - Depends on: `FE-0.1-A-T01`
-  - Dependency evidence: `Tenant.status`, `TenantQuotaOverride` in `backend/models.py` (migration `024`).
-  - Blocks: `FE-1.1-A-T03`, `FE-1.1-B-T02`, `FE-1.1-B-T03`
-  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-A-T01`; gap `FE-I03`
-  - Problem and expected outcome: `get_admin_tenants` (`analytics.py` ~L2111) uses static `500000`/`50000` quotas and query counts as "usage"; there is no per-tenant detail endpoint. Return real status, effective limits, and current-period cost.
-  - Target files / shared ownership: `backend/routers/analytics.py`, new `backend/routers/admin.py`, `backend/schemas.py`, `backend/main.py` (router registration), `backend/services/usage_ledger_service.py` (read-only reuse)
-  - Implementation:
-    1. Replace static quotas in `get_admin_tenants` with `usage_ledger_service.get_tenant_plan_limits()` overlaid by `TenantQuotaOverride`; add `suspended_at`, current billing-period `UsageLedgerEntry` token sum and `operational_cost_usd` to `AdminTenantItem` (additive fields only).
-    2. Create `backend/routers/admin.py` (`prefix="/api/admin"`, every route `Depends(get_current_admin_user)`) with `GET /tenants/{tenant_id}` returning status, plan/override limits, period usage & cost, and counts of users, database connections, documents, widget keys, API keys.
-    3. Register the router in `backend/main.py` without shadowing existing `/api/admin/stats|tenants|system-health` routes.
-  - Acceptance criteria: Detail endpoint returns counts/aggregates only (no message text, SQL, document content, encrypted keys); `404` for unknown tenant; tenant `"Admin"` gets `403` on the detail route and still sees only its own tenant on the list route.
-  - Verification: `python -m pytest tests/test_fe1_superadmin_console.py -k telemetry tests/test_nr1_platform_admin.py -q`
-  - Migration / rollout / recovery: No migration; additive response fields.
-  - Blocker / next action: None — Ready to claim.
-  - Evidence / handoff: Pending implementation.
-
-- [ ] **FE-1.1-A-T02 — Live LLM Gateway & cost analytics API (`GET /api/admin/llm-telemetry`)**
-  - Priority / state: `P1` / `Ready`
-  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
-  - Depends on: None (uses existing `llm_metrics` and `UsageLedgerEntry`)
-  - Dependency evidence: `backend/services/llm_metrics.py` `get_summary()` (L162: P95 latency/TTFT, per-key `in_cooldown`/`cooldown_remaining_sec`), `_requests_by_tier` (L24); `UsageLedgerEntry.operational_cost_usd`.
-  - Blocks: `FE-1.1-B-T02`
-  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-A-T02`; gap `FE-I03`; supersedes the UI's use of `GET /api/system/llm-metrics` (keep that route for compatibility).
-  - Problem and expected outcome: The console has no combined view of provider health and spend. Expose one admin-only payload.
-  - Target files / shared ownership: `backend/routers/admin.py`, `backend/schemas.py`, `backend/services/llm_metrics.py` (read-only unless `requests_by_tier` needs exposing in `get_summary()`)
-  - Implementation:
-    1. Add `GET /api/admin/llm-telemetry` returning `llm_metrics.get_summary()` (masked keys + cooldowns, P50/P95 latency, error rate, `requests_by_tier`) plus a 30-day daily series of `UsageLedgerEntry` tokens and `operational_cost_usd` (bound date filter; aggregate with SQLAlchemy `func`, no raw SQL strings).
-    2. Define a `LlmTelemetryResponse` Pydantic schema; never return unmasked keys.
-  - Acceptance criteria: `401` unauthenticated, `403` tenant Admin, `200` platform admin; keys appear only in masked form; daily series has one entry per day for 30 days (zero-filled).
-  - Verification: `python -m pytest tests/test_fe1_superadmin_console.py -k llm -q`
-  - Migration / rollout / recovery: No migration.
-  - Blocker / next action: None — Ready to claim.
-  - Evidence / handoff: Pending implementation.
-
-- [ ] **FE-1.1-A-T03 — Audited superadmin write controls (suspend, reactivate, quota override, revoke keys, rebuild index)**
-  - Priority / state: `P0` / `Blocked` (waiting on `FE-1.1-A-T01` for `admin.py`)
-  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
-  - Depends on: `FE-1.1-A-T01`, `FE-0.1-A-T02`
-  - Dependency evidence: `admin.py` router (`FE-1.1-A-T01`); `assert_tenant_active` + platform-admin bypass (`FE-0.1-A-T02`); `PlatformAuditLog` (`FE-0.1-A-T01`).
-  - Blocks: `FE-1.1-A-T04`, `FE-1.1-B-T03`
-  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-A-T03`; gaps `FE-I02`, `FE-I04`; runtime flag `SUPERADMIN_WRITE_ACTIONS_ENABLED` (pathway §12.2)
-  - Problem and expected outcome: Suspension exists only as a DB column; operators have no audited way to act. Add write endpoints that each require a reason and log atomically.
-  - Target files / shared ownership: `backend/routers/admin.py`, `backend/schemas.py`, `backend/routers/documents.py` / `backend/ingestion/task_queue.py` (reuse `reindex_document_task`), `backend/services/llm_cache_service.py` (reuse `bump_tenant_doc_epoch`)
-  - Implementation:
-    1. `POST /api/admin/tenants/{id}/suspend` and `/reactivate` (set `status`, `suspended_at`, `suspended_reason`; idempotent; refuse to suspend a tenant that owns the acting platform admin).
-    2. `PUT /api/admin/tenants/{id}/quota-override` (upsert `TenantQuotaOverride` via existing `TenantQuotaOverrideUpsert` schema).
-    3. `POST /api/admin/tenants/{id}/revoke-keys` (set every `ApiKey.status="revoked"` and `WidgetKey.enabled=False` for the tenant; return counts).
-    4. `POST /api/admin/tenants/{id}/rebuild-index` (enqueue `reindex_document_task` per tenant document and bump `doc_epoch`; return queued count).
-    5. Every mutation takes a body with non-empty `reason`, writes one `PlatformAuditLog` (`actor_user_id`, `actor_email`, `action`, `target_tenant_id`, `target_resource`, `reason`, `metadata_json` with counts/previous values only) in the same commit, and returns `403` when `SUPERADMIN_WRITE_ACTIONS_ENABLED=false`.
-  - Acceptance criteria: Missing/blank reason → `422` and no state change; each successful call creates exactly one audit row; suspended tenant immediately receives `403 TENANT_SUSPENDED` on JWT/API-key/widget calls; reactivation restores access; tenant Admin → `403`.
-  - Verification: `python -m pytest tests/test_fe1_superadmin_console.py tests/test_fe0_governance_foundation.py -q`
-  - Migration / rollout / recovery: No migration; `SUPERADMIN_WRITE_ACTIONS_ENABLED=false` disables mutations while keeping read telemetry.
-  - Blocker / next action: Blocked on `FE-1.1-A-T01`.
-  - Evidence / handoff: Pending implementation.
-
-- [ ] **FE-1.1-A-T04 — Audit log API and superadmin console test suite**
-  - Priority / state: `P1` / `Blocked` (waiting on `FE-1.1-A-T03`)
-  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
-  - Depends on: `FE-1.1-A-T01`, `FE-1.1-A-T02`, `FE-1.1-A-T03`
-  - Dependency evidence: Admin read/write endpoints from `FE-1.1-A-T01`..`T03`.
-  - Blocks: `FE-1.1-B-T03`, `FE-1.1-B-T04`
-  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-A-T04`; release gate "Superadmin Authority & Privacy Boundary" (pathway §10)
-  - Problem and expected outcome: Operators need to review who did what; the release gate needs automated proof of RBAC, reason enforcement, and privacy.
-  - Target files / shared ownership: `backend/routers/admin.py`, `backend/schemas.py`, new `tests/test_fe1_superadmin_console.py`
-  - Implementation:
-    1. `GET /api/admin/audit-logs` — paginated (`limit` ≤ 200, `offset`), filters `action`, `target_tenant_id`, newest first, `PlatformAuditLogResponse` items.
-    2. Create `tests/test_fe1_superadmin_console.py`: tenant-Admin `403` on every `/api/admin/*` route added in FE-1; blank-reason `422`; one audit row per mutation; revoke-keys disables API + widget keys; suspend → `TENANT_SUSPENDED` end-to-end → reactivate; response-body scan proving no message/SQL/document/secret fields.
-  - Acceptance criteria: Suite passes `100%`; audit pagination and filters behave as specified.
-  - Verification: `python -m pytest tests/test_fe1_superadmin_console.py tests/test_nr1_platform_admin.py -q`
-  - Migration / rollout / recovery: Not applicable (read-only endpoint + tests).
-  - Blocker / next action: Blocked on `FE-1.1-A-T03`.
-  - Evidence / handoff: Pending implementation.
-
-##### Sprint FE-1.1-B — `AdminPanel.tsx` Direction B Dual-Theme Console Upgrade
-- Prerequisites: `FE-1.1-A-T01`, `FE-1.1-A-T02` (read APIs) for `T02`; `FE-1.1-A-T03`, `FE-1.1-A-T04` (write + audit APIs) for `T03`/`T04`. `FE-1.1-B-T01` has no backend dependency.
-- Exit checks: `grep -n "Simulated" src/app/pages/admin/AdminPanel.tsx` returns nothing; no `bg-gray-*`/`bg-white`/`text-gray-*` remain; `npx.cmd vitest run src/app/pages/admin/AdminPanel.test.tsx` and `cmd.exe /c "npm run build"` pass; manual light/dark visual check.
-
-- [ ] **FE-1.1-B-T01 — Convert `AdminPanel.tsx` to Direction B dual-theme semantic tokens**
-  - Priority / state: `P2` / `Ready`
-  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
-  - Depends on: None
-  - Dependency evidence: Semantic tokens defined in `src/styles/theme.css`.
-  - Blocks: `FE-1.1-B-T02`, `FE-1.1-B-T03`
-  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-B-T01`; gap `FE-I03`; UI Design System rule (pathway §3)
-  - Problem and expected outcome: 39 hardcoded light-only classes make the console unreadable in dark mode.
-  - Target files / shared ownership: `src/app/pages/admin/AdminPanel.tsx`
-  - Implementation:
-    1. Replace `bg-gray-50`/`bg-white`/`text-gray-*`/`border-gray-*` with `bg-background`, `bg-card`, `bg-muted`, `text-foreground`, `text-muted-foreground`, `border-border`.
-    2. Keep layout and behavior unchanged (pure styling refactor).
-  - Acceptance criteria: Zero hardcoded gray/white classes; readable in light and dark themes.
-  - Verification: `cmd.exe /c "npm run build"`; manual light/dark check.
-  - Migration / rollout / recovery: Not applicable (styling only).
-  - Blocker / next action: None — Ready to claim.
-  - Evidence / handoff: Pending implementation.
-
-- [ ] **FE-1.1-B-T02 — Replace simulated telemetry with live LLM gateway and cost panels**
-  - Priority / state: `P1` / `Blocked` (waiting on `FE-1.1-A-T02`, `FE-1.1-B-T01`)
-  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
-  - Depends on: `FE-1.1-A-T01`, `FE-1.1-A-T02`, `FE-1.1-B-T01`
-  - Dependency evidence: `GET /api/admin/llm-telemetry` and enriched `GET /api/admin/tenants`.
-  - Blocks: `FE-1.1-B-T04`
-  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-B-T02`; gap `FE-I03`
-  - Problem and expected outcome: `systemMetrics` (L96) is fake data. Show real provider/key cooldowns, fast-vs-strong tier traffic, P50/P95 latency, error rate, and a 30-day token/USD cost chart.
-  - Target files / shared ownership: `src/app/pages/admin/AdminPanel.tsx` (Recharts, `API_BASE_URL` from `src/app/config/api.ts`)
-  - Implementation:
-    1. Delete `systemMetrics` and the `"Simulated Resource Telemetry"` card.
-    2. Fetch `/api/admin/llm-telemetry`; render provider/key cooldown list, tier traffic, latency/error stat tiles, and daily cost chart; show tenant table status/cost/quota from enriched `/api/admin/tenants`.
-    3. Handle loading, empty, and error states with Sonner toasts (no silent failures).
-  - Acceptance criteria: No simulated data in the file; panels render API values; errors surface a toast.
-  - Verification: `npx.cmd vitest run src/app/pages/admin/AdminPanel.test.tsx`; `cmd.exe /c "npm run build"`
-  - Migration / rollout / recovery: Not applicable.
-  - Blocker / next action: Blocked on `FE-1.1-A-T02`, `FE-1.1-B-T01`.
-  - Evidence / handoff: Pending implementation.
-
-- [ ] **FE-1.1-B-T03 — Tenant drill-down drawer, reason-enforced confirmation modals, and audit log tab**
-  - Priority / state: `P1` / `Blocked` (waiting on `FE-1.1-A-T03`, `FE-1.1-A-T04`, `FE-1.1-B-T01`)
-  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
-  - Depends on: `FE-1.1-A-T01`, `FE-1.1-A-T03`, `FE-1.1-A-T04`, `FE-1.1-B-T01`
-  - Dependency evidence: Detail, write, and audit-log endpoints.
-  - Blocks: `FE-1.1-B-T04`
-  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-B-T03`; gap `FE-I04`
-  - Problem and expected outcome: Operators need UI to act on tenants safely.
-  - Target files / shared ownership: `src/app/pages/admin/AdminPanel.tsx` (may extract `src/app/pages/admin/components/*`), Radix/`ui/` dialog + drawer primitives
-  - Implementation:
-    1. Tenant row → drawer with `GET /api/admin/tenants/{id}` details.
-    2. Confirmation modals for Suspend/Reactivate, Quota Override, Revoke All Keys, Rebuild Index; submit disabled until `reason` is non-blank; success/error toasts; refresh data after success.
-    3. "Audit Log" tab backed by `GET /api/admin/audit-logs` with action/tenant filters and pagination.
-  - Acceptance criteria: No mutation can be sent without a reason; results reflect immediately; audit tab lists the new entry.
-  - Verification: `npx.cmd vitest run src/app/pages/admin/AdminPanel.test.tsx`; `cmd.exe /c "npm run build"`
-  - Migration / rollout / recovery: Not applicable; hide write buttons when the API returns `403` for disabled write actions.
-  - Blocker / next action: Blocked on `FE-1.1-A-T03`, `FE-1.1-A-T04`, `FE-1.1-B-T01`.
-  - Evidence / handoff: Pending implementation.
-
-- [ ] **FE-1.1-B-T04 — `AdminPanel.test.tsx` Vitest regression suite**
-  - Priority / state: `P2` / `Blocked` (waiting on `FE-1.1-B-T02`, `FE-1.1-B-T03`)
-  - Owner / reviewer / last update: Unassigned / Unassigned / `2026-12-09`
-  - Depends on: `FE-1.1-B-T02`, `FE-1.1-B-T03`
-  - Dependency evidence: Live telemetry panels and write modals.
-  - Blocks: None (closes Phase FE-1)
-  - Source / related work: `docs/feature_expansion_pathway.md` `FE-1.1-B-T04`
-  - Problem and expected outcome: No frontend tests cover the admin console.
-  - Target files / shared ownership: new `src/app/pages/admin/AdminPanel.test.tsx`
-  - Implementation:
-    1. Mock `fetch` for `403` (non-admin boundary screen), live telemetry rendering, and Suspend/Quota modal submissions (blank reason blocked; valid reason posts the expected body).
-  - Acceptance criteria: Suite passes; covers the three scenarios above.
-  - Verification: `npx.cmd vitest run src/app/pages/admin/AdminPanel.test.tsx`; `cmd.exe /c "npm test"`; `cmd.exe /c "npm run build"`
-  - Migration / rollout / recovery: Not applicable.
-  - Blocker / next action: Blocked on `FE-1.1-B-T02`, `FE-1.1-B-T03`.
-  - Evidence / handoff: Pending implementation.
+- Branch / baseline: `feat/fe1` from `origin/main` @ `37cb8bc` (PR #71 merged FE-0; Alembic head `024_platform_governance_and_knowledge_gaps`, no new migration).
+- Progress summary: `Milestone FE-1.1`: `8/8` completed (`Sprint FE-1.1-A`: `4/4`; `Sprint FE-1.1-B`: `4/4`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- Exit criteria (MET): every new `/api/admin/*` route returns `401` unauthenticated / `403` tenant Admin; every mutation requires a non-blank `reason` (`422` otherwise) and writes exactly one `PlatformAuditLog` row in the same commit; response-body privacy scan proves no chat/SQL/document/key content; `AdminPanel.tsx` has zero `"Simulated"` and zero `bg-gray-*`/`bg-white`/`text-gray-*`/`border-gray-*`; `tests/test_fe1_superadmin_console.py` 25/25 (incl. 7 quota-enforcement tests); `npx.cmd vitest run src/app/pages/admin/AdminPanel.test.tsx` 19/19; `npm test` 97/97; `npm run build` passes.
+- Verification: full backend suite 1168 passed / 9 skipped / 2 failed — both pre-existing and reproduced on clean `main` (`test_secret_key_fail_close.py::test_auth_fails_closed_in_production_when_secret_missing`: local `backend/.env` supplies `SECRET_KEY`; `test_ce3_hybrid_react.py::test_sse_steps_emits_step_frames_and_persists_trace`: intermittent).
+- Implementation decisions: `TenantQuotaOverride` limits are displayed alongside plan token/billable-unit limits (`quota_source="override"`) and enforced at request time: `monthly_query_limit` counts current-UTC-month `QueryLog` rows and returns `429 {"code":"QUERY_QUOTA_EXCEEDED"}` + `Retry-After` on `/api/chat`, `/api/query`, `/api/widget/chat`, `/api/chat/widget`; `max_databases` returns `403 {"code":"DATABASE_LIMIT_EXCEEDED"}` on `POST /api/databases`; `monthly_voice_minutes_limit` is recorded only (no voice feature yet). Plan-level `max_databases` remains unenforced (unchanged behaviour). Self-suspension of the acting admin's own tenant returns `409`. `SUPERADMIN_WRITE_ACTIONS_ENABLED=false` → `403 {"code":"SUPERADMIN_WRITES_DISABLED"}` on writes; reads stay available.
+- Follow-ups closed (2026-12-09): light/dark visual check of `/admin` passed via Playwright against mocked admin APIs (overview, tenants table, detail sheet, quota/suspend dialogs, audit log; evidence in `.agents/fe1-visual-check/`), which added a chart legend and "No override" labels; operator quota overrides enforced (above; `tests/test_fe1_superadmin_console.py -k quota` 7/7); `DialogOverlay` / `AlertDialogOverlay` / `SheetOverlay` now `forwardRef` (React ref warning removed app-wide). Remaining: optional enforcement of plan-level `max_databases` (behaviour change for all tenants — needs a product decision).
+- Next phase: `FE-2` (Knowledge Gap Loop) — unblocked by `FE-0.1-A`.
 <!-- phase-fe1-plan:end -->
+
+<!-- phase-fe2-plan:start -->
+### Phase FE-2 — Knowledge Gap & Self-Improving Support Loop (READY FOR IMPLEMENTATION — 0/7)
+- Release: `FE1` — Platform Governance & Self-Improving Support
+- Source: [Feature Expansion Pathway — Section 6](docs/feature_expansion_pathway.md#6-release-fe1--phase-fe-2--knowledge-gap--self-improving-support-loop) (`FE-2.1-A`, `FE-2.1-B`); gaps `FE-I05`, `FE-I06`.
+- Outcome: every abstained or unsupported/unverified dashboard, widget (and later voice) answer is PII-scrubbed and clustered into a **Knowledge Gaps** queue in `FeedbackWorkspacePage.tsx`; a source manager resolves a gap in one action into a managed FAQ document that is re-indexed atomically and immediately retrievable.
+- Baseline: branch from `main` after FE-1 merges (Alembic head `024_platform_governance_and_knowledge_gaps`). `KnowledgeGap` model (`backend/models.py:856`, unique `(tenant_id, normalized_hash)`, no `created_at`) and `KnowledgeGapResponse` (`backend/schemas.py:2809`) already exist from `FE-0.1-A-T01`; no service, router or UI exists yet.
+- Phase gate (release): **0% raw PII persisted** in `knowledge_gaps` (emails/SSNs/cards/phones masked before insert) and **100% next-turn retrieval** of a resolved public answer on the widget, with internal-only answers never reachable from the widget.
+- Feature flag: `KNOWLEDGE_GAP_AUTOCAPTURE_ENABLED` (default `true`; does not exist yet — add to `backend/.env.example` in `FE-2.1-A-T02`). Off = no capture; triage/resolve APIs stay available.
+- Verified corrections to the pathway text (2026-12-09 code check):
+  - Free-text scrubbing uses `pii_service.mask_pii_text(text)` (`backend/services/pii_service.py:79`), not `mask_for_display()` (row-oriented, admin reveal path).
+  - Epoch bump is `llm_cache.bump_tenant_doc_epoch(tenant_id)` (`backend/services/llm_cache_service.py:88`); `IndexGenerationManager.build_and_publish_generation()` (`backend/search/generation_manager.py:269`) already calls `TenantIndexCache.invalidate_tenant()` itself.
+  - The column is `visibility` (not `default_visibility`): `widget`/`voice` → `"public"`, `dashboard` → `"internal"`.
+  - `escalated_to_human` has **no runtime signal** today (no human hand-off feature); the reason literal stays reserved and is not hooked in this phase.
+  - `Document` has no `visibility`/`is_public` field; widget exposure is decided only by `WidgetKeyDocument` rows, and `upload_document` auto-binds new uploads to every enabled widget key — the internal FAQ must therefore **not** go through the upload auto-publish path.
+- Progress summary: `Milestone FE-2.1`: `0/7` (`Sprint FE-2.1-A`: `0/3`; `Sprint FE-2.1-B`: `0/4`).
+- First ready task: `FE-2.1-A-T01`.
+
+#### Milestone FE-2.1 — Automated Gap Capture & Closed-Loop Publishing
+
+##### Sprint FE-2.1-A — PII-Safe Knowledge Gap Auto-Capture & Clustering (Owner: AI/Backend; Depends on: `FE-0.1-A` — archived, verified by `tests/test_fe0_governance_foundation.py` 22/22)
+
+- [ ] **FE-2.1-A-T01 — Knowledge gap capture service** · `P1` / `Ready`
+  - Owner: unclaimed. Depends on: `FE-0.1-A-T01` (archived; `KnowledgeGap` table in migration 024). Blocks: `FE-2.1-A-T02`, `FE-2.1-A-T03`, `FE-2.1-B-T01`.
+  - Problem: unanswered questions are lost; nothing records what the knowledge base is missing.
+  - Target files: `backend/services/knowledge_gap_service.py` (new), `backend/schemas.py` (capture/list/resolve schemas), `tests/test_fe2_knowledge_gap_loop.py` (new).
+  - Steps: (1) `capture_knowledge_gap(db, tenant_id, question, source_channel, reason) -> KnowledgeGap | None`; (2) scrub with `mask_pii_text()` **before** anything else touches the text; (3) normalise the scrubbed text (lowercase, strip punctuation, collapse whitespace) and `normalized_hash = sha256(normalized)`; (4) upsert on `(tenant_id, normalized_hash)`: existing row → `occurrence_count += 1`, refresh `last_seen_at`, re-open only if `dismissed` is not set; new row → `visibility` from channel; (5) handle the unique-constraint race with a nested savepoint + retry-as-increment; (6) never raise into the caller — log the error class only, never the question.
+  - Acceptance: two captures of the same question differing only in case/punctuation/PII produce one row with `occurrence_count == 2`; stored `scrubbed_question` contains no raw email/SSN/card/phone; tenants never share rows.
+  - Verification: `python -m pytest tests/test_fe2_knowledge_gap_loop.py -k capture -q`.
+  - Migration/rollout: none (table exists).
+
+- [ ] **FE-2.1-A-T02 — Non-blocking capture hooks in chat and widget** · `P1` / `Blocked` (on `FE-2.1-A-T01`)
+  - Owner: unclaimed. Depends on: `FE-2.1-A-T01`. Blocks: `FE-2.1-B-T04`.
+  - Problem: capture must happen on every answer channel without slowing or breaking answers.
+  - Target files: `backend/routers/chat.py`, `backend/routers/widget.py`, `backend/.env.example`.
+  - Steps: (1) add a helper `should_capture(trace_abstained, grounding_status)` → true when abstained, or status in `{"unsupported", "unverified"}` on a path that retrieved evidence (skip `no_claims`, `supported`, `partially_supported`, and SQL-only answers with no RAG evidence so the queue is not flooded); (2) chat sync: after the assistant `Message` commit (`chat.py` ~:2687, beside the title `background_tasks.add_task`); (3) chat stream: after the commit in `on_stream_complete` (~:2602) and the hybrid completion (~:2485); (4) widget stream: after the commit in `on_stream_complete` (`widget.py` ~:1102); widget sync: after the commit (~:1278); (5) run capture in a fresh `SessionLocal()` via `BackgroundTasks`/`loop.run_in_executor` so the request session and latency are untouched; (6) gate everything on `KNOWLEDGE_GAP_AUTOCAPTURE_ENABLED`; guardrail-blocked turns (abstained at `chat.py:1210` / `widget.py:506`) are **not** captured (they are policy refusals, not knowledge gaps).
+  - Acceptance: an abstained widget turn creates a `source_channel="widget"`, `visibility="public"` gap; an abstained dashboard turn creates `"dashboard"`/`"internal"`; a supported answer creates nothing; flag off creates nothing; a capture failure never changes the HTTP/SSE response.
+  - Verification: `python -m pytest tests/test_fe2_knowledge_gap_loop.py -k hook -q` plus `tests/test_ce4_guardrails.py tests/test_ce0_engine_trace.py` regression.
+  - Migration/rollout: new env flag documented in `backend/.env.example` and AGENTS.md §4.
+
+- [ ] **FE-2.1-A-T03 — Knowledge gap triage API** · `P1` / `Blocked` (on `FE-2.1-A-T01`)
+  - Owner: unclaimed. Depends on: `FE-2.1-A-T01`. Blocks: `FE-2.1-B-T01`, `FE-2.1-B-T03`.
+  - Target files: `backend/routers/knowledge_gaps.py` (new), `backend/main.py` (register router), `backend/schemas.py`.
+  - Steps: `GET /api/knowledge-gaps` (filters `status`, `source_channel`, `visibility`; sort `occurrence_count desc, last_seen_at desc`; `limit`/`offset`; tenant-scoped via `get_current_user`); `POST /api/knowledge-gaps/{id}/dismiss` and `POST /api/knowledge-gaps/{id}/resolve` behind `require_source_manager` (`backend/dependencies.py:151`); cross-tenant ids return `404`; `PATCH` visibility optional.
+  - Acceptance: Viewer role gets `403` on mutations; another tenant's gap id returns `404`; list never includes another tenant's rows.
+  - Verification: `python -m pytest tests/test_fe2_knowledge_gap_loop.py -k api -q`.
+
+##### Sprint FE-2.1-B — Source-Aware "Add to Knowledge Base" & Workspace UI (Owner: AI/Backend & Frontend; Depends on: `FE-2.1-A`)
+
+- [ ] **FE-2.1-B-T01 — Resolve gap into a managed FAQ document** · `P1` / `Blocked` (on `FE-2.1-A-T01`, `FE-2.1-A-T03`)
+  - Owner: unclaimed. Blocks: `FE-2.1-B-T02`, `FE-2.1-B-T04`.
+  - Target files: `backend/services/knowledge_gap_service.py`, `backend/routers/documents.py` (reuse, not fork, `process_document`).
+  - Steps: (1) `resolve_gap_to_kb(db, gap, answer_markdown, visibility, actor)`; (2) locate or create the tenant's managed `Verified_Support_FAQ.md` (public) or `Verified_Internal_FAQ.md` (internal) `Document` by tenant + filename; (3) append a `## <question>` + answer section, store via `storage_service.store_file()` (local or S3); (4) re-run `process_document()` for that document so `IndexGenerationManager.build_and_publish_generation()` publishes one new FAISS+BM25 generation; (5) set gap `status="resolved"`, `curated_answer`, `resolved_document_id`, `resolved_by_user_id`, `resolved_at` in the same commit; (6) serialize concurrent resolves for the same FAQ (per-tenant lock) so appends are never lost.
+  - Acceptance: two resolves produce one FAQ document with both sections; the published generation contains the new chunk; the gap is `resolved`.
+
+- [ ] **FE-2.1-B-T02 — Publish public answers to widgets and invalidate caches** · `P1` / `Blocked` (on `FE-2.1-B-T01`)
+  - Target files: `backend/services/knowledge_gap_service.py`.
+  - Steps: public FAQ → ensure a `WidgetKeyDocument` row for every enabled widget key of the tenant (idempotent); internal FAQ → ensure **no** `WidgetKeyDocument` rows; then `llm_cache.bump_tenant_doc_epoch(tenant_id)` (index cache invalidation is already done by the generation publish).
+  - Acceptance: public answer is retrievable through `retrieve_rag_chunks(..., allowed_document_ids=...)` on the next widget turn; internal answer is not.
+
+- [ ] **FE-2.1-B-T03 — "Knowledge Gaps" tab in the Feedback Workspace** · `P1` / `Blocked` (on `FE-2.1-A-T03`)
+  - Target files: `src/app/pages/dashboard/FeedbackWorkspacePage.tsx`, `src/app/pages/dashboard/knowledgeGaps.ts` (new pure helpers), `src/app/pages/dashboard/FeedbackWorkspacePage.test.tsx`.
+  - Steps: add a 4th tab to the existing custom tab bar (`activeTab` union at :139); list clustered gaps with channel badge (Widget/Voice/Dashboard), hit count, last seen; visibility toggle (`Public Widget & Voice` / `Internal Only`), markdown answer editor, `Add to Knowledge Base` and `Dismiss`; toasts on success/failure; hide mutations for roles without source-manager capability; semantic theme tokens only.
+  - Acceptance: jsdom tests prove resolve sends the expected body and refreshes the list, empty answer keeps the button disabled, dismiss removes the row.
+  - Verification: `npx.cmd vitest run src/app/pages/dashboard/FeedbackWorkspacePage.test.tsx`, `npm test`, `npm run build`.
+
+- [ ] **FE-2.1-B-T04 — End-to-end closed-loop test** · `P1` / `Blocked` (on `FE-2.1-A-T02`, `FE-2.1-B-T02`)
+  - Target files: `tests/test_fe2_knowledge_gap_loop.py`.
+  - Steps: using `mock_llm_gateway` / `monkeypatch` and the widget session flow from `tests/test_ce4_guardrails.py:138`: widget question with an email abstains → one scrubbed gap → repeat → `occurrence_count == 2` → source manager resolves as Public → next widget turn retrieves the FAQ chunk with `grounding_status == "supported"`; same flow resolved as Internal stays unreachable from the widget but is retrievable from dashboard chat.
+  - Acceptance: phase gate (0% raw PII, 100% next-turn retrieval) demonstrated by test; full backend suite shows no new failures.
+
+- Exit criteria: all 7 tasks archived; `tests/test_fe2_knowledge_gap_loop.py` green; privacy assertion scans every `knowledge_gaps` row for raw PII patterns; `npm test` + `npm run build` pass; AGENTS.md gains an FE-2 contract section; `trail check` clean or explained.
+<!-- phase-fe2-plan:end -->
 
 <!-- hotfix-v112-plan:start -->
 ### Hotfix v1.1.2 — Frontend RBAC `currentUser` Hydration (COMPLETED & VERIFIED — 1/1)
@@ -940,6 +853,16 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **FE-1.1-A-T01..T04 & FE-1.1-B-T01..T04 (Phase FE-1 Complete — 8/8)** — Platform Superadmin Console:
+  - [x] **FE-1.1-A-T01** (`backend/services/platform_admin_service.py` (new), `backend/routers/analytics.py`, `backend/routers/admin.py` (new), `backend/schemas.py`, `backend/main.py`): `GET /api/admin/tenants` replaces static 500000/50000 quotas with `get_tenant_plan_limits()` + `TenantQuotaOverride`, adds `suspended_at`, `period_tokens`, `period_cost_usd`, `quota_source` (additive), and replaces the per-tenant N+1 with grouped aggregates; new `GET /api/admin/tenants/{id}` returns status, effective limits, current-period usage/cost, and resource counts only (`404` unknown). [Completed: 2026-12-09 | Claude Code | `pytest tests/test_fe1_superadmin_console.py -k telemetry` 3/3; `tests/test_nr1_platform_admin.py`, `tests/test_fe0_governance_foundation.py`, `tests/test_nr0_regressions.py` 46/46]
+  - [x] **FE-1.1-A-T02** (`backend/routers/admin.py`, `backend/services/platform_admin_service.py`, `backend/schemas.py`): `GET /api/admin/llm-telemetry` → `LlmTelemetryResponse` (P50/P95 latency + TTFT, error rate, `requests_by_tier`/`by_provider`, masked key cooldowns; per-tenant usage dropped) plus a zero-filled 30-day `UsageLedgerEntry` token/`operational_cost_usd` series via SQLAlchemy `func` (no raw SQL). [Completed: 2026-12-09 | Claude Code | `pytest -k llm` 1/1: 30 points, masked keys only, out-of-window entries excluded]
+  - [x] **FE-1.1-A-T03** (`backend/routers/admin.py`, `backend/schemas.py`): `POST suspend|reactivate` (idempotent, `changed` flag, `409` self-suspend), `PUT quota-override` (upsert), `POST revoke-keys` (API keys revoked + widget keys disabled, counts), `POST rebuild-index` (non-processing docs re-queued via Celery or `BackgroundTasks` after commit, `doc_epoch` bumped); `AdminActionRequest` reason validation; one `PlatformAuditLog` per mutation in the same commit with counts/previous values only; `SUPERADMIN_WRITE_ACTIONS_ENABLED` kill-switch. [Completed: 2026-12-09 | Claude Code | `pytest -k write` 11/11 incl. suspend → `TENANT_SUSPENDED` on JWT/API key/widget → reactivate restores]
+  - [x] **FE-1.1-A-T04** (`backend/routers/admin.py`, `tests/test_fe1_superadmin_console.py` (new)): `GET /api/admin/audit-logs` (`limit` 1–200, `offset`, `action` Literal filter, `target_tenant_id`, newest first, `{items,total,limit,offset}`); 19-test suite covering RBAC on every route, reason enforcement, audit cardinality, kill-switch, revoke/rebuild, pagination/filters, and a response-body privacy scan. [Completed: 2026-12-09 | Claude Code | `pytest tests/test_fe1_superadmin_console.py` 19/19]
+  - [x] **FE-1.1-B-T01** (`src/app/pages/admin/AdminPanel.tsx`, `src/app/pages/admin/components/*`): All light-only gray/white classes replaced with semantic tokens (`bg-background`, `bg-card`, `bg-muted`, `text-foreground`, `text-muted-foreground`, `border-border`, `destructive`); charts use `var(--chart-*)`/`var(--border)`; status colours use translucent `emerald`/`amber` with `dark:` variants. [Completed: 2026-12-09 | Claude Code | exit-check grep empty; `tsc --noEmit` clean; `npm run build` passes; manual light/dark check pending]
+  - [x] **FE-1.1-B-T02** (`src/app/pages/admin/AdminPanel.tsx`, `src/app/pages/admin/components/LlmTelemetryPanel.tsx`, `src/app/pages/admin/adminConsole.ts`): Deleted `systemMetrics` and the "Simulated Resource Telemetry" card; live latency/error/spend/key stat tiles, 30-day token & cost chart, tier/provider traffic, masked key cooldown list; tenant table shows status badge, period cost, and quota usage; failed loads toast. [Completed: 2026-12-09 | Claude Code | `AdminPanel.test.tsx` telemetry render cases pass]
+  - [x] **FE-1.1-B-T03** (`src/app/pages/admin/AdminPanel.tsx`, `src/app/pages/admin/components/{TenantDetailSheet,TenantActionDialog,AuditLogTable,TenantStatusBadge}.tsx`, `src/app/components/ui/sheet.tsx` (re-added shadcn primitive on `@radix-ui/react-dialog`)): Overview/Tenants/Audit Log tabs; row → detail sheet; Suspend/Reactivate, Quota Override, Revoke Keys, Rebuild Index dialogs whose submit stays disabled until `buildAdminActionRequest` accepts the reason; refresh tenants/detail/audit after success; write buttons hidden after `SUPERADMIN_WRITES_DISABLED`; audit tab with action/tenant filters and pagination. [Completed: 2026-12-09 | Claude Code | `npm test` 91/91; `npm run build` passes]
+  - [x] **FE-1.1-B-T04** (`src/app/pages/admin/AdminPanel.test.tsx`, `package.json` dev deps `jsdom`, `@testing-library/{react,dom,user-event}`, `@testing-library/jest-dom@^6` (v8 requires vitest 5; repo is on vitest 3), `src/app/components/ui/sheet.tsx` `forwardRef` overlay): Per-file `// @vitest-environment jsdom` suite — 13 helper/static cases plus 6 Testing Library interaction cases: 403 boundary for a tenant Admin and for an admin-API 403, live telemetry with no simulated data, Suspend submit disabled for blank/whitespace/short reasons then POSTs `{reason}` trimmed, Quota override blocks malformed limits then PUTs parsed limits + reason, and write buttons hidden after `SUPERADMIN_WRITES_DISABLED`. [Completed: 2026-12-09 | Claude Code | `vitest run AdminPanel.test.tsx` 19/19; `npm test` 97/97; `tsc --noEmit` clean; `npm run build` passes]
 
 - [x] **FE-0.1-A-T01..T03 & FE-0.1-B-T01..T02 (Phase FE-0 Complete — 5/5)** — Governance Schema Foundation & Thin Scheduler/Alert Hooks:
   - [x] **FE-0.1-A-T01** (`backend/migrations/versions/024_platform_governance_and_knowledge_gaps.py`, `backend/models.py`, `backend/schemas.py`, `backend/scripts/seed_enterprise_tenants.py`, `backend/routers/analytics.py`): Additive `sa.inspect`-guarded migration `024` chained onto `023` adding `tenants.status`/`suspended_at`/`suspended_reason` and tables `tenant_quota_overrides` (CASCADE, unique tenant), `platform_audit_logs` (`target_tenant_id` SET NULL, zero tenant-content columns), `knowledge_gaps` (CASCADE, unique `(tenant_id, normalized_hash)`); ORM models + Pydantic contracts; `_purge_tenant` cleanup; `/api/admin/tenants` reports real status. [Completed: 2026-12-09 | Claude Code | single head `024`; `upgrade head` → `downgrade -1` → `upgrade head` clean on SQLite; `test_fe0_single_alembic_head_is_024`, `test_fe0_migration_024_upgrade_downgrade_roundtrip` pass]

@@ -146,6 +146,96 @@ def get_tenant_plan_limits(db: Session, tenant_id: int) -> Dict[str, Any]:
     return policy
 
 
+# ---------------------------------------------------------------------------
+# Platform-operator quota overrides (FE-1 follow-up)
+#
+# A ``TenantQuotaOverride`` is set by a platform superadmin for one tenant.
+# Only explicit override values are enforced here; plan-level limits keep their
+# existing semantics. "Queries" are ``QueryLog`` rows in the current UTC
+# calendar month — the same count the superadmin console reports.
+# ---------------------------------------------------------------------------
+
+
+class DatabaseLimitExceededError(RuntimeError):
+    """Raised when adding a database connection would exceed an operator ``max_databases`` override."""
+
+    def __init__(self, detail: str, *, limit: int, used: int):
+        super().__init__(detail)
+        self.detail = detail
+        self.limit = limit
+        self.used = used
+
+
+def get_quota_override(db: Session, tenant_id: int) -> Optional["models.TenantQuotaOverride"]:
+    return (
+        db.query(models.TenantQuotaOverride)
+        .filter(models.TenantQuotaOverride.tenant_id == tenant_id)
+        .first()
+    )
+
+
+def _period_bounds(now: Optional[datetime] = None) -> Tuple[datetime, datetime]:
+    current = _utc_now_naive(now)
+    start = current.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    nxt = (start + timedelta(days=32)).replace(day=1)
+    return start, nxt
+
+
+def count_period_queries(db: Session, tenant_id: int, now: Optional[datetime] = None) -> int:
+    start, end = _period_bounds(now)
+    return int(
+        db.query(func.count(models.QueryLog.id))
+        .filter(
+            models.QueryLog.tenant_id == tenant_id,
+            models.QueryLog.created_at >= start,
+            models.QueryLog.created_at < end,
+        )
+        .scalar()
+        or 0
+    )
+
+
+def enforce_query_override(db: Session, tenant_id: int, now: Optional[datetime] = None) -> None:
+    """Raise ``QuotaExceededError`` when the tenant reached its operator monthly query limit."""
+    override = get_quota_override(db, tenant_id)
+    if override is None or override.monthly_query_limit is None:
+        return
+    limit = int(override.monthly_query_limit)
+    used = count_period_queries(db, tenant_id, now)
+    if used >= limit:
+        start, end = _period_bounds(now)
+        retry_after = max(1, int((end - _utc_now_naive(now)).total_seconds()))
+        widget_limiter.record_quota_exceeded_429(tenant_id)
+        raise QuotaExceededError(
+            f"Monthly query limit reached for period {start.strftime('%Y-%m')} ({used}/{limit} queries)",
+            billing_period=start.strftime("%Y-%m"),
+            limit=limit,
+            used=used,
+            reserved=0,
+            retry_after=retry_after,
+        )
+
+
+def enforce_database_override(db: Session, tenant_id: int) -> None:
+    """Raise ``DatabaseLimitExceededError`` when one more connection would exceed ``max_databases``."""
+    override = get_quota_override(db, tenant_id)
+    if override is None or override.max_databases is None:
+        return
+    limit = int(override.max_databases)
+    used = int(
+        db.query(func.count(models.DatabaseConnection.id))
+        .filter(models.DatabaseConnection.tenant_id == tenant_id)
+        .scalar()
+        or 0
+    )
+    if used >= limit:
+        raise DatabaseLimitExceededError(
+            f"Database connection limit reached ({used}/{limit}). Contact your platform administrator to raise it.",
+            limit=limit,
+            used=used,
+        )
+
+
 def _acquire_db_tenant_lock(db: Session, tenant_id: int) -> None:
     bind = db.get_bind()
     dialect = bind.dialect.name if bind is not None else ""

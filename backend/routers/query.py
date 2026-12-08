@@ -12,7 +12,7 @@ import models
 import schemas
 import logging
 from database import get_db
-from dependencies import get_current_user
+from dependencies import assert_query_quota_available, get_current_user
 from services import sql_engine
 
 logger = logging.getLogger(__name__)
@@ -31,6 +31,9 @@ def execute_nl_to_sql_query(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User does not belong to an active tenant."
         )
+
+    # FE-1 follow-up: platform-operator monthly query limit (no-op without an override)
+    assert_query_quota_available(db, current_user.tenant_id)
 
     # 1. Verify tenant and UserDatabaseAccess to database connection
     from auth import resolve_accessible_database

@@ -12,7 +12,7 @@ from typing import Optional, List, Dict, Any
 import ipaddress
 import models, schemas
 from database import get_db
-from dependencies import assert_tenant_active
+from dependencies import assert_query_quota_available, assert_tenant_active
 from services.widget_session_service import (
     extract_request_origin,
     is_origin_allowed,
@@ -597,6 +597,9 @@ def process_widget_chat(
         if budget_eval.get("decision") == "downgrade" and budget_eval.get("downgrade_model")
         else None
     )
+
+    # 5a. Platform-operator monthly query limit (FE-1 follow-up; no-op without an override)
+    assert_query_quota_available(db, tenant_id)
 
     # 5b. Atomic pre-execution monthly tenant quota reservation (NR-3.1-B)
     request_id = f"widget-{uuid.uuid4().hex}"

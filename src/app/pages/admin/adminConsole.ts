@@ -1,0 +1,243 @@
+/**
+ * Platform Superadmin console contracts and pure helpers (Phase FE-1).
+ * Mirrors backend/schemas.py FE-1.1-A models. Kept free of React so it can be
+ * unit-tested directly.
+ */
+
+export const MIN_REASON_LENGTH = 3;
+export const MAX_REASON_LENGTH = 2000;
+
+export type TenantStatus = "active" | "suspended";
+
+export interface TenantItem {
+  id: number;
+  company: string;
+  email: string;
+  plan: string;
+  queries: number;
+  databases: number;
+  users_count: number;
+  status: string;
+  joined: string;
+  usage: number;
+  suspended_at?: string | null;
+  period_tokens?: number;
+  period_cost_usd?: number;
+  quota_source?: string;
+}
+
+export interface TenantLimits {
+  plan: string | null;
+  token_limit: number;
+  billable_units_limit: number;
+  monthly_query_limit: number | null;
+  monthly_voice_minutes_limit: number | null;
+  max_databases: number | null;
+  quota_source: string;
+}
+
+export interface TenantDetail {
+  id: number;
+  company: string;
+  status: TenantStatus;
+  suspended_at: string | null;
+  suspended_reason: string | null;
+  created_at: string | null;
+  billing_period: string;
+  limits: TenantLimits;
+  period_usage: { tokens: number; billable_units: number; cost_usd: number; queries: number };
+  usage_percent: number;
+  counts: {
+    users: number;
+    databases: number;
+    documents: number;
+    active_api_keys: number;
+    enabled_widget_keys: number;
+    total_queries: number;
+  };
+}
+
+export interface LlmKeyHealth {
+  masked_key: string;
+  provider: string | null;
+  success: number;
+  rate_limited: number;
+  failures: number;
+  in_cooldown: boolean;
+  cooldown_remaining_sec: number;
+}
+
+export interface LlmTelemetry {
+  gateway: {
+    total_requests: number;
+    total_tokens: Record<string, number>;
+    latency_ms: Record<string, number>;
+    ttft_ms: Record<string, number>;
+    error_count: number;
+    error_rate: number;
+    errors_by_status: Record<string, number>;
+    requests_by_tier: Record<string, number>;
+    requests_by_provider: Record<string, number>;
+    keys: { total_tracked: number; active: number; in_cooldown: number; details: LlmKeyHealth[] };
+  };
+  daily_usage: { date: string; tokens: number; cost_usd: number }[];
+  period_cost_usd: number;
+  period_tokens: number;
+  billing_period: string;
+}
+
+export type PlatformAdminAction =
+  | "tenant.suspend"
+  | "tenant.reactivate"
+  | "tenant.quota_override"
+  | "tenant.revoke_keys"
+  | "tenant.rebuild_index";
+
+export const ADMIN_ACTIONS: PlatformAdminAction[] = [
+  "tenant.suspend",
+  "tenant.reactivate",
+  "tenant.quota_override",
+  "tenant.revoke_keys",
+  "tenant.rebuild_index",
+];
+
+export interface AuditLogItem {
+  id: number;
+  actor_user_id: number | null;
+  actor_email: string | null;
+  action: string;
+  target_tenant_id: number | null;
+  target_resource: string | null;
+  reason: string;
+  metadata_json: Record<string, unknown> | null;
+  created_at: string | null;
+}
+
+export interface AuditLogPage {
+  items: AuditLogItem[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface QuotaOverrideInput {
+  monthly_query_limit: number | null;
+  monthly_voice_minutes_limit: number | null;
+  max_databases: number | null;
+}
+
+export interface AdminActionRequest {
+  path: string;
+  method: "POST" | "PUT";
+  body: Record<string, unknown>;
+}
+
+export const ACTION_LABELS: Record<PlatformAdminAction, string> = {
+  "tenant.suspend": "Suspend tenant",
+  "tenant.reactivate": "Reactivate tenant",
+  "tenant.quota_override": "Quota override",
+  "tenant.revoke_keys": "Revoke all keys",
+  "tenant.rebuild_index": "Rebuild index",
+};
+
+/** Same rule as the backend `AdminActionRequest` validator. */
+export function isValidReason(reason: string | null | undefined): boolean {
+  const trimmed = (reason ?? "").trim();
+  return trimmed.length >= MIN_REASON_LENGTH && trimmed.length <= MAX_REASON_LENGTH;
+}
+
+/** Parse an optional non-negative integer limit; blank means "no override". Returns NaN when invalid. */
+export function parseLimit(value: string): number | null {
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  if (!/^\d+$/.test(trimmed)) return Number.NaN;
+  return Number(trimmed);
+}
+
+/**
+ * Build the HTTP request for a superadmin mutation, or `null` when the input is
+ * invalid (blank reason or malformed quota). The UI never sends a request that
+ * this function rejects.
+ */
+export function buildAdminActionRequest(
+  action: PlatformAdminAction,
+  tenantId: number,
+  reason: string,
+  quota?: QuotaOverrideInput,
+): AdminActionRequest | null {
+  if (!Number.isInteger(tenantId) || tenantId <= 0 || !isValidReason(reason)) return null;
+  const base = `/api/admin/tenants/${tenantId}`;
+  const cleanReason = reason.trim();
+  switch (action) {
+    case "tenant.suspend":
+      return { path: `${base}/suspend`, method: "POST", body: { reason: cleanReason } };
+    case "tenant.reactivate":
+      return { path: `${base}/reactivate`, method: "POST", body: { reason: cleanReason } };
+    case "tenant.revoke_keys":
+      return { path: `${base}/revoke-keys`, method: "POST", body: { reason: cleanReason } };
+    case "tenant.rebuild_index":
+      return { path: `${base}/rebuild-index`, method: "POST", body: { reason: cleanReason } };
+    case "tenant.quota_override": {
+      if (!quota) return null;
+      const values = [quota.monthly_query_limit, quota.monthly_voice_minutes_limit, quota.max_databases];
+      if (values.some((v) => v !== null && (!Number.isInteger(v) || v < 0))) return null;
+      return {
+        path: `${base}/quota-override`,
+        method: "PUT",
+        body: { ...quota, reason: cleanReason },
+      };
+    }
+    default:
+      return null;
+  }
+}
+
+/** Builds the audit-log query string; omits empty filters. */
+export function buildAuditLogQuery(params: {
+  limit: number;
+  offset: number;
+  action?: string;
+  targetTenantId?: number | null;
+}): string {
+  const qs = new URLSearchParams();
+  qs.set("limit", String(params.limit));
+  qs.set("offset", String(Math.max(0, params.offset)));
+  if (params.action) qs.set("action", params.action);
+  if (params.targetTenantId) qs.set("target_tenant_id", String(params.targetTenantId));
+  return `/api/admin/audit-logs?${qs.toString()}`;
+}
+
+export function formatUsd(value: number | null | undefined): string {
+  const v = Number(value ?? 0);
+  const digits = v !== 0 && Math.abs(v) < 1 ? 4 : 2;
+  return `$${v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: digits })}`;
+}
+
+export function formatNumber(value: number | null | undefined): string {
+  return Number(value ?? 0).toLocaleString("en-US");
+}
+
+export function formatPercent(rate: number | null | undefined): string {
+  return `${(Number(rate ?? 0) * 100).toFixed(1)}%`;
+}
+
+/** Extracts a human message from a FastAPI error body (string, {code,message}, or 422 list). */
+export function apiErrorMessage(body: unknown, fallback: string): string {
+  if (!body || typeof body !== "object") return fallback;
+  const detail = (body as { detail?: unknown }).detail;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0] as { msg?: string };
+    return first?.msg || fallback;
+  }
+  if (detail && typeof detail === "object") {
+    const d = detail as { message?: string; code?: string };
+    return d.message || d.code || fallback;
+  }
+  return fallback;
+}
+
+export function isWritesDisabledError(body: unknown): boolean {
+  const detail = (body as { detail?: unknown } | null)?.detail;
+  return !!detail && typeof detail === "object" && (detail as { code?: string }).code === "SUPERADMIN_WRITES_DISABLED";
+}
