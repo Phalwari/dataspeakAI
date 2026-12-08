@@ -543,7 +543,7 @@ class SQLAgent:
             elif db_type_lower in ("mysql", "mariadb"):
                 connect_args = {}
 
-            from services.sql_engine import get_pooled_engine
+            from services.sql_engine import get_pooled_engine, wrap_sql_with_limit
             if hasattr(create_engine, "side_effect") or hasattr(create_engine, "mock_calls"):
                 engine = create_engine(conn_url, poolclass=NullPool, connect_args=connect_args)
                 dispose_after = True
@@ -571,9 +571,17 @@ class SQLAgent:
                             pass
 
                     dry_sql = sql_query.strip().rstrip(";")
-                    # First attempt wrapped subquery with LIMIT 1
+                    bounded_dry_sql = wrap_sql_with_limit(
+                        dry_sql,
+                        1,
+                        dialect=db_type_lower,
+                        alias="__dry_sub",
+                    )
+                    # First attempt wrapped subquery with LIMIT 1 inside an inner savepoint
+                    # so PostgreSQL does not abort the outer transaction if it fails.
                     try:
-                        conn.execute(text(f"SELECT * FROM ({dry_sql}) AS __dry_sub LIMIT 1"))
+                        with conn.begin_nested():
+                            conn.execute(text(bounded_dry_sql))
                     except Exception:
                         # Fallback to direct statement dry-run
                         conn.execute(text(sql_query))

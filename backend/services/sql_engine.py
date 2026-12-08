@@ -604,6 +604,27 @@ def _make_json_serializable(val: Any) -> Any:
     return str(val)
 
 
+def _apply_optional_mysql_read_only(conn_handle: Any) -> None:
+    """Apply MySQL's optional session read-only mode once per pooled DBAPI connection.
+
+    AST read-only validation (SELECT/WITH only) remains mandatory before execution.
+    Some MySQL-compatible services (such as TiDB Cloud Serverless) reject
+    ``SET SESSION TRANSACTION READ ONLY``; remembering the rejected capability
+    prevents failing or warning on every query.
+    """
+    capability_key = "dataspeak_mysql_read_only_unsupported"
+    connection_info = conn_handle.info
+    if connection_info.get(capability_key):
+        return
+    try:
+        conn_handle.execute(text("SET SESSION TRANSACTION READ ONLY;"))
+    except SQLAlchemyError:
+        connection_info[capability_key] = True
+        logger.debug(
+            "MySQL session read-only mode is unavailable; relying on AST read-only validation"
+        )
+
+
 def _apply_optional_mysql_statement_timeout(conn_handle: Any) -> None:
     """Apply MySQL's optional execution limit once per pooled DBAPI connection.
 
@@ -623,6 +644,55 @@ def _apply_optional_mysql_statement_timeout(conn_handle: Any) -> None:
         logger.debug(
             "MySQL statement timeout is unavailable; using the application watchdog"
         )
+
+
+def wrap_sql_with_limit(
+    clean_sql: str,
+    fetch_limit: int,
+    dialect: Optional[str] = None,
+    alias: str = "_dataspeak_bounded_q",
+) -> str:
+    """Wrap a read-only SQL query with an outer LIMIT while hoisting top-level WITH CTEs.
+
+    PostgreSQL, MySQL 8, TiDB, MariaDB, and SQLite reject ``SELECT * FROM (WITH ...)``
+    syntax. When the root query has a ``WITH`` / ``WITH RECURSIVE`` clause, hoist it
+    above the outer ``SELECT * FROM (...) LIMIT N`` wrapper.
+    """
+    sql_no_semi = (clean_sql or "").strip().rstrip(";").strip()
+    if not sql_no_semi:
+        return sql_no_semi
+
+    import sqlglot
+
+    dialect_clean = (dialect or "").lower()
+    glot_dialect = None
+    if "postgres" in dialect_clean:
+        glot_dialect = "postgres"
+    elif "mysql" in dialect_clean or "mariadb" in dialect_clean:
+        glot_dialect = "mysql"
+    elif "sqlite" in dialect_clean:
+        glot_dialect = "sqlite"
+
+    parsed = None
+    for read_dialect in (glot_dialect, None):
+        try:
+            parsed = sqlglot.parse_one(sql_no_semi, read=read_dialect)
+            if parsed is not None:
+                break
+        except Exception:
+            continue
+
+    if parsed is not None:
+        with_clause = parsed.args.get("with_")
+        if with_clause is not None:
+            body_node = parsed.copy()
+            body_node.set("with_", None)
+            emit_dialect = glot_dialect
+            with_sql = with_clause.sql(dialect=emit_dialect)
+            body_sql = body_node.sql(dialect=emit_dialect)
+            return f"{with_sql} SELECT * FROM ({body_sql}) AS {alias} LIMIT {fetch_limit}"
+
+    return f"SELECT * FROM ({sql_no_semi}) AS {alias} LIMIT {fetch_limit}"
 
 
 def execute_safe_sql(
@@ -658,7 +728,7 @@ def execute_safe_sql(
 
     # Outer LIMIT bounding (Task NR-1.2-B-T05, Defect I-08)
     fetch_limit = max_rows + 1
-    capped_sql = f"SELECT * FROM ({clean_sql}) AS _dataspeak_bounded_q LIMIT {fetch_limit}"
+    capped_sql = wrap_sql_with_limit(clean_sql, fetch_limit, dialect=dialect_val)
 
     connection_url = DatabaseConnectionFactory.get_connection_url(db_conn)
     if not connection_url:
@@ -701,11 +771,7 @@ def execute_safe_sql(
                 except Exception as var_err:
                     logger.warning("Could not apply MariaDB statement timeout (%s)", type(var_err).__name__)
             elif "mysql" in db_type:
-                conn_handle.execute(text("SET SESSION TRANSACTION READ ONLY;"))
-                try:
-                    conn_handle.execute(text("SET SESSION sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES');"))
-                except Exception as var_err:
-                    logger.warning("Could not apply MySQL ANSI_QUOTES mode (%s)", type(var_err).__name__)
+                _apply_optional_mysql_read_only(conn_handle)
                 _apply_optional_mysql_statement_timeout(conn_handle)
             else:
                 raise RuntimeError("Unsupported database dialect for read-only execution")

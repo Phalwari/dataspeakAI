@@ -37,6 +37,9 @@ def extract_numbers_and_dates(text: str) -> Set[str]:
     """
     if not text:
         return set()
+
+    text = re.sub(r'(\d)\s+%', r'\1%', text)
+    text = re.sub(r'(\d)\s*[–—]\s*(\d)', r'\1-\2', text)
     
     tokens = set()
     # Currency with amounts: $10M, $12.4 million, €50, $313,750, etc.
@@ -267,6 +270,14 @@ class CitationService:
             r"^i couldn.t verify an answer",
             r'(?i)^(i searched|the indexed documents do not contain|there is no\b|no records or documents exist|i could not find|i couldn\'t find|no information is available|the provided context does not contain)',
         ]
+        abstention_statement_re = re.compile(
+            r'\b(?:the\s+(?:provided|cited|retrieved|available)\s+(?:context|documents?|sources?|guide|report|benchmark|faq|excerpts?|chunks?|evidence)|'
+            r'these\s+(?:sources|documents|excerpts))\b.*\b(?:do\s+not|does\s+not|don\'t|doesn\'t|did\s+not|didn\'t)\s+'
+            r'(?:include|contain|mention|specify|provide|cover|list|show|report|state)\b|'
+            r'\b(?:is|are)\s+not\s+(?:specified|mentioned|included|provided|detailed|covered|available)\s+in\s+the\s+'
+            r'(?:provided|cited|retrieved|available)\s+(?:context|documents?|sources?|guide|report|benchmark|faq|excerpts?|chunks?|evidence)\b',
+            re.IGNORECASE,
+        )
 
         for s in raw_sentences:
             s_clean = s.strip().lstrip("-*#0123456789. ")
@@ -278,7 +289,7 @@ class CitationService:
                 continue
 
             lower_s = s_clean.lower()
-            if any(re.match(p, lower_s) for p in skip_patterns):
+            if any(re.match(p, lower_s) for p in skip_patterns) or abstention_statement_re.search(s_clean):
                 skipped_count += 1
                 continue
 
@@ -365,7 +376,12 @@ class CitationService:
         Honors unverified states and never produces positive confidence on embedding failures.
         """
         actual_text = re.sub(r"[\u00a0\u202f]", " ", answer or response_text or "")
-        chunks = list(retrieved_chunks or []) + self._format_structured_evidence_chunks(structured_evidence)
+        original_chunks = list(retrieved_chunks or []) + self._format_structured_evidence_chunks(structured_evidence)
+        combined_evidence_text = "\n".join(
+            c.get("evidence_content") or c.get("content", "")
+            for c in original_chunks
+        )
+        chunks = original_chunks
         # Match atomic claims to passages, not a long chapter embedding. Keep
         # whole contexts too for claims that legitimately span several sentences.
         candidates = []
@@ -482,6 +498,16 @@ class CitationService:
 
                 if not any_valid:
                     _, num_err = verify_numerical_and_negation(cl, best_ev)
+                    if (
+                        num_err
+                        and num_err.startswith("Numerical/date token mismatch")
+                        and combined_evidence_text
+                    ):
+                        union_ok, _ = verify_numerical_and_negation(cl, combined_evidence_text)
+                        if union_ok and has_negation(cl) == has_negation(find_best_matching_sentence(cl, best_ev)):
+                            any_valid = True
+                if not any_valid:
+                    _, num_err = verify_numerical_and_negation(cl, best_ev)
                     meta = best_chunk.get("metadata", {}) or {}
                     contradicted_claims.append({
                         "claim": cl,
@@ -574,6 +600,16 @@ class CitationService:
 
             # Perform deterministic numerical and negation checks
             num_ok, num_err = verify_numerical_and_negation(claim_text, chunk_content)
+            if (
+                not num_ok
+                and num_err
+                and num_err.startswith("Numerical/date token mismatch")
+                and combined_evidence_text
+            ):
+                union_ok, _ = verify_numerical_and_negation(claim_text, combined_evidence_text)
+                if union_ok and has_negation(claim_text) == has_negation(find_best_matching_sentence(claim_text, chunk_content)):
+                    num_ok = True
+                    num_err = None
             
             if not num_ok:
                 # Contradiction or hallucination detected
