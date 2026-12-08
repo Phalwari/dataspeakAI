@@ -756,7 +756,12 @@ def classify_query_route(
             from services.llm_cache_service import llm_cache
             from services.llm_metrics import llm_metrics
 
-            schema_fp = f"dbs:{len(databases)}:{','.join(str(d.id) for d in databases[:10])}"
+            allowed_fp = (
+                ",".join(str(x) for x in sorted(allowed_database_ids))
+                if allowed_database_ids is not None
+                else "all"
+            )
+            schema_fp = f"db:{selected_db.id if selected_db else 'none'}:allowed:{allowed_fp}"
             cached_decision = llm_cache.get_route_decision(tenant_id, schema_fp, query)
             if cached_decision:
                 llm_metrics.record_cache_hit("intent_routing")
