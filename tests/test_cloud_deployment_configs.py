@@ -122,16 +122,36 @@ def test_docker_compose_prod_forwards_multi_provider_llm_env_vars():
     env_example = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
 
     llm_vars = (
+        "DATA_ENCRYPTION_KEY",
         "GEMINI_API_KEY",
         "GEMINI_API_KEYS",
         "GEMINI_MODEL",
+        "GEMINI_FAST_MODEL",
+        "GEMINI_SHARED_PROJECT_KEYS",
         "GROQ_API_KEY",
         "GROQ_API_KEYS",
         "GROQ_MODEL",
+        "GROQ_FAST_MODEL",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "CLOUDFLARE_AI_API_TOKEN",
+        "CLOUDFLARE_AI_MODEL",
+        "CLOUDFLARE_AI_FAST_MODEL",
         "OPENROUTER_API_KEY",
         "OPENROUTER_API_KEYS",
         "OPENROUTER_MODEL",
+        "SAMBANOVA_API_KEY",
+        "SAMBANOVA_MODEL",
+        "MISTRAL_API_KEY",
+        "MISTRAL_MODEL",
         "LLM_PROVIDER_ORDER",
+        "LLM_FAST_PROVIDER_ORDER",
+        "LLM_WIDGET_TIER",
+        "LLM_STRICT_PRIVACY_MODE",
+        "LLM_REQUEST_TIMEOUT",
+        "LLM_STREAM_TOTAL_TIMEOUT_SECONDS",
+        "LLM_CACHE_ENABLED",
+        "LLM_WIDGET_CACHE_TTL_SECONDS",
+        "LLM_ROUTER_CACHE_TTL_SECONDS",
     )
     for svc_name in ("api", "worker"):
         svc_env = _parse_env(compose["services"][svc_name].get("environment"))
