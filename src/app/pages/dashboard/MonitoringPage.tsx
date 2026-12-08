@@ -99,7 +99,7 @@ export function MonitoringPage() {
       const [evRes, depRes, qrRes] = await Promise.all([
         fetch(evUrl, { headers }),
         fetch(`${API_BASE_URL}/api/monitoring/dependencies`, { headers }),
-        fetch(`${API_BASE_URL}/api/monitoring/quality-rules`, { headers }),
+        fetch(`${API_BASE_URL}/api/monitoring/rules`, { headers }),
       ]);
       if (evRes.ok) setEvents(await evRes.json());
       if (depRes.ok) setDeps(await depRes.json());

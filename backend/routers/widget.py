@@ -696,6 +696,7 @@ def process_widget_chat(
 
         # 6. SQL & MongoDB Security Policy Evaluation (NR-1.1-B-T07 + Option A Router)
         allow_sql = bool(widget_key.allow_sql)
+        effective_allowed_tables = widget_key.allowed_tables or None
         sql_executed = False
 
         # Detect if query explicitly requests database operations
@@ -756,7 +757,7 @@ def process_widget_chat(
                             user_query,
                             db_session=db,
                             tenant_id=tenant_id,
-                            allowed_tables=widget_key.allowed_tables,
+                            allowed_tables=effective_allowed_tables,
                             conversation_history=history_text,
                         )
                         plan_obj = nl_res.get("plan") or nl_res.get("sql")
@@ -765,7 +766,7 @@ def process_widget_chat(
                             if "not permitted" in err_lower:
                                 route_type = "sql"
                                 assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
-                            elif is_asking_db:
+                            elif is_asking_db or route_decision.route_type == "sql":
                                 route_type = "sql"
                                 assistant_answer = (
                                     "I could not generate a verified query for that request. Please rephrase with different terms."
@@ -782,7 +783,7 @@ def process_widget_chat(
                                 if isinstance(parsed_plan, dict)
                                 else ""
                             )
-                            allowed_colls = {t.lower().strip() for t in (widget_key.allowed_tables or []) if t}
+                            allowed_colls = {t.lower().strip() for t in (effective_allowed_tables or []) if t}
                             if allowed_colls and target_collection not in allowed_colls:
                                 route_type = "sql"
                                 assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
@@ -821,7 +822,7 @@ def process_widget_chat(
                             user_query,
                             db_session=db,
                             tenant_id=tenant_id,
-                            allowed_tables=widget_key.allowed_tables,
+                            allowed_tables=effective_allowed_tables,
                             conversation_history=history_text,
                         )
                         gen_sql = nl_res.get("sql", "")
@@ -830,13 +831,13 @@ def process_widget_chat(
                             if "not permitted" in err_lower:
                                 route_type = "sql"
                                 assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
-                            elif is_asking_db:
+                            elif is_asking_db or route_decision.route_type == "sql":
                                 route_type = "sql"
                                 assistant_answer = (
                                     "I could not generate a verified query for that request. Please rephrase with different terms."
                                 )
                         else:
-                            is_valid, validation_err = validate_widget_sql(gen_sql, allowed_tables=widget_key.allowed_tables)
+                            is_valid, validation_err = validate_widget_sql(gen_sql, allowed_tables=effective_allowed_tables)
                             if not is_valid:
                                 route_type = "sql"
                                 assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
@@ -849,7 +850,7 @@ def process_widget_chat(
                                             nl_res,
                                             user_query,
                                             db_session=db,
-                                            allowed_tables=widget_key.allowed_tables,
+                                            allowed_tables=effective_allowed_tables,
                                             max_rows=50,
                                             executor=execute_safe_sql,
                                         )
@@ -922,7 +923,7 @@ def process_widget_chat(
                     rag_query,
                     tenant_id=tenant_id,
                     db=db,
-                    top_k=4,
+                    top_k=6,
                     allowed_document_ids=allowed_doc_ids,
                     trace_builder=trace_builder,
                 )

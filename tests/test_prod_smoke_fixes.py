@@ -304,3 +304,226 @@ def test_widget_allow_sql_false_blocks_sql_and_faq_routes_to_rag(
         assert faq_resp.status_code == 200
         assert faq_resp.json()["query_type"] == "rag"
         mock_gen.assert_not_called()
+
+
+def test_monitoring_rules_and_quality_rules_alias_return_200(
+    isolated_app: TestClient, isolated_db, nr0_scenario
+):
+    tenant = nr0_scenario["tenants"]["t1"]
+    user = nr0_scenario["users"]["u1_admin"]
+    db_conn = models.DatabaseConnection(
+        tenant_id=tenant.id,
+        name="monitoring_test_db",
+        db_type="sqlite",
+        database=":memory:",
+    )
+    isolated_db.add(db_conn)
+    isolated_db.flush()
+
+    rule = models.QualityRule(
+        tenant_id=tenant.id,
+        connection_id=db_conn.id,
+        table_name="invoices",
+        column_name="total_amount",
+        rule_type="max_null_rate",
+        threshold=0.05,
+        created_by_user_id=user.id,
+    )
+    isolated_db.add(rule)
+    isolated_db.commit()
+
+    import auth
+    token = auth.create_access_token(
+        {"sub": user.email, "user_id": user.id, "tenant_id": tenant.id, "role": user.role}
+    )
+
+    for path in ("/api/monitoring/rules", "/api/monitoring/quality-rules"):
+        resp = isolated_app.get(path, headers={"Authorization": f"Bearer {token}"})
+        assert resp.status_code == 200, f"{path}: {resp.text}"
+        data = resp.json()
+        assert len(data) == 1
+        assert data[0]["table_name"] == "invoices"
+        assert data[0]["rule_type"] == "max_null_rate"
+
+    monitoring_tsx = Path("src/app/pages/dashboard/MonitoringPage.tsx").read_text(encoding="utf-8")
+    assert "/api/monitoring/rules" in monitoring_tsx
+    assert "/api/monitoring/quality-rules" not in monitoring_tsx
+
+
+def test_wrap_sql_with_limit_hoists_cte_and_executes_on_sqlite():
+    from services.sql_engine import wrap_sql_with_limit, execute_safe_sql
+
+    cte_sql = (
+        "WITH org_totals AS (SELECT 1 AS org_id, 100 AS total_amount) "
+        "SELECT org_id, SUM(total_amount) AS rev FROM org_totals GROUP BY org_id"
+    )
+    for dialect in ("postgresql", "mysql", "sqlite"):
+        wrapped = wrap_sql_with_limit(cte_sql, 51, dialect=dialect)
+        assert wrapped.upper().startswith("WITH "), f"{dialect}: {wrapped}"
+        assert "SELECT * FROM (" in wrapped
+        assert "LIMIT 51" in wrapped
+
+    rec_sql = "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 3) SELECT x FROM cnt"
+    wrapped_rec = wrap_sql_with_limit(rec_sql, 10, dialect="postgresql")
+    assert wrapped_rec.upper().startswith("WITH RECURSIVE ")
+    assert "LIMIT 10" in wrapped_rec
+
+    db_conn = models.DatabaseConnection(
+        id=9901,
+        name="cte_exec_sqlite",
+        db_type="sqlite",
+        database=":memory:",
+    )
+    res = execute_safe_sql(db_conn, cte_sql, max_rows=5)
+    assert res["row_count"] == 1
+    assert res["rows"][0]["rev"] == 100
+
+
+def test_execute_dry_run_rollback_recovers_via_inner_savepoint():
+    from services.sql_agent import SQLAgent
+
+    db_conn = models.DatabaseConnection(
+        id=9902,
+        name="dry_run_sqlite",
+        db_type="sqlite",
+        database=":memory:",
+    )
+    agent = SQLAgent(max_attempts=1)
+    cte_sql = "WITH t AS (SELECT 42 AS val) SELECT val FROM t"
+    ok, err = agent.execute_dry_run_rollback(db_conn, cte_sql)
+    assert ok is True, err
+
+
+def test_optional_mysql_read_only_handles_tidb_rejection():
+    from sqlalchemy.exc import OperationalError
+    from services.sql_engine import _apply_optional_mysql_read_only
+
+    class _FakeTiDBConn:
+        def __init__(self):
+            self.info = {}
+            self.calls = 0
+
+        def execute(self, stmt):
+            self.calls += 1
+            raise OperationalError("SET SESSION TRANSACTION READ ONLY", {}, Exception("Not supported in TiDB"))
+
+    conn = _FakeTiDBConn()
+    _apply_optional_mysql_read_only(conn)
+    assert conn.calls == 1
+    assert conn.info.get("dataspeak_mysql_read_only_unsupported") is True
+    # Second call short-circuits via cached capability flag
+    _apply_optional_mysql_read_only(conn)
+    assert conn.calls == 1
+
+
+def test_widget_mongodb_empty_allowed_tables_does_not_wipe_catalog_and_routes_breakdown(
+    isolated_app: TestClient, isolated_db, nr0_scenario
+):
+    from services.query_router import classify_query_route
+
+    tenant = nr0_scenario["tenants"]["t1"]
+    mongo_conn = models.DatabaseConnection(
+        tenant_id=tenant.id,
+        name="cloudpulse_telemetry",
+        db_type="mongodb",
+        host="localhost",
+        port=27017,
+        database="cloudpulse_telemetry",
+        username="",
+        password="",
+    )
+    isolated_db.add(mongo_conn)
+    isolated_db.flush()
+
+    schema = models.DatabaseSchema(connection_id=mongo_conn.id, schema_name="cloudpulse_telemetry")
+    isolated_db.add(schema)
+    isolated_db.flush()
+    tbl = models.TableMetadata(schema_id=schema.id, table_name="support_tickets")
+    isolated_db.add(tbl)
+    isolated_db.flush()
+    isolated_db.add(models.ColumnMetadata(table_id=tbl.id, column_name="tags", data_type="array"))
+
+    wk = models.WidgetKey(
+        tenant_id=tenant.id,
+        public_key="pk_live_mongo_empty_allow",
+        name="CloudPulse Default Empty Allow",
+        allowed_origins=["https://acme.com"],
+        enabled=True,
+        monthly_message_cap=1000,
+        allow_sql=True,
+        allowed_database_ids=[mongo_conn.id],
+        allowed_tables=[],  # default empty list must NOT act as deny-all
+    )
+    isolated_db.add(wk)
+    isolated_db.commit()
+
+    nl_q = "Break down support ticket threads by tag in MongoDB telemetry, highlighting open SEV1 tickets with sla or credit tags."
+    with patch("services.query_router._get_catalog_table_and_column_names", return_value=({"support_tickets"}, {"tags", "priority"})):
+        decision = classify_query_route(
+            nl_q,
+            tenant.id,
+            isolated_db,
+            allowed_database_ids=[mongo_conn.id],
+            allow_llm_fallback=False,
+        )
+        assert decision.route_type in ("sql", "hybrid")
+        assert decision.database_id == mongo_conn.id
+
+    session_token = _open_widget_session(isolated_app, wk.public_key)
+    with patch("routers.widget.generate_sql_from_nl") as mock_gen, \
+         patch("services.mongo_query.execute_mongo_query") as mock_mongo, \
+         patch("routers.widget.call_gemini_api") as mock_llm:
+        plan = {"collection": "support_tickets", "pipeline": [{"$unwind": "$tags"}]}
+        mock_gen.return_value = {"status": "success", "plan": plan, "sql": json.dumps(plan)}
+        mock_mongo.return_value = {"columns": ["_id", "count"], "rows": [{"_id": "sla", "count": 4}], "row_count": 1}
+        mock_llm.return_value = "There are 4 open SEV1 tickets tagged sla."
+
+        resp = isolated_app.post(
+            "/api/widget/chat",
+            json={"session_token": session_token, "query": nl_q},
+            headers={"Origin": "https://acme.com"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["query_type"] == "sql"
+        assert mock_gen.call_args.kwargs.get("allowed_tables") is None
+        mock_mongo.assert_called_once()
+
+
+def test_citation_service_allows_multi_chunk_synthesis_and_abstentions_but_blocks_fabrication():
+    from services.citation_service import CitationService
+    from services.guardrail_service import enforce_output_policy
+
+    class _OfflineEmbed:
+        def embed_documents(self, texts):
+            raise RuntimeError("offline")
+
+    svc = CitationService()
+    chunks = [
+        {
+            "id": 1,
+            "content": "Enterprise Gold tier provides 99.95% uptime target and 15 min SEV1 response.",
+            "score": 0.9,
+            "metadata": {"source": "CloudPulse_2026_Customer_Reliability_Benchmark.pdf"},
+        },
+        {
+            "id": 2,
+            "content": "FedEx Ground Standard AMER transit is 2-4 business days. Returns inspected within 48 hours.",
+            "score": 0.85,
+            "metadata": {"source": "NorthStar_2026_Fulfillment_Performance_Guide.pdf"},
+        },
+    ]
+
+    # 1. Valid multi-chunk synthesis + spacing variation + honest abstention -> no contradiction
+    good_answer = (
+        "Enterprise Gold offers a 99.95 % uptime target with 15 min SEV1 response, and FedEx AMER transit takes 2–4 business days. "
+        "However, the provided benchmark does not include Q2 to Q3 2026 EMEA SLA breach trends."
+    )
+    res_ok = svc.verify_grounding(response_text=good_answer, retrieved_chunks=chunks, embedding_model=_OfflineEmbed())
+    assert res_ok["has_contradiction"] is False, res_ok["contradicted_claims"]
+    assert enforce_output_policy(good_answer, res_ok, mode="enforce")["blocked"] is False
+
+    # 2. Fabricated number not in any chunk -> still strictly blocked
+    bad_answer = "Enterprise Gold offers a 99.95% uptime target with a $999,999 SLA credit."
+    res_bad = svc.verify_grounding(response_text=bad_answer, retrieved_chunks=chunks, embedding_model=_OfflineEmbed())
+    assert res_bad["has_contradiction"] is True
+    assert enforce_output_policy(bad_answer, res_bad, mode="enforce")["blocked"] is True

@@ -268,6 +268,7 @@ def create_quality_rule(
 
 
 @router.get("/rules")
+@router.get("/quality-rules")
 def list_quality_rules(
     connection_id: Optional[int] = Query(default=None),
     db: Session = Depends(get_db),
