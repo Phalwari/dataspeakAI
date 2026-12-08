@@ -18,6 +18,7 @@ from services.llm_generation_service import (  # noqa: E402
     LLMGateway,
     _get_provider_keys,
     _key_cooldowns,
+    _provider_counters,
     _resolve_vision_provider_order,
     _rotate_keys,
 )
@@ -27,6 +28,7 @@ from services.llm_metrics import llm_metrics  # noqa: E402
 @pytest.fixture(autouse=True)
 def _clean_state(monkeypatch):
     _key_cooldowns.clear()
+    _provider_counters.clear()
     llm_metrics.reset()
     for var in (
         "GEMINI_API_KEY",
@@ -71,6 +73,7 @@ def _clean_state(monkeypatch):
             monkeypatch.delenv(f"{prefix}_{i}", raising=False)
     yield
     _key_cooldowns.clear()
+    _provider_counters.clear()
 
 
 def _make_json_response(status_code: int, payload=None):

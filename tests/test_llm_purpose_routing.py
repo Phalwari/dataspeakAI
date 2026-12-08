@@ -12,6 +12,7 @@ if backend_dir not in sys.path:
 from services.llm_generation_service import (  # noqa: E402
     LLMGateway,
     _key_cooldowns,
+    _provider_counters,
     _resolve_provider_order,
     _resolve_tier,
 )
@@ -21,6 +22,7 @@ from services.llm_metrics import llm_metrics  # noqa: E402
 @pytest.fixture(autouse=True)
 def _clean_state(monkeypatch):
     _key_cooldowns.clear()
+    _provider_counters.clear()
     llm_metrics.reset()
     for var in (
         "GEMINI_API_KEY",
@@ -41,6 +43,7 @@ def _clean_state(monkeypatch):
         monkeypatch.delenv(var, raising=False)
     yield
     _key_cooldowns.clear()
+    _provider_counters.clear()
 
 
 def _ok_openai(text: str):

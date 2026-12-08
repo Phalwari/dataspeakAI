@@ -17,7 +17,7 @@ from database import Base, get_db  # noqa: E402
 from main import app  # noqa: E402
 from dependencies import get_current_user, require_tenant_admin  # noqa: E402
 from services.crypto_service import decrypt_secret, encrypt_secret  # noqa: E402
-from services.llm_generation_service import LLMFailure, LLMGateway, _key_cooldowns  # noqa: E402
+from services.llm_generation_service import LLMFailure, LLMGateway, _key_cooldowns, _provider_counters  # noqa: E402
 from services.llm_metrics import llm_metrics  # noqa: E402
 from services.tenant_llm_config_service import (  # noqa: E402
     TenantBYOKProviderConfig,
@@ -29,6 +29,7 @@ from services.tenant_llm_config_service import (  # noqa: E402
 @pytest.fixture(autouse=True)
 def _clean_state(monkeypatch):
     _key_cooldowns.clear()
+    _provider_counters.clear()
     llm_metrics.reset()
     clear_tenant_llm_config_cache()
     monkeypatch.setenv("SECRET_KEY", "test_jwt_secret_key_32_chars_minimum")
@@ -37,6 +38,7 @@ def _clean_state(monkeypatch):
         monkeypatch.delenv(var, raising=False)
     yield
     _key_cooldowns.clear()
+    _provider_counters.clear()
     clear_tenant_llm_config_cache()
 
 
