@@ -93,13 +93,13 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release FE1 — Platform Governance & Self-Improving Support / Phase FE-2 — Knowledge Gap & Self-Improving Support Loop (docs/feature_expansion_pathway.md §6); previous: Phase FE-1 (completed 8/8), Phase FE-0 (completed 5/5) |
-| Planning status | **Ready for implementation** — Phase FE-2 mapped (7 tasks: Sprint FE-2.1-A 0/3, Sprint FE-2.1-B 0/4) and checked against current code. Phase FE-1 completed & verified (8/8). |
+| Selected release / phase | Release FE1 — Platform Governance & Self-Improving Support / Phase FE-2 — Knowledge Gap & Self-Improving Support Loop (docs/feature_expansion_pathway.md §6); Phase FE-3 — Pluggable BaseConnector & Shopify Integration (docs/feature_expansion_pathway.md §7) mapped; Phase FE-2 completed 7/7; previous: Phase FE-1 (completed 8/8), Phase FE-0 (completed 5/5) |
+| Planning status | **Ready for implementation** — Phase FE-3 mapped (11 tasks: Sprint FE-3.1-A 0/4, Sprint FE-3.1-B 0/4, Sprint FE-3.1-C 0/3) and checked against current code. Phase FE-2 completed & verified (7/7). Phase FE-1 completed & verified (8/8). |
 | Baseline revision / working directory | `main` @ `37cb8bc` (FE-0 merged via PR #71); FE-1 on branch `feat/fe1` (Alembic head `024_platform_governance_and_knowledge_gaps`, unchanged) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `FE-2.1-A-T01` — Knowledge gap capture service |
-| Last update | 2026-12-09 — Phase `FE-1` implemented and verified (8/8, archived); Phase `FE-2` mapped. |
+| First ready task | `FE-3.1-A-T01` — Migration `025` + ORM models |
+| Last update | 2026-12-09 — Phase `FE-2` implemented and verified (7/7, archived); Phase `FE-3` mapped. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
@@ -129,77 +129,101 @@ Insert the selected phase's actual milestone, sprint, and task blocks here, befo
 <!-- phase-fe1-plan:end -->
 
 <!-- phase-fe2-plan:start -->
-### Phase FE-2 — Knowledge Gap & Self-Improving Support Loop (READY FOR IMPLEMENTATION — 0/7)
+### Phase FE-2 — Knowledge Gap & Self-Improving Support Loop (COMPLETED & VERIFIED — 7/7)
 - Release: `FE1` — Platform Governance & Self-Improving Support
 - Source: [Feature Expansion Pathway — Section 6](docs/feature_expansion_pathway.md#6-release-fe1--phase-fe-2--knowledge-gap--self-improving-support-loop) (`FE-2.1-A`, `FE-2.1-B`); gaps `FE-I05`, `FE-I06`.
-- Outcome: every abstained or unsupported/unverified dashboard, widget (and later voice) answer is PII-scrubbed and clustered into a **Knowledge Gaps** queue in `FeedbackWorkspacePage.tsx`; a source manager resolves a gap in one action into a managed FAQ document that is re-indexed atomically and immediately retrievable.
-- Baseline: branch from `main` after FE-1 merges (Alembic head `024_platform_governance_and_knowledge_gaps`). `KnowledgeGap` model (`backend/models.py:856`, unique `(tenant_id, normalized_hash)`, no `created_at`) and `KnowledgeGapResponse` (`backend/schemas.py:2809`) already exist from `FE-0.1-A-T01`; no service, router or UI exists yet.
-- Phase gate (release): **0% raw PII persisted** in `knowledge_gaps` (emails/SSNs/cards/phones masked before insert) and **100% next-turn retrieval** of a resolved public answer on the widget, with internal-only answers never reachable from the widget.
-- Feature flag: `KNOWLEDGE_GAP_AUTOCAPTURE_ENABLED` (default `true`; does not exist yet — add to `backend/.env.example` in `FE-2.1-A-T02`). Off = no capture; triage/resolve APIs stay available.
-- Verified corrections to the pathway text (2026-12-09 code check):
-  - Free-text scrubbing uses `pii_service.mask_pii_text(text)` (`backend/services/pii_service.py:79`), not `mask_for_display()` (row-oriented, admin reveal path).
-  - Epoch bump is `llm_cache.bump_tenant_doc_epoch(tenant_id)` (`backend/services/llm_cache_service.py:88`); `IndexGenerationManager.build_and_publish_generation()` (`backend/search/generation_manager.py:269`) already calls `TenantIndexCache.invalidate_tenant()` itself.
-  - The column is `visibility` (not `default_visibility`): `widget`/`voice` → `"public"`, `dashboard` → `"internal"`.
-  - `escalated_to_human` has **no runtime signal** today (no human hand-off feature); the reason literal stays reserved and is not hooked in this phase.
-  - `Document` has no `visibility`/`is_public` field; widget exposure is decided only by `WidgetKeyDocument` rows, and `upload_document` auto-binds new uploads to every enabled widget key — the internal FAQ must therefore **not** go through the upload auto-publish path.
-- Progress summary: `Milestone FE-2.1`: `0/7` (`Sprint FE-2.1-A`: `0/3`; `Sprint FE-2.1-B`: `0/4`).
-- First ready task: `FE-2.1-A-T01`.
-
-#### Milestone FE-2.1 — Automated Gap Capture & Closed-Loop Publishing
-
-##### Sprint FE-2.1-A — PII-Safe Knowledge Gap Auto-Capture & Clustering (Owner: AI/Backend; Depends on: `FE-0.1-A` — archived, verified by `tests/test_fe0_governance_foundation.py` 22/22)
-
-- [ ] **FE-2.1-A-T01 — Knowledge gap capture service** · `P1` / `Ready`
-  - Owner: unclaimed. Depends on: `FE-0.1-A-T01` (archived; `KnowledgeGap` table in migration 024). Blocks: `FE-2.1-A-T02`, `FE-2.1-A-T03`, `FE-2.1-B-T01`.
-  - Problem: unanswered questions are lost; nothing records what the knowledge base is missing.
-  - Target files: `backend/services/knowledge_gap_service.py` (new), `backend/schemas.py` (capture/list/resolve schemas), `tests/test_fe2_knowledge_gap_loop.py` (new).
-  - Steps: (1) `capture_knowledge_gap(db, tenant_id, question, source_channel, reason) -> KnowledgeGap | None`; (2) scrub with `mask_pii_text()` **before** anything else touches the text; (3) normalise the scrubbed text (lowercase, strip punctuation, collapse whitespace) and `normalized_hash = sha256(normalized)`; (4) upsert on `(tenant_id, normalized_hash)`: existing row → `occurrence_count += 1`, refresh `last_seen_at`, re-open only if `dismissed` is not set; new row → `visibility` from channel; (5) handle the unique-constraint race with a nested savepoint + retry-as-increment; (6) never raise into the caller — log the error class only, never the question.
-  - Acceptance: two captures of the same question differing only in case/punctuation/PII produce one row with `occurrence_count == 2`; stored `scrubbed_question` contains no raw email/SSN/card/phone; tenants never share rows.
-  - Verification: `python -m pytest tests/test_fe2_knowledge_gap_loop.py -k capture -q`.
-  - Migration/rollout: none (table exists).
-
-- [ ] **FE-2.1-A-T02 — Non-blocking capture hooks in chat and widget** · `P1` / `Blocked` (on `FE-2.1-A-T01`)
-  - Owner: unclaimed. Depends on: `FE-2.1-A-T01`. Blocks: `FE-2.1-B-T04`.
-  - Problem: capture must happen on every answer channel without slowing or breaking answers.
-  - Target files: `backend/routers/chat.py`, `backend/routers/widget.py`, `backend/.env.example`.
-  - Steps: (1) add a helper `should_capture(trace_abstained, grounding_status)` → true when abstained, or status in `{"unsupported", "unverified"}` on a path that retrieved evidence (skip `no_claims`, `supported`, `partially_supported`, and SQL-only answers with no RAG evidence so the queue is not flooded); (2) chat sync: after the assistant `Message` commit (`chat.py` ~:2687, beside the title `background_tasks.add_task`); (3) chat stream: after the commit in `on_stream_complete` (~:2602) and the hybrid completion (~:2485); (4) widget stream: after the commit in `on_stream_complete` (`widget.py` ~:1102); widget sync: after the commit (~:1278); (5) run capture in a fresh `SessionLocal()` via `BackgroundTasks`/`loop.run_in_executor` so the request session and latency are untouched; (6) gate everything on `KNOWLEDGE_GAP_AUTOCAPTURE_ENABLED`; guardrail-blocked turns (abstained at `chat.py:1210` / `widget.py:506`) are **not** captured (they are policy refusals, not knowledge gaps).
-  - Acceptance: an abstained widget turn creates a `source_channel="widget"`, `visibility="public"` gap; an abstained dashboard turn creates `"dashboard"`/`"internal"`; a supported answer creates nothing; flag off creates nothing; a capture failure never changes the HTTP/SSE response.
-  - Verification: `python -m pytest tests/test_fe2_knowledge_gap_loop.py -k hook -q` plus `tests/test_ce4_guardrails.py tests/test_ce0_engine_trace.py` regression.
-  - Migration/rollout: new env flag documented in `backend/.env.example` and AGENTS.md §4.
-
-- [ ] **FE-2.1-A-T03 — Knowledge gap triage API** · `P1` / `Blocked` (on `FE-2.1-A-T01`)
-  - Owner: unclaimed. Depends on: `FE-2.1-A-T01`. Blocks: `FE-2.1-B-T01`, `FE-2.1-B-T03`.
-  - Target files: `backend/routers/knowledge_gaps.py` (new), `backend/main.py` (register router), `backend/schemas.py`.
-  - Steps: `GET /api/knowledge-gaps` (filters `status`, `source_channel`, `visibility`; sort `occurrence_count desc, last_seen_at desc`; `limit`/`offset`; tenant-scoped via `get_current_user`); `POST /api/knowledge-gaps/{id}/dismiss` and `POST /api/knowledge-gaps/{id}/resolve` behind `require_source_manager` (`backend/dependencies.py:151`); cross-tenant ids return `404`; `PATCH` visibility optional.
-  - Acceptance: Viewer role gets `403` on mutations; another tenant's gap id returns `404`; list never includes another tenant's rows.
-  - Verification: `python -m pytest tests/test_fe2_knowledge_gap_loop.py -k api -q`.
-
-##### Sprint FE-2.1-B — Source-Aware "Add to Knowledge Base" & Workspace UI (Owner: AI/Backend & Frontend; Depends on: `FE-2.1-A`)
-
-- [ ] **FE-2.1-B-T01 — Resolve gap into a managed FAQ document** · `P1` / `Blocked` (on `FE-2.1-A-T01`, `FE-2.1-A-T03`)
-  - Owner: unclaimed. Blocks: `FE-2.1-B-T02`, `FE-2.1-B-T04`.
-  - Target files: `backend/services/knowledge_gap_service.py`, `backend/routers/documents.py` (reuse, not fork, `process_document`).
-  - Steps: (1) `resolve_gap_to_kb(db, gap, answer_markdown, visibility, actor)`; (2) locate or create the tenant's managed `Verified_Support_FAQ.md` (public) or `Verified_Internal_FAQ.md` (internal) `Document` by tenant + filename; (3) append a `## <question>` + answer section, store via `storage_service.store_file()` (local or S3); (4) re-run `process_document()` for that document so `IndexGenerationManager.build_and_publish_generation()` publishes one new FAISS+BM25 generation; (5) set gap `status="resolved"`, `curated_answer`, `resolved_document_id`, `resolved_by_user_id`, `resolved_at` in the same commit; (6) serialize concurrent resolves for the same FAQ (per-tenant lock) so appends are never lost.
-  - Acceptance: two resolves produce one FAQ document with both sections; the published generation contains the new chunk; the gap is `resolved`.
-
-- [ ] **FE-2.1-B-T02 — Publish public answers to widgets and invalidate caches** · `P1` / `Blocked` (on `FE-2.1-B-T01`)
-  - Target files: `backend/services/knowledge_gap_service.py`.
-  - Steps: public FAQ → ensure a `WidgetKeyDocument` row for every enabled widget key of the tenant (idempotent); internal FAQ → ensure **no** `WidgetKeyDocument` rows; then `llm_cache.bump_tenant_doc_epoch(tenant_id)` (index cache invalidation is already done by the generation publish).
-  - Acceptance: public answer is retrievable through `retrieve_rag_chunks(..., allowed_document_ids=...)` on the next widget turn; internal answer is not.
-
-- [ ] **FE-2.1-B-T03 — "Knowledge Gaps" tab in the Feedback Workspace** · `P1` / `Blocked` (on `FE-2.1-A-T03`)
-  - Target files: `src/app/pages/dashboard/FeedbackWorkspacePage.tsx`, `src/app/pages/dashboard/knowledgeGaps.ts` (new pure helpers), `src/app/pages/dashboard/FeedbackWorkspacePage.test.tsx`.
-  - Steps: add a 4th tab to the existing custom tab bar (`activeTab` union at :139); list clustered gaps with channel badge (Widget/Voice/Dashboard), hit count, last seen; visibility toggle (`Public Widget & Voice` / `Internal Only`), markdown answer editor, `Add to Knowledge Base` and `Dismiss`; toasts on success/failure; hide mutations for roles without source-manager capability; semantic theme tokens only.
-  - Acceptance: jsdom tests prove resolve sends the expected body and refreshes the list, empty answer keeps the button disabled, dismiss removes the row.
-  - Verification: `npx.cmd vitest run src/app/pages/dashboard/FeedbackWorkspacePage.test.tsx`, `npm test`, `npm run build`.
-
-- [ ] **FE-2.1-B-T04 — End-to-end closed-loop test** · `P1` / `Blocked` (on `FE-2.1-A-T02`, `FE-2.1-B-T02`)
-  - Target files: `tests/test_fe2_knowledge_gap_loop.py`.
-  - Steps: using `mock_llm_gateway` / `monkeypatch` and the widget session flow from `tests/test_ce4_guardrails.py:138`: widget question with an email abstains → one scrubbed gap → repeat → `occurrence_count == 2` → source manager resolves as Public → next widget turn retrieves the FAQ chunk with `grounding_status == "supported"`; same flow resolved as Internal stays unreachable from the widget but is retrievable from dashboard chat.
-  - Acceptance: phase gate (0% raw PII, 100% next-turn retrieval) demonstrated by test; full backend suite shows no new failures.
-
-- Exit criteria: all 7 tasks archived; `tests/test_fe2_knowledge_gap_loop.py` green; privacy assertion scans every `knowledge_gaps` row for raw PII patterns; `npm test` + `npm run build` pass; AGENTS.md gains an FE-2 contract section; `trail check` clean or explained.
+- Branch / baseline: `feat/fe2` from `feat/fe1` (FE-1 not yet merged; `origin/main` @ `37cb8bc` already contained). Alembic head unchanged at `024_platform_governance_and_knowledge_gaps` (no migration).
+- Progress summary: `Milestone FE-2.1`: `7/7` completed (`Sprint FE-2.1-A`: `3/3`; `Sprint FE-2.1-B`: `4/4`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- Exit criteria (MET): phase gate demonstrated by test — 0% raw PII in `knowledge_gaps` (every row scanned for email/SSN/card/phone), a resolved public answer is retrieved on the very next widget turn, and an internal-only answer is unreachable from the widget yet retrievable from dashboard retrieval; `tests/test_fe2_knowledge_gap_loop.py` 26/26; `src/app/pages/dashboard/KnowledgeGapsPanel.test.tsx` 9/9; `npm test` 106/106; `npm run build` passes; AGENTS.md §4.14 added.
+- Verification: FE-2 + regressions (`test_ce4_guardrails.py`, `test_ce0_engine_trace.py`, `test_nr1_widget_isolation.py`, `test_fe1_superadmin_console.py`) 69/69; full backend suite 1189 passed / 9 skipped / 4 failed when run from `backend/` — 3 of those (`test_prod_smoke_fixes.py` ×2, `test_redis_live_integration.py`) resolve repo-root-relative paths and pass when run from the repo root (12 passed / 1 skipped); the remaining `test_secret_key_fail_close.py::test_auth_fails_closed_in_production_when_secret_missing` is the known pre-existing local `backend/.env` failure. `test_ce3_hybrid_react` (known flaky) passed. Light/dark visual check of the Knowledge Gaps tab via Playwright against mocked APIs (`.agents/fe2-visual-check/`).
+- Implementation decisions: capture runs after the assistant-message commit in a fresh session bound to the request engine and never affects the answer; guardrail refusals are not captured (separate trace); SQL-only answers and `supported`/`partially_supported`/`no_claims` grounding are skipped. Managed FAQ documents are created directly (never through `upload_document`, which auto-binds every enabled widget key) and indexed **synchronously** in the resolve request so the next turn retrieves them. The staff answer is published to the FAQ as written; the gap row keeps a PII-masked copy. `escalated_to_human` stays reserved (no runtime signal).
+- Follow-ups closed (2026-12-09): new widget keys now receive the managed public FAQ at creation; the managed internal FAQ can no longer be published to a widget key (`400`); managed FAQs are identified through gap references so a same-named user upload is never appended to; concurrent resolves of one gap are serialized per tenant with a status re-check; Feedback Workspace active tab gains `dark:text-indigo-300`; `formatLastSeen` handles negative UTC offsets. Evidence: `tests/test_fe2_knowledge_gap_loop.py` 26/26, `KnowledgeGapsPanel.test.tsx` 9/9, widget/ingestion/guardrail/FE-1 regressions 142/142.
 <!-- phase-fe2-plan:end -->
+
+<!-- phase-fe3-plan:start -->
+### Phase FE-3 — Pluggable `BaseConnector` & Shopify Integration (BI Sync + Live Support Tools) (READY FOR IMPLEMENTATION — 0/11)
+- Release: `FE2` — Pluggable Connector Engine & Shopify BI + Support
+- Source: [Feature Expansion Pathway — Section 7](docs/feature_expansion_pathway.md#7-release-fe2--phase-fe-3--pluggable-baseconnector--shopify-integration-bi-sync--live-support-tools) (`FE-3.1-A`, `FE-3.1-B`, `FE-3.1-C`); gaps `FE-I07`, `FE-I08`, `FE-I09`; scorecard rows "Shopify `ECOMMERCE_TEMPLATE` Parity", "Webhook Security & Replay Protection", "Order Lookup Anti-Enumeration" (pathway §10).
+- Outcome: a reusable `BaseConnector` adapter powers a Shopify connector (OAuth 2.0 or `shpat_...` custom-app token, plus a deterministic offline NorthStar fixture) that syncs customers, orders, products, variants, inventory and refunds into a physically isolated per-tenant SQLite warehouse registered as a normal `DatabaseConnection` (ERD, NL-to-SQL, `ECOMMERCE_TEMPLATE` KPIs), kept fresh by replay-safe HMAC webhooks, and exposes dual-factor `lookup_order` + `check_product_stock` support tools to the text widget.
+- Baseline: branch from `main` after FE-1 and FE-2 merge. Alembic head `024_platform_governance_and_knowledge_gaps`; this phase adds `025_pluggable_connectors_and_shopify` (keep the full revision id — see learnings on Alembic `version_num` width).
+- Phase gate (release `FE2`): **100%** bad-HMAC webhooks rejected (`401`) and **100%** duplicate `X-Shopify-Webhook-Id` deliveries idempotent; **0%** order data returned without a matching verifier, and lockout after 3 failed attempts; **100%** `ECOMMERCE_TEMPLATE` KPI parity (`Total Revenue`, `Total Orders`, `AOV`, `Active Customers`) on the NorthStar fixture warehouse.
+- Feature flag: `CONNECTORS_SHOPIFY_ENABLED` (default `true`; does not exist yet — add to `backend/.env.example` in `FE-3.1-B-T01`). Off = no new installs, syncs or webhook processing; existing warehouses stay readable as SQLite connections.
+- Verified facts and corrections to the pathway text (2026-12-09 code check):
+  - **The LLM gateway has no tool/function-calling support** (`backend/services/llm_generation_service.py` exposes text `generate_sync`/`generate_stream` only) and the widget has no tool branch. `FE-3.1-C-T03` therefore uses a **deterministic** order/stock intent detector + regex parameter extraction (order number, email, phone-last-4) that calls the tools directly, then lets the LLM phrase only the masked tool result. Native tool calling is out of scope for FE-3.
+  - Widget sessions are stateless HMAC tokens and a visitor can mint a new one with `POST /api/widget/session`, so a per-session 3-strike lock alone is bypassable. The lockout must also count failures per `(widget_key_id, client IP)` and per `order_number`, in Redis when `REDIS_URL` is set with an in-memory fallback (same pattern as `backend/services/widget_rate_limiter.py`).
+  - Existing pieces to reuse: `ECOMMERCE_TEMPLATE` (`backend/services/domain_templates.py:71`, KPIs at :138 / :156 / :165); `encrypt_secret` / `decrypt_secret` (`backend/services/crypto_service.py:61` / :76); `DatabaseConnectionFactory.validate_sqlite_path()` with root `data/sqlite_dbs` (`backend/services/connection_factory.py:25`, :107); storage `put_bytes` / `get_bytes` on both local and S3 adapters (`backend/services/storage.py`); `sync_schema_catalog()` (`backend/services/erd_service.py:623`); `profile_database_schema()` and `is_pii_column_name()` (`backend/services/schema_profiler.py:137`, :413); `ApprovedJoin` (`backend/models.py:1194`, list-valued `source_columns`/`target_columns`); `ColumnMetadata.is_pii` (`backend/models.py:226`); `assert_tenant_active()` (`backend/dependencies.py:32`); `assert_database_capacity()` (FE-1) must guard warehouse registration.
+  - `WidgetKey` has no `allow_connector_tools` column yet (added by migration `025`). No Shopify code exists in `backend/` today.
+  - Shopify webhook HMAC is signed with the app's client secret (OAuth apps) or the custom app's webhook signing secret: store the per-installation verification secret encrypted on `connector_installations`, never in plaintext env per tenant.
+- Progress summary: `Milestone FE-3.1`: `0/11` (`Sprint FE-3.1-A`: `0/4`; `Sprint FE-3.1-B`: `0/4`; `Sprint FE-3.1-C`: `0/3`).
+- First ready task: `FE-3.1-A-T01`.
+
+#### Milestone FE-3.1 — Connector Adapter Engine & Shopify Warehouse
+
+##### Sprint FE-3.1-A — `BaseConnector` Contract, Migration `025` & Sandboxed SQLite Warehouse (Owner: Backend/Data; Depends on: `FE-0.1-A` — archived)
+
+- [ ] **FE-3.1-A-T01 — Migration `025` + ORM models** · `P1` / `Ready`
+  - Owner: unclaimed. Depends on: `FE-0.1-A` (archived). Blocks: every other FE-3 task.
+  - Target files: `backend/migrations/versions/025_pluggable_connectors_and_shopify.py` (new), `backend/models.py`, `docs/database/Full_Project_Schemas.sql`.
+  - Steps: (1) `revision="025_pluggable_connectors_and_shopify"`, `down_revision="024_platform_governance_and_knowledge_gaps"`; (2) guard every create/add with `sa.inspect(bind)` (`has_table` / column check); (3) create `connector_installations` (`tenant_id` FK cascade, `provider`, `external_account_id`, `encrypted_credentials`, `encrypted_webhook_secret`, `status`, `database_connection_id` FK set-null, `cursor_json`, `last_sync_at`, `created_at`; unique `(tenant_id, provider, external_account_id)`), `connector_sync_runs`, `connector_webhook_events` (unique `(provider, external_event_id)`); (4) add `widget_keys.allow_connector_tools` (`Boolean`, `server_default=false`); (5) matching ORM models.
+  - Acceptance: single head; `upgrade → downgrade -1 → upgrade` clean on SQLite; ORM and migration columns match.
+  - Verification: `python -m alembic -c backend/alembic.ini heads`; `python -m pytest tests/test_fe3_shopify_connector.py -k migration -q`.
+
+- [ ] **FE-3.1-A-T02 — `BaseConnector` ABC + `ConnectorRegistry`** · `P1` / `Blocked` (on `FE-3.1-A-T01`)
+  - Target files: `backend/services/connectors/__init__.py`, `base.py`, `registry.py` (new).
+  - Steps: ABC with `authorize()`, `sync_initial()`, `sync_incremental()`, `handle_webhook(topic, payload)`, `get_agent_tools()`, `health_check()`; typed result dataclasses (`SyncResult`, `ToolResult`); registry keyed by provider name; unknown provider → explicit error.
+  - Acceptance: registry resolves `"shopify"`; a connector missing an abstract method cannot be instantiated.
+
+- [ ] **FE-3.1-A-T03 — `ConnectorWarehouseManager` (isolated SQLite + snapshots)** · `P1` / `Blocked` (on `FE-3.1-A-T01`)
+  - Target files: `backend/services/connectors/warehouse.py` (new).
+  - Steps: (1) provision `data/sqlite_dbs/shopify_t{tenant_id}_{installation_id}.db`, validated through `DatabaseConnectionFactory.validate_sqlite_path()`; (2) create the normalised schema (`customers`, `orders`, `order_line_items`, `products`, `product_variants`, `inventory_levels`, `refunds`) with real FKs; (3) idempotent upserts keyed on Shopify GIDs; (4) snapshot to / restore from storage via `put_bytes`/`get_bytes` (key `connectors/{tenant}/{installation}/warehouse.db`) so ephemeral containers survive restarts; (5) never write synced rows to the application database.
+  - Acceptance: two tenants get two physically separate files; path traversal rejected; restore after deleting the local file returns identical row counts.
+
+- [ ] **FE-3.1-A-T04 — Register warehouse as a `DatabaseConnection` with ERD, joins, PII and KPIs** · `P1` / `Blocked` (on `FE-3.1-A-T03`)
+  - Target files: `backend/services/connectors/warehouse.py`, `tests/test_fe3_shopify_connector.py`.
+  - Steps: create `DatabaseConnection(db_type="sqlite")` after `assert_database_capacity()`; run `sync_schema_catalog()` and `profile_database_schema()`; seed `ApprovedJoin` rows (`orders↔order_line_items`, `orders↔customers`, `products↔product_variants`, `source_kind="foreign_key"`); force `ColumnMetadata.is_pii=True` on `customers.email`, `customers.phone`, `customers.shipping_address`; map to `ECOMMERCE_TEMPLATE`.
+  - Acceptance: the four `ECOMMERCE_TEMPLATE` KPIs computed through the normal insights path equal hand-computed values from the fixture (100% parity); PII columns flagged.
+
+##### Sprint FE-3.1-B — Shopify Auth, GraphQL Admin Sync & Replay-Safe Webhooks (Owner: Backend/Data & Frontend; Depends on: `FE-3.1-A`)
+
+- [ ] **FE-3.1-B-T01 — Shopify OAuth 2.0 + custom-app token connect** · `P1` / `Blocked` (on `FE-3.1-A-T02`)
+  - Target files: `backend/services/connectors/shopify_connector.py` (new), `backend/routers/connectors.py` (new), `backend/main.py`, `backend/schemas.py`, `backend/.env.example`.
+  - Steps: `GET /api/connectors/shopify/oauth/start` (shop-domain validation `^[a-z0-9-]+\.myshopify\.com$`, signed state nonce bound to tenant + user, short TTL); `GET /oauth/callback` (verify Shopify query HMAC with `hmac.compare_digest`, verify state, exchange code); `POST /api/connectors/shopify/connect` for `shpat_...` tokens (validate with a cheap `shop { name }` GraphQL call); credentials and webhook secret stored via `encrypt_secret()`; all routes behind `require_source_manager`; `CONNECTORS_SHOPIFY_ENABLED` flag; env `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SHOPIFY_API_VERSION`.
+  - Acceptance: forged state or HMAC → `401`; tokens never returned by any API (masked suffix only); cross-tenant installation ids → `404`.
+
+- [ ] **FE-3.1-B-T02 — Initial + incremental GraphQL sync (with offline fixture)** · `P1` / `Blocked` (on `FE-3.1-A-T03`, `FE-3.1-B-T01`)
+  - Target files: `backend/services/connectors/shopify_connector.py`, `backend/ingestion/task_queue.py` (Celery task), `tests/fixtures/shopify/northstar_*.json` (new).
+  - Steps: cursor-paginated GraphQL (`orders`, `products`, `customers`, `inventoryLevels`) with `updated_at` cursor in `cursor_json`; respect throttle cost / `429` back-off; record every run in `connector_sync_runs`; deterministic fixture transport for NorthStar/CI (`SHOPIFY_FIXTURE_MODE` or injected transport) — no network in tests; after a sync, snapshot the warehouse and invalidate insights cache (`DatabaseConnection.insights_cache_version += 1`); dispatch via Celery when `CELERY_BROKER_URL` is set, else `BackgroundTasks` (same pattern as `documents.py`); skip suspended tenants.
+  - Acceptance: initial sync of the fixture produces exact row counts; a second incremental run with one changed order updates one row and inserts none.
+
+- [ ] **FE-3.1-B-T03 — Replay-safe webhooks** · `P0` / `Blocked` (on `FE-3.1-B-T01`, `FE-3.1-A-T03`)
+  - Target files: `backend/routers/connectors.py`.
+  - Steps: `POST /api/connectors/shopify/webhooks` reads the **raw body**, verifies `X-Shopify-Hmac-Sha256` (base64 HMAC-SHA256, `hmac.compare_digest`) against the installation's decrypted secret resolved from `X-Shopify-Shop-Domain`; rejects unknown shop → `401` (no oracle); dedups `X-Shopify-Webhook-Id` by inserting into `connector_webhook_events` first (unique violation → `200` no-op); calls `assert_tenant_active()`; applies `orders/create`, `orders/updated`, `products/update`, `inventory_levels/update`, `app/uninstalled` (marks installation `uninstalled`, wipes credentials).
+  - Acceptance: bad HMAC `401`; identical replay `200` with no second write; suspended tenant `403 TENANT_SUSPENDED`; `app/uninstalled` disables future syncs.
+
+- [ ] **FE-3.1-B-T04 — "Connect Shopify" UI + offline test suite** · `P1` / `Blocked` (on `FE-3.1-B-T01`..`T03`)
+  - Target files: `src/app/pages/dashboard/DatabasesPage.tsx`, `src/app/pages/dashboard/shopifyConnector.ts` (new, pure helpers), `src/app/pages/dashboard/ShopifyConnector.test.tsx` (new), `tests/test_fe3_shopify_connector.py`.
+  - Steps: "Connect Shopify" card + modal (OAuth button, `shpat_...` form, sync status, Sync now, last run result); toasts; hidden for roles without `canManageSources`; semantic theme tokens only; jsdom tests for request building and disabled states.
+  - Acceptance: synced warehouse appears in `DatabasesPage`, `DatabaseErdPage` and `BusinessInsightsPage`; `npm test` + `npm run build` pass.
+
+##### Sprint FE-3.1-C — Dual-Factor Connector Support Tools for the Text Widget (Owner: Backend/Security & Frontend; Depends on: `FE-3.1-B`)
+
+- [ ] **FE-3.1-C-T01 — `lookup_order` + `check_product_stock` tools** · `P0` / `Blocked` (on `FE-3.1-B-T02`)
+  - Target files: `backend/services/connectors/shopify_connector.py`.
+  - Steps: `lookup_order(order_number, verifier, verified_caller_phone=None)` runs a parameterised read-only query on the tenant's own warehouse and succeeds only when `verifier` matches the order's customer email (case-insensitive) or phone last-4 (or a verified caller id later in FE-4); output limited to status, items, fulfilment ETA and tracking URL — never name, address, email or phone; `check_product_stock(query)` returns public title/variant/in-stock only; uniform failure message for "no such order" and "wrong verifier" (no enumeration oracle).
+  - Acceptance: no SQL built from strings; wrong verifier and unknown order return the identical response.
+
+- [ ] **FE-3.1-C-T02 — 3-strike lockout + security audit** · `P0` / `Blocked` (on `FE-3.1-C-T01`)
+  - Target files: `backend/services/connectors/lookup_guard.py` (new).
+  - Steps: count failed verifications per widget session **and** per `(widget_key_id, client IP)` **and** per `order_number`; lock for 15 minutes after 3 failures on any counter (Redis when `REDIS_URL`, in-memory fallback); write `AuditLog` events (`connector.lookup_failed`, `connector.lookup_locked`) with masked order number and no verifier value.
+  - Acceptance: 3 failures lock; a fresh widget session from the same IP is still locked; a correct verifier during lockout is still refused.
+
+- [ ] **FE-3.1-C-T03 — Widget wiring + `allow_connector_tools` toggle** · `P1` / `Blocked` (on `FE-3.1-C-T02`)
+  - Target files: `backend/routers/widget.py`, `backend/routers/api_keys.py`, `backend/schemas.py`, `src/app/pages/dashboard/ChatbotWidgetPage.tsx`, `tests/test_fe3_shopify_connector.py`.
+  - Steps: when `WidgetKey.allow_connector_tools` is true and the tenant has an active Shopify installation, a deterministic intent detector routes order-status / stock questions to the tools before RAG (extracting order number, email, phone-last-4 by regex; asking for the missing verifier otherwise); the LLM only rephrases the masked tool result; tool turns are recorded in the engine trace; default `False`; toggle + explanation in `ChatbotWidgetPage.tsx`.
+  - Acceptance: tools off → behaviour unchanged; tools on → verified lookup answers with status/ETA/tracking only; unverified attempts never reveal whether an order exists; 3 failures lock.
+
+- Exit criteria: all 11 tasks archived; single Alembic head `025_pluggable_connectors_and_shopify`; `tests/test_fe3_shopify_connector.py` green with no network access; phase gate rows met; `npm test` + `npm run build` pass; AGENTS.md gains an FE-3 contract section; `trail check` clean or explained.
+<!-- phase-fe3-plan:end -->
 
 <!-- hotfix-v112-plan:start -->
 ### Hotfix v1.1.2 — Frontend RBAC `currentUser` Hydration (COMPLETED & VERIFIED — 1/1)
@@ -853,6 +877,15 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **FE-2.1-A-T01..T03 & FE-2.1-B-T01..T04 (Phase FE-2 Complete — 7/7)** — Knowledge Gap & Self-Improving Support Loop:
+  - [x] **FE-2.1-A-T01** (`backend/services/knowledge_gap_service.py` (new), `backend/schemas.py`): `capture_knowledge_gap()` masks with `mask_pii_text()` first, normalises + `sha256` hashes, upserts on `(tenant_id, normalized_hash)` with a savepoint race retry, reopens `resolved` rows, keeps `dismissed` rows, never raises and never logs question text. [Completed: 2026-12-09 | Claude Code | `pytest tests/test_fe2_knowledge_gap_loop.py -k capture` passing]
+  - [x] **FE-2.1-A-T02** (`backend/routers/chat.py`, `backend/routers/widget.py`, `backend/.env.example`): `schedule_gap_capture()` after the assistant-message commit on chat sync/stream/hybrid-stream and widget sync/stream; abstained or `unsupported`/`unverified`-with-RAG-evidence only; guardrail refusals excluded; `KNOWLEDGE_GAP_AUTOCAPTURE_ENABLED` (default `true`). [Completed: 2026-12-09 | Claude Code | `-k hook` passing; CE-4/CE-0/NR-1 widget regressions green]
+  - [x] **FE-2.1-A-T03** (`backend/routers/knowledge_gaps.py` (new), `backend/main.py`): `GET /api/knowledge-gaps` (status/channel/visibility filters, `occurrence_count desc, last_seen_at desc`, paging); `POST /{id}/dismiss`, `PATCH /{id}/visibility`, `POST /{id}/resolve` behind `require_source_manager`; cross-tenant `404`, non-open `409`, blank answer `422`. [Completed: 2026-12-09 | Claude Code | `-k api` passing]
+  - [x] **FE-2.1-B-T01** (`backend/services/knowledge_gap_service.py`): `resolve_gap_to_kb()` appends `## <question>` + answer to the managed `Verified_Support_FAQ.md` / `Verified_Internal_FAQ.md` under a per-tenant, per-visibility lock, stores via `storage_service.store_file()`, commits FAQ + bindings + gap together, then runs `process_document()` synchronously. [Completed: 2026-12-09 | Claude Code | `-k resolve` passing: two resolves → one FAQ with both sections, new chunk indexed]
+  - [x] **FE-2.1-B-T02** (`backend/services/knowledge_gap_service.py`): public FAQ bound to every enabled `WidgetKey`; internal FAQ has all `WidgetKeyDocument` rows removed; `llm_cache.bump_tenant_doc_epoch()` after publish. [Completed: 2026-12-09 | Claude Code | widget binding + internal-unreachable tests passing]
+  - [x] **FE-2.1-B-T03** (`src/app/pages/dashboard/FeedbackWorkspacePage.tsx`, `src/app/pages/dashboard/knowledgeGaps.ts` (new), `src/app/pages/dashboard/components/KnowledgeGapsPanel.tsx` (new), `src/app/pages/dashboard/KnowledgeGapsPanel.test.tsx` (new)): "Knowledge Gaps" tab with channel badge, hit count, last seen, markdown answer, Public/Internal toggle, Add to Knowledge Base, Dismiss, toasts; mutations hidden without `canManageSources`; semantic tokens only. [Completed: 2026-12-09 | Claude Code | vitest 8/8, `npm test` 105/105, `npm run build` passes, light/dark visual check]
+  - [x] **FE-2.1-B-T04** (`tests/test_fe2_knowledge_gap_loop.py`): closed-loop widget test (PII question abstains → one scrubbed gap → repeat → `occurrence_count == 2` → resolve Public → next widget turn cites the FAQ document) and internal-only unreachable-from-widget test; privacy scan over every `knowledge_gaps` row. [Completed: 2026-12-09 | Claude Code | 23/23]
 
 - [x] **FE-1.1-A-T01..T04 & FE-1.1-B-T01..T04 (Phase FE-1 Complete — 8/8)** — Platform Superadmin Console:
   - [x] **FE-1.1-A-T01** (`backend/services/platform_admin_service.py` (new), `backend/routers/analytics.py`, `backend/routers/admin.py` (new), `backend/schemas.py`, `backend/main.py`): `GET /api/admin/tenants` replaces static 500000/50000 quotas with `get_tenant_plan_limits()` + `TenantQuotaOverride`, adds `suspended_at`, `period_tokens`, `period_cost_usd`, `quota_source` (additive), and replaces the per-tenant N+1 with grouped aggregates; new `GET /api/admin/tenants/{id}` returns status, effective limits, current-period usage/cost, and resource counts only (`404` unknown). [Completed: 2026-12-09 | Claude Code | `pytest tests/test_fe1_superadmin_console.py -k telemetry` 3/3; `tests/test_nr1_platform_admin.py`, `tests/test_fe0_governance_foundation.py`, `tests/test_nr0_regressions.py` 46/46]

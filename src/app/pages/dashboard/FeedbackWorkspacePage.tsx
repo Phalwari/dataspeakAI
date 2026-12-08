@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { useOutletContext } from "react-router";
 import { API_BASE_URL } from "../../config/api";
+import type { DashboardOutletContext } from "../../components/DashboardLayout";
+import { canManageSources, getStoredUser } from "../../utils/permissions";
+import { KnowledgeGapsPanel } from "./components/KnowledgeGapsPanel";
 import {
   MessageSquareWarning,
   CheckCircle2,
@@ -136,7 +140,9 @@ export function EvalComparisonGrid({ comparison }: { comparison: { deltas?: Reco
 }
 
 export function FeedbackWorkspacePage() {
-  const [activeTab, setActiveTab] = useState<"queue" | "datasets" | "governance">("queue");
+  const outletCtx = useOutletContext<DashboardOutletContext | undefined>();
+  const currentUser = outletCtx?.currentUser ?? getStoredUser();
+  const [activeTab, setActiveTab] = useState<"queue" | "gaps" | "datasets" | "governance">("queue");
   const [feedbackList, setFeedbackList] = useState<FeedbackItem[]>([]);
   const [datasets, setDatasets] = useState<EvalDataset[]>([]);
   const [prompts, setPrompts] = useState<PromptVersion[]>([]);
@@ -337,21 +343,23 @@ export function FeedbackWorkspacePage() {
           </p>
         </div>
         <div className="flex gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
-          {(["queue", "datasets", "governance"] as const).map((tab) => (
+          {(["queue", "gaps", "datasets", "governance"] as const).map((tab) => (
             <button
               key={tab}
               onClick={() => setActiveTab(tab)}
               className={`px-3 py-1.5 rounded-md text-sm font-medium capitalize transition ${
                 activeTab === tab
-                  ? "bg-white dark:bg-slate-900 text-indigo-600 shadow-sm"
+                  ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-300 shadow-sm"
                   : "text-slate-600 dark:text-slate-300"
               }`}
             >
-              {tab === "queue" ? "Reviewer Queue" : tab === "datasets" ? "Eval Datasets" : "Candidate & Governance"}
+              {tab === "queue" ? "Reviewer Queue" : tab === "gaps" ? "Knowledge Gaps" : tab === "datasets" ? "Eval Datasets" : "Candidate & Governance"}
             </button>
           ))}
         </div>
       </div>
+
+      {activeTab === "gaps" && <KnowledgeGapsPanel canManage={canManageSources(currentUser)} />}
 
       {activeTab === "queue" && (
         <div className="space-y-4">

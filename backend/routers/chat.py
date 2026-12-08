@@ -7,6 +7,7 @@ import os
 import re
 import sys
 import asyncio
+from services.knowledge_gap_service import schedule_gap_capture
 import threading
 import requests
 import json
@@ -2489,6 +2490,17 @@ def chat_endpoint(
                 db.commit()
                 db.refresh(assistant_msg)
 
+                # FE-2: capture knowledge gaps off the request path (never affects the answer)
+                schedule_gap_capture(
+                    tenant_id=tenant_id,
+                    question=user_query,
+                    source_channel="dashboard",
+                    abstained=bool(trace_builder.abstained),
+                    grounding_status=(msg_metadata.get("grounding") or {}).get("status"),
+                    had_rag_evidence=bool(agent_res.retrieved_chunks),
+                    bind=db.get_bind(),
+                )
+
                 if is_new_conversation:
                     try:
                         loop = asyncio.get_running_loop()
@@ -2601,6 +2613,17 @@ def chat_endpoint(
             db.commit()
             db.refresh(assistant_msg)
 
+            # FE-2: capture knowledge gaps off the request path (never affects the answer)
+            schedule_gap_capture(
+                tenant_id=tenant_id,
+                question=user_query,
+                source_channel="dashboard",
+                abstained=bool(trace_builder.abstained),
+                grounding_status=(msg_metadata.get("grounding") or {}).get("status"),
+                had_rag_evidence=bool(retrieved_chunks),
+                bind=db.get_bind(),
+            )
+
             # Task 7.1.5: Trigger dynamic background title generation on initial turn
             if is_new_conversation:
                 try:
@@ -2685,6 +2708,18 @@ def chat_endpoint(
     conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
     db.commit()
     db.refresh(assistant_msg)
+
+    # FE-2: capture knowledge gaps off the request path (never affects the answer)
+    schedule_gap_capture(
+        tenant_id=tenant_id,
+        question=user_query,
+        source_channel="dashboard",
+        abstained=bool(trace_builder.abstained),
+        grounding_status=(msg_metadata.get("grounding") or {}).get("status"),
+        had_rag_evidence=bool(retrieved_chunks),
+        bind=db.get_bind(),
+        background_tasks=background_tasks,
+    )
 
     # Task 7.1.5: Trigger dynamic background title generation on initial turn
     if is_new_conversation:

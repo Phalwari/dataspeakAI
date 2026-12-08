@@ -24,7 +24,7 @@ from routers import (
     users, tenants, databases, api_keys, chatbot_config, documents,
     query, chat, analytics, connections, insights, files, file_insights,
     widget, erd, glossary, evidence, analyses, feedback, evaluations, alerts, joins, monitoring,
-    enterprise_identity, usage, billing, admin,
+    enterprise_identity, usage, billing, admin, knowledge_gaps,
 )
 from dotenv import load_dotenv
 
@@ -239,6 +239,7 @@ app.include_router(monitoring.router)
 app.include_router(enterprise_identity.router)
 app.include_router(usage.router)
 app.include_router(billing.router)
+app.include_router(knowledge_gaps.router)  # FE-2: knowledge gap triage & FAQ loop
 
 
 @app.get("/")
