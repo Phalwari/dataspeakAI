@@ -118,6 +118,12 @@ While planning, we checked the plan against the current code and corrected sever
 2. The admin actions are **on by default**. To show the dashboard while disabling every button, set `SUPERADMIN_WRITE_ACTIONS_ENABLED=false`.
 3. **Rebuild index** uses the existing background worker if one is configured (`CELERY_BROKER_URL`). Otherwise it runs inside the web server, as document re-indexing already does today.
 
+## Note for reviewers: `trail check`
+
+`trail check` flags 2 items. Both are false word matches; neither is a real conflict:
+- `CHANGELOG.md:21` mentions "widget keys" (in the FE-2 plan). That matches a past learning about passing `WidgetKey.allowed_tables=[]` to the Mongo query generator. This PR does not touch the Mongo query path.
+- `todo.md:136` mentions the existing Alembic head. That matches a past learning against shortening Alembic revision IDs. This PR adds no migration and renames none; the head stays at `024`.
+
 ## Known limitations (not changed here)
 
 - Each plan has its own **maximum number of databases** (for example, Starter allows 2). That plan limit has **never been enforced** and still isn't, because turning it on would suddenly block existing customers who already have more. This needs a product decision. Only the custom limits set by administrators are enforced.
