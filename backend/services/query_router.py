@@ -463,7 +463,7 @@ def classify_query_route(
         r'what\s+(?:was|is)\b.*\b(?:revenue|sales|mrr|arr|total\s+paid|billed|refunds?)\b|'
         r'top\s+\d+|bottom\s+\d+|select\s+.+\s+from|from\s+the\s+table|show\s+me\s+the\s+(?:top|all|table)|'
         r'list\s+(?:all|how\s+many)\s+\w+|'
-        r'break\s+(?:(?:that|it|this|them)\s+)?down\s+by|breakdown\s+by|group(?:ed)?\s+by|split\s+(?:(?:that|it|this|them)\s+)?by|'
+        r'break\s+(?:(?:that|it|this|them)\s+)?down\s+by|break\s+down(?:\s+(?:that|it|this|them|[\w-]+)){0,5}\s+by|breakdown\s+by|group(?:ed)?\s+by|split\s+(?:(?:that|it|this|them)\s+)?by|'
         r'in\s+the\s+database|logged\s+in\b)\b',
         q_lower
     ))
