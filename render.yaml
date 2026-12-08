@@ -21,3 +21,13 @@ services:
         value: production
       - key: WARMUP_EMBEDDINGS_ON_STARTUP
         value: "true"
+      - key: LLM_PROVIDER_ORDER
+        value: "gemini,groq,cloudflare,openrouter,sambanova,mistral"
+      - key: LLM_FAST_PROVIDER_ORDER
+        value: "groq,cloudflare,gemini,sambanova,openrouter,mistral"
+      - key: LLM_WIDGET_TIER
+        value: "fast_lightweight"
+      - key: LLM_STRICT_PRIVACY_MODE
+        value: "false"
+      - key: LLM_CACHE_ENABLED
+        value: "true"

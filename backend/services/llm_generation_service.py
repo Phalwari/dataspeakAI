@@ -19,7 +19,8 @@ import random
 import asyncio
 import threading
 import logging
-from typing import List, Optional, Any, Dict, AsyncGenerator
+from dataclasses import dataclass
+from typing import List, Optional, Any, Dict, AsyncGenerator, Callable
 from dotenv import load_dotenv
 
 from services.llm_metrics import llm_metrics
@@ -112,6 +113,14 @@ def _extract_keys(val: Optional[str]) -> List[str]:
 
 
 def _get_all_gemini_keys() -> List[str]:
+    """
+    Harvest Gemini API keys from env vars.
+
+    Caveat: Google AI Studio enforces RPM/RPD limits per GCP project, not per
+    API key. Multiple keys created inside the same GCP project share a single
+    quota bucket and will 429 together. Set GEMINI_SHARED_PROJECT_KEYS=true
+    to fast-fail across sibling Gemini keys on the first 429.
+    """
     keys = []
     # Check plural and singular environment variables
     for var in ["GEMINI_API_KEYS", "GOOGLE_API_KEYS", "GEMINI_API_KEY", "GOOGLE_API_KEY"]:
@@ -127,37 +136,42 @@ def _get_all_gemini_keys() -> List[str]:
     return keys
 
 
-def _get_all_groq_keys() -> List[str]:
-    keys = []
-    for var in ["GROQ_API_KEYS", "GROQ_API_KEY"]:
-        for k in _extract_keys(os.getenv(var)):
-            if k not in keys:
-                keys.append(k)
+def _get_keys_for_prefixes(prefixes: tuple[str, ...]) -> List[str]:
+    """Harvest API keys from <PREFIX>S, <PREFIX>, and <PREFIX>_1..15."""
+    keys: List[str] = []
+    for prefix in prefixes:
+        for var in (f"{prefix}S", prefix):
+            for k in _extract_keys(os.getenv(var)):
+                if k not in keys:
+                    keys.append(k)
     for i in range(1, 16):
-        for k in _extract_keys(os.getenv(f"GROQ_API_KEY_{i}")):
-            if k not in keys:
-                keys.append(k)
+        for prefix in prefixes:
+            for k in _extract_keys(os.getenv(f"{prefix}_{i}")):
+                if k not in keys:
+                    keys.append(k)
     return keys
+
+
+def _get_provider_keys(provider_name: str) -> List[str]:
+    if provider_name == "gemini":
+        return _get_all_gemini_keys()
+    spec = OPENAI_COMPAT_PROVIDERS.get(provider_name)
+    if spec is None:
+        return []
+    return _get_keys_for_prefixes(spec.env_key_prefixes)
+
+
+def _get_all_groq_keys() -> List[str]:
+    return _get_keys_for_prefixes(("GROQ_API_KEY",))
 
 
 def _get_all_openrouter_keys() -> List[str]:
-    keys = []
-    for var in ["OPENROUTER_API_KEYS", "OPENROUTER_API_KEY"]:
-        for k in _extract_keys(os.getenv(var)):
-            if k not in keys:
-                keys.append(k)
-    for i in range(1, 16):
-        for k in _extract_keys(os.getenv(f"OPENROUTER_API_KEY_{i}")):
-            if k not in keys:
-                keys.append(k)
-    return keys
+    return _get_keys_for_prefixes(("OPENROUTER_API_KEY",))
 
 
 # ── Token Depletion & Quota Cooldown Tracker ─────────────────────────────────
 
-_gemini_counter = 0
-_groq_counter = 0
-_openrouter_counter = 0
+_provider_counters: Dict[str, int] = {}
 _counter_lock = threading.Lock()
 # Maps key -> timestamp until which it is throttled / exhausted
 _key_cooldowns: Dict[str, float] = {}
@@ -165,19 +179,12 @@ _key_cooldowns: Dict[str, float] = {}
 
 def _rotate_keys(keys: List[str], provider_type: str) -> List[str]:
     """Rotate keys list so that subsequent requests start from the next key (Round-Robin)."""
-    global _gemini_counter, _groq_counter, _openrouter_counter
     if len(keys) <= 1 or provider_type == "explicit":
         return keys
     with _counter_lock:
-        if provider_type == "gemini":
-            start_idx = _gemini_counter % len(keys)
-            _gemini_counter += 1
-        elif provider_type == "openrouter":
-            start_idx = _openrouter_counter % len(keys)
-            _openrouter_counter += 1
-        else:
-            start_idx = _groq_counter % len(keys)
-            _groq_counter += 1
+        current = _provider_counters.get(provider_type, 0)
+        start_idx = current % len(keys)
+        _provider_counters[provider_type] = current + 1
     return keys[start_idx:] + keys[:start_idx]
 
 
@@ -208,11 +215,22 @@ GEMINI_MODELS = [
     "gemini-flash-lite-latest",
 ]
 
+GEMINI_FAST_MODELS = [
+    "gemini-flash-lite-latest",
+    "gemini-3.5-flash",
+]
+
 GROQ_MODELS = [
     "openai/gpt-oss-120b",
     "llama-3.3-70b-versatile",
     "openai/gpt-oss-20b",
     "llama-3.1-8b-instant",
+]
+
+CLOUDFLARE_MODELS = [
+    "@cf/openai/gpt-oss-120b",
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+    "@cf/meta/llama-3.1-8b-instruct-fast",
 ]
 
 OPENROUTER_MODELS = [
@@ -222,79 +240,277 @@ OPENROUTER_MODELS = [
     "openrouter/free",
 ]
 
-DEFAULT_PROVIDER_ORDER = ("gemini", "groq", "openrouter")
+SAMBANOVA_MODELS = [
+    "gpt-oss-120b",
+    "gemma-4-31B-it",
+]
 
+MISTRAL_MODELS = [
+    "mistral-small-latest",
+    "open-mistral-nemo",
+]
+
+OPENAI_MODELS = [
+    "gpt-4o-mini",
+    "gpt-4o",
+]
+
+
+@dataclass(frozen=True)
+class ProviderSpec:
+    name: str
+    base_url_template: str
+    env_key_prefixes: tuple[str, ...]
+    env_model_var: str
+    default_models: tuple[str, ...]
+    fast_models: tuple[str, ...]
+    trains_on_free_tier: bool
+    user_key_attr: Optional[str] = None
+    requires_account_id_env: Optional[str] = None
+    extra_headers_fn: Optional[Callable[[], Dict[str, str]]] = None
+
+
+def _openrouter_extra_headers() -> Dict[str, str]:
+    referer = os.getenv("FRONTEND_URL") or "https://dataspeak-ai.vercel.app"
+    return {
+        "HTTP-Referer": referer,
+        "X-Title": "DataSpeakAI",
+    }
+
+
+OPENAI_COMPAT_PROVIDERS: Dict[str, ProviderSpec] = {
+    "groq": ProviderSpec(
+        name="groq",
+        base_url_template="https://api.groq.com/openai/v1/chat/completions",
+        env_key_prefixes=("GROQ_API_KEY",),
+        env_model_var="GROQ_MODEL",
+        default_models=tuple(GROQ_MODELS),
+        fast_models=("llama-3.1-8b-instant", "openai/gpt-oss-20b"),
+        trains_on_free_tier=False,
+        user_key_attr="groq_api_key",
+    ),
+    "cloudflare": ProviderSpec(
+        name="cloudflare",
+        base_url_template="https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/v1/chat/completions",
+        env_key_prefixes=("CLOUDFLARE_AI_API_TOKEN", "CF_API_TOKEN"),
+        env_model_var="CLOUDFLARE_AI_MODEL",
+        default_models=tuple(CLOUDFLARE_MODELS),
+        fast_models=("@cf/meta/llama-3.1-8b-instruct-fast",),
+        trains_on_free_tier=False,
+        requires_account_id_env="CLOUDFLARE_ACCOUNT_ID",
+    ),
+    "openrouter": ProviderSpec(
+        name="openrouter",
+        base_url_template="https://openrouter.ai/api/v1/chat/completions",
+        env_key_prefixes=("OPENROUTER_API_KEY",),
+        env_model_var="OPENROUTER_MODEL",
+        default_models=tuple(OPENROUTER_MODELS),
+        fast_models=("google/gemma-4-26b-a4b-it:free", "openrouter/free"),
+        trains_on_free_tier=True,
+        user_key_attr="openrouter_api_key",
+        extra_headers_fn=_openrouter_extra_headers,
+    ),
+    "sambanova": ProviderSpec(
+        name="sambanova",
+        base_url_template="https://api.sambanova.ai/v1/chat/completions",
+        env_key_prefixes=("SAMBANOVA_API_KEY",),
+        env_model_var="SAMBANOVA_MODEL",
+        default_models=tuple(SAMBANOVA_MODELS),
+        fast_models=("gemma-4-31B-it", "gpt-oss-120b"),
+        trains_on_free_tier=False,
+    ),
+    "mistral": ProviderSpec(
+        name="mistral",
+        base_url_template="https://api.mistral.ai/v1/chat/completions",
+        env_key_prefixes=("MISTRAL_API_KEY",),
+        env_model_var="MISTRAL_MODEL",
+        default_models=tuple(MISTRAL_MODELS),
+        fast_models=("open-mistral-nemo", "mistral-small-latest"),
+        trains_on_free_tier=True,
+    ),
+    # BYOK-only OpenAI-compatible specs (excluded from DEFAULT_PROVIDER_ORDER)
+    "openai": ProviderSpec(
+        name="openai",
+        base_url_template="https://api.openai.com/v1/chat/completions",
+        env_key_prefixes=("OPENAI_API_KEY",),
+        env_model_var="OPENAI_MODEL",
+        default_models=tuple(OPENAI_MODELS),
+        fast_models=("gpt-4o-mini",),
+        trains_on_free_tier=False,
+    ),
+    "custom": ProviderSpec(
+        name="custom",
+        base_url_template="",
+        env_key_prefixes=(),
+        env_model_var="CUSTOM_LLM_MODEL",
+        default_models=("gpt-4o-mini",),
+        fast_models=("gpt-4o-mini",),
+        trains_on_free_tier=False,
+    ),
+}
+
+DEFAULT_PROVIDER_ORDER = ("gemini", "groq", "cloudflare", "openrouter", "sambanova", "mistral")
+DEFAULT_FAST_PROVIDER_ORDER = ("groq", "cloudflare", "gemini", "sambanova", "openrouter", "mistral")
+VISION_PROVIDERS = ("gemini", "groq", "openrouter")
+TRAINING_FREE_TIER_PROVIDERS = frozenset(
+    {"gemini"} | {name for name, spec in OPENAI_COMPAT_PROVIDERS.items() if spec.trains_on_free_tier}
+)
+
+
+def _is_strict_privacy_enabled(
+    strict_privacy: Optional[bool] = None,
+    tenant_strict: Optional[bool] = None,
+) -> bool:
+    if strict_privacy is not None:
+        return bool(strict_privacy)
+    if tenant_strict is not None:
+        return bool(tenant_strict)
+    return _is_truthy_env("LLM_STRICT_PRIVACY_MODE", False)
+
+PURPOSE_TIER_MAP: Dict[str, str] = {
+    "conversation_title": "fast_lightweight",
+    "conversation_summary": "fast_lightweight",
+    "intent_classification": "fast_lightweight",
+    "intent_routing": "fast_lightweight",
+    "rag_query_rewrite": "fast_lightweight",
+    "context_resolution": "fast_lightweight",
+    "nl_to_sql": "reasoning_heavy",
+    "mongo_query": "reasoning_heavy",
+    "sql_synthesis": "reasoning_heavy",
+    "sql_summary": "reasoning_heavy",
+    "rag_synthesis": "reasoning_heavy",
+    "rag_chat": "reasoning_heavy",
+    "hybrid_chat": "reasoning_heavy",
+    "hybrid_react": "reasoning_heavy",
+    "document_search": "reasoning_heavy",
+    "ai_insights": "reasoning_heavy",
+    "chat": "reasoning_heavy",
+    "general": "reasoning_heavy",
+    "ocr": "multimodal",
+    "vision": "multimodal",
+}
+
+
+def _resolve_tier(purpose: Optional[str]) -> str:
+    norm = (purpose or "general").strip().lower()
+    if norm == "widget_chat":
+        widget_tier = (os.getenv("LLM_WIDGET_TIER") or "fast_lightweight").strip().lower()
+        return widget_tier if widget_tier in {"fast_lightweight", "reasoning_heavy"} else "fast_lightweight"
+    return PURPOSE_TIER_MAP.get(norm, "reasoning_heavy")
+
+QUOTA_STATUS_CODES = {402, 403, 429}
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
-def _parse_provider_list(raw: str) -> List[str]:
+def _is_truthy_env(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _parse_provider_list(raw: str, allowed: tuple[str, ...] = DEFAULT_PROVIDER_ORDER) -> List[str]:
     configured: List[str] = []
     for part in raw.replace(";", ",").split(","):
         p = part.strip().lower()
-        if p in DEFAULT_PROVIDER_ORDER and p not in configured:
+        if p in allowed and p not in configured:
             configured.append(p)
     return configured
 
 
-def _resolve_provider_order(provider: Optional[str] = "auto") -> List[str]:
+def _resolve_provider_order(
+    provider: Optional[str] = "auto",
+    *,
+    purpose: Optional[str] = None,
+    strict_privacy: bool = False,
+) -> List[str]:
     """
-    Resolve provider execution order from LLM_PROVIDER_ORDER env var (default: gemini,groq,openrouter).
-    If an explicit provider is requested, prioritize it first while preserving the remaining fallback order.
+    Resolve provider execution order from LLM_PROVIDER_ORDER (or LLM_FAST_PROVIDER_ORDER
+    for fast_lightweight purposes).
+    If strict_privacy=True, exclude unpaid providers that train on API inputs (fail closed).
     """
-    configured = _parse_provider_list(os.getenv("LLM_PROVIDER_ORDER", ""))
-    if not configured:
-        configured = list(DEFAULT_PROVIDER_ORDER)
+    tier = _resolve_tier(purpose) if purpose else "reasoning_heavy"
+    prov = (provider or "auto").strip().lower()
+
+    if tier == "fast_lightweight" and prov in ("", "auto"):
+        configured = _parse_provider_list(os.getenv("LLM_FAST_PROVIDER_ORDER", ""))
+        default_order = DEFAULT_FAST_PROVIDER_ORDER
     else:
-        for p in DEFAULT_PROVIDER_ORDER:
+        configured = _parse_provider_list(os.getenv("LLM_PROVIDER_ORDER", ""))
+        default_order = DEFAULT_PROVIDER_ORDER
+
+    if not configured:
+        configured = list(default_order)
+    else:
+        for p in default_order:
             if p not in configured:
                 configured.append(p)
 
-    prov = (provider or "auto").strip().lower()
     if prov in DEFAULT_PROVIDER_ORDER:
-        return [prov] + [p for p in configured if p != prov]
-    return configured
+        ordered = [prov] + [p for p in configured if p != prov]
+    else:
+        ordered = configured
+
+    if strict_privacy:
+        ordered = [p for p in ordered if p not in TRAINING_FREE_TIER_PROVIDERS]
+    return ordered
 
 
-def _resolve_vision_provider_order(provider_order: Optional[List[str]] = None) -> List[str]:
+def _resolve_vision_provider_order(
+    provider_order: Optional[List[str]] = None,
+    *,
+    strict_privacy: bool = False,
+) -> List[str]:
     """Resolve vision provider execution order from explicit list, VISION_PROVIDER_ORDER, or LLM_PROVIDER_ORDER."""
     if provider_order is not None:
         explicit: List[str] = []
         for item in provider_order:
             p = (item or "").strip().lower()
-            if p in DEFAULT_PROVIDER_ORDER and p not in explicit:
+            if p in VISION_PROVIDERS and p not in explicit:
                 explicit.append(p)
-        return explicit
+        return [p for p in explicit if not (strict_privacy and p in TRAINING_FREE_TIER_PROVIDERS)]
 
-    configured = _parse_provider_list(os.getenv("VISION_PROVIDER_ORDER", ""))
+    configured = _parse_provider_list(os.getenv("VISION_PROVIDER_ORDER", ""), allowed=VISION_PROVIDERS)
     if configured:
-        for p in DEFAULT_PROVIDER_ORDER:
+        for p in VISION_PROVIDERS:
             if p not in configured:
                 configured.append(p)
-        return configured
+        return [p for p in configured if not (strict_privacy and p in TRAINING_FREE_TIER_PROVIDERS)]
 
-    return _resolve_provider_order("auto")
+    return [
+        p
+        for p in _resolve_provider_order("auto", strict_privacy=strict_privacy)
+        if p in VISION_PROVIDERS
+    ]
 
 
-def _openai_provider_config(provider_name: str, key: str) -> tuple[str, Dict[str, str]]:
-    """Build endpoint URL and auth headers for OpenAI-compatible providers (Groq / OpenRouter)."""
-    if provider_name == "openrouter":
-        referer = os.getenv("FRONTEND_URL") or "https://dataspeak-ai.vercel.app"
-        return (
-            "https://openrouter.ai/api/v1/chat/completions",
-            {
-                "Authorization": f"Bearer {key}",
-                "Content-Type": "application/json",
-                "HTTP-Referer": referer,
-                "X-Title": "DataSpeakAI",
-            },
-        )
-    return (
-        "https://api.groq.com/openai/v1/chat/completions",
-        {
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-        },
-    )
+def _openai_provider_config(
+    provider_name: str,
+    key: str,
+    base_url_override: Optional[str] = None,
+) -> tuple[str, Dict[str, str]]:
+    """Build endpoint URL and auth headers for OpenAI-compatible providers."""
+    spec = OPENAI_COMPAT_PROVIDERS.get(provider_name)
+    if base_url_override:
+        url = base_url_override
+    elif spec is not None:
+        if spec.requires_account_id_env:
+            account_id = (os.getenv(spec.requires_account_id_env) or "").strip()
+            if not account_id:
+                raise ValueError(f"Missing required {spec.requires_account_id_env} for {provider_name}")
+            url = spec.base_url_template.format(account_id=account_id)
+        else:
+            url = spec.base_url_template
+    else:
+        url = "https://api.groq.com/openai/v1/chat/completions"
+
+    headers: Dict[str, str] = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+    }
+    if spec is not None and spec.extra_headers_fn is not None:
+        headers.update(spec.extra_headers_fn())
+    return url, headers
 
 
 # ── Unified Non-Blocking Async LLMGateway ────────────────────────────────────
@@ -318,7 +534,9 @@ class LLMGateway:
         self,
         model: Optional[str] = None,
         api_key: Optional[str] = None,
-        user: Optional[Any] = None
+        user: Optional[Any] = None,
+        *,
+        tier: str = "reasoning_heavy",
     ) -> tuple[List[str], List[str]]:
         explicit_keys = []
         if api_key:
@@ -332,8 +550,57 @@ class LLMGateway:
             harvested = list(dict.fromkeys(_get_all_gemini_keys()))
             ordered_keys = _get_active_ordered_keys(harvested, "gemini")
 
-        env_model = os.getenv("GEMINI_MODEL")
-        base_models = list(GEMINI_MODELS)
+        if tier == "fast_lightweight":
+            env_model = os.getenv("GEMINI_FAST_MODEL") or os.getenv("GEMINI_MODEL")
+            base_models = list(GEMINI_FAST_MODELS)
+        else:
+            env_model = os.getenv("GEMINI_MODEL")
+            base_models = list(GEMINI_MODELS)
+
+        if env_model and env_model not in base_models:
+            base_models = [env_model] + base_models
+        elif env_model:
+            base_models = [env_model] + [m for m in base_models if m != env_model]
+
+        models_to_try = [model] + [m for m in base_models if m != model] if model else base_models
+        return ordered_keys, models_to_try
+
+    def _get_openai_compat_candidates(
+        self,
+        provider_name: str,
+        model: Optional[str] = None,
+        api_key: Optional[str] = None,
+        user: Optional[Any] = None,
+        *,
+        tier: str = "reasoning_heavy",
+    ) -> tuple[List[str], List[str]]:
+        spec = OPENAI_COMPAT_PROVIDERS.get(provider_name)
+        if spec is None:
+            return [], []
+
+        if spec.requires_account_id_env and not (os.getenv(spec.requires_account_id_env) or "").strip():
+            logger.debug("Skipping provider=%s because %s is unset", provider_name, spec.requires_account_id_env)
+            return [], []
+
+        explicit_keys: List[str] = []
+        if api_key:
+            explicit_keys.extend(_extract_keys(api_key))
+        if user and spec.user_key_attr and getattr(user, spec.user_key_attr, None):
+            explicit_keys.extend(_extract_keys(getattr(user, spec.user_key_attr)))
+
+        if explicit_keys:
+            ordered_keys = _get_active_ordered_keys(list(dict.fromkeys(explicit_keys)), "explicit")
+        else:
+            harvested = list(dict.fromkeys(_get_provider_keys(provider_name)))
+            ordered_keys = _get_active_ordered_keys(harvested, provider_name)
+
+        if tier == "fast_lightweight":
+            env_model = os.getenv(f"{provider_name.upper()}_FAST_MODEL") or os.getenv(spec.env_model_var)
+            base_models = list(spec.fast_models)
+        else:
+            env_model = os.getenv(spec.env_model_var)
+            base_models = list(spec.default_models)
+
         if env_model and env_model not in base_models:
             base_models = [env_model] + base_models
         elif env_model:
@@ -346,60 +613,53 @@ class LLMGateway:
         self,
         model: Optional[str] = None,
         api_key: Optional[str] = None,
-        user: Optional[Any] = None
+        user: Optional[Any] = None,
+        *,
+        tier: str = "reasoning_heavy",
     ) -> tuple[List[str], List[str]]:
-        explicit_keys = []
-        if api_key:
-            explicit_keys.extend(_extract_keys(api_key))
-        if user and getattr(user, "groq_api_key", None):
-            explicit_keys.extend(_extract_keys(user.groq_api_key))
-
-        if explicit_keys:
-            ordered_keys = _get_active_ordered_keys(list(dict.fromkeys(explicit_keys)), "explicit")
-        else:
-            harvested = list(dict.fromkeys(_get_all_groq_keys()))
-            ordered_keys = _get_active_ordered_keys(harvested, "groq")
-
-        env_model = os.getenv("GROQ_MODEL")
-        base_models = list(GROQ_MODELS)
-        if env_model and env_model not in base_models:
-            base_models = [env_model] + base_models
-        elif env_model:
-            base_models = [env_model] + [m for m in base_models if m != env_model]
-
-        models_to_try = [model] + [m for m in base_models if m != model] if model else base_models
-        return ordered_keys, models_to_try
+        return self._get_openai_compat_candidates("groq", model, api_key, user, tier=tier)
 
     def _get_openrouter_candidates(
         self,
         model: Optional[str] = None,
         api_key: Optional[str] = None,
-        user: Optional[Any] = None
+        user: Optional[Any] = None,
+        *,
+        tier: str = "reasoning_heavy",
     ) -> tuple[List[str], List[str]]:
-        explicit_keys = []
-        if api_key:
-            explicit_keys.extend(_extract_keys(api_key))
-        if user and getattr(user, "openrouter_api_key", None):
-            explicit_keys.extend(_extract_keys(user.openrouter_api_key))
+        return self._get_openai_compat_candidates("openrouter", model, api_key, user, tier=tier)
 
-        if explicit_keys:
-            ordered_keys = _get_active_ordered_keys(list(dict.fromkeys(explicit_keys)), "explicit")
+    def _openai_provider_config(
+        self,
+        provider_name: str,
+        key: str,
+        base_url_override: Optional[str] = None,
+    ) -> tuple[str, Dict[str, str]]:
+        return _openai_provider_config(provider_name, key, base_url_override=base_url_override)
+
+    def _resolve_candidates(
+        self,
+        provider_name: str,
+        model: Optional[str],
+        api_key: Optional[str],
+        user: Optional[Any],
+        tier: str,
+    ) -> tuple[List[str], List[str]]:
+        if provider_name == "gemini":
+            fn = self._get_gemini_candidates
+        elif provider_name == "groq":
+            fn = self._get_groq_candidates
+        elif provider_name == "openrouter":
+            fn = self._get_openrouter_candidates
         else:
-            harvested = list(dict.fromkeys(_get_all_openrouter_keys()))
-            ordered_keys = _get_active_ordered_keys(harvested, "openrouter")
+            return self._get_openai_compat_candidates(provider_name, model, api_key, user, tier=tier)
 
-        env_model = os.getenv("OPENROUTER_MODEL")
-        base_models = list(OPENROUTER_MODELS)
-        if env_model and env_model not in base_models:
-            base_models = [env_model] + base_models
-        elif env_model:
-            base_models = [env_model] + [m for m in base_models if m != env_model]
-
-        models_to_try = [model] + [m for m in base_models if m != model] if model else base_models
-        return ordered_keys, models_to_try
-
-    def _openai_provider_config(self, provider_name: str, key: str) -> tuple[str, Dict[str, str]]:
-        return _openai_provider_config(provider_name, key)
+        if tier != "reasoning_heavy":
+            try:
+                return fn(model, api_key, user, tier=tier)
+            except TypeError:
+                return fn(model, api_key, user)
+        return fn(model, api_key, user)
 
     async def _generate_gemini(
         self,
@@ -415,7 +675,8 @@ class LLMGateway:
         prompt_tokens_est: int,
     ) -> tuple[Optional[str], Optional[LLMFailure]]:
         last_err: Optional[LLMFailure] = None
-        gemini_keys, gemini_models = self._get_gemini_candidates(model, api_key, user)
+        tier = _resolve_tier(purpose)
+        gemini_keys, gemini_models = self._resolve_candidates("gemini", model, api_key, user, tier)
         if not gemini_keys:
             return None, None
 
@@ -455,12 +716,14 @@ class LLMGateway:
                                 completion_tokens=comp_tokens_est,
                                 latency_ms=latency_ms,
                                 status_code=200,
-                                masked_key=masked
+                                masked_key=masked,
+                                tier=tier,
                             )
                             return text_out, None
 
-                        elif resp.status_code in {429, 403}:
-                            _key_cooldowns[key] = time.time() + 60.0
+                        elif resp.status_code in QUOTA_STATUS_CODES:
+                            cooldown_until = time.time() + 60.0
+                            _key_cooldowns[key] = cooldown_until
                             llm_metrics.record_key_cooldown(masked, "gemini", 60.0)
                             llm_metrics.record_request(
                                 provider="gemini",
@@ -469,11 +732,16 @@ class LLMGateway:
                                 purpose=purpose,
                                 status_code=resp.status_code,
                                 error="Quota / Rate limit exhausted",
-                                masked_key=masked
+                                masked_key=masked,
+                                tier=tier,
                             )
                             logger.warning("provider=gemini category=Quota duration_ms=%d", int(latency_ms))
                             last_err = LLMFailure("Quota")
-                            break  # Break model loop to switch key immediately
+                            if resp.status_code == 429 and _is_truthy_env("GEMINI_SHARED_PROJECT_KEYS", False):
+                                for sibling_key in gemini_keys:
+                                    _key_cooldowns[sibling_key] = cooldown_until
+                                provider_timed_out = True
+                            break  # Break model loop to switch key (or fail over if shared-project)
 
                         elif resp.status_code in RETRYABLE_STATUS_CODES or resp.status_code == 404:
                             llm_metrics.record_request(
@@ -483,7 +751,8 @@ class LLMGateway:
                                 purpose=purpose,
                                 status_code=resp.status_code,
                                 error=f"Server status {resp.status_code}",
-                                masked_key=masked
+                                masked_key=masked,
+                                tier=tier,
                             )
                             last_err = LLMFailure("ProviderError", retryable=resp.status_code >= 500)
                             logger.warning("provider=gemini category=%s duration_ms=%d", last_err.category, int(latency_ms))
@@ -519,19 +788,21 @@ class LLMGateway:
         deadline: Optional[float],
         start_time: float,
         prompt_tokens_est: int,
+        base_url_override: Optional[str] = None,
+        metrics_provider: Optional[str] = None,
+        follow_redirects: bool = True,
     ) -> tuple[Optional[str], Optional[LLMFailure]]:
         last_err: Optional[LLMFailure] = None
-        if provider_name == "openrouter":
-            keys, models = self._get_openrouter_candidates(model, api_key, user)
-        else:
-            keys, models = self._get_groq_candidates(model, api_key, user)
+        tier = _resolve_tier(purpose)
+        keys, models = self._resolve_candidates(provider_name, model, api_key, user, tier)
+        metric_prov = metrics_provider or provider_name
 
         if not keys:
             return None, None
 
         has_active = any(_key_cooldowns.get(k, 0) <= time.time() for k in keys)
         provider_timed_out = False
-        async with httpx.AsyncClient(timeout=self.request_timeout) as client:
+        async with httpx.AsyncClient(timeout=self.request_timeout, follow_redirects=follow_redirects) as client:
             for key in keys:
                 if provider_timed_out:
                     break
@@ -540,7 +811,16 @@ class LLMGateway:
                 if has_active and _key_cooldowns.get(key, 0) > now:
                     continue
 
-                url, headers = self._openai_provider_config(provider_name, key)
+                try:
+                    url, headers = self._openai_provider_config(
+                        provider_name, key, base_url_override=base_url_override
+                    )
+                except ValueError as cfg_err:
+                    logger.warning("provider=%s config_error=%s", metric_prov, cfg_err)
+                    return None, None
+                if not url:
+                    return None, None
+
                 for m in models:
                     request_timeout = _remaining(deadline, self.request_timeout)
                     payload = {
@@ -558,7 +838,7 @@ class LLMGateway:
 
                             comp_tokens_est = max(1, len(text_out) // 4)
                             llm_metrics.record_request(
-                                provider=provider_name,
+                                provider=metric_prov,
                                 model=m,
                                 tenant_id=tenant_id,
                                 purpose=purpose,
@@ -566,46 +846,101 @@ class LLMGateway:
                                 completion_tokens=comp_tokens_est,
                                 latency_ms=latency_ms,
                                 status_code=200,
-                                masked_key=masked
+                                masked_key=masked,
+                                tier=tier,
                             )
                             return text_out, None
 
-                        elif resp.status_code in {429, 403}:
+                        elif resp.status_code in QUOTA_STATUS_CODES:
                             _key_cooldowns[key] = time.time() + 60.0
-                            llm_metrics.record_key_cooldown(masked, provider_name, 60.0)
+                            llm_metrics.record_key_cooldown(masked, metric_prov, 60.0)
                             llm_metrics.record_request(
-                                provider=provider_name,
+                                provider=metric_prov,
                                 model=m,
                                 tenant_id=tenant_id,
                                 purpose=purpose,
                                 status_code=resp.status_code,
-                                error=f"{provider_name} Rate limit exhausted",
-                                masked_key=masked
+                                error=f"{metric_prov} Rate limit / quota exhausted",
+                                masked_key=masked,
+                                tier=tier,
                             )
-                            logger.warning("provider=%s category=Quota duration_ms=%d", provider_name, int(latency_ms))
+                            logger.warning("provider=%s category=Quota duration_ms=%d", metric_prov, int(latency_ms))
                             last_err = LLMFailure("Quota")
                             break
 
                         elif resp.status_code in RETRYABLE_STATUS_CODES or resp.status_code == 404:
-                            last_err = LLMFailure("ProviderError", retryable=True)
+                            llm_metrics.record_request(
+                                provider=metric_prov,
+                                model=m,
+                                tenant_id=tenant_id,
+                                purpose=purpose,
+                                status_code=resp.status_code,
+                                error=f"Server status {resp.status_code}",
+                                masked_key=masked
+                            )
+                            last_err = LLMFailure("ProviderError", retryable=resp.status_code >= 500)
+                            logger.warning("provider=%s category=%s status=%d duration_ms=%d", metric_prov, last_err.category, resp.status_code, int(latency_ms))
                             continue
 
                         else:
+                            llm_metrics.record_request(
+                                provider=metric_prov,
+                                model=m,
+                                tenant_id=tenant_id,
+                                purpose=purpose,
+                                status_code=resp.status_code,
+                                error=f"HTTP {resp.status_code}",
+                                masked_key=masked
+                            )
                             last_err = LLMFailure("ProviderError")
                             break
 
                     except Exception as ex:
                         last_err = _classify_failure(ex)
-                        logger.warning("provider=%s category=%s duration_ms=%d", provider_name, last_err.category, int((time.time() - start_time) * 1000))
+                        logger.warning("provider=%s category=%s duration_ms=%d", metric_prov, last_err.category, int((time.time() - start_time) * 1000))
                         if last_err.category == "Timeout":
                             _key_cooldowns[key] = time.time() + 60.0
-                            llm_metrics.record_key_cooldown(masked, provider_name, 60.0)
+                            llm_metrics.record_key_cooldown(masked, metric_prov, 60.0)
                             provider_timed_out = True
                             break
                         if last_err.category == "InvalidResponse":
                             break
                         continue
         return None, last_err
+
+    async def generate_with_byok_provider(
+        self,
+        *,
+        provider: str,
+        api_key: str,
+        prompt: str,
+        model: Optional[str] = None,
+        base_url: Optional[str] = None,
+        temperature: float = 0.2,
+        tenant_id: Optional[int] = None,
+        purpose: str = "general",
+        deadline: Optional[float] = None,
+    ) -> str:
+        """Execute a single BYOK provider request (used for runtime BYOK and /test probe)."""
+        start_time = time.time()
+        prompt_tokens_est = max(1, len(prompt) // 4)
+        prov = (provider or "").strip().lower()
+        if prov == "gemini":
+            text_out, err = await self._generate_gemini(
+                prompt, model, temperature, api_key, None,
+                tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+            )
+        else:
+            text_out, err = await self._generate_openai_compat(
+                prov, prompt, model, temperature, api_key, None,
+                tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+                base_url_override=base_url,
+                metrics_provider=f"byok:{prov}",
+                follow_redirects=(prov != "custom"),
+            )
+        if text_out is not None:
+            return text_out
+        raise err or LLMFailure("ProviderError")
 
     async def generate(
         self,
@@ -618,16 +953,54 @@ class LLMGateway:
         tenant_id: Optional[int] = None,
         purpose: str = "general",
         deadline: Optional[float] = None,
+        strict_privacy: Optional[bool] = None,
     ) -> str:
         """
-        Non-blocking async text generation with multi-key rotation and configurable provider failover.
+        Non-blocking async text generation with multi-key rotation, tenant BYOK priority,
+        and configurable provider failover.
         """
         start_time = time.time()
         prompt_tokens_est = max(1, len(prompt) // 4)
         last_err: Optional[LLMFailure] = None
 
         prov = (provider or "auto").strip().lower()
-        provider_order = _resolve_provider_order(prov)
+
+        tenant_cfg = None
+        if tenant_id is not None and api_key is None:
+            from services.tenant_llm_config_service import get_tenant_llm_config
+            tenant_cfg = await asyncio.to_thread(get_tenant_llm_config, tenant_id)
+
+        if tenant_cfg and tenant_cfg.providers:
+            for byok in tenant_cfg.providers:
+                if prov not in ("", "auto") and byok.provider != prov:
+                    continue
+                if byok.provider == "gemini":
+                    text_out, err = await self._generate_gemini(
+                        prompt, model or byok.model, temperature, byok.api_key, user,
+                        tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+                    )
+                else:
+                    text_out, err = await self._generate_openai_compat(
+                        byok.provider, prompt, model or byok.model, temperature, byok.api_key, user,
+                        tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+                        base_url_override=byok.base_url,
+                        metrics_provider=f"byok:{byok.provider}",
+                        follow_redirects=(byok.provider != "custom"),
+                    )
+                if text_out is not None:
+                    return text_out
+                if err is not None:
+                    last_err = err
+            if not tenant_cfg.byok_fallback_to_system:
+                raise last_err or LLMFailure("ProviderError")
+
+        effective_strict_privacy = _is_strict_privacy_enabled(
+            strict_privacy,
+            tenant_cfg.strict_privacy_mode if tenant_cfg else None,
+        )
+        provider_order = _resolve_provider_order(
+            prov, purpose=purpose, strict_privacy=effective_strict_privacy
+        )
 
         for current_provider in provider_order:
             effective_key = api_key if prov in (current_provider, "auto") else None
@@ -668,7 +1041,8 @@ class LLMGateway:
         api_key: Optional[str] = None,
         user: Optional[Any] = None,
         tenant_id: Optional[int] = None,
-        purpose: str = "chat"
+        purpose: str = "chat",
+        strict_privacy: Optional[bool] = None,
     ) -> AsyncGenerator[str, None]:
         """
         True token-level Server-Sent Events (SSE) streaming generator.
@@ -688,15 +1062,42 @@ class LLMGateway:
         )
 
         prov = (provider or "auto").strip().lower()
-        provider_order = _resolve_provider_order(prov)
+        tier = _resolve_tier(purpose)
 
-        for current_provider in provider_order:
+        tenant_cfg = None
+        if tenant_id is not None and api_key is None:
+            from services.tenant_llm_config_service import get_tenant_llm_config
+            tenant_cfg = await asyncio.to_thread(get_tenant_llm_config, tenant_id)
+
+        effective_strict_privacy = _is_strict_privacy_enabled(
+            strict_privacy,
+            tenant_cfg.strict_privacy_mode if tenant_cfg else None,
+        )
+
+        # Evaluate tenant BYOK chain first (in priority order) before system pool
+        stream_candidates: List[tuple[str, Optional[str], Optional[str], Optional[str], bool]] = []
+        if tenant_cfg and tenant_cfg.providers:
+            for byok in tenant_cfg.providers:
+                if prov not in ("", "auto") and byok.provider != prov:
+                    continue
+                stream_candidates.append(
+                    (byok.provider, byok.api_key, byok.model or model, byok.base_url, True)
+                )
+
+        if not (tenant_cfg and tenant_cfg.providers and not tenant_cfg.byok_fallback_to_system):
+            for sys_prov in _resolve_provider_order(
+                prov, purpose=purpose, strict_privacy=effective_strict_privacy
+            ):
+                eff = api_key if prov in (sys_prov, "auto") else None
+                stream_candidates.append((sys_prov, eff, model, None, False))
+
+        for current_provider, effective_key, active_model, base_url_override, is_byok in stream_candidates:
             if time.monotonic() >= stream_deadline:
                 break
-            effective_key = api_key if prov in (current_provider, "auto") else None
+            metric_prov = f"byok:{current_provider}" if is_byok else current_provider
 
             if current_provider == "gemini":
-                gemini_keys, gemini_models = self._get_gemini_candidates(model, effective_key, user)
+                gemini_keys, gemini_models = self._resolve_candidates("gemini", active_model, effective_key, user, tier)
                 has_active_gemini = any(_key_cooldowns.get(k, 0) <= time.time() for k in gemini_keys)
                 provider_timed_out = False
                 async with httpx.AsyncClient(timeout=self.request_timeout) as client:
@@ -773,14 +1174,37 @@ class LLMGateway:
                                         )
                                         return
 
-                                    elif resp.status_code in {429, 403}:
-                                        _key_cooldowns[key] = time.time() + 60.0
+                                    elif resp.status_code in QUOTA_STATUS_CODES:
+                                        cooldown_until = time.time() + 60.0
+                                        _key_cooldowns[key] = cooldown_until
                                         llm_metrics.record_key_cooldown(masked, "gemini", 60.0)
+                                        llm_metrics.record_request(
+                                            provider="gemini",
+                                            model=m,
+                                            tenant_id=tenant_id,
+                                            purpose=purpose,
+                                            status_code=resp.status_code,
+                                            error="Quota / Rate limit exhausted",
+                                            masked_key=masked,
+                                        )
                                         logger.warning("provider=gemini category=Quota duration_ms=%d", int((time.time() - start_time) * 1000))
                                         last_err = RuntimeError(f"Gemini key {masked} throttled ({resp.status_code})")
+                                        if resp.status_code == 429 and _is_truthy_env("GEMINI_SHARED_PROJECT_KEYS", False):
+                                            for sibling_key in gemini_keys:
+                                                _key_cooldowns[sibling_key] = cooldown_until
+                                            provider_timed_out = True
                                         break
 
                                     else:
+                                        llm_metrics.record_request(
+                                            provider="gemini",
+                                            model=m,
+                                            tenant_id=tenant_id,
+                                            purpose=purpose,
+                                            status_code=resp.status_code,
+                                            error=f"Server status {resp.status_code}",
+                                            masked_key=masked,
+                                        )
                                         logger.warning(
                                             "provider=gemini stream_status=%d model=%s key=%s",
                                             resp.status_code, m, masked
@@ -802,15 +1226,17 @@ class LLMGateway:
                                 continue
 
             else:
-                if current_provider == "openrouter":
-                    compat_keys, compat_models = self._get_openrouter_candidates(model, effective_key, user)
-                else:
-                    compat_keys, compat_models = self._get_groq_candidates(model, effective_key, user)
+                compat_keys, compat_models = self._resolve_candidates(
+                    current_provider, active_model, effective_key, user, tier
+                )
 
                 if compat_keys:
                     has_active = any(_key_cooldowns.get(k, 0) <= time.time() for k in compat_keys)
                     provider_timed_out = False
-                    async with httpx.AsyncClient(timeout=self.request_timeout) as client:
+                    async with httpx.AsyncClient(
+                        timeout=self.request_timeout,
+                        follow_redirects=(current_provider != "custom"),
+                    ) as client:
                         for key in compat_keys:
                             if provider_timed_out or time.monotonic() >= stream_deadline:
                                 break
@@ -819,7 +1245,15 @@ class LLMGateway:
                             if has_active and _key_cooldowns.get(key, 0) > now:
                                 continue
 
-                            url, headers = self._openai_provider_config(current_provider, key)
+                            try:
+                                url, headers = self._openai_provider_config(
+                                    current_provider, key, base_url_override=base_url_override
+                                )
+                            except ValueError as cfg_err:
+                                logger.warning("provider=%s config_error=%s", metric_prov, cfg_err)
+                                break
+                            if not url:
+                                break
                             for m in compat_models:
                                 remaining = stream_deadline - time.monotonic()
                                 if remaining <= 0:
@@ -884,14 +1318,32 @@ class LLMGateway:
                                             )
                                             return
 
-                                        elif resp.status_code in {429, 403}:
+                                        elif resp.status_code in QUOTA_STATUS_CODES:
                                             _key_cooldowns[key] = time.time() + 60.0
                                             llm_metrics.record_key_cooldown(masked, current_provider, 60.0)
+                                            llm_metrics.record_request(
+                                                provider=current_provider,
+                                                model=m,
+                                                tenant_id=tenant_id,
+                                                purpose=purpose,
+                                                status_code=resp.status_code,
+                                                error=f"{current_provider} Rate limit / quota exhausted",
+                                                masked_key=masked,
+                                            )
                                             logger.warning("provider=%s category=Quota duration_ms=%d", current_provider, int((time.time() - start_time) * 1000))
                                             last_err = RuntimeError(f"{current_provider} key {masked} throttled ({resp.status_code})")
                                             break
 
                                         else:
+                                            llm_metrics.record_request(
+                                                provider=current_provider,
+                                                model=m,
+                                                tenant_id=tenant_id,
+                                                purpose=purpose,
+                                                status_code=resp.status_code,
+                                                error=f"Server status {resp.status_code}",
+                                                masked_key=masked,
+                                            )
                                             logger.warning(
                                                 "provider=%s stream_status=%d model=%s key=%s",
                                                 current_provider, resp.status_code, m, masked
@@ -927,6 +1379,7 @@ class LLMGateway:
         tenant_id: Optional[int] = None,
         purpose: str = "general",
         deadline: Optional[float] = None,
+        strict_privacy: Optional[bool] = None,
     ) -> str:
         """
         Synchronous bridge for existing synchronous services.
@@ -953,6 +1406,7 @@ class LLMGateway:
                         tenant_id=tenant_id,
                         purpose=purpose,
                         deadline=deadline,
+                        strict_privacy=strict_privacy,
                     )
                 )
                 return future.result(timeout=_remaining(deadline, self.request_timeout))
@@ -970,6 +1424,7 @@ class LLMGateway:
                     tenant_id=tenant_id,
                     purpose=purpose,
                     deadline=deadline,
+                    strict_privacy=strict_privacy,
                 )
             )
 
@@ -1208,12 +1663,14 @@ def generate_multimodal_vision(
     user: Optional[Any] = None,
     timeout: Optional[float] = None,
     provider_order: Optional[List[str]] = None,
+    strict_privacy: Optional[bool] = None,
 ) -> str:
     """
     Generate multimodal vision output with multi-provider failover (gemini -> groq -> openrouter).
     Delegates Gemini execution to generate_multimodal_with_gemini to preserve monkeypatch contracts.
     """
-    order = _resolve_vision_provider_order(provider_order)
+    effective_strict = _is_strict_privacy_enabled(strict_privacy)
+    order = _resolve_vision_provider_order(provider_order, strict_privacy=effective_strict)
     if not order:
         raise RuntimeError("No valid vision providers configured")
 
@@ -1317,7 +1774,7 @@ def generate(
             )
         except Exception as error:
             failure = _classify_failure(error)
-            safe_provider = provider if provider in {"auto", "gemini", "groq", "ollama"} else "unknown"
+            safe_provider = provider if provider in (set(DEFAULT_PROVIDER_ORDER) | {"auto", "ollama"}) else "unknown"
             logger.warning(
                 "provider=%s category=%s duration_ms=%d",
                 safe_provider, failure.category, int((time.monotonic() - started) * 1000),

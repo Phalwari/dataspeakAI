@@ -28,6 +28,7 @@ from services.llm_generation_service import (
     _rotate_keys,
     _get_active_ordered_keys,
     _key_cooldowns,
+    _provider_counters,
     llm_gateway,
     generate_with_gemini,
     generate_with_groq
@@ -42,9 +43,11 @@ def clean_metrics_and_cooldowns():
     """Reset telemetry datastore and key cooldowns before each test."""
     llm_metrics.reset()
     _key_cooldowns.clear()
+    _provider_counters.clear()
     yield
     llm_metrics.reset()
     _key_cooldowns.clear()
+    _provider_counters.clear()
 
 
 # ==============================================================================

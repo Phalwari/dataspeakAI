@@ -882,6 +882,22 @@ def process_widget_chat(
                                     route_type = "sql"
                                     assistant_answer = "An error occurred while executing the query. Please try again or rephrase your request."
 
+        # Check Redis FAQ cache for stateless public RAG queries before retrieval/LLM
+        if not sql_executed and not assistant_answer and not allow_sql and not past_messages and len(user_query) <= 500:
+            try:
+                from services.llm_cache_service import llm_cache
+                from services.llm_metrics import llm_metrics
+
+                cached_faq = llm_cache.get_widget_faq(tenant_id, widget_key.id, user_query)
+                if cached_faq and cached_faq.get("answer"):
+                    llm_metrics.record_cache_hit("widget_faq")
+                    route_type = "rag"
+                    assistant_answer = str(cached_faq["answer"])
+                else:
+                    llm_metrics.record_cache_miss("widget_faq")
+            except Exception:
+                pass
+
         # Fallback to RAG if SQL was not executed and no answer set
         if not sql_executed and not assistant_answer:
             route_type = "rag"
@@ -1184,6 +1200,26 @@ def process_widget_chat(
                     trace_builder.add_guardrail(policy_res.get("reason") or "output_contradiction_blocked")
             except Exception as g_err:
                 print(f"Widget sync grounding error: {g_err}")
+
+        if (
+            route_type == "rag"
+            and not allow_sql
+            and not past_messages
+            and citations
+            and assistant_answer
+            and "temporarily unavailable" not in assistant_answer.lower()
+            and len(user_query) <= 500
+        ):
+            try:
+                from services.llm_cache_service import llm_cache
+                llm_cache.set_widget_faq(
+                    tenant_id,
+                    widget_key.id,
+                    user_query,
+                    {"answer": assistant_answer},
+                )
+            except Exception:
+                pass
 
         exec_duration_ms = round((time.time() - start_time) * 1000, 2)
         from routers.chat import extract_suggested_followups

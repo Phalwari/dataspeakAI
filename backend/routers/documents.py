@@ -145,6 +145,11 @@ def _process_document(document_id: int, file_path: str, tenant_id: int, chunk_si
         doc.progress = 0.1
         doc.last_heartbeat_at = datetime.utcnow()
         db.commit()
+        try:
+            from services.llm_cache_service import llm_cache
+            llm_cache.bump_tenant_doc_epoch(tenant_id)
+        except Exception:
+            pass
 
         gemini_api_key = os.getenv("GEMINI_API_KEY")
         ext = os.path.splitext(file_path)[1].lower()
@@ -185,6 +190,11 @@ def _process_document(document_id: int, file_path: str, tenant_id: int, chunk_si
         doc.progress = 0.3
         doc.last_heartbeat_at = datetime.utcnow()
         db.commit()
+        try:
+            from services.llm_cache_service import llm_cache
+            llm_cache.bump_tenant_doc_epoch(tenant_id)
+        except Exception:
+            pass
 
         # 2. Hierarchical Chunking (Task 7.2.2)
         from ingestion.semantic_chunker import SemanticHierarchicalChunker
@@ -248,6 +258,11 @@ def _process_document(document_id: int, file_path: str, tenant_id: int, chunk_si
         doc.progress = 0.6
         doc.last_heartbeat_at = datetime.utcnow()
         db.commit()
+        try:
+            from services.llm_cache_service import llm_cache
+            llm_cache.bump_tenant_doc_epoch(tenant_id)
+        except Exception:
+            pass
 
         # 5. Index Chunks into Immutable Generation (Task NR-2.2-B-T07 / CE-2.1-A-T01)
         from ingestion.semantic_chunker import format_contextual_header
@@ -337,6 +352,11 @@ def _process_document(document_id: int, file_path: str, tenant_id: int, chunk_si
         doc.progress = 1.0
         doc.last_heartbeat_at = datetime.utcnow()
         db.commit()
+        try:
+            from services.llm_cache_service import llm_cache
+            llm_cache.bump_tenant_doc_epoch(tenant_id)
+        except Exception:
+            pass
 
     except Exception as e:
         db.rollback()
@@ -349,6 +369,11 @@ def _process_document(document_id: int, file_path: str, tenant_id: int, chunk_si
         doc.progress = 0.0
         doc.last_heartbeat_at = datetime.utcnow()
         db.commit()
+        try:
+            from services.llm_cache_service import llm_cache
+            llm_cache.bump_tenant_doc_epoch(tenant_id)
+        except Exception:
+            pass
         raise
 
     finally:
@@ -460,6 +485,11 @@ def _reembed_stored_chunks(document_id: int, tenant_id: int, db: Session = None)
         doc.progress = 1.0
         doc.error_message = None
         db.commit()
+        try:
+            from services.llm_cache_service import llm_cache
+            llm_cache.bump_tenant_doc_epoch(tenant_id)
+        except Exception:
+            pass
 
     except Exception as e:
         db.rollback()
@@ -731,6 +761,11 @@ def delete_document(
         try:
             from search.index_cache import get_tenant_index_cache
             get_tenant_index_cache().invalidate_tenant(current_user.tenant_id)
+        except Exception:
+            pass
+        try:
+            from services.llm_cache_service import llm_cache
+            llm_cache.bump_tenant_doc_epoch(current_user.tenant_id)
         except Exception:
             pass
 
