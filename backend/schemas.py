@@ -1029,6 +1029,11 @@ class AdminTenantItem(BaseModel):
     status: str
     joined: str
     usage: int
+    # FE-1.1-A-T01 (additive): real governance status and current-period spend
+    suspended_at: Optional[datetime] = None
+    period_tokens: int = 0
+    period_cost_usd: float = 0.0
+    quota_source: str = "default"
 
 
 # ==========================================
@@ -2657,7 +2662,151 @@ class PlatformAuditLogResponse(BaseModel):
     created_at: Optional[datetime] = None
 
 
-KnowledgeGapChannel = Literal["dashboard", "widget", "voice"]
+# ==========================================
+# FE-1.1-A: Platform Superadmin Console Contracts
+# (aggregates only — never tenant chat, SQL, document content, or key material)
+# ==========================================
+
+PlatformAdminAction = Literal[
+    "tenant.suspend",
+    "tenant.reactivate",
+    "tenant.quota_override",
+    "tenant.revoke_keys",
+    "tenant.rebuild_index",
+]
+
+
+class AdminActionRequest(BaseModel):
+    """Every superadmin mutation must carry a non-blank operator reason."""
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, v: str) -> str:
+        if not v or not v.strip() or len(v.strip()) < 3:
+            raise ValueError("A non-empty operator reason is required")
+        return v.strip()
+
+
+class AdminTenantLimits(BaseModel):
+    plan: Optional[str] = None
+    token_limit: int
+    billable_units_limit: int
+    monthly_query_limit: Optional[int] = None
+    monthly_voice_minutes_limit: Optional[int] = None
+    max_databases: Optional[int] = None
+    quota_source: str
+
+
+class AdminTenantPeriodUsage(BaseModel):
+    tokens: int
+    billable_units: int
+    cost_usd: float
+    queries: int
+
+
+class AdminTenantCounts(BaseModel):
+    users: int
+    databases: int
+    documents: int
+    active_api_keys: int
+    enabled_widget_keys: int
+    total_queries: int
+
+
+class AdminTenantDetail(BaseModel):
+    id: int
+    company: str
+    status: TenantStatus
+    suspended_at: Optional[datetime] = None
+    suspended_reason: Optional[str] = None
+    created_at: Optional[datetime] = None
+    billing_period: str
+    limits: AdminTenantLimits
+    period_usage: AdminTenantPeriodUsage
+    usage_percent: int
+    counts: AdminTenantCounts
+
+
+class AdminTenantStatusResult(BaseModel):
+    tenant_id: int
+    status: TenantStatus
+    changed: bool
+    suspended_at: Optional[datetime] = None
+    audit_log_id: int
+
+
+class AdminQuotaOverrideResult(BaseModel):
+    override: TenantQuotaOverrideResponse
+    audit_log_id: int
+
+
+class AdminRevokeKeysResult(BaseModel):
+    tenant_id: int
+    api_keys_revoked: int
+    widget_keys_disabled: int
+    audit_log_id: int
+
+
+class AdminRebuildIndexResult(BaseModel):
+    tenant_id: int
+    documents_queued: int
+    dispatch: Literal["celery", "background", "none"]
+    audit_log_id: int
+
+
+class LlmKeyHealth(BaseModel):
+    masked_key: str
+    provider: Optional[str] = None
+    success: int
+    rate_limited: int
+    failures: int
+    in_cooldown: bool
+    cooldown_remaining_sec: int
+
+
+class LlmKeysSummary(BaseModel):
+    total_tracked: int
+    active: int
+    in_cooldown: int
+    details: List[LlmKeyHealth]
+
+
+class LlmGatewaySnapshot(BaseModel):
+    total_requests: int
+    total_tokens: Dict[str, int]
+    latency_ms: Dict[str, float]
+    ttft_ms: Dict[str, float]
+    error_count: int
+    error_rate: float
+    errors_by_status: Dict[str, int]
+    requests_by_tier: Dict[str, int]
+    requests_by_provider: Dict[str, int]
+    keys: LlmKeysSummary
+
+
+class DailyCostPoint(BaseModel):
+    date: str
+    tokens: int
+    cost_usd: float
+
+
+class LlmTelemetryResponse(BaseModel):
+    gateway: LlmGatewaySnapshot
+    daily_usage: List[DailyCostPoint]
+    period_cost_usd: float
+    period_tokens: int
+    billing_period: str
+
+
+class AdminAuditLogPage(BaseModel):
+    items: List[PlatformAuditLogResponse]
+    total: int
+    limit: int
+    offset: int
+
+
+KnowledgeGapChannel =Literal["dashboard", "widget", "voice"]
 KnowledgeGapReason = Literal["abstained", "unsupported", "unverified", "escalated_to_human"]
 KnowledgeGapVisibility = Literal["internal", "public"]
 KnowledgeGapStatus = Literal["open", "resolved", "dismissed"]

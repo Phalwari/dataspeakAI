@@ -17,6 +17,44 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Changed — Phase `FE-2` Knowledge Gap Loop mapped (2026-12-09)
+- **Planning only (`todo.md`, `<!-- phase-fe2-plan -->`)**: Mapped 7 tasks (`FE-2.1-A-T01`..`T03`, `FE-2.1-B-T01`..`T04`) from `docs/feature_expansion_pathway.md` §6 and checked them against the current code. Corrections recorded: free-text scrubbing uses `mask_pii_text()`, the epoch bump is `bump_tenant_doc_epoch()`, the `KnowledgeGap` column is `visibility`, `escalated_to_human` has no runtime signal yet, and the internal FAQ must bypass upload auto-publish to widget keys. First ready task: `FE-2.1-A-T01`.
+
+### Added & Security — Phase `FE-1` Platform Superadmin Console (2026-12-09)
+- **Real Tenant Telemetry (`FE-1.1-A-T01`; `backend/services/platform_admin_service.py`, `backend/routers/analytics.py`, `backend/routers/admin.py`, `backend/schemas.py`, `backend/main.py`)**: `GET /api/admin/tenants` drops the static `500000`/`50000` quotas for `get_tenant_plan_limits()` overlaid by `TenantQuotaOverride`, adds `suspended_at`, `period_tokens`, `period_cost_usd`, `quota_source` (additive), and replaces the per-tenant N+1 with grouped aggregates. New `GET /api/admin/tenants/{id}` returns status, effective limits, current-period usage/cost and resource counts only.
+- **LLM Gateway & Cost Telemetry (`FE-1.1-A-T02`)**: `GET /api/admin/llm-telemetry` combines `llm_metrics` latency/TTFT percentiles, error rate, tier/provider traffic and masked key cooldowns with a zero-filled 30-day ledger token/USD series. `GET /api/system/llm-metrics` is kept for compatibility.
+- **Audited Superadmin Write Controls (`FE-1.1-A-T03`; `backend/routers/admin.py`)**: `POST /api/admin/tenants/{id}/suspend|reactivate|revoke-keys|rebuild-index` and `PUT /api/admin/tenants/{id}/quota-override`.
+  - Each requires a non-blank operator `reason` (`422` otherwise) and writes exactly one `PlatformAuditLog` row in the same commit; the row holds counts and previous values only.
+  - Suspend is idempotent and refuses the acting admin's own tenant (`409`).
+  - Revoke disables every API and widget key for the tenant.
+  - Rebuild re-queues non-processing documents after commit and bumps the tenant `doc_epoch`.
+  - `SUPERADMIN_WRITE_ACTIONS_ENABLED=false` returns `403 {"code":"SUPERADMIN_WRITES_DISABLED"}` for writes; reads stay available.
+- **Audit Log API & Regression Suite (`FE-1.1-A-T04`; `tests/test_fe1_superadmin_console.py`)**:
+  - `GET /api/admin/audit-logs` is paginated (`limit` ≤ 200) with `action` / `target_tenant_id` filters.
+  - 19 tests cover tenant-Admin `403` on every route, reason enforcement, audit cardinality, suspend → `TENANT_SUSPENDED` → reactivate across JWT/API key/widget, the kill-switch, and a response-body privacy scan.
+- **Dual-Theme Live Console (`FE-1.1-B-T01`..`T03`; `src/app/pages/admin/AdminPanel.tsx`, `src/app/pages/admin/adminConsole.ts`, `src/app/pages/admin/components/*`, `src/app/components/ui/sheet.tsx`)**:
+  - The fake `systemMetrics` / "Simulated Resource Telemetry" card is removed.
+  - All light-only gray/white classes are replaced by semantic theme tokens.
+  - Live LLM gateway panels and a 30-day cost chart are added.
+  - The page has Overview / Tenants / Audit Log tabs, a tenant detail sheet, and reason-enforced action dialogs; submit is gated on the same validator that builds the request.
+  - The shadcn `Sheet` primitive is re-added on the existing `@radix-ui/react-dialog`.
+- **Frontend Tests (`FE-1.1-B-T04`; `src/app/pages/admin/AdminPanel.test.tsx`, `package.json`)**:
+  - Added dev dependencies `jsdom`, `@testing-library/react`, `@testing-library/dom`, `@testing-library/user-event` and `@testing-library/jest-dom@^6` (v8 needs vitest 5; the repo is on vitest 3). The suite opts in per file with `// @vitest-environment jsdom`, so the other node-environment suites are unchanged.
+  - The 19 tests cover reason-helper and request-body contracts and static telemetry and audit rendering.
+  - Testing Library interactions cover the 403 boundary, Suspend submit disabled until a valid reason and then POSTing the trimmed `{reason}`, the Quota override PUT with parsed limits, and write buttons hidden after `SUPERADMIN_WRITES_DISABLED`.
+  - The `Sheet` overlay now uses `forwardRef` so Radix Presence can attach its ref.
+- **Operator Quota Override Enforcement (FE-1 follow-up; `backend/services/usage_ledger_service.py`, `backend/dependencies.py`, `backend/routers/chat.py`, `backend/routers/query.py`, `backend/routers/widget.py`, `backend/routers/databases.py`)**:
+  - A superadmin `TenantQuotaOverride` now blocks requests. `monthly_query_limit` counts current-UTC-month `QueryLog` rows, and `assert_query_quota_available()` returns `429 {"code":"QUERY_QUOTA_EXCEEDED"}` with a `Retry-After` until next month on `/api/chat`, `/api/query`, `/api/widget/chat` and `/api/chat/widget`.
+  - `max_databases` returns `403 {"code":"DATABASE_LIMIT_EXCEEDED"}` from `assert_database_capacity()` on `POST /api/databases`.
+  - Tenants without an override are unaffected. 7 new `-k quota` tests.
+- **UI Polish (FE-1 follow-up)**:
+  - `DialogOverlay`, `AlertDialogOverlay` and `SheetOverlay` use `forwardRef`, which removes the app-wide React ref warning.
+  - The 30-day cost chart has a legend.
+  - Unset override limits read "No override".
+  - The quota dialog states which limits are enforced.
+  - Light/dark visual check passed (`.agents/fe1-visual-check/`).
+- **Phase `FE-1` Completed (8/8)**: `npm test` 97/97, `npm run build` passes, and `tests/test_fe1_superadmin_console.py` passes 19/19. The full backend suite shows 1162 passed and 2 failed; both failures are pre-existing (local `.env` `SECRET_KEY`, and the flaky CE-3 SSE test).
+
 ### Added & Security — Phase `FE-0` Governance Schema Foundation & Thin Scheduler/Alert Hooks (2026-12-09)
 - **Migration `024_platform_governance_and_knowledge_gaps` (`FE-0.1-A-T01`; `backend/migrations/versions/024_platform_governance_and_knowledge_gaps.py`, `backend/models.py`, `backend/schemas.py`)**: Additive, `sa.inspect`-guarded migration chained onto `023` (single head) adding `tenants.status` (`"active"` default, indexed), `suspended_at`, `suspended_reason`, plus `tenant_quota_overrides` (unique per tenant, `CASCADE`), `platform_audit_logs` (operator-only metadata, `target_tenant_id` `SET NULL` so records survive tenant purges, zero tenant-content columns), and `knowledge_gaps` (`CASCADE`, unique `(tenant_id, normalized_hash)`); matching `TenantQuotaOverride`, `PlatformAuditLog`, `KnowledgeGap` ORM models and Pydantic contracts. `GET /api/admin/tenants` now reports the real tenant status instead of a hardcoded `"active"`; `_purge_tenant` cleans the new tenant-scoped rows.
 - **Hard Tenant Suspension Kill-Switch (`FE-0.1-A-T02`; `backend/dependencies.py`, `backend/routers/widget.py`, `backend/routers/file_insights.py`)**: Added `assert_tenant_active()` returning `403 {"code": "TENANT_SUSPENDED"}` and enforced it in `get_current_user` (platform superadmins bypass), `get_authenticated_api_key` (rejected before usage counters increment), widget `/session` handshakes, `process_widget_chat` (`/api/widget/chat` and `/api/chat/widget`, so already-issued widget tokens stop working immediately), and the self-authenticating ML-analysis SSE stream.

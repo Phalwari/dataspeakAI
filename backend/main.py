@@ -24,7 +24,7 @@ from routers import (
     users, tenants, databases, api_keys, chatbot_config, documents,
     query, chat, analytics, connections, insights, files, file_insights,
     widget, erd, glossary, evidence, analyses, feedback, evaluations, alerts, joins, monitoring,
-    enterprise_identity, usage, billing,
+    enterprise_identity, usage, billing, admin,
 )
 from dotenv import load_dotenv
 
@@ -221,6 +221,7 @@ app.include_router(chat.router)
 # Analytics & Visualization has been retired.  Its feature router is intentionally
 # not mounted; core overview, logs, usage and admin endpoints remain available.
 app.include_router(analytics.core_router)
+app.include_router(admin.router)  # FE-1: platform superadmin console (/api/admin/*)
 app.include_router(connections.router)
 app.include_router(insights.router)
 app.include_router(files.router)

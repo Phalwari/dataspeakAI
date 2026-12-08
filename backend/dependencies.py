@@ -44,6 +44,43 @@ def assert_tenant_active(db: Session, tenant_id: Optional[int]) -> None:
         )
 
 
+def assert_query_quota_available(db: Session, tenant_id: Optional[int]) -> None:
+    """
+    Enforce a platform-operator ``monthly_query_limit`` override (FE-1 follow-up).
+
+    Raises ``429`` with ``{"code": "QUERY_QUOTA_EXCEEDED"}`` and ``Retry-After``
+    (seconds until the next UTC month) when the tenant has reached the limit.
+    Tenants without an override are unaffected.
+    """
+    if tenant_id is None:
+        return
+    from services.usage_ledger_service import QuotaExceededError, enforce_query_override
+
+    try:
+        enforce_query_override(db, int(tenant_id))
+    except QuotaExceededError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={"code": "QUERY_QUOTA_EXCEEDED", "message": exc.detail, "limit": exc.limit, "used": exc.used},
+            headers={"Retry-After": str(exc.retry_after)},
+        )
+
+
+def assert_database_capacity(db: Session, tenant_id: Optional[int]) -> None:
+    """Enforce a platform-operator ``max_databases`` override with ``403 {"code": "DATABASE_LIMIT_EXCEEDED"}``."""
+    if tenant_id is None:
+        return
+    from services.usage_ledger_service import DatabaseLimitExceededError, enforce_database_override
+
+    try:
+        enforce_database_override(db, int(tenant_id))
+    except DatabaseLimitExceededError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={"code": "DATABASE_LIMIT_EXCEEDED", "message": exc.detail, "limit": exc.limit, "used": exc.used},
+        )
+
+
 def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

@@ -5,7 +5,7 @@ from typing import List
 import models, schemas
 import auth
 from database import get_db
-from dependencies import get_current_user, require_source_manager, require_query_executor
+from dependencies import assert_database_capacity, get_current_user, require_source_manager, require_query_executor
 import time
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -123,6 +123,9 @@ def add_database(
 ):
     if not current_user.tenant_id:
         raise HTTPException(status_code=404, detail="User has no associated tenant")
+
+    # FE-1 follow-up: platform-operator max_databases override (no-op without an override)
+    assert_database_capacity(db, current_user.tenant_id)
     
     conn_str = db_conn.connection_string
     target_host = db_conn.host
