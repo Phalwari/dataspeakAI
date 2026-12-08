@@ -564,7 +564,14 @@ class SQLAgent:
                             conn.execute(text("SET LOCAL statement_timeout = 6000"))
                         except Exception:
                             pass
-                    elif db_conn.db_type in ("mysql", "mariadb"):
+                    elif db_type_lower in ("mysql", "mariadb"):
+                        if db_type_lower == "mysql":
+                            try:
+                                conn.execute(
+                                    text("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'ANSI_QUOTES');")
+                                )
+                            except Exception:
+                                pass
                         try:
                             conn.execute(text("SET SESSION max_execution_time = 6000;"))
                         except Exception:

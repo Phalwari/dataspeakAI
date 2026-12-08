@@ -772,6 +772,12 @@ def execute_safe_sql(
                     logger.warning("Could not apply MariaDB statement timeout (%s)", type(var_err).__name__)
             elif "mysql" in db_type:
                 _apply_optional_mysql_read_only(conn_handle)
+                try:
+                    conn_handle.execute(
+                        text("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'ANSI_QUOTES');")
+                    )
+                except Exception as var_err:
+                    logger.warning("Could not apply MySQL ANSI_QUOTES mode (%s)", type(var_err).__name__)
                 _apply_optional_mysql_statement_timeout(conn_handle)
             else:
                 raise RuntimeError("Unsupported database dialect for read-only execution")

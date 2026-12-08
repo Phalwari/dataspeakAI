@@ -18,7 +18,7 @@ touches:
 
 ## Decided
 - Hoist top-level `WITH` / `WITH RECURSIVE` CTEs above the outer `SELECT * FROM (...) LIMIT` wrapper using `wrap_sql_with_limit()` in `backend/services/sql_engine.py`, and run `SQLAgent.execute_dry_run_rollback()`'s primary bounded check inside an inner savepoint (`with conn.begin_nested():`) in `backend/services/sql_agent.py`.
-- Use `_apply_optional_mysql_read_only()` (per-connection capability flag on `conn_handle.info`) and omit `ANSI_QUOTES` in `execute_safe_sql` so TiDB Cloud Serverless MySQL connections succeed while relying on fail-closed AST `validate_read_only_sql`.
+- Use `_apply_optional_mysql_read_only()` (per-connection capability flag on `conn_handle.info`) in `execute_safe_sql` so TiDB Cloud Serverless MySQL connections succeed while relying on fail-closed AST `validate_read_only_sql`, and keep `CONCAT_WS(..., 'ANSI_QUOTES')` aligned across `execute_safe_sql` and `execute_dry_run_rollback` (required by `test_mysql_live_connection_and_preview_with_ansi_quotes`).
 - Normalize `WidgetKey.allowed_tables` (`[]` -> `None`) in `backend/routers/widget.py` so default `allow_sql=True` widgets do not wipe MongoDB catalogs.
 
 ## Tried and ruled out
