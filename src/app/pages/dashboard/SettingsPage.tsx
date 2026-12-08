@@ -18,7 +18,7 @@ export function SettingsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const validTabs = ["profile", "company", "team", "billing", "notifications", "security"];
+  const validTabs = ["profile", "company", "team", "billing", "notifications", "security", "ai"];
   const tabParam = searchParams.get("tab") || "profile";
   const activeTab = validTabs.includes(tabParam) ? tabParam : "profile";
 
@@ -80,6 +80,20 @@ export function SettingsPage() {
   const [databases, setDatabases] = useState<any[]>([]);
   const [selectedDatabases, setSelectedDatabases] = useState<number[]>([]);
 
+  // AI & Privacy (Multi-Provider BYOK) State
+  const [strictPrivacyMode, setStrictPrivacyMode] = useState(false);
+  const [byokFallbackToSystem, setByokFallbackToSystem] = useState(false);
+  const [byokProviders, setByokProviders] = useState<any[]>([]);
+  const [aiPolicySaving, setAiPolicySaving] = useState(false);
+  const [newByokProvider, setNewByokProvider] = useState("openai");
+  const [newByokLabel, setNewByokLabel] = useState("");
+  const [newByokApiKey, setNewByokApiKey] = useState("");
+  const [newByokBaseUrl, setNewByokBaseUrl] = useState("");
+  const [newByokModel, setNewByokModel] = useState("");
+  const [newByokPriority, setNewByokPriority] = useState(1);
+  const [byokSaving, setByokSaving] = useState(false);
+  const [testingProviderId, setTestingProviderId] = useState<number | null>(null);
+
   useEffect(() => {
     document.title = "Settings | DataSpeakAI";
     const fetchInitialData = async () => {
@@ -129,12 +143,25 @@ export function SettingsPage() {
             "Authorization": `Bearer ${token}`
           }
         });
-        if (response.ok) {
+        if response.ok) {
           const data = await response.json();
           setTenantName(data.name || "");
           setWebsite(data.website || "");
           setIndustry(data.industry || "");
           setAddress(data.address || "");
+        }
+
+        // Fetch Tenant AI & Privacy (BYOK) Config
+        const llmCfgRes = await fetch(`${API_BASE_URL}/api/tenant/llm-config`, {
+          headers: {
+            "Authorization": `Bearer ${token}`
+          }
+        });
+        if (llmCfgRes.ok) {
+          const llmData = await llmCfgRes.json();
+          setStrictPrivacyMode(Boolean(llmData.strict_privacy_mode));
+          setByokFallbackToSystem(Boolean(llmData.byok_fallback_to_system));
+          setByokProviders(llmData.providers || []);
         }
 
         // Fetch Tenant Members
@@ -509,6 +536,7 @@ export function SettingsPage() {
           <TabsTrigger value="billing">Billing</TabsTrigger>
           <TabsTrigger value="notifications">Notifications</TabsTrigger>
           <TabsTrigger value="security">Security</TabsTrigger>
+          <TabsTrigger value="ai">AI & Privacy</TabsTrigger>
         </TabsList>
 
         {/* Profile Settings */}
@@ -1042,6 +1070,327 @@ export function SettingsPage() {
               </CardContent>
             </Card>
 
+          </div>
+        </TabsContent>
+
+        {/* AI & Privacy (BYOK) Settings */}
+        <TabsContent value="ai">
+          <div className="space-y-6">
+            <Card>
+              <CardHeader>
+                <CardTitle>Privacy &amp; Model Routing Policy</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <Label htmlFor="strictPrivacyToggle">Strict Privacy Mode</Label>
+                    <p className="text-sm text-muted-foreground">
+                      Exclude free-tier providers that train on API inputs (Gemini free tier, Mistral Experiment, OpenRouter free). Routes strictly to BYOK, Groq, Cloudflare Workers AI, SambaNova, or Ollama.
+                    </p>
+                  </div>
+                  <Switch
+                    id="strictPrivacyToggle"
+                    checked={strictPrivacyMode}
+                    onCheckedChange={setStrictPrivacyMode}
+                  />
+                </div>
+                <Separator />
+                <div className="flex items-center justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <Label htmlFor="byokFallbackToggle">Allow Fallback to System Pool</Label>
+                    <p className="text-sm text-muted-foreground">
+                      When disabled (recommended for B2B), BYOK keys never spill over to shared system free-tier pools if exhausted.
+                    </p>
+                  </div>
+                  <Switch
+                    id="byokFallbackToggle"
+                    checked={byokFallbackToSystem}
+                    onCheckedChange={setByokFallbackToSystem}
+                  />
+                </div>
+                <Button
+                  disabled={aiPolicySaving}
+                  onClick={async () => {
+                    const token = localStorage.getItem("token");
+                    if (!token) return;
+                    setAiPolicySaving(true);
+                    try {
+                      const res = await fetch(`${API_BASE_URL}/api/tenant/llm-config`, {
+                        method: "PUT",
+                        headers: {
+                          "Content-Type": "application/json",
+                          Authorization: `Bearer ${token}`,
+                        },
+                        body: JSON.stringify({
+                          strict_privacy_mode: strictPrivacyMode,
+                          byok_fallback_to_system: byokFallbackToSystem,
+                        }),
+                      });
+                      if (!res.ok) {
+                        const err = await res.json().catch(() => ({}));
+                        toast.error(err.detail || "Failed to save AI privacy policy");
+                        return;
+                      }
+                      const data = await res.json();
+                      setStrictPrivacyMode(Boolean(data.strict_privacy_mode));
+                      setByokFallbackToSystem(Boolean(data.byok_fallback_to_system));
+                      setByokProviders(data.providers || []);
+                      toast.success("AI & Privacy policy saved");
+                    } catch {
+                      toast.error("Network error saving AI & Privacy policy");
+                    } finally {
+                      setAiPolicySaving(false);
+                    }
+                  }}
+                >
+                  {aiPolicySaving ? "Saving..." : "Save Policy"}
+                </Button>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between">
+                <CardTitle>Bring Your Own Key (BYOK) Providers</CardTitle>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={async () => {
+                    const token = localStorage.getItem("token");
+                    if (!token) return;
+                    try {
+                      const res = await fetch(`${API_BASE_URL}/api/tenant/llm-config`, {
+                        headers: { Authorization: `Bearer ${token}` },
+                      });
+                      if (res.ok) {
+                        const data = await res.json();
+                        setStrictPrivacyMode(Boolean(data.strict_privacy_mode));
+                        setByokFallbackToSystem(Boolean(data.byok_fallback_to_system));
+                        setByokProviders(data.providers || []);
+                      }
+                    } catch {}
+                  }}
+                >
+                  Refresh
+                </Button>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                {byokProviders.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    No tenant BYOK keys configured. System free-tier failover is active.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {byokProviders.map((prov) => (
+                      <div
+                        key={prov.id}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2 font-medium text-sm">
+                            <span className="rounded bg-muted px-2 py-0.5 text-xs">
+                              #{prov.priority}
+                            </span>
+                            <span className="uppercase">{prov.provider}</span>
+                            {prov.label && (
+                              <span className="text-muted-foreground">({prov.label})</span>
+                            )}
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {prov.api_key_masked}
+                            </span>
+                          </div>
+                          <div className="text-xs text-muted-foreground">
+                            {prov.model ? `Model: ${prov.model}` : "Default model"}
+                            {prov.base_url ? ` • ${prov.base_url}` : ""}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={testingProviderId === prov.id}
+                            onClick={async () => {
+                              const token = localStorage.getItem("token");
+                              if (!token) return;
+                              setTestingProviderId(prov.id);
+                              try {
+                                const res = await fetch(
+                                  `${API_BASE_URL}/api/tenant/llm-config/providers/${prov.id}/test`,
+                                  {
+                                    method: "POST",
+                                    headers: { Authorization: `Bearer ${token}` },
+                                  }
+                                );
+                                const data = await res.json();
+                                if (data.ok) {
+                                  toast.success(`Connection OK (${data.latency_ms}ms)`);
+                                } else {
+                                  toast.error(`Test failed: ${data.error_category || "ProviderError"}`);
+                                }
+                              } catch {
+                                toast.error("Failed to test BYOK provider");
+                              } finally {
+                                setTestingProviderId(null);
+                              }
+                            }}
+                          >
+                            {testingProviderId === prov.id ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                              "Test"
+                            )}
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={async () => {
+                              const token = localStorage.getItem("token");
+                              if (!token) return;
+                              const res = await fetch(
+                                `${API_BASE_URL}/api/tenant/llm-config/providers/${prov.id}`,
+                                {
+                                  method: "DELETE",
+                                  headers: { Authorization: `Bearer ${token}` },
+                                }
+                              );
+                              if (res.ok) {
+                                setByokProviders((prev) => prev.filter((p) => p.id !== prov.id));
+                                toast.success("BYOK provider removed");
+                              } else {
+                                toast.error("Failed to remove BYOK provider");
+                              }
+                            }}
+                          >
+                            <Trash2 className="h-4 w-4 text-destructive" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <Separator />
+
+                <div className="space-y-4">
+                  <h4 className="text-sm font-medium">Add BYOK Provider</h4>
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="byokProvider">Provider</Label>
+                      <select
+                        id="byokProvider"
+                        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm"
+                        value={newByokProvider}
+                        onChange={(e) => setNewByokProvider(e.target.value)}
+                      >
+                        <option value="openai">OpenAI</option>
+                        <option value="gemini">Google Gemini</option>
+                        <option value="groq">Groq</option>
+                        <option value="openrouter">OpenRouter</option>
+                        <option value="cloudflare">Cloudflare Workers AI</option>
+                        <option value="sambanova">SambaNova</option>
+                        <option value="mistral">Mistral</option>
+                        <option value="custom">Custom OpenAI-Compatible</option>
+                      </select>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="byokLabel">Label (optional)</Label>
+                      <Input
+                        id="byokLabel"
+                        placeholder="e.g. Production OpenAI"
+                        value={newByokLabel}
+                        onChange={(e) => setNewByokLabel(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="byokApiKey">API Key</Label>
+                      <Input
+                        id="byokApiKey"
+                        type="password"
+                        placeholder="sk-..."
+                        value={newByokApiKey}
+                        onChange={(e) => setNewByokApiKey(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="byokModel">Model Override (optional)</Label>
+                      <Input
+                        id="byokModel"
+                        placeholder="e.g. gpt-4o-mini"
+                        value={newByokModel}
+                        onChange={(e) => setNewByokModel(e.target.value)}
+                      />
+                    </div>
+                    {newByokProvider === "custom" && (
+                      <div className="space-y-2 md:col-span-2">
+                        <Label htmlFor="byokBaseUrl">Custom Endpoint URL (HTTPS)</Label>
+                        <Input
+                          id="byokBaseUrl"
+                          placeholder="https://your-llm-gateway.example.com/v1/chat/completions"
+                          value={newByokBaseUrl}
+                          onChange={(e) => setNewByokBaseUrl(e.target.value)}
+                        />
+                      </div>
+                    )}
+                    <div className="space-y-2">
+                      <Label htmlFor="byokPriority">Failover Priority (1 = highest)</Label>
+                      <Input
+                        id="byokPriority"
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={newByokPriority}
+                        onChange={(e) => setNewByokPriority(Number(e.target.value) || 1)}
+                      />
+                    </div>
+                  </div>
+                  <Button
+                    disabled={byokSaving || !newByokApiKey.trim()}
+                    onClick={async () => {
+                      const token = localStorage.getItem("token");
+                      if (!token) return;
+                      setByokSaving(true);
+                      try {
+                        const res = await fetch(`${API_BASE_URL}/api/tenant/llm-config/providers`, {
+                          method: "POST",
+                          headers: {
+                            "Content-Type": "application/json",
+                            Authorization: `Bearer ${token}`,
+                          },
+                          body: JSON.stringify({
+                            provider: newByokProvider,
+                            label: newByokLabel || null,
+                            api_key: newByokApiKey,
+                            base_url: newByokProvider === "custom" ? newByokBaseUrl : null,
+                            model: newByokModel || null,
+                            priority: newByokPriority,
+                            is_enabled: true,
+                          }),
+                        });
+                        if (!res.ok) {
+                          const err = await res.json().catch(() => ({}));
+                          toast.error(err.detail || "Failed to add BYOK provider");
+                          return;
+                        }
+                        const created = await res.json();
+                        setByokProviders((prev) =>
+                          [...prev, created].sort((a, b) => a.priority - b.priority)
+                        );
+                        setNewByokApiKey("");
+                        setNewByokLabel("");
+                        setNewByokBaseUrl("");
+                        setNewByokModel("");
+                        toast.success("BYOK provider added & encrypted");
+                      } catch {
+                        toast.error("Network error adding BYOK provider");
+                      } finally {
+                        setByokSaving(false);
+                      }
+                    }}
+                  >
+                    {byokSaving ? "Encrypting & Saving..." : "Add Provider"}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
           </div>
         </TabsContent>
       </Tabs>

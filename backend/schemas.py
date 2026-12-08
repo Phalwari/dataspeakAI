@@ -2531,3 +2531,71 @@ class BillingOverviewResponse(BaseModel):
     budget_policy: TenantBudgetPolicyOut
     invoices: List[InvoiceOut]
     billing_mode: Literal["test", "live"]
+
+
+# ---------------------------------------------------------------------------
+# Tenant Multi-Provider BYOK & Privacy Routing
+# ---------------------------------------------------------------------------
+
+ALLOWED_BYOK_PROVIDERS = Literal[
+    "gemini",
+    "groq",
+    "openai",
+    "openrouter",
+    "cloudflare",
+    "sambanova",
+    "mistral",
+    "custom",
+]
+
+
+class TenantLLMSettingsUpdate(BaseModel):
+    strict_privacy_mode: Optional[bool] = None
+    byok_fallback_to_system: Optional[bool] = None
+
+
+class TenantLLMProviderCreate(BaseModel):
+    provider: ALLOWED_BYOK_PROVIDERS
+    label: Optional[str] = Field(None, max_length=100)
+    api_key: str = Field(..., min_length=1, max_length=2000)
+    base_url: Optional[str] = Field(None, max_length=500)
+    model: Optional[str] = Field(None, max_length=150)
+    priority: int = Field(default=1, ge=1, le=100)
+    is_enabled: bool = True
+
+
+class TenantLLMProviderUpdate(BaseModel):
+    provider: Optional[ALLOWED_BYOK_PROVIDERS] = None
+    label: Optional[str] = Field(None, max_length=100)
+    api_key: Optional[str] = Field(None, max_length=2000)
+    base_url: Optional[str] = Field(None, max_length=500)
+    model: Optional[str] = Field(None, max_length=150)
+    priority: Optional[int] = Field(None, ge=1, le=100)
+    is_enabled: Optional[bool] = None
+
+
+class TenantLLMProviderResponse(BaseModel):
+    id: int
+    provider: str
+    label: Optional[str] = None
+    api_key_masked: str
+    base_url: Optional[str] = None
+    model: Optional[str] = None
+    priority: int
+    is_enabled: bool
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class TenantLLMConfigResponse(BaseModel):
+    strict_privacy_mode: bool = False
+    byok_fallback_to_system: bool = False
+    providers: List[TenantLLMProviderResponse] = Field(default_factory=list)
+
+
+class TenantLLMTestResponse(BaseModel):
+    ok: bool
+    provider: str
+    model: Optional[str] = None
+    latency_ms: float = 0.0
+    error_category: Optional[str] = None

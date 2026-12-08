@@ -12,7 +12,13 @@ import schemas
 from database import get_db
 from dependencies import get_current_user, require_tenant_admin
 from services import audit_service, scim_service
+from services.crypto_service import decrypt_secret, encrypt_secret
 from services.email_service import send_email
+from services.tenant_llm_config_service import (
+    invalidate_tenant_llm_config,
+    mask_api_key,
+    validate_byok_base_url,
+)
 
 router = APIRouter(prefix="/api/tenant", tags=["tenant"])
 
@@ -322,3 +328,327 @@ def remove_tenant_member(
     db.commit()
     
     return {"message": "Member removed successfully"}
+
+
+# ---------------------------------------------------------------------------
+# Tenant Multi-Provider BYOK & Strict Privacy Configuration
+# ---------------------------------------------------------------------------
+
+def _serialize_byok_provider(row: models.TenantLLMProvider) -> schemas.TenantLLMProviderResponse:
+    masked = "***"
+    try:
+        raw = decrypt_secret(row.api_key_encrypted)
+        masked = mask_api_key(raw)
+    except Exception:
+        masked = "***"
+    return schemas.TenantLLMProviderResponse(
+        id=row.id,
+        provider=row.provider,
+        label=row.label,
+        api_key_masked=masked,
+        base_url=row.base_url,
+        model=row.model,
+        priority=row.priority,
+        is_enabled=bool(row.is_enabled),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _build_tenant_llm_config_response(db: Session, tenant_id: int) -> schemas.TenantLLMConfigResponse:
+    settings = (
+        db.query(models.TenantSettings)
+        .filter(models.TenantSettings.tenant_id == tenant_id)
+        .first()
+    )
+    providers = (
+        db.query(models.TenantLLMProvider)
+        .filter(models.TenantLLMProvider.tenant_id == tenant_id)
+        .order_by(models.TenantLLMProvider.priority.asc(), models.TenantLLMProvider.id.asc())
+        .all()
+    )
+    return schemas.TenantLLMConfigResponse(
+        strict_privacy_mode=bool(getattr(settings, "strict_privacy_mode", False)) if settings else False,
+        byok_fallback_to_system=bool(getattr(settings, "byok_fallback_to_system", False)) if settings else False,
+        providers=[_serialize_byok_provider(p) for p in providers],
+    )
+
+
+@router.get("/llm-config", response_model=schemas.TenantLLMConfigResponse)
+def get_tenant_llm_config_endpoint(
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if not current_user.tenant_id:
+        raise HTTPException(status_code=404, detail="User has no associated tenant")
+    return _build_tenant_llm_config_response(db, current_user.tenant_id)
+
+
+@router.put("/llm-config", response_model=schemas.TenantLLMConfigResponse)
+def update_tenant_llm_config_endpoint(
+    payload: schemas.TenantLLMSettingsUpdate,
+    request: Request,
+    current_user: models.User = Depends(require_tenant_admin),
+    db: Session = Depends(get_db),
+):
+    if not current_user.tenant_id:
+        raise HTTPException(status_code=404, detail="User has no associated tenant")
+
+    settings = (
+        db.query(models.TenantSettings)
+        .filter(models.TenantSettings.tenant_id == current_user.tenant_id)
+        .first()
+    )
+    if not settings:
+        settings = models.TenantSettings(tenant_id=current_user.tenant_id)
+        db.add(settings)
+        db.flush()
+
+    if payload.strict_privacy_mode is not None:
+        settings.strict_privacy_mode = payload.strict_privacy_mode
+    if payload.byok_fallback_to_system is not None:
+        settings.byok_fallback_to_system = payload.byok_fallback_to_system
+
+    audit_service.record_audit_event(
+        db=db,
+        tenant_id=current_user.tenant_id,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        action="tenant.llm_policy_updated",
+        target_type="tenant_settings",
+        target_id=str(current_user.tenant_id),
+        ip_address=request.client.host if request.client else None,
+        details={
+            "strict_privacy_mode": bool(settings.strict_privacy_mode),
+            "byok_fallback_to_system": bool(settings.byok_fallback_to_system),
+        },
+        commit=False,
+    )
+    db.commit()
+    invalidate_tenant_llm_config(current_user.tenant_id)
+    return _build_tenant_llm_config_response(db, current_user.tenant_id)
+
+
+@router.post("/llm-config/providers", response_model=schemas.TenantLLMProviderResponse, status_code=status.HTTP_201_CREATED)
+def create_tenant_llm_provider(
+    payload: schemas.TenantLLMProviderCreate,
+    request: Request,
+    current_user: models.User = Depends(require_tenant_admin),
+    db: Session = Depends(get_db),
+):
+    if not current_user.tenant_id:
+        raise HTTPException(status_code=404, detail="User has no associated tenant")
+
+    cleaned_key = payload.api_key.strip()
+    if not cleaned_key:
+        raise HTTPException(status_code=400, detail="API key cannot be empty")
+
+    validated_base_url = None
+    if payload.provider == "custom" or (payload.base_url and payload.base_url.strip()):
+        try:
+            validated_base_url = validate_byok_base_url(payload.base_url or "")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    row = models.TenantLLMProvider(
+        tenant_id=current_user.tenant_id,
+        provider=payload.provider,
+        label=payload.label.strip() if payload.label else None,
+        api_key_encrypted=encrypt_secret(cleaned_key),
+        base_url=validated_base_url,
+        model=payload.model.strip() if payload.model else None,
+        priority=payload.priority,
+        is_enabled=payload.is_enabled,
+    )
+    db.add(row)
+    db.flush()
+    audit_service.record_audit_event(
+        db=db,
+        tenant_id=current_user.tenant_id,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        action="tenant.llm_provider_added",
+        target_type="tenant_llm_provider",
+        target_id=str(row.id),
+        ip_address=request.client.host if request.client else None,
+        details={"provider": row.provider, "priority": row.priority},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(row)
+    invalidate_tenant_llm_config(current_user.tenant_id)
+    return _serialize_byok_provider(row)
+
+
+@router.put("/llm-config/providers/{provider_id}", response_model=schemas.TenantLLMProviderResponse)
+def update_tenant_llm_provider(
+    provider_id: int,
+    payload: schemas.TenantLLMProviderUpdate,
+    request: Request,
+    current_user: models.User = Depends(require_tenant_admin),
+    db: Session = Depends(get_db),
+):
+    if not current_user.tenant_id:
+        raise HTTPException(status_code=404, detail="User has no associated tenant")
+
+    row = (
+        db.query(models.TenantLLMProvider)
+        .filter(
+            models.TenantLLMProvider.id == provider_id,
+            models.TenantLLMProvider.tenant_id == current_user.tenant_id,
+        )
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="BYOK provider not found")
+
+    if payload.provider is not None:
+        row.provider = payload.provider
+    if payload.label is not None:
+        row.label = payload.label.strip() or None
+    if payload.api_key is not None and payload.api_key.strip():
+        row.api_key_encrypted = encrypt_secret(payload.api_key.strip())
+    if payload.base_url is not None:
+        if payload.base_url.strip():
+            try:
+                row.base_url = validate_byok_base_url(payload.base_url)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        else:
+            if row.provider == "custom":
+                raise HTTPException(status_code=400, detail="Custom provider requires a base_url")
+            row.base_url = None
+    elif row.provider == "custom" and not row.base_url:
+        raise HTTPException(status_code=400, detail="Custom provider requires a base_url")
+    if payload.model is not None:
+        row.model = payload.model.strip() or None
+    if payload.priority is not None:
+        row.priority = payload.priority
+    if payload.is_enabled is not None:
+        row.is_enabled = payload.is_enabled
+
+    audit_service.record_audit_event(
+        db=db,
+        tenant_id=current_user.tenant_id,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        action="tenant.llm_provider_updated",
+        target_type="tenant_llm_provider",
+        target_id=str(row.id),
+        ip_address=request.client.host if request.client else None,
+        details={"provider": row.provider, "priority": row.priority, "is_enabled": bool(row.is_enabled)},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(row)
+    invalidate_tenant_llm_config(current_user.tenant_id)
+    return _serialize_byok_provider(row)
+
+
+@router.delete("/llm-config/providers/{provider_id}")
+def delete_tenant_llm_provider(
+    provider_id: int,
+    request: Request,
+    current_user: models.User = Depends(require_tenant_admin),
+    db: Session = Depends(get_db),
+):
+    if not current_user.tenant_id:
+        raise HTTPException(status_code=404, detail="User has no associated tenant")
+
+    row = (
+        db.query(models.TenantLLMProvider)
+        .filter(
+            models.TenantLLMProvider.id == provider_id,
+            models.TenantLLMProvider.tenant_id == current_user.tenant_id,
+        )
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="BYOK provider not found")
+
+    prov_name = row.provider
+    db.delete(row)
+    audit_service.record_audit_event(
+        db=db,
+        tenant_id=current_user.tenant_id,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        action="tenant.llm_provider_deleted",
+        target_type="tenant_llm_provider",
+        target_id=str(provider_id),
+        ip_address=request.client.host if request.client else None,
+        details={"provider": prov_name},
+        commit=False,
+    )
+    db.commit()
+    invalidate_tenant_llm_config(current_user.tenant_id)
+    return {"message": "BYOK provider removed"}
+
+
+@router.post("/llm-config/providers/{provider_id}/test", response_model=schemas.TenantLLMTestResponse)
+async def test_tenant_llm_provider(
+    provider_id: int,
+    current_user: models.User = Depends(require_tenant_admin),
+    db: Session = Depends(get_db),
+):
+    if not current_user.tenant_id:
+        raise HTTPException(status_code=404, detail="User has no associated tenant")
+
+    row = (
+        db.query(models.TenantLLMProvider)
+        .filter(
+            models.TenantLLMProvider.id == provider_id,
+            models.TenantLLMProvider.tenant_id == current_user.tenant_id,
+        )
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="BYOK provider not found")
+
+    try:
+        raw_key = decrypt_secret(row.api_key_encrypted)
+    except Exception:
+        return schemas.TenantLLMTestResponse(
+            ok=False,
+            provider=row.provider,
+            model=row.model,
+            error_category="DecryptionError",
+        )
+
+    import time as _time
+    from services.llm_generation_service import LLMFailure, llm_gateway
+
+    started = _time.monotonic()
+    try:
+        await llm_gateway.generate_with_byok_provider(
+            provider=row.provider,
+            api_key=raw_key or "",
+            model=row.model,
+            base_url=row.base_url,
+            prompt="Reply with OK.",
+            temperature=0.0,
+            tenant_id=current_user.tenant_id,
+            purpose="byok_test",
+        )
+        return schemas.TenantLLMTestResponse(
+            ok=True,
+            provider=row.provider,
+            model=row.model,
+            latency_ms=round((_time.monotonic() - started) * 1000, 2),
+        )
+    except LLMFailure as exc:
+        return schemas.TenantLLMTestResponse(
+            ok=False,
+            provider=row.provider,
+            model=row.model,
+            latency_ms=round((_time.monotonic() - started) * 1000, 2),
+            error_category=exc.category,
+        )
+    except Exception:
+        return schemas.TenantLLMTestResponse(
+            ok=False,
+            provider=row.provider,
+            model=row.model,
+            latency_ms=round((_time.monotonic() - started) * 1000, 2),
+            error_category="ProviderError",
+        )

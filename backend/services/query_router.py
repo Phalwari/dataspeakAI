@@ -737,27 +737,55 @@ def classify_query_route(
         )
 
     # 3. LLM Intent Classifier Fallback
-    if allow_llm_fallback and (os.getenv("GEMINI_API_KEY") or os.getenv("GROQ_API_KEY")):
+    has_llm_env = any(
+        os.getenv(k)
+        for k in (
+            "GEMINI_API_KEY",
+            "GEMINI_API_KEYS",
+            "GROQ_API_KEY",
+            "GROQ_API_KEYS",
+            "CLOUDFLARE_AI_API_TOKEN",
+            "CF_API_TOKEN",
+            "OPENROUTER_API_KEY",
+            "SAMBANOVA_API_KEY",
+            "MISTRAL_API_KEY",
+        )
+    )
+    if allow_llm_fallback and has_llm_env:
         try:
-            prompt = (
-                "You are an intent classification engine for a hybrid SaaS platform.\n"
-                "Determine whether the user query is best answered by:\n"
-                "- 'CONVERSATIONAL': greetings, general platform help, capabilities of DataSpeakAI (how to connect databases, upload documents, ERD visualizer, widget customization, security), or general conversation.\n"
-                "- 'SQL': querying structured relational database tables (numerical aggregates, filters, transactional records, counting, lists of users/orders/products).\n"
-                "- 'RAG': searching unstructured knowledge base documents (PDFs, policies, explanations, summaries, text passages, contracts, reports).\n"
-                "- 'HYBRID': requiring both structured SQL data and document context.\n\n"
-                f"User Query: {query}\n\n"
-                "Respond with EXACTLY one word: 'CONVERSATIONAL', 'SQL', 'RAG', or 'HYBRID'."
-            )
-            raw_decision = ""
-            from services.llm_generation_service import llm_gateway
-            raw = llm_gateway.generate_sync(
-                prompt=prompt,
-                tenant_id=tenant_id,
-                purpose="intent_classification"
-            )
-            if raw and not raw.startswith("Sorry, all AI providers"):
-                raw_decision = raw.strip().upper()
+            from services.llm_cache_service import llm_cache
+            from services.llm_metrics import llm_metrics
+
+            schema_fp = f"dbs:{len(databases)}:{','.join(str(d.id) for d in databases[:10])}"
+            cached_decision = llm_cache.get_route_decision(tenant_id, schema_fp, query)
+            if cached_decision:
+                llm_metrics.record_cache_hit("intent_routing")
+                raw_decision = cached_decision
+            else:
+                llm_metrics.record_cache_miss("intent_routing")
+                prompt = (
+                    "You are an intent classification engine for a hybrid SaaS platform.\n"
+                    "Determine whether the user query is best answered by:\n"
+                    "- 'CONVERSATIONAL': greetings, general platform help, capabilities of DataSpeakAI (how to connect databases, upload documents, ERD visualizer, widget customization, security), or general conversation.\n"
+                    "- 'SQL': querying structured relational database tables (numerical aggregates, filters, transactional records, counting, lists of users/orders/products).\n"
+                    "- 'RAG': searching unstructured knowledge base documents (PDFs, policies, explanations, summaries, text passages, contracts, reports).\n"
+                    "- 'HYBRID': requiring both structured SQL data and document context.\n\n"
+                    f"User Query: {query}\n\n"
+                    "Respond with EXACTLY one word: 'CONVERSATIONAL', 'SQL', 'RAG', or 'HYBRID'."
+                )
+                raw_decision = ""
+                from services.llm_generation_service import llm_gateway
+                raw = llm_gateway.generate_sync(
+                    prompt=prompt,
+                    tenant_id=tenant_id,
+                    purpose="intent_classification"
+                )
+                if raw and not raw.startswith("Sorry, all AI providers"):
+                    raw_decision = raw.strip().upper()
+                    for label in ("CONVERSATIONAL", "SQL", "RAG", "HYBRID"):
+                        if label in raw_decision:
+                            llm_cache.set_route_decision(tenant_id, schema_fp, query, label)
+                            break
 
             if "CONVERSATIONAL" in raw_decision:
                 return _finalize_route_decision(

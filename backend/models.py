@@ -28,6 +28,12 @@ class Tenant(Base):
     rate_limits = relationship("RateLimit", back_populates="tenant", cascade="all, delete-orphan")
     security_policy = relationship("SecurityPolicy", back_populates="tenant", uselist=False, cascade="all, delete-orphan")
     audit_logs = relationship("AuditLog", back_populates="tenant", cascade="all, delete-orphan")
+    llm_providers = relationship(
+        "TenantLLMProvider",
+        back_populates="tenant",
+        cascade="all, delete-orphan",
+        order_by="TenantLLMProvider.priority.asc()",
+    )
 
 class TenantSettings(Base):
     __tablename__ = "tenant_settings"
@@ -38,9 +44,30 @@ class TenantSettings(Base):
     custom_domain = Column(String(255), nullable=True)
     notifications_enabled = Column(Boolean, default=True)
     branding_logo_url = Column(String(500), nullable=True)
+    strict_privacy_mode = Column(Boolean, default=False, nullable=False)
+    byok_fallback_to_system = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=utc_now)
 
     tenant = relationship("Tenant", back_populates="settings")
+
+
+class TenantLLMProvider(Base):
+    """Encrypted per-tenant Bring-Your-Own-Key (BYOK) LLM provider configuration."""
+    __tablename__ = "tenant_llm_providers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(50), nullable=False)  # gemini | groq | openai | openrouter | cloudflare | sambanova | mistral | custom
+    label = Column(String(100), nullable=True)
+    api_key_encrypted = Column(Text, nullable=False)
+    base_url = Column(String(500), nullable=True)
+    model = Column(String(150), nullable=True)
+    priority = Column(Integer, default=1, nullable=False)
+    is_enabled = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant", back_populates="llm_providers")
 
 class User(Base):
     __tablename__ = "users"

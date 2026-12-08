@@ -12,25 +12,50 @@ import logging
 import os
 import re
 from typing import Optional
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 logger = logging.getLogger(__name__)
 
 ENCRYPTION_PREFIX = "v1:"
+_warned_secret_key_fallback = False
+
+
+def _derive_fernet(key_material: str) -> Fernet:
+    """Derives a deterministic 32-byte urlsafe base64 key for Fernet symmetric encryption."""
+    digest = hashlib.sha256(key_material.encode("utf-8")).digest()
+    fernet_key = base64.urlsafe_b64encode(digest)
+    return Fernet(fernet_key)
 
 
 def _get_fernet() -> Fernet:
-    """Derives a deterministic 32-byte urlsafe base64 key for Fernet symmetric encryption."""
-    key_material = os.getenv("DATA_ENCRYPTION_KEY") or os.getenv("SECRET_KEY")
+    """Derives the primary Fernet instance, preferring DATA_ENCRYPTION_KEY / ENCRYPTION_KEY over SECRET_KEY."""
+    global _warned_secret_key_fallback
+    dedicated = os.getenv("DATA_ENCRYPTION_KEY") or os.getenv("ENCRYPTION_KEY")
+    secret_key = os.getenv("SECRET_KEY")
+    key_material = dedicated or secret_key
     if not key_material:
         environment = os.getenv("ENVIRONMENT", "development").strip().lower()
         if environment in {"production", "prod"}:
             raise RuntimeError("Credential encryption requires a configured production key.")
         raise RuntimeError("Credential encryption key is not configured.")
-    # Hash material to 32 bytes via SHA-256, then base64 urlsafe encode for Fernet specification
-    digest = hashlib.sha256(key_material.encode("utf-8")).digest()
-    fernet_key = base64.urlsafe_b64encode(digest)
-    return Fernet(fernet_key)
+    if not dedicated and secret_key and not _warned_secret_key_fallback:
+        environment = os.getenv("ENVIRONMENT", "development").strip().lower()
+        if environment in {"production", "prod"}:
+            logger.warning(
+                "DATA_ENCRYPTION_KEY / ENCRYPTION_KEY is unset; falling back to SECRET_KEY for credential encryption."
+            )
+            _warned_secret_key_fallback = True
+    return _derive_fernet(key_material)
+
+
+def _get_decrypt_fernet() -> MultiFernet:
+    """Returns a MultiFernet supporting primary dedicated key plus legacy SECRET_KEY fallback."""
+    primary = _get_fernet()
+    dedicated = os.getenv("DATA_ENCRYPTION_KEY") or os.getenv("ENCRYPTION_KEY")
+    secret_key = os.getenv("SECRET_KEY")
+    if dedicated and secret_key and dedicated != secret_key:
+        return MultiFernet([primary, _derive_fernet(secret_key)])
+    return MultiFernet([primary])
 
 
 def encrypt_secret(plaintext: Optional[str]) -> Optional[str]:
@@ -60,7 +85,7 @@ def decrypt_secret(ciphertext: Optional[str]) -> Optional[str]:
         return ciphertext
     
     token = ciphertext[len(ENCRYPTION_PREFIX):]
-    f = _get_fernet()
+    f = _get_decrypt_fernet()
     try:
         decrypted_bytes = f.decrypt(token.encode("utf-8"))
         return decrypted_bytes.decode("utf-8")

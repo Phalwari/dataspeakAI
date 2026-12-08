@@ -21,6 +21,10 @@ class LLMMetrics:
         self._requests_by_provider: Dict[str, int] = {}
         self._requests_by_model: Dict[str, int] = {}
         self._requests_by_purpose: Dict[str, int] = {}
+        self._requests_by_tier: Dict[str, int] = {}
+        self._strict_privacy_requests = 0
+        self._cache_hits: Dict[str, int] = {}
+        self._cache_misses: Dict[str, int] = {}
         self._errors_by_status: Dict[int, int] = {}
         self._key_stats: Dict[str, Dict[str, Any]] = {}
         self._tenant_usage: Dict[int, Dict[str, Any]] = {}
@@ -40,7 +44,9 @@ class LLMMetrics:
         ttft_ms: Optional[float] = None,
         status_code: int = 200,
         error: Optional[str] = None,
-        masked_key: Optional[str] = None
+        masked_key: Optional[str] = None,
+        tier: Optional[str] = None,
+        strict_privacy: bool = False,
     ) -> None:
         """Records telemetry for an LLM generation or streaming call."""
         with self._lock:
@@ -55,9 +61,14 @@ class LLMMetrics:
             mod = model.lower() if model else "unknown"
             self._requests_by_model[mod] = self._requests_by_model.get(mod, 0) + 1
 
-            # Purpose
+            # Purpose & Tier
             purp = purpose.lower() if purpose else "general"
             self._requests_by_purpose[purp] = self._requests_by_purpose.get(purp, 0) + 1
+            if tier:
+                t_norm = tier.lower()
+                self._requests_by_tier[t_norm] = self._requests_by_tier.get(t_norm, 0) + 1
+            if strict_privacy:
+                self._strict_privacy_requests += 1
 
             # Status codes
             if status_code != 200:
@@ -124,6 +135,16 @@ class LLMMetrics:
                 }
             self._key_stats[masked_key]["rate_limited"] += 1
             self._key_stats[masked_key]["cooldown_until"] = time.time() + cooldown_duration_sec
+
+    def record_cache_hit(self, namespace: str) -> None:
+        ns = (namespace or "default").strip().lower()
+        with self._lock:
+            self._cache_hits[ns] = self._cache_hits.get(ns, 0) + 1
+
+    def record_cache_miss(self, namespace: str) -> None:
+        ns = (namespace or "default").strip().lower()
+        with self._lock:
+            self._cache_misses[ns] = self._cache_misses.get(ns, 0) + 1
 
     def _calculate_percentile(self, samples: List[float], percentile: float) -> float:
         if not samples:
@@ -194,6 +215,12 @@ class LLMMetrics:
                 "requests_by_provider": dict(self._requests_by_provider),
                 "requests_by_model": dict(self._requests_by_model),
                 "requests_by_purpose": dict(self._requests_by_purpose),
+                "requests_by_tier": dict(self._requests_by_tier),
+                "strict_privacy_requests": self._strict_privacy_requests,
+                "cache": {
+                    "hits": dict(self._cache_hits),
+                    "misses": dict(self._cache_misses),
+                },
                 "errors_by_status": dict(self._errors_by_status),
                 "keys": {
                     "total_tracked": len(self._key_stats),
@@ -215,6 +242,10 @@ class LLMMetrics:
             self._requests_by_provider.clear()
             self._requests_by_model.clear()
             self._requests_by_purpose.clear()
+            self._requests_by_tier.clear()
+            self._strict_privacy_requests = 0
+            self._cache_hits.clear()
+            self._cache_misses.clear()
             self._errors_by_status.clear()
             self._key_stats.clear()
             self._tenant_usage.clear()

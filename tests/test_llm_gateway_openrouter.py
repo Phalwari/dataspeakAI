@@ -41,6 +41,19 @@ def _clean_state(monkeypatch):
         "OPENROUTER_API_KEY",
         "OPENROUTER_API_KEYS",
         "OPENROUTER_MODEL",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "CLOUDFLARE_AI_API_TOKEN",
+        "CLOUDFLARE_AI_API_TOKENS",
+        "CLOUDFLARE_AI_MODEL",
+        "CF_API_TOKEN",
+        "CF_API_TOKENS",
+        "SAMBANOVA_API_KEY",
+        "SAMBANOVA_API_KEYS",
+        "SAMBANOVA_MODEL",
+        "MISTRAL_API_KEY",
+        "MISTRAL_API_KEYS",
+        "MISTRAL_MODEL",
+        "GEMINI_SHARED_PROJECT_KEYS",
         "LLM_PROVIDER_ORDER",
     ):
         monkeypatch.delenv(var, raising=False)
@@ -71,15 +84,23 @@ def test_multi_key_harvesting_and_rotation(monkeypatch):
 
 
 def test_resolve_provider_order(monkeypatch):
-    assert _resolve_provider_order("auto") == ["gemini", "groq", "openrouter"]
+    assert _resolve_provider_order("auto") == [
+        "gemini", "groq", "cloudflare", "openrouter", "sambanova", "mistral"
+    ]
 
     monkeypatch.setenv("LLM_PROVIDER_ORDER", "openrouter, groq, gemini")
-    assert _resolve_provider_order("auto") == ["openrouter", "groq", "gemini"]
+    assert _resolve_provider_order("auto") == [
+        "openrouter", "groq", "gemini", "cloudflare", "sambanova", "mistral"
+    ]
 
     monkeypatch.setenv("LLM_PROVIDER_ORDER", "openrouter, invalid_provider")
-    assert _resolve_provider_order("auto") == ["openrouter", "gemini", "groq"]
+    assert _resolve_provider_order("auto") == [
+        "openrouter", "gemini", "groq", "cloudflare", "sambanova", "mistral"
+    ]
 
-    assert _resolve_provider_order("groq") == ["groq", "openrouter", "gemini"]
+    assert _resolve_provider_order("groq") == [
+        "groq", "openrouter", "gemini", "cloudflare", "sambanova", "mistral"
+    ]
 
 
 def test_default_models_and_multimodal_not_deprecated():
