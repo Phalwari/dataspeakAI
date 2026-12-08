@@ -885,7 +885,7 @@ def seed_rich_tenant_modules(
                 contributors_json=spec["contributors"],
                 evidence_json={"observed": spec["observed_value"], "baseline": spec["baseline_value"]},
                 delivery_status="delivered",
-                delivered_to_json=[admin_user.email],
+                delivered_to_json=[admin_user.id],
                 status="open",
             )
             db.add(event)

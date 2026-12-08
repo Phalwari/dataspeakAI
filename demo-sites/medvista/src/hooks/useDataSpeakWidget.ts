@@ -16,6 +16,23 @@ const DEFAULT_WIDGET_KEY =
   (import.meta.env.VITE_DATASPEAK_WIDGET_KEY as string | undefined)?.trim() ||
   'pk_live_medvista';
 
+export function normalizeApiBase(raw: string): string {
+  const trimmed = (raw || '').trim().replace(/\/+$/, '');
+  if (!trimmed) return 'http://localhost:8000';
+  const hasScheme = /^https?:\/\//i.test(trimmed);
+  const withScheme = hasScheme
+    ? trimmed
+    : /^(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(trimmed)
+      ? `http://${trimmed}`
+      : `https://${trimmed}`;
+  if (/^https?:\/\/\d{1,3}(\.\d{1,3}){3}(:\d+)?$/i.test(withScheme)) {
+    console.warn(
+      `[DataSpeak Widget] API base "${withScheme}" is a bare IPv4 address. For Lightsail HTTPS, use https://<ip>.sslip.io.`
+    );
+  }
+  return withScheme;
+}
+
 export function useDataSpeakWidget(
   options: Omit<WidgetRuntimeConfig, 'apiBase' | 'publicKey'>
 ): WidgetRuntimeConfig {
@@ -25,7 +42,7 @@ export function useDataSpeakWidget(
     const keyOverride = params.get('key')?.trim();
 
     return {
-      apiBase: (apiOverride || DEFAULT_API_BASE).replace(/\/+$/, ''),
+      apiBase: normalizeApiBase(apiOverride || DEFAULT_API_BASE),
       publicKey: keyOverride || DEFAULT_WIDGET_KEY,
       themeColor: options.themeColor,
       widgetTitle: options.widgetTitle,

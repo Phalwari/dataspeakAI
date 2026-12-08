@@ -694,7 +694,7 @@ def process_widget_chat(
         rag_hits: List[Dict[str, Any]] = []
         structured_evidence: List[Dict[str, Any]] = []
 
-        # 6. SQL Security Policy Evaluation (NR-1.1-B-T07)
+        # 6. SQL & MongoDB Security Policy Evaluation (NR-1.1-B-T07 + Option A Router)
         allow_sql = bool(widget_key.allow_sql)
         sql_executed = False
 
@@ -705,84 +705,181 @@ def process_widget_chat(
         if is_asking_db and not allow_sql:
             route_type = "rag"
             assistant_answer = "Database querying is disabled for this widget. Please ask questions about our knowledge base documentation."
-        elif allow_sql and is_asking_db:
+        elif allow_sql:
             allowed_db_ids = widget_key.allowed_database_ids or []
             if not allowed_db_ids:
-                route_type = "sql"
-                assistant_answer = "No database connections are permitted for this widget."
-            else:
-                db_conn = db.query(models.DatabaseConnection).filter(
-                    models.DatabaseConnection.id.in_(allowed_db_ids),
-                    models.DatabaseConnection.tenant_id == tenant_id
-                ).first()
-
-                if not db_conn:
+                if is_asking_db:
                     route_type = "sql"
-                    assistant_answer = "The permitted database connection is unavailable."
-                else:
-                    nl_res = generate_sql_from_nl(
-                        db_conn,
+                    assistant_answer = "No database connections are permitted for this widget."
+            else:
+                from services.query_router import classify_query_route
+
+                with trace_builder.stage("router_ms"):
+                    route_decision = classify_query_route(
                         user_query,
-                        db_session=db,
-                        tenant_id=tenant_id,
-                        allowed_tables=widget_key.allowed_tables,
-                        conversation_history=history_text
+                        tenant_id,
+                        db,
+                        source_preference="auto",
+                        allowed_database_ids=allowed_db_ids,
+                        allow_llm_fallback=True,
                     )
-                    gen_sql = nl_res.get("sql", "")
-                    if nl_res.get("status") == "failed" or not gen_sql:
-                        route_type = "sql"
-                        err_lower = str(nl_res.get("error") or "").lower()
-                        if "not permitted" in err_lower:
-                            assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
-                        else:
-                            assistant_answer = (
-                                "I could not generate a verified query for that request. Please rephrase with different terms."
+
+                should_query_db = is_asking_db or route_decision.route_type in ("sql", "hybrid")
+                if should_query_db:
+                    db_conn = None
+                    if route_decision.database_id and route_decision.database_id in allowed_db_ids:
+                        db_conn = (
+                            db.query(models.DatabaseConnection)
+                            .filter(
+                                models.DatabaseConnection.id == route_decision.database_id,
+                                models.DatabaseConnection.tenant_id == tenant_id,
                             )
-                    else:
-                        is_valid, validation_err = validate_widget_sql(gen_sql, allowed_tables=widget_key.allowed_tables)
-                        if not is_valid:
+                            .first()
+                        )
+                    if not db_conn:
+                        db_conn = (
+                            db.query(models.DatabaseConnection)
+                            .filter(
+                                models.DatabaseConnection.id.in_(allowed_db_ids),
+                                models.DatabaseConnection.tenant_id == tenant_id,
+                            )
+                            .first()
+                        )
+
+                    if not db_conn:
+                        if is_asking_db:
                             route_type = "sql"
-                            assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
-                        else:
-                            try:
-                                with trace_builder.stage("sql_ms"):
-                                    from services.sql_engine import execute_sql_with_zero_row_repair
-                                    exec_res, nl_res = execute_sql_with_zero_row_repair(
-                                        db_conn,
-                                        nl_res,
-                                        user_query,
-                                        db_session=db,
-                                        allowed_tables=widget_key.allowed_tables,
-                                        max_rows=50,
-                                        executor=execute_safe_sql,
-                                    )
-                                sql_executed = True
+                            assistant_answer = "The permitted database connection is unavailable."
+                    elif (db_conn.db_type or "").lower() == "mongodb":
+                        nl_res = generate_sql_from_nl(
+                            db_conn,
+                            user_query,
+                            db_session=db,
+                            tenant_id=tenant_id,
+                            allowed_tables=widget_key.allowed_tables,
+                            conversation_history=history_text,
+                        )
+                        plan_obj = nl_res.get("plan") or nl_res.get("sql")
+                        if nl_res.get("status") == "failed" or not plan_obj:
+                            err_lower = str(nl_res.get("error") or "").lower()
+                            if "not permitted" in err_lower:
                                 route_type = "sql"
-
-                                # Unconditionally mask PII (metadata + pattern + nested) and defuse indirect injections before LLM synthesis
-                                from services.pii_service import get_pii_columns_for_database, mask_for_display, mask_for_llm_egress
-
-                                pii_cols = get_pii_columns_for_database(db, db_conn.id)
-                                masked_rows = mask_for_llm_egress(
-                                    exec_res.get("rows", []),
-                                    exec_res.get("columns"),
-                                    pii_columns=pii_cols,
+                                assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
+                            elif is_asking_db:
+                                route_type = "sql"
+                                assistant_answer = (
+                                    "I could not generate a verified query for that request. Please rephrase with different terms."
                                 )
-                                sanitized_rows = sanitize_structured_rows(masked_rows[:10])
-                                structured_evidence.append({
-                                    "source": db_conn.name,
-                                    "query_summary": gen_sql,
-                                    "columns": list(exec_res.get("columns") or []),
-                                    "rows": sanitized_rows,
-                                    "row_count": exec_res.get("row_count", len(sanitized_rows)),
-                                    "database_id": db_conn.id,
-                                })
-                                rows_summary = json.dumps(sanitized_rows, indent=2)
-
-                            except Exception as ex:
-                                print(f"Widget SQL execution error: {ex}")
+                        else:
+                            parsed_plan = plan_obj
+                            if isinstance(parsed_plan, str):
+                                try:
+                                    parsed_plan = json.loads(parsed_plan)
+                                except Exception:
+                                    parsed_plan = {}
+                            target_collection = (
+                                str(parsed_plan.get("collection") or "").strip().lower()
+                                if isinstance(parsed_plan, dict)
+                                else ""
+                            )
+                            allowed_colls = {t.lower().strip() for t in (widget_key.allowed_tables or []) if t}
+                            if allowed_colls and target_collection not in allowed_colls:
                                 route_type = "sql"
-                                assistant_answer = "An error occurred while executing the query. Please try again or rephrase your request."
+                                assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
+                            else:
+                                try:
+                                    from services.mongo_query import execute_mongo_query
+                                    from services.pii_service import mask_for_llm_egress
+
+                                    with trace_builder.stage("mongo_ms"):
+                                        exec_res = execute_mongo_query(db_conn, plan_obj, max_rows=50)
+                                    sql_executed = True
+                                    route_type = "sql"
+
+                                    masked_rows = mask_for_llm_egress(
+                                        exec_res.get("rows", []),
+                                        exec_res.get("columns"),
+                                        pii_columns=set(),
+                                    )
+                                    sanitized_rows = sanitize_structured_rows(masked_rows[:10])
+                                    structured_evidence.append({
+                                        "source": db_conn.name,
+                                        "query_summary": json.dumps(parsed_plan) if isinstance(parsed_plan, dict) else str(plan_obj),
+                                        "columns": list(exec_res.get("columns") or []),
+                                        "rows": sanitized_rows,
+                                        "row_count": exec_res.get("row_count", len(sanitized_rows)),
+                                        "database_id": db_conn.id,
+                                    })
+                                    rows_summary = json.dumps(sanitized_rows, indent=2)
+                                except Exception as ex:
+                                    print(f"Widget MongoDB execution error: {ex}")
+                                    route_type = "sql"
+                                    assistant_answer = "An error occurred while executing the query. Please try again or rephrase your request."
+                    else:
+                        nl_res = generate_sql_from_nl(
+                            db_conn,
+                            user_query,
+                            db_session=db,
+                            tenant_id=tenant_id,
+                            allowed_tables=widget_key.allowed_tables,
+                            conversation_history=history_text,
+                        )
+                        gen_sql = nl_res.get("sql", "")
+                        if nl_res.get("status") == "failed" or not gen_sql:
+                            err_lower = str(nl_res.get("error") or "").lower()
+                            if "not permitted" in err_lower:
+                                route_type = "sql"
+                                assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
+                            elif is_asking_db:
+                                route_type = "sql"
+                                assistant_answer = (
+                                    "I could not generate a verified query for that request. Please rephrase with different terms."
+                                )
+                        else:
+                            is_valid, validation_err = validate_widget_sql(gen_sql, allowed_tables=widget_key.allowed_tables)
+                            if not is_valid:
+                                route_type = "sql"
+                                assistant_answer = "I'm sorry, access to the requested table or data is not permitted for this widget."
+                            else:
+                                try:
+                                    with trace_builder.stage("sql_ms"):
+                                        from services.sql_engine import execute_sql_with_zero_row_repair
+                                        exec_res, nl_res = execute_sql_with_zero_row_repair(
+                                            db_conn,
+                                            nl_res,
+                                            user_query,
+                                            db_session=db,
+                                            allowed_tables=widget_key.allowed_tables,
+                                            max_rows=50,
+                                            executor=execute_safe_sql,
+                                        )
+                                    sql_executed = True
+                                    route_type = "sql"
+
+                                    # Unconditionally mask PII (metadata + pattern + nested) and defuse indirect injections before LLM synthesis
+                                    from services.pii_service import get_pii_columns_for_database, mask_for_llm_egress
+
+                                    pii_cols = get_pii_columns_for_database(db, db_conn.id)
+                                    masked_rows = mask_for_llm_egress(
+                                        exec_res.get("rows", []),
+                                        exec_res.get("columns"),
+                                        pii_columns=pii_cols,
+                                    )
+                                    sanitized_rows = sanitize_structured_rows(masked_rows[:10])
+                                    structured_evidence.append({
+                                        "source": db_conn.name,
+                                        "query_summary": gen_sql,
+                                        "columns": list(exec_res.get("columns") or []),
+                                        "rows": sanitized_rows,
+                                        "row_count": exec_res.get("row_count", len(sanitized_rows)),
+                                        "database_id": db_conn.id,
+                                    })
+                                    rows_summary = json.dumps(sanitized_rows, indent=2)
+
+                                except Exception as ex:
+                                    print(f"Widget SQL execution error: {ex}")
+                                    route_type = "sql"
+                                    assistant_answer = "An error occurred while executing the query. Please try again or rephrase your request."
 
         # Fallback to RAG if SQL was not executed and no answer set
         if not sql_executed and not assistant_answer:

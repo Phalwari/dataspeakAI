@@ -35,12 +35,33 @@ interface DatabaseConnection {
   db_type: string;
 }
 
+interface QualityRule {
+  id: number;
+  connection_id: number;
+  table_name: string;
+  column_name: string | null;
+  rule_type: string;
+  threshold: number | null;
+  is_enabled: boolean;
+}
+
+interface SchemaSnapshot {
+  id: number;
+  connection_id: number;
+  version: number;
+  schema_hash: string;
+  table_count: number;
+  collected_at: string | null;
+}
+
 export function MonitoringPage() {
   const [connections, setConnections] = useState<DatabaseConnection[]>([]);
   const [selectedConnId, setSelectedConnId] = useState<number | "">("");
   const [scanning, setScanning] = useState(false);
   const [events, setEvents] = useState<DriftEvent[]>([]);
   const [deps, setDeps] = useState<SourceDependency[]>([]);
+  const [qualityRules, setQualityRules] = useState<QualityRule[]>([]);
+  const [snapshots, setSnapshots] = useState<SchemaSnapshot[]>([]);
   const [severityFilter, setSeverityFilter] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [repairEvent, setRepairEvent] = useState<DriftEvent | null>(null);
@@ -49,6 +70,25 @@ export function MonitoringPage() {
 
   const token = localStorage.getItem("token");
 
+  const fetchSnapshots = async (connId: number | "") => {
+    if (connId === "") {
+      setSnapshots([]);
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/monitoring/databases/${connId}/snapshots`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        setSnapshots(await res.json());
+      } else {
+        setSnapshots([]);
+      }
+    } catch {
+      setSnapshots([]);
+    }
+  };
+
   const fetchData = async () => {
     setLoading(true);
     try {
@@ -56,12 +96,15 @@ export function MonitoringPage() {
       const evUrl = severityFilter
         ? `${API_BASE_URL}/api/monitoring/events?severity=${encodeURIComponent(severityFilter)}`
         : `${API_BASE_URL}/api/monitoring/events`;
-      const [evRes, depRes] = await Promise.all([
+      const [evRes, depRes, qrRes] = await Promise.all([
         fetch(evUrl, { headers }),
         fetch(`${API_BASE_URL}/api/monitoring/dependencies`, { headers }),
+        fetch(`${API_BASE_URL}/api/monitoring/quality-rules`, { headers }),
       ]);
       if (evRes.ok) setEvents(await evRes.json());
       if (depRes.ok) setDeps(await depRes.json());
+      if (qrRes.ok) setQualityRules(await qrRes.json());
+      await fetchSnapshots(selectedConnId);
     } catch {
       toast.error("Failed to load monitoring data");
     } finally {
@@ -82,6 +125,10 @@ export function MonitoringPage() {
   useEffect(() => {
     fetchData();
   }, [severityFilter]);
+
+  useEffect(() => {
+    fetchSnapshots(selectedConnId);
+  }, [selectedConnId]);
 
   const handleScanNow = async () => {
     if (selectedConnId === "") {
@@ -331,6 +378,79 @@ export function MonitoringPage() {
                 )}
               </div>
             ))
+          )}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-medium text-foreground">Schema Snapshots</h2>
+            <span className="text-xs px-2 py-0.5 rounded bg-muted text-muted-foreground">
+              {snapshots.length}
+            </span>
+          </div>
+          {snapshots.length === 0 ? (
+            <div className="border border-border rounded-lg p-6 text-sm text-muted-foreground bg-card">
+              No schema snapshots collected for the selected connection yet.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {snapshots.map((snap) => (
+                <div key={snap.id} className="border border-border rounded-lg p-3 bg-card flex items-center justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-sm font-medium text-foreground">
+                      Snapshot v{snap.version}
+                    </div>
+                    <div className="text-xs text-muted-foreground font-mono truncate">
+                      {snap.table_count} table(s) · {snap.schema_hash.slice(0, 12)}
+                    </div>
+                  </div>
+                  <div className="text-xs text-muted-foreground shrink-0">
+                    {snap.collected_at ? snap.collected_at.split("T")[0] : "—"}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-medium text-foreground">Data Quality Rules</h2>
+            <span className="text-xs px-2 py-0.5 rounded bg-muted text-muted-foreground">
+              {qualityRules.length}
+            </span>
+          </div>
+          {qualityRules.length === 0 ? (
+            <div className="border border-border rounded-lg p-6 text-sm text-muted-foreground bg-card">
+              No data quality rules configured yet.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {qualityRules.map((rule) => (
+                <div key={rule.id} className="border border-border rounded-lg p-3 bg-card flex items-center justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="text-sm font-medium text-foreground font-mono truncate">
+                      {rule.table_name}{rule.column_name ? `.${rule.column_name}` : ""}
+                    </div>
+                    <div className="text-xs text-muted-foreground">
+                      {rule.rule_type}
+                      {rule.threshold !== null ? ` · threshold ${rule.threshold}` : ""}
+                    </div>
+                  </div>
+                  <span
+                    className={`text-xs px-2 py-0.5 rounded border font-medium shrink-0 ${
+                      rule.is_enabled
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30"
+                        : "bg-muted text-muted-foreground border-border"
+                    }`}
+                  >
+                    {rule.is_enabled ? "enabled" : "disabled"}
+                  </span>
+                </div>
+              ))}
+            </div>
           )}
         </div>
       </div>
