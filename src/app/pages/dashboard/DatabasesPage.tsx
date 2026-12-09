@@ -8,6 +8,7 @@ import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 import { Plus, CheckCircle, XCircle, Trash2, Database, Table, Search, Loader2, Sparkles, Network } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { QueryChatPanel } from "../../components/QueryChatPanel";
+import { ShopifyConnectorCard } from "./shopifyConnector";
 
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import { Input } from "../../components/ui/input";
@@ -491,6 +492,11 @@ export function DatabasesPage() {
       </div>
     </div>
 
+
+      <ShopifyConnectorCard
+        canManageSources={userCanManageSources}
+        onSynced={fetchDatabases}
+      />
 
       {/* Database List */}
       <div className="grid gap-6">
