@@ -57,6 +57,13 @@ def test_rich_profile_seeds_expansion_artifacts_and_resets_idempotently(tmp_path
         )
         assert first["ok"] is True
 
+        # Plant a stale shopify warehouse file to verify _purge_tenant removes it on --reset
+        from services.connection_factory import DEFAULT_SQLITE_ROOT
+        ns_first = db.query(models.Tenant).filter(models.Tenant.name == "NorthStar Commerce").first()
+        stale_wh = DEFAULT_SQLITE_ROOT / f"shopify_t{ns_first.id}_999.db"
+        stale_wh.parent.mkdir(parents=True, exist_ok=True)
+        stale_wh.write_bytes(b"stale")
+
     with Session() as db:
         second = seed_enterprise_tenants(
             db=db,
@@ -68,9 +75,16 @@ def test_rich_profile_seeds_expansion_artifacts_and_resets_idempotently(tmp_path
             profile="rich",
         )
         assert second["ok"] is True
+        assert not stale_wh.exists(), "Stale shopify warehouse file was not purged on --reset"
 
         verification = verify_enterprise_tenants(db, profile="rich")
         assert verification["ok"] is True, f"Verification errors: {verification['errors']}"
+
+        # MedVista strict_privacy_mode must be enabled in TenantSettings
+        medvista = db.query(models.Tenant).filter(models.Tenant.name == "MedVista Clinical Group").first()
+        assert medvista is not None
+        mv_settings = db.query(models.TenantSettings).filter(models.TenantSettings.tenant_id == medvista.id).first()
+        assert mv_settings is not None and mv_settings.strict_privacy_mode is True
 
         # NorthStar Shopify connector & allow_connector_tools
         northstar = db.query(models.Tenant).filter(models.Tenant.name == "NorthStar Commerce").first()

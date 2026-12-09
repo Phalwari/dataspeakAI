@@ -215,6 +215,7 @@ def _purge_tenant(db, tenant: models.Tenant, vector_store_dir: str) -> None:
             storage = get_storage_service()
             storage.delete_prefix(f"documents/{tid}/")
             storage.delete_prefix(f"vector_store/tenant_{tid}_")
+            storage.delete_prefix(f"connectors/{tid}/")
         except Exception:
             pass
     # Remove tenant vector store directories if present
@@ -299,8 +300,8 @@ def _purge_tenant(db, tenant: models.Tenant, vector_store_dir: str) -> None:
     db.query(models.ConnectorSyncRun).filter(models.ConnectorSyncRun.tenant_id == tid).delete(synchronize_session=False)
     db.query(models.ConnectorInstallation).filter(models.ConnectorInstallation.tenant_id == tid).delete(synchronize_session=False)
     try:
-        from services.connectors.warehouse import SQLITE_SANDBOX_DIR
-        for wh_file in SQLITE_SANDBOX_DIR.glob(f"shopify_t{tid}_*.db"):
+        from services.connection_factory import DEFAULT_SQLITE_ROOT
+        for wh_file in DEFAULT_SQLITE_ROOT.glob(f"shopify_t{tid}_*.db"):
             try:
                 wh_file.unlink()
             except Exception:

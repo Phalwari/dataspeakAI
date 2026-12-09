@@ -232,6 +232,20 @@ def seed_expansion_artifacts(
 
     medvista = tenants_by_slug.get("medvista")
     wk_mv = widget_keys_by_slug.get("medvista")
+    if medvista is not None:
+        mv_settings = (
+            db.query(models.TenantSettings)
+            .filter(models.TenantSettings.tenant_id == medvista.id)
+            .first()
+        )
+        if mv_settings is not None:
+            mv_settings.strict_privacy_mode = True
+            db.flush()
+            try:
+                from services.tenant_llm_config_service import invalidate_tenant_llm_config_cache
+                invalidate_tenant_llm_config_cache(medvista.id)
+            except Exception:
+                pass
     if medvista is not None and wk_mv is not None:
         mv_session = models.VoiceCallSession(
             tenant_id=medvista.id,

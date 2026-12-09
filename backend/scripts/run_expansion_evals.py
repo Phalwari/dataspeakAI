@@ -47,7 +47,7 @@ from database import Base, SessionLocal, engine, get_db  # noqa: E402
 from dependencies import assert_tenant_active  # noqa: E402
 from main import app  # noqa: E402
 from scripts.seed_enterprise_tenants import seed_enterprise_tenants  # noqa: E402
-from services import knowledge_gap_service, pii_service  # noqa: E402
+from services import connection_factory, knowledge_gap_service, pii_service  # noqa: E402
 from services.connectors.lookup_guard import LookupGuard  # noqa: E402
 from services.connectors.shopify_connector import (  # noqa: E402
     ShopifyConnector,
@@ -586,17 +586,23 @@ def _eval_voice_and_handoff(cases: List[Dict[str, Any]], client: TestClient, ten
                 barge_ok += 1
         elif kind == "strict_privacy_routing":
             priv_tot += 1
+            mv_settings = (
+                db.query(models.TenantSettings)
+                .filter(models.TenantSettings.tenant_id == mv.id)
+                .first()
+            )
+            strict_flag = bool(mv_settings and mv_settings.strict_privacy_mode)
             router = VoiceProviderRouter()
             prov = asyncio.run(
                 router.open_session(
                     tenant_id=mv.id,
-                    strict_privacy_mode=True,
+                    strict_privacy_mode=strict_flag,
                     system_prompt="Help",
                     tools=[],
                     voice_name="en-US-JennyNeural",
                 )
             )
-            passed = isinstance(prov, CascadedZeroCostVoiceProvider)
+            passed = strict_flag is True and isinstance(prov, CascadedZeroCostVoiceProvider)
             if passed:
                 priv_ok += 1
         elif kind == "failover_429_to_cascaded":
@@ -739,11 +745,22 @@ def _eval_voice_and_handoff(cases: List[Dict[str, Any]], client: TestClient, ten
 def run_ci_offline(db, benchmark_path: Path = BENCHMARK_PATH) -> Dict[str, Any]:
     """Run all 40+ deterministic $0 expansion eval cases against an isolated seeded DB."""
     t0 = time.monotonic()
-    benchmark = json.loads(Path(benchmark_path).read_text(encoding="utf-8"))
+    resolved_benchmark = Path(benchmark_path).resolve()
+    benchmark = json.loads(resolved_benchmark.read_text(encoding="utf-8"))
     cases: List[Dict[str, Any]] = benchmark["cases"]
 
     tmp_root = Path(tempfile.mkdtemp(prefix="fe5_eval_"))
+    prev_cwd = Path.cwd()
+    prev_sqlite_root = connection_factory.DEFAULT_SQLITE_ROOT
+    prev_storage_backend = os.environ.get("STORAGE_BACKEND")
+    prev_redis_url = os.environ.get("REDIS_URL")
     try:
+        (tmp_root / "sqlite_dbs").mkdir(parents=True, exist_ok=True)
+        connection_factory.DEFAULT_SQLITE_ROOT = (tmp_root / "sqlite_dbs").resolve()
+        os.environ["STORAGE_BACKEND"] = "local"
+        os.environ["REDIS_URL"] = ""
+        os.chdir(tmp_root)
+
         seed_enterprise_tenants(
             db=db,
             mode="local",
@@ -825,6 +842,16 @@ def run_ci_offline(db, benchmark_path: Path = BENCHMARK_PATH) -> Dict[str, Any]:
         summary["gate_failures"] = evaluate_expansion_gates(summary, tier="ci-offline")
         return summary
     finally:
+        os.chdir(prev_cwd)
+        connection_factory.DEFAULT_SQLITE_ROOT = prev_sqlite_root
+        if prev_storage_backend is None:
+            os.environ.pop("STORAGE_BACKEND", None)
+        else:
+            os.environ["STORAGE_BACKEND"] = prev_storage_backend
+        if prev_redis_url is None:
+            os.environ.pop("REDIS_URL", None)
+        else:
+            os.environ["REDIS_URL"] = prev_redis_url
         shutil.rmtree(tmp_root, ignore_errors=True)
 
 

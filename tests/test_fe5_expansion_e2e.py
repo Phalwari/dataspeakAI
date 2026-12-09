@@ -32,10 +32,9 @@ def test_run_expansion_evals_offline_gate_and_cwd_independence(tmp_path, monkeyp
     monkeypatch.setenv("KNOWLEDGE_GAP_AUTOCAPTURE_ENABLED", "true")
     monkeypatch.setenv("SUPERADMIN_WRITE_ACTIONS_ENABLED", "true")
 
-    from scripts.run_expansion_evals import evaluate_expansion_gates, run_ci_offline
-
-    # Verify CWD independence (run from backend/)
+    # Verify CWD independence (chdir BEFORE importing run_expansion_evals)
     monkeypatch.chdir(BACKEND_DIR)
+    from scripts.run_expansion_evals import evaluate_expansion_gates, run_ci_offline
     _, Session = _make_db(tmp_path)
     with Session() as db:
         summary = run_ci_offline(db)
@@ -109,10 +108,16 @@ def test_concurrent_three_tenant_isolation_and_selective_suspension(tmp_path, mo
     def _run_medvista():
         with Session() as s:
             assert_tenant_active(s, mv_id)
+            mv_settings = (
+                s.query(models.TenantSettings)
+                .filter(models.TenantSettings.tenant_id == mv_id)
+                .first()
+            )
+            assert mv_settings is not None and mv_settings.strict_privacy_mode is True
             prov = asyncio.run(
                 VoiceProviderRouter().open_session(
                     tenant_id=mv_id,
-                    strict_privacy_mode=True,
+                    strict_privacy_mode=bool(mv_settings.strict_privacy_mode),
                     system_prompt="Clinical intake",
                     tools=[],
                     voice_name="en-US-JennyNeural",
