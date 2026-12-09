@@ -20,6 +20,11 @@ To maintain seamless multi-developer and AI agent collaboration:
 ### Changed — Phase `FE-3` Shopify Connector mapped (2026-12-09)
 - **Planning only (`todo.md`, `<!-- phase-fe3-plan -->`)**: Mapped 11 tasks (`FE-3.1-A-T01`..`T04`, `FE-3.1-B-T01`..`T04`, `FE-3.1-C-T01`..`T03`) from `docs/feature_expansion_pathway.md` §7 and checked them against the current code. Corrections recorded: the LLM gateway has no tool-calling, so widget order/stock tools use deterministic intent routing; the 3-strike lookup lockout must also count per widget key + IP and per order number because widget sessions can be re-minted; per-installation webhook secrets are stored encrypted. First ready task: `FE-3.1-A-T01`.
 
+---
+
+## [v1.4.0] - 2026-12-09
+> **Release `FE1` — Platform Governance & Self-Improving Support (`FE-0`, `FE-1`, `FE-2`)**
+
 ### Added & Security — Phase `FE-2` Knowledge Gap & Self-Improving Support Loop (2026-12-09)
 - **Gap capture (`backend/services/knowledge_gap_service.py`, new)**: Questions the assistant abstained on, or answered with `unsupported`/`unverified` grounding over retrieved documents, are PII-masked with `mask_pii_text()` **before** normalisation, hashing or storage, then clustered per tenant on `(tenant_id, normalized_hash)` with an occurrence count. Capture never raises and never logs question text.
 - **Non-blocking hooks (`backend/routers/chat.py`, `backend/routers/widget.py`)**: `schedule_gap_capture()` runs after the assistant-message commit on dashboard chat (sync, stream, hybrid stream) and the widget (sync, stream), in a fresh session off the answer path. Guardrail refusals and SQL-only answers are not captured. New flag `KNOWLEDGE_GAP_AUTOCAPTURE_ENABLED` (default `true`, `backend/.env.example`).
@@ -79,6 +84,10 @@ To maintain seamless multi-developer and AI agent collaboration:
 ### Added & Changed — Feature Expansion Pathway (`FE-0` – `FE-5`) Official Launch & Phase `FE-0` Mapped (2026-12-08)
 - **Proposal Codebase Audit & Alignment Published (`docs/reports/feature_expansion_proposal_alignment.md`)**: Audited the 5-page *Feature Expansion & Feasibility Proposal* against `v1.3.1` (`67ba436`), verifying all 4 P0 security prerequisites (`P-01`–`P-04`) and 4 existing features (`#5` Business Glossary, `#6` Evidence Explorer, `#7` Scheduled Reports & KPI Alerts, `#9` Structured Follow-Ups & Real-Pipeline Evals) as complete so engineering focuses on net-new/partial expansion deliverables plus thin operational hooks, with a verified `` `$0.00` `` runtime architecture.
 - **Feature Expansion Pathway Published & Phase `FE-0` Queued (`docs/feature_expansion_pathway.md`, `todo.md`)**: Authored the 6-phase (`FE-0`–`FE-5`, releases `FE1` → `FE2` → `FE3`) expansion roadmap cataloging 14 codebase gaps (`FE-I01`–`FE-I14`) across the DataSpeak Team Superadmin Console (`#1`), PII-Safe Knowledge Gap & Self-Improving Support Loop (`#4`), Pluggable `BaseConnector` + Isolated Per-Tenant SQLite Shopify BI & Dual-Factor Support Tools (`#8` + `#3`), and the `` `$0` `` Dual-Channel AI Voice Calling Support Agent (`#2`, Browser Web Audio + Twilio Media Streams, Gemini Live + Cascaded Groq/Cloudflare Whisper/`LLMGateway`/`edge-tts` failover, Pragmatic Dual Handoff); officially started the Feature Expansion phase by mapping **Phase `FE-0`** (`FE-0.1-A`, `FE-0.1-B`, 5 tasks; first ready task `FE-0.1-A-T01`) into `todo.md` (`Selected phase work area`).
+
+---
+
+## [v1.3.1] - 2026-12-08
 
 ### Added & Changed — Zero-Cost Production LLM Gateway, Multi-Provider BYOK & Redis Caching (2026-12-08)
 - **Generic OpenAI-Compatible Multi-Provider Failover (`backend/services/llm_generation_service.py`, `backend/services/llm_metrics.py`)**: Replaced hardcoded `groq`/`openrouter` conditionals with a declarative `ProviderSpec` registry (`OPENAI_COMPAT_PROVIDERS`) supporting **Cloudflare Workers AI**, **OpenRouter (`:free`)**, **SambaNova**, and **Mistral** alongside **Gemini**, **Groq**, and **Ollama** (`DEFAULT_PROVIDER_ORDER`: `gemini,groq,cloudflare,openrouter,sambanova,mistral`). Added `QUOTA_STATUS_CODES = {402, 403, 429}` for 60s `_key_cooldowns` quarantine, unified 4xx/5xx `llm_metrics` telemetry across `generate()` and `generate_stream()`, and `GEMINI_SHARED_PROJECT_KEYS=true` fast-fail for same-project Gemini keys.
