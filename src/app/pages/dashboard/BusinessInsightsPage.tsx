@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useNavigate } from 'react-router';
 import { useTheme } from 'next-themes';
@@ -6,7 +6,7 @@ import { toast } from 'sonner';
 // local auth
 // local theme
 import {
-  Sparkles, RefreshCw, Download, AlertTriangle, AlertCircle, CheckCircle2, Lightbulb,
+  Sparkles, RefreshCw, Download, AlertTriangle, AlertCircle, Lightbulb,
   TrendingUp, TrendingDown, Minus, MessageSquare, X, Database, Clock, ArrowLeft,
   Table as TableIcon, Activity, Cpu, Compass, ShieldCheck, Check, Loader2,
   Server, Plus, Search, Layers, ChevronDown, ChevronUp, Zap, Trash2, Filter
@@ -17,21 +17,20 @@ import {
 } from 'recharts';
 import { API_BASE_URL } from '../../config/api';
 import { databaseConnectionsAPI } from '../../api/connections';
-import { selectPeriodChart } from '../../utils/insightPeriods';
+import {
+  appliedFilterLabel, buildDrilldownRequest, buildPeriodComparison, dateRangeLabel, formatCompact,
+  formatValue, isScalarKpi, normalizeRecommendations, reasonLabel, selectTrendChart, sparklineFor,
+  splitCharts, splitKpis,
+} from './insightsDashboard';
 import { ConfirmActionDialog } from '../../components/ConfirmActionDialog';
 const API_URL = `${API_BASE_URL}/api`;
 
-// Direction B enterprise chart palette
-const PALETTE = ['#3B5BDB', '#0D9488', '#10B981', '#D97706', '#DC2626', '#7C3AED', '#2563EB', '#0284C7'];
-const KPI_ACCENTS = ['#3B5BDB', '#0D9488', '#10B981', '#D97706', '#7C3AED', '#2563EB'];
-const KPI_REASON_LABELS: Record<string, string> = {
-  missing_role: 'Required column missing',
-  missing_table: 'Source table unavailable',
-  query_failed: 'Database query failed',
-  no_rows: 'No rows found',
-  date_filter_unavailable: 'Date-filtered value unavailable',
-  unsupported_with_filter: 'This metric cannot use the selected dates',
-};
+// Validated categorical palette (fixed order, never cycled past its length for one chart).
+const PALETTE = ['#4F46E5', '#0D9488', '#D97706', '#DB2777', '#0284C7', '#7C3AED'];
+const TREND_COLOR = PALETTE[0];
+const BREAKDOWN_COLOR = PALETTE[1];
+const OTHER_COLOR = '#94A3B8';
+const KPI_ACCENTS = PALETTE;
 const IMPACT_COLORS = { High: '#dc2626', Medium: '#d97706', Low: '#059669' };
 const PRESETS: [string, string, number | null][] = [
   ['all', 'All time', null],
@@ -51,38 +50,9 @@ const INSIGHT_RUN_STAGES = [
   { phase: 'F', icon: Sparkles, title: 'Prepare decision-ready insights', description: 'Assemble charts, quality notes and an AI or deterministic summary.', detail: 'Report & fallback' }
 ];
 
-// Smooth count hook for KPI numbers
-function useCount(value: any) {
-  const [out, setOut] = useState(String(value ?? '—'));
-  useEffect(() => {
-    const str = String(value ?? '—');
-    const m = str.match(/^([^\d-]*)(-?[\d,]*\.?\d+)(.*)$/);
-    if (!m) { setOut(str); return undefined; }
-    const [, pre, num, suf] = m;
-    const end = parseFloat(num.replace(/,/g, ''));
-    if (isNaN(end)) { setOut(str); return undefined; }
-    const dec = (num.split('.')[1] || '').length;
-    let raf: any;
-    const t0 = performance.now();
-    const tick = (t: number) => {
-      const p = Math.min((t - t0) / 500, 1);
-      setOut(p >= 1 ? str : `${pre}${(end * p).toLocaleString(undefined, { maximumFractionDigits: dec, minimumFractionDigits: dec })}${suf}`);
-      if (p < 1) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [value]);
-  return out;
-}
-const AnimatedCount = ({ value }: { value: any }) => <>{useCount(value)}</>;
+export { isScalarKpi };
 
-export function isScalarKpi(kpi: any): boolean {
-  if (!kpi) return false;
-  if (kpi.kind === 'trend' || kpi.kind === 'breakdown') return false;
-  return !(kpi.value !== null && typeof kpi.value === 'object') && !(kpi.raw_value !== null && typeof kpi.raw_value === 'object');
-}
-
-const CustomChartTooltip = ({ active, payload, label }: any) => {
+const CustomChartTooltip = ({ active, payload, label, format, seriesLabel, clickable = true }: any) => {
   if (active && payload && payload.length) {
     return (
       <div style={{
@@ -100,12 +70,14 @@ const CustomChartTooltip = ({ active, payload, label }: any) => {
         {payload.map((p: any, i: number) => (
           <div key={i} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 700, color: p.color || 'var(--primary)' }}>
             <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: p.color || 'var(--primary)' }} />
-            <span>{p.name || 'Value'}: {typeof p.value === 'number' ? (p.value >= 1000 ? p.value.toLocaleString() : p.value.toFixed(2)) : p.value}</span>
+            <span>{seriesLabel || p.name || 'Value'}: {formatValue(p.value, format)}</span>
           </div>
         ))}
-        <div style={{ marginTop: '6px', fontSize: '11px', color: 'var(--muted-foreground)', borderTop: '1px solid var(--border)', paddingTop: '4px' }}>
-          Click point to inspect underlying records
-        </div>
+        {clickable && (
+          <div style={{ marginTop: '6px', fontSize: '11px', color: 'var(--muted-foreground)', borderTop: '1px solid var(--border)', paddingTop: '4px' }}>
+            Click to inspect underlying records
+          </div>
+        )}
       </div>
     );
   }
@@ -144,6 +116,15 @@ export function BusinessInsightsPage() {
   const [drilldown, setDrilldown] = useState<any>(null);
   const [drillSearch, setDrillSearch] = useState('');
   const [exporting, setExporting] = useState(false);
+  const [showAllMetrics, setShowAllMetrics] = useState(false);
+
+  // Only the latest request may update the page: a slow answer for an earlier
+  // connection or filter must never replace a newer one.
+  const analysisRequestRef = useRef(0);
+  const analysisAbortRef = useRef<AbortController | null>(null);
+  const analysisTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const drillRequestRef = useRef(0);
+  const drillAbortRef = useRef<AbortController | null>(null);
 
   // Clean DB location formatter
   const formatDbLocation = (conn: any) => {
@@ -175,15 +156,16 @@ export function BusinessInsightsPage() {
       const j = await databaseConnectionsAPI.listConnections();
       const list = j.connections || [];
       setConnections(list);
-      if (list.length > 0 && !selectedConnection) {
-        setSelectedConnection(list[0].id);
-      }
+      setSelectedConnection((current) => {
+        if (current && list.some((c: any) => c.id === current)) return current;
+        return list.length > 0 ? list[0].id : '';
+      });
     } catch (e: any) {
       setError(e.message || 'Could not load connections.');
     } finally {
       setFetchingConnections(false);
     }
-  }, [selectedConnection]);
+  }, []);
 
   // Retest connection action
   const handleRetestConnection = async (e: React.MouseEvent, connId: string | number) => {
@@ -220,6 +202,7 @@ export function BusinessInsightsPage() {
       await databaseConnectionsAPI.deleteConnection(connToDelete.id);
       toast.success(`Removed connection "${connToDelete.name}"`);
       if (selectedConnection === connToDelete.id) {
+        resetDashboard();
         setSelectedConnection('');
         setAvailableTables([]);
       }
@@ -239,18 +222,17 @@ export function BusinessInsightsPage() {
 
   // Fetch tables when connection changes
   useEffect(() => {
-    if (!selectedConnection) {
-      setAvailableTables([]);
-      return;
-    }
+    setAvailableTables([]);
+    if (!selectedConnection) return undefined;
+    let cancelled = false;
     const conn = connections.find((c) => c.id === selectedConnection);
     if (conn?.tables_metadata) {
       try {
         const meta = typeof conn.tables_metadata === 'string' ? JSON.parse(conn.tables_metadata) : conn.tables_metadata;
-        const tbls = Object.keys(meta || {});
+        const tbls = Object.keys(meta || {}).filter((k) => meta[k] !== null && typeof meta[k] === 'object');
         if (tbls.length > 0) {
           setAvailableTables(tbls);
-          return;
+          return undefined;
         }
       } catch (e) {
         // ignore
@@ -261,11 +243,12 @@ export function BusinessInsightsPage() {
       method: 'POST',
       headers
     })
-      .then((r) => r.ok && r.json())
+      .then((r) => (r.ok ? r.json() : null))
       .then((tbls) => {
-        if (Array.isArray(tbls)) setAvailableTables(tbls);
+        if (!cancelled && Array.isArray(tbls)) setAvailableTables(tbls);
       })
       .catch(() => {});
+    return () => { cancelled = true; };
   }, [selectedConnection, connections, headers]);
 
   // Insight-run progress animation (only on explicit Run or Refresh).
@@ -298,30 +281,55 @@ export function BusinessInsightsPage() {
     return { from: formatLocalDate(start), to: formatLocalDate(today) };
   };
 
+  const stopAnalysisTimer = () => {
+    if (analysisTimerRef.current) clearInterval(analysisTimerRef.current);
+    analysisTimerRef.current = null;
+  };
+
+  // Drop whatever is in flight and every per-dashboard choice (Back, or another connection).
+  const resetDashboard = () => {
+    analysisRequestRef.current += 1;
+    analysisAbortRef.current?.abort();
+    drillRequestRef.current += 1;
+    drillAbortRef.current?.abort();
+    stopAnalysisTimer();
+    setPipelineData(null);
+    setLoading(false);
+    setAutoGenerateStep(null);
+    setError(null);
+    setActiveTable('');
+    setPreset('all');
+    setSelectedDimensionFilter(null);
+    setExpandedKpi(null);
+    setActiveTopPerformerCategory(0);
+    setShowAllMetrics(false);
+    setDrilldown(null);
+  };
+
+  const handleSelectConnection = (connId: string) => {
+    if (connId === selectedConnection) return;
+    resetDashboard();
+    setSelectedConnection(connId);
+  };
+
   // The API computes every metric and chart for the same calendar window.
   const runDatabaseAnalysis = async (
     connId = selectedConnection, tableChoice = activeTable,
     forceRefresh = false, requestedPreset = preset,
-    dimensionFilter: { column: string; value: string } | null = selectedDimensionFilter,
+    dimensionFilter: { column: string; value: string; label?: string } | null = selectedDimensionFilter,
   ) => {
     if (!connId) return;
+    analysisAbortRef.current?.abort();
+    const controller = new AbortController();
+    analysisAbortRef.current = controller;
+    const requestId = ++analysisRequestRef.current;
+    const isCurrent = () => requestId === analysisRequestRef.current;
+    const hadDashboard = Boolean(pipelineData);
+
     setLoading(true);
     setError(null);
-
-    let animationDone = false;
-    let pipelineDone = false;
-    let fetchedData: any = null;
-
-    const animInterval = triggerAnalysisAnimation(() => {
-      animationDone = true;
-      if (pipelineDone && fetchedData) {
-        setPipelineData(fetchedData);
-        setPreset(requestedPreset);
-        setActiveTable(tableChoice);
-        setAutoGenerateStep(null);
-        setLoading(false);
-      }
-    });
+    stopAnalysisTimer();
+    if (!hadDashboard) analysisTimerRef.current = triggerAnalysisAnimation();
 
     try {
       const q = new URLSearchParams();
@@ -337,29 +345,62 @@ export function BusinessInsightsPage() {
         q.set('filter_value', dimensionFilter.value);
       }
 
-      const res = await fetch(`${API_URL}/insights/generate/${connId}${q.toString() ? `?${q}` : ''}`, { headers });
-      if (!res.ok) throw new Error(`Could not generate insights (HTTP ${res.status})`);
+      const res = await fetch(`${API_URL}/insights/generate/${connId}${q.toString() ? `?${q}` : ''}`, {
+        headers,
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        let detail = '';
+        try {
+          const body = await res.json();
+          detail = typeof body?.detail === 'string' ? body.detail : '';
+        } catch {
+          // keep the status-only message
+        }
+        throw new Error(detail || `Could not generate insights (HTTP ${res.status})`);
+      }
       const data = await res.json();
-      fetchedData = data;
-      pipelineDone = true;
-      clearInterval(animInterval);
-      setPipelineData(fetchedData);
+      if (!isCurrent()) return;
+      if (data?.connection_id != null && String(data.connection_id) !== String(connId)) return;
+      setPipelineData(data);
       setPreset(requestedPreset);
       setActiveTable(tableChoice);
-      setAutoGenerateStep(null);
-      setLoading(false);
+      // The filter shown is the one the server applied, not the one we asked for.
+      if (data?.applied_filter_column && data?.applied_filter_value != null) {
+        const option = (data.dimension_filters || data.filters || []).find((f: any) => f?.column === data.applied_filter_column);
+        setSelectedDimensionFilter({
+          column: data.applied_filter_column,
+          label: option?.label
+            || (dimensionFilter?.column === data.applied_filter_column ? (dimensionFilter as any).label : undefined)
+            || (selectedDimensionFilter?.column === data.applied_filter_column ? selectedDimensionFilter.label : undefined)
+            || String(data.applied_filter_column).split('.').pop(),
+          value: String(data.applied_filter_value),
+        });
+      } else {
+        setSelectedDimensionFilter(null);
+      }
+      setExpandedKpi(null);
+      setActiveTopPerformerCategory(0);
+      if (data?.status === 'partial') {
+        toast.warning('Some metrics could not be computed. These results are kept for 5 minutes only.');
+      }
     } catch (err: any) {
-      clearInterval(animInterval);
-      setAutoGenerateStep(null);
-      setLoading(false);
-      setError(err?.message || 'Failed to analyze database');
+      if (!isCurrent() || err?.name === 'AbortError') return;
+      const message = err?.message || 'Failed to analyze database';
+      setError(message);
+      if (hadDashboard) toast.error(`Could not refresh the dashboard: ${message}`);
+    } finally {
+      if (isCurrent()) {
+        stopAnalysisTimer();
+        setAutoGenerateStep(null);
+        setLoading(false);
+      }
     }
   };
 
   // A table switch recomputes the server-side analysis for that scope.
   const handleSelectTableScope = (tbl: string) => {
     if (tbl !== activeTable && !loading) {
-      setSelectedDimensionFilter(null);
       void runDatabaseAnalysis(selectedConnection, tbl, false, preset, null);
     }
   };
@@ -368,48 +409,51 @@ export function BusinessInsightsPage() {
     if (id !== preset && !loading) void runDatabaseAnalysis(selectedConnection, activeTable, false, id);
   };
 
-  // Interactive Drilldown Drawer Opener
-  const handleOpenDrilldown = async (chartOrMetric?: any, label?: any, tableOverride?: string) => {
-    const targetTable = tableOverride || chartOrMetric?.table || activeTable || (availableTables[0] || 'Invoice');
-    const field = chartOrMetric?.x_field || chartOrMetric?.xKey || chartOrMetric?.x_column || chartOrMetric?.column || 'id';
+  const loadDrilldown = async (title: string, table: string, filter: Record<string, string>, filterLabel: string) => {
+    const connId = pipelineData?.connection_id ?? selectedConnection;
+    drillAbortRef.current?.abort();
+    const controller = new AbortController();
+    drillAbortRef.current = controller;
+    const requestId = ++drillRequestRef.current;
 
     setDrillSearch('');
-    setDrilldown({
-      title: chartOrMetric?.title || chartOrMetric?.label || 'Record Inspection',
-      table: targetTable,
-      filterKey: field,
-      filterValue: String(label || 'All'),
-      rows: [],
-      loading: true,
-      error: null
-    });
-
+    setDrilldown({ title, table, filterValue: filterLabel, rows: [], loading: true, error: null });
     try {
-      let filterBody: any = label != null && label !== 'All' ? { [field]: label } : {};
-      if (selectedDimensionFilter && selectedDimensionFilter.column) {
-        const dimCol = selectedDimensionFilter.column.split('.').pop();
-        if (dimCol && dimCol !== field) {
-          filterBody = { ...filterBody, [dimCol]: selectedDimensionFilter.value };
-        }
-      }
-      const res = await fetch(`${API_URL}/connections/${selectedConnection}/preview`, {
+      const res = await fetch(`${API_URL}/connections/${connId}/preview`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`
-        },
-        body: JSON.stringify({
-          table_name: targetTable,
-          limit: 30,
-          filter: filterBody
-        })
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ table_name: table, limit: 50, filter }),
+        signal: controller.signal,
       });
-      if (!res.ok) throw new Error('No matching records could be retrieved for this point.');
-      const j = await res.json();
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof j?.detail === 'string' ? j.detail : 'No matching records could be retrieved.');
+      if (requestId !== drillRequestRef.current) return;
       setDrilldown((d: any) => d && { ...d, rows: j.rows || [], loading: false });
     } catch (e: any) {
+      if (requestId !== drillRequestRef.current || e?.name === 'AbortError') return;
       setDrilldown((d: any) => d && { ...d, loading: false, error: e?.message || 'Error loading records' });
     }
+  };
+
+  // label === null opens the chart's source table without a point filter.
+  const handleOpenDrilldown = (chart: any, label: string | null, point?: any) => {
+    const applied = pipelineData?.applied_filter_column
+      ? { column: pipelineData.applied_filter_column, value: pipelineData.applied_filter_value }
+      : null;
+    const request = buildDrilldownRequest(chart, label, applied, point);
+    if (!request) {
+      toast.warning('This point combines several values, so there is no single set of records to open.');
+      return;
+    }
+    void loadDrilldown(chart?.title || 'Record Inspection', request.table, request.filter, request.filterLabel);
+  };
+
+  const openTableRecords = (title: string, table?: string | null) => {
+    if (!table) {
+      toast.warning('This metric has no single source table to inspect.');
+      return;
+    }
+    void loadDrilldown(title, table, {}, 'All records');
   };
 
   // Close drilldown on Escape key
@@ -426,170 +470,93 @@ export function BusinessInsightsPage() {
     const dashboardElem = document.getElementById('bi-dashboard-export-target');
     if (!dashboardElem) return;
     setExporting(true);
+    // Temporarily hide action buttons during screenshot
+    const hideElems = dashboardElem.querySelectorAll('.no-export');
     try {
-      // Temporarily hide action buttons during screenshot
-      const hideElems = dashboardElem.querySelectorAll('.no-export');
       hideElems.forEach((el) => {
         (el as HTMLElement).style.visibility = 'hidden';
       });
 
-      const { default: html2canvas } = await import('html2canvas');
-      const canvas = await html2canvas(dashboardElem, {
-        scale: 2,
-        useCORS: true,
-        logging: false,
-        allowTaint: true,
+      // html-to-image lets the browser draw the page, so Tailwind v4 colour
+      // functions (oklch(), color()) render; html2canvas cannot parse them.
+      const { toPng } = await import('html-to-image');
+      const dataUrl = await toPng(dashboardElem, {
+        pixelRatio: 2,
+        cacheBust: true,
         backgroundColor: darkMode ? '#090C12' : '#F9FAFB',
-        windowWidth: 1440
-      });
-
-      // Restore action buttons
-      hideElems.forEach((el) => {
-        (el as HTMLElement).style.visibility = 'visible';
+        // Capture the dashboard at its own size, without the page's margins or animation transform.
+        width: dashboardElem.offsetWidth,
+        height: dashboardElem.scrollHeight,
+        style: { margin: '0', transform: 'none' },
+        filter: (node) => !(node instanceof HTMLElement && node.classList.contains('no-export')),
       });
 
       const cleanName = (activeConnName || 'Dashboard').replace(/[^a-zA-Z0-9]/g, '_');
       const link = document.createElement('a');
       link.download = `DataSpeakAI_${cleanName}_Analytics_Report.png`;
-      link.href = canvas.toDataURL('image/png');
+      link.href = dataUrl;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      toast.success('Dashboard image downloaded.');
     } catch (err) {
       console.error('Export error:', err);
+      toast.error('Could not export the dashboard image.');
     } finally {
+      hideElems.forEach((el) => {
+        (el as HTMLElement).style.visibility = '';
+      });
       setExporting(false);
     }
   };
 
   const selectedConnObj = connections.find((c) => c.id === selectedConnection);
-  const activeConnName = selectedConnObj ? selectedConnObj.db_name : (activeTable || 'Database Analytics');
+  const responseConn = pipelineData?.connection_id != null
+    ? connections.find((c) => String(c.id) === String(pipelineData.connection_id))
+    : null;
+  const activeConnName = pipelineData?.db_name || responseConn?.name || responseConn?.db_name
+    || selectedConnObj?.name || selectedConnObj?.db_name || 'Database Analytics';
 
-  // Raw base data from pipeline
-  // Trend and breakdown metrics are series, shown in the charts below; a KPI card prints one value.
-  const baseKpis = useMemo(
-    () => (pipelineData?.key_metrics || pipelineData?.business_summary?.key_metrics || []).filter(isScalarKpi),
+  // Headline cards (≤ 8) and the full metric list; series never become cards.
+  const { headline: kpis, detail: detailKpis } = useMemo(
+    () => splitKpis(pipelineData?.key_metrics || pipelineData?.business_summary?.key_metrics || []),
     [pipelineData]
   );
+  const { available: charts, unavailable: unavailableCharts } = useMemo(() => splitCharts(pipelineData), [pipelineData]);
   const rawCharts = pipelineData?.charts || pipelineData?.auto_charts || [];
-  const insights = pipelineData?.insights || [];
+  const insights = useMemo(() => normalizeRecommendations(pipelineData), [pipelineData]);
   const anomalies = pipelineData?.anomalies || [];
   const aiExecutive = pipelineData?.executive_summary || pipelineData?.business_summary || {};
+  const qualityWarnings: string[] = (pipelineData?.data_quality?.warnings || []).filter((w: any) => typeof w === 'string');
+  const rangeLabel = dateRangeLabel(pipelineData);
+  const filterLabel = appliedFilterLabel(pipelineData);
 
-  // Check if any chart or dimension actually contains a time-series or date/time column!
+  // Date presets only make sense when some metric or chart has a date column.
   const hasTimeSeriesData = useMemo(() => {
-    if (!rawCharts || rawCharts.length === 0) return false;
-    return rawCharts.some((c: any) => {
-      const type = (c.type || '').toLowerCase();
-      if (type === 'line' || type === 'area') return true;
-      const xCol = (c.x_column || c.x_field || c.xKey || '').toLowerCase();
-      return (
-        xCol.includes('date') ||
-        xCol.includes('time') ||
-        xCol.includes('period') ||
-        xCol.includes('month') ||
-        xCol.includes('year')
-      );
-    });
-  }, [rawCharts]);
+    const metrics = pipelineData?.key_metrics || [];
+    return metrics.some((m: any) => m?.date_column)
+      || rawCharts.some((c: any) => c?.kind === 'trend' || c?.date_column || c?.type === 'line' || c?.type === 'area');
+  }, [pipelineData, rawCharts]);
 
-  // The backend already applies the requested calendar range to chart queries.
-  const charts = useMemo(() => {
-    let result = rawCharts;
-
-    // Filter by table scope if specific table selected
-    if (activeTable) {
-      const tableMatches = result.filter((c: any) => c.table?.toLowerCase() === activeTable.toLowerCase());
-      if (tableMatches.length > 0) result = tableMatches;
-    }
-
-    return result;
-  }, [rawCharts, activeTable]);
-
-  // KPI values come from the same server-side calendar range as the charts.
-  const kpis = useMemo(() => {
-    let result = baseKpis;
-
-    // Filter by table scope if specific table selected
-    if (activeTable) {
-      const tableMatches = result.filter((k: any) => k.table?.toLowerCase() === activeTable.toLowerCase());
-      if (tableMatches.length > 0) result = tableMatches;
-    }
-
-    if (selectedDimensionFilter) {
-      result = result.map((k: any) => ({
-        ...k,
-        trend_text: `${k.trend_text || ''} · ${selectedDimensionFilter.label}: ${selectedDimensionFilter.value}`
-      }));
-    }
-
-    return result;
-  }, [baseKpis, activeTable, selectedDimensionFilter]);
-
-  // Dynamically derive Period Comparison from Time-Series Chart data & KPIs
-  const timeSeriesChart = selectPeriodChart(charts);
+  // Latest complete period vs the ones before it, from the trend chart.
+  const timeSeriesChart = useMemo(() => selectTrendChart(charts), [charts]);
   const periodComparisonData = useMemo(() => {
-    if (pipelineData?.trends && pipelineData.trends.length >= 3) {
-      return pipelineData.trends;
-    }
-    const rows: any[] = [];
-    if (timeSeriesChart && Array.isArray(timeSeriesChart.data) && timeSeriesChart.data.length >= 2) {
-      const d = timeSeriesChart.data;
-      const cur = d[d.length - 1];
-      const prev = d[d.length - 2];
-      const cVal = Number(cur.value ?? cur.y ?? 0);
-      const pVal = Number(prev.value ?? prev.y ?? 0);
-      const diff = pVal !== 0 ? ((cVal - pVal) / Math.abs(pVal)) * 100 : 0;
-      rows.push({
-        metric: `${(timeSeriesChart.title || 'Gross Velocity').replace(/Trend|Over Time/i, '').trim()} (Latest Period)`,
-        current: cVal,
-        previous: pVal,
-        change_pct: diff,
-        table: timeSeriesChart.table || 'Relational Federation'
-      });
-
-      if (d.length >= 3) {
-        const prev2 = d[d.length - 3];
-        const p2Val = Number(prev2.value ?? prev2.y ?? 0);
-        const diff2 = p2Val !== 0 ? ((pVal - p2Val) / Math.abs(p2Val)) * 100 : 0;
-        rows.push({
-          metric: `${(timeSeriesChart.title || 'Gross Velocity').replace(/Trend|Over Time/i, '').trim()} (Prior Period)`,
-          current: pVal,
-          previous: p2Val,
-          change_pct: diff2,
-          table: timeSeriesChart.table || 'Relational Federation'
-        });
-      }
-
-      if (d.length >= 3) {
-        const recent3 = d.slice(-3);
-        const avg3 = recent3.reduce((acc: number, x: any) => acc + Number(x.value ?? x.y ?? 0), 0) / 3;
-        const baselineDiff = avg3 !== 0 ? ((cVal - avg3) / avg3) * 100 : 0;
-        rows.push({
-          metric: '3-Period Baseline Average',
-          current: cVal,
-          previous: avg3,
-          change_pct: baselineDiff,
-          table: timeSeriesChart.table || 'Statistical Baseline'
-        });
-      }
-    }
-
-    // A KPI percentage can be a share or ratio, not a historical comparison.
+    const rows = buildPeriodComparison(timeSeriesChart);
     return rows.length > 0 ? rows : (pipelineData?.trends || []);
-  }, [pipelineData, timeSeriesChart, kpis]);
+  }, [pipelineData, timeSeriesChart]);
 
-  // Dynamically derive Top Performers from Categorical Charts
-  const topPerformerCharts = useMemo(() => {
-    return charts.filter((c: any) => c.type === 'bar' || c.type === 'donut' || c.type === 'pie');
-  }, [charts]);
+  // Top performers come from the breakdown charts.
+  const topPerformerCharts = useMemo(
+    () => charts.filter((c: any) => c.kind === 'breakdown' || c.type === 'bar' || c.type === 'donut' || c.type === 'pie'),
+    [charts]
+  );
 
   const activeTopPerformer = topPerformerCharts[activeTopPerformerCategory] || topPerformerCharts[0];
   const topPerformerRows = useMemo(() => {
     if (!activeTopPerformer || !Array.isArray(activeTopPerformer.data)) return [];
     const key = activeTopPerformer.yKey || 'value';
     return activeTopPerformer.data
-      .filter((row: any) => typeof (row[key] ?? row.value ?? row.val ?? row.count) === 'number')
+      .filter((row: any) => !row.is_other && typeof (row[key] ?? row.value ?? row.val ?? row.count) === 'number')
       .slice(0, 7);
   }, [activeTopPerformer]);
 
@@ -826,11 +793,11 @@ export function BusinessInsightsPage() {
                         key={conn.id}
                         role="button"
                         tabIndex={0}
-                        onClick={() => setSelectedConnection(conn.id)}
+                        onClick={() => handleSelectConnection(conn.id)}
                         onKeyDown={(e) => {
                           if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
                             e.preventDefault();
-                            setSelectedConnection(conn.id);
+                            handleSelectConnection(conn.id);
                           }
                         }}
                         style={{
@@ -1085,7 +1052,7 @@ export function BusinessInsightsPage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
               <button
                 className="btn-outline no-export"
-                onClick={() => setPipelineData(null)}
+                onClick={resetDashboard}
               >
                 <ArrowLeft size={14} /> Back to Databases
               </button>
@@ -1105,14 +1072,18 @@ export function BusinessInsightsPage() {
                     <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 9px', borderRadius: '6px', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.3)', color: '#10B981' }}>
                       ● Live Analysis
                     </span>
+                    {pipelineData.status === 'partial' && (
+                      <span title="Some metrics could not be computed; results are refreshed after 5 minutes." style={{ fontSize: '11px', fontWeight: 700, padding: '3px 9px', borderRadius: '6px', background: 'rgba(217,119,6,0.14)', border: '1px solid rgba(217,119,6,0.35)', color: '#D97706' }}>
+                        Partial results
+                      </span>
+                    )}
                   </div>
                   <p style={{ fontSize: '12.5px', color: darkMode ? '#94A3B8' : '#64748B', margin: '3px 0 0' }}>
-                    Live Multi-Table Relational Intelligence · {kpis.length} Deterministic Metrics · {charts.length} Analytical Views
+                    {pipelineData.selected_table && pipelineData.selected_table !== 'All Tables' ? `${pipelineData.selected_table} table` : 'All tables'} · {kpis.length + detailKpis.length} metrics · {charts.length} charts
                   </p>
                   <p style={{ fontSize: '12px', color: '#64748B', margin: '3px 0 0' }}>
-                    {pipelineData.applied_date_from || pipelineData.applied_date_to
-                      ? `Applied dates: ${pipelineData.applied_date_from || 'earliest'} to ${pipelineData.applied_date_to || 'latest'}`
-                      : 'All dates'}
+                    {rangeLabel}
+                    {selectedDimensionFilter ? ` · Filter: ${selectedDimensionFilter.label}: ${selectedDimensionFilter.value}` : filterLabel ? ` · Filter: ${filterLabel}` : ''}
                     {loading ? ' · Updating analysis…' : ''}
                   </p>
                 </div>
@@ -1148,8 +1119,15 @@ export function BusinessInsightsPage() {
             </div>
           </div>
 
+          {error && (
+            <div role="alert" style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.25)', color: '#ef4444', borderRadius: '12px', padding: '12px 16px', marginBottom: '18px', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px' }}>
+              <AlertCircle size={16} />
+              <span>Could not refresh: {error}. The results below are from the previous run.</span>
+            </div>
+          )}
+
           {/* Quick Date Presets & Filter Strip (ONLY shown if time-series data or multi-tables exist!) */}
-          {(hasTimeSeriesData || preset !== 'all' || availableTables.length > 1 || (pipelineData?.filters && pipelineData.filters.some((f: any) => f.options && f.options.length > 0))) && (
+          {(hasTimeSeriesData || preset !== 'all' || selectedDimensionFilter || availableTables.length > 1 || (pipelineData?.filters && pipelineData.filters.some((f: any) => f.options && f.options.length > 0))) && (
             <div className="glass-card no-export" style={{ padding: '14px 18px', marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
                 {/* Only show Date Horizon if date/timeline column actually exists in data! */}
@@ -1199,13 +1177,13 @@ export function BusinessInsightsPage() {
               </div>
 
               {/* Dimensional Filters Row (Borough, Cuisine, etc.) */}
-              {pipelineData?.filters && pipelineData.filters.filter((f: any) => f.options && f.options.length > 0 && (!activeTable || f.column.toLowerCase().startsWith(activeTable.toLowerCase()))).length > 0 && (
+              {(selectedDimensionFilter || (pipelineData?.filters || []).some((f: any) => f.column && f.options && f.options.length > 0)) && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', paddingTop: '10px', borderTop: '1px solid var(--border-subtle)' }}>
                   <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                     <Filter size={13} style={{ verticalAlign: -1 }} /> Filter by:
                   </span>
-                  {pipelineData.filters
-                    .filter((f: any) => f.options && f.options.length > 0 && (!activeTable || f.column.toLowerCase().startsWith(activeTable.toLowerCase())))
+                  {(pipelineData?.filters || [])
+                    .filter((f: any) => f.column && f.options && f.options.length > 0)
                     .slice(0, 4)
                     .map((f: any) => {
                       const isActive = selectedDimensionFilter?.column === f.column;
@@ -1218,17 +1196,18 @@ export function BusinessInsightsPage() {
                               const nextFilter = val
                                 ? { column: f.column, label: f.label, value: val }
                                 : null;
-                              setSelectedDimensionFilter(nextFilter);
                               if (!loading) {
                                 void runDatabaseAnalysis(
                                   selectedConnection,
                                   activeTable,
                                   false,
                                   preset,
-                                  nextFilter ? { column: nextFilter.column, value: nextFilter.value } : null,
+                                  nextFilter,
                                 );
                               }
                             }}
+                            disabled={loading}
+                            aria-label={`Filter by ${f.label}`}
                             style={{
                               padding: '5px 12px',
                               borderRadius: '20px',
@@ -1253,8 +1232,8 @@ export function BusinessInsightsPage() {
                   {selectedDimensionFilter && (
                     <button
                       className="chip"
+                      disabled={loading}
                       onClick={() => {
-                        setSelectedDimensionFilter(null);
                         if (!loading) {
                           void runDatabaseAnalysis(selectedConnection, activeTable, false, preset, null);
                         }
@@ -1300,10 +1279,10 @@ export function BusinessInsightsPage() {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
               <h2 style={{ fontSize: '15px', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Activity size={16} color="var(--primary)" />
-                Deterministic Key Metrics ({kpis.length})
+                Key Metrics ({kpis.length})
               </h2>
               <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-                Click any card to expand sparkline & inspect records
+                Click a card for its trend and records
               </span>
             </div>
 
@@ -1314,11 +1293,10 @@ export function BusinessInsightsPage() {
                 const isUp = kpi.trend_direction === 'up';
                 const isDown = kpi.trend_direction === 'down';
                 const unavailable = kpi.status === 'unavailable' || kpi.status === 'error' || kpi.value == null;
-                const reasonLabel = KPI_REASON_LABELS[kpi.reason] || 'Metric unavailable';
+                const unavailableReason = reasonLabel(kpi.reason);
 
-                // Find matching sparkline dataset from charts
-                const matchingChart = charts.find((c: any) => c.table === kpi.table && Array.isArray(c.data) && c.data.length > 2) || timeSeriesChart;
-                const sparkData = matchingChart?.data ? matchingChart.data.slice(-8) : [];
+                // Only the trend of this metric's own table and measure.
+                const sparkData = (sparklineFor(kpi, charts) || []).slice(-12);
 
                 return (
                   <div
@@ -1344,13 +1322,19 @@ export function BusinessInsightsPage() {
                     </div>
 
                     <div style={{ fontSize: '28px', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text-primary)', marginBottom: '6px' }}>
-                      <AnimatedCount value={unavailable ? '—' : kpi.value} />
+                      {unavailable ? '—' : (
+                        <span title={String(kpi.value)}>
+                          {String(kpi.value).length > 12 && typeof kpi.raw_value === 'number'
+                            ? formatCompact(kpi.raw_value, kpi.format, 2)
+                            : kpi.value}
+                        </span>
+                      )}
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11.5px' }}>
                       <span style={{ color: unavailable ? '#b45309' : isUp ? '#10b981' : isDown ? '#ef4444' : 'var(--text-secondary)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                         {unavailable ? <AlertCircle size={13} /> : isUp ? <TrendingUp size={13} /> : isDown ? <TrendingDown size={13} /> : <Minus size={13} />}
-                        {unavailable ? reasonLabel : kpi.trend_text || (kpi.trend_pct != null ? `${Math.abs(kpi.trend_pct)}% vs baseline` : 'All-time value')}
+                        {unavailable ? unavailableReason : kpi.trend_text || (kpi.trend_pct != null ? `${Math.abs(kpi.trend_pct)}% vs baseline` : rangeLabel)}
                       </span>
                       <span style={{ color: 'var(--text-secondary)', fontSize: '11px', fontWeight: 500 }}>
                         {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
@@ -1368,7 +1352,7 @@ export function BusinessInsightsPage() {
                           onClick={(e) => e.stopPropagation()}
                         >
                           <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '8px', display: 'flex', justifyContent: 'space-between' }}>
-                            <span>Recent Trajectory:</span>
+                            <span>Recent trend:</span>
                             <span style={{ color: 'var(--primary)', fontWeight: 600 }}>{kpi.table || 'Relational'} Table</span>
                           </div>
 
@@ -1382,21 +1366,22 @@ export function BusinessInsightsPage() {
                                       <stop offset="95%" stopColor={accentColor} stopOpacity={0} />
                                     </linearGradient>
                                   </defs>
-                                  <Tooltip content={<CustomChartTooltip />} />
+                                  <XAxis dataKey="name" hide />
+                                  <Tooltip content={<CustomChartTooltip format={kpi.format} seriesLabel={kpi.label} clickable={false} />} />
                                   <Area type="monotone" dataKey="value" stroke={accentColor} strokeWidth={2} fill={`url(#spark-${idx})`} />
                                 </AreaChart>
                               </ResponsiveContainer>
                             </div>
                           ) : (
                             <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginBottom: '10px' }}>
-                              Formula: Deterministic recipe compiled across {kpi.table || 'target'} records.
+                              No trend is available for this metric{kpi.date_column ? '' : ' (its table has no date column)'}.
                             </div>
                           )}
 
                           <button
                             className="btn-outline"
                             style={{ width: '100%', justifyContent: 'center', fontSize: '11.5px', padding: '6px' }}
-                            onClick={() => handleOpenDrilldown({ title: kpi.label, table: kpi.table, column: kpi.column }, 'All', kpi.table)}
+                            onClick={() => openTableRecords(kpi.label, kpi.table)}
                           >
                             <Search size={12} /> Inspect {kpi.table || 'Table'} Records
                           </button>
@@ -1408,6 +1393,54 @@ export function BusinessInsightsPage() {
               })}
             </div>
           </div>
+
+          {(detailKpis.length > 0 || qualityWarnings.length > 0) && (
+            <div className={`glass-card${showAllMetrics ? '' : ' no-export'}`} style={{ marginBottom: '24px', padding: '14px 18px' }}>
+              <button
+                type="button"
+                aria-expanded={showAllMetrics}
+                onClick={() => setShowAllMetrics((v) => !v)}
+                style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', color: 'var(--text-primary)', fontSize: '13.5px', fontWeight: 700 }}
+              >
+                <span>All metrics ({kpis.length + detailKpis.length}){qualityWarnings.length > 0 ? ` · ${qualityWarnings.length} data note${qualityWarnings.length === 1 ? '' : 's'}` : ''}</span>
+                {showAllMetrics ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+              </button>
+              {showAllMetrics && (
+                <div style={{ marginTop: '12px' }}>
+                  {qualityWarnings.length > 0 && (
+                    <ul style={{ margin: '0 0 12px', paddingLeft: '18px', fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+                      {qualityWarnings.map((w, i) => <li key={i}>{w}</li>)}
+                    </ul>
+                  )}
+                  <div className="w-full overflow-x-auto">
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px' }}>
+                      <thead>
+                        <tr style={{ borderBottom: '1px solid var(--border)', textAlign: 'left', color: 'var(--text-secondary)' }}>
+                          <th style={{ padding: '8px 4px', fontWeight: 600 }}>Metric</th>
+                          <th style={{ padding: '8px 4px', fontWeight: 600 }}>Table</th>
+                          <th style={{ padding: '8px 4px', textAlign: 'right', fontWeight: 600 }}>Value</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[...kpis, ...detailKpis].map((m: any, i: number) => {
+                          const ok = !(m.status === 'unavailable' || m.status === 'error' || m.value == null);
+                          return (
+                            <tr key={m.id || i} style={{ borderBottom: '1px solid var(--border)' }}>
+                              <td style={{ padding: '8px 4px', color: 'var(--text-primary)', fontWeight: 600 }}>{m.label}</td>
+                              <td style={{ padding: '8px 4px', color: 'var(--text-secondary)' }}>{m.table || '—'}</td>
+                              <td style={{ padding: '8px 4px', textAlign: 'right', color: ok ? 'var(--text-primary)' : '#b45309', fontWeight: ok ? 700 : 500 }}>
+                                {ok ? m.value : reasonLabel(m.reason)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* SECTION 2: PERIOD COMPARISON & TOP PERFORMERS DUAL GRID */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))', gap: '18px', marginBottom: '24px' }}>
@@ -1432,21 +1465,22 @@ export function BusinessInsightsPage() {
                   </thead>
                   <tbody>
                     {periodComparisonData.map((t: any, i: number) => {
-                      const isPositive = (t.change_pct ?? 0) >= 0;
+                      const hasChange = t.change_pct != null && Number.isFinite(Number(t.change_pct));
+                      const isPositive = hasChange && Number(t.change_pct) >= 0;
                       return (
                         <tr key={i} style={{ borderBottom: '1px solid var(--border)' }}>
                           <td style={{ padding: '10px 4px' }}>
                             <strong style={{ color: 'var(--text-primary)' }}>{t.metric || t.table}</strong>
-                            <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{t.table || 'Federated SQL'}</div>
+                            {(t.note || t.table) && <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{t.note || t.table}</div>}
                           </td>
                           <td style={{ padding: '10px 4px', textAlign: 'right', fontWeight: 600, color: 'var(--text-primary)' }}>
-                            {typeof t.current === 'number' ? (t.current >= 1000 ? t.current.toLocaleString() : t.current.toFixed(2)) : t.current}
+                            {formatValue(t.current, t.format)}
                           </td>
                           <td style={{ padding: '10px 4px', textAlign: 'right', color: 'var(--text-secondary)' }}>
-                            {typeof t.previous === 'number' ? (t.previous >= 1000 ? t.previous.toLocaleString() : t.previous.toFixed(2)) : t.previous}
+                            {formatValue(t.previous, t.format)}
                           </td>
-                          <td style={{ padding: '10px 4px', textAlign: 'right', fontWeight: 700, color: isPositive ? '#10b981' : '#ef4444' }}>
-                            {isPositive ? '+' : ''}{Number(t.change_pct || 0).toFixed(1)}%
+                          <td style={{ padding: '10px 4px', textAlign: 'right', fontWeight: 700, color: !hasChange ? 'var(--text-secondary)' : isPositive ? '#10b981' : '#ef4444' }}>
+                            {hasChange ? `${isPositive ? '+' : ''}${Number(t.change_pct).toFixed(1)}%` : 'n/a'}
                           </td>
                         </tr>
                       );
@@ -1456,7 +1490,7 @@ export function BusinessInsightsPage() {
                 </div>
               ) : (
                 <div style={{ color: 'var(--text-secondary)', fontSize: '13px', textAlign: 'center', padding: '30px 0' }}>
-                  No historical periods available for comparison.
+                  Not enough dated periods to compare.
                 </div>
               )}
             </div>
@@ -1478,7 +1512,7 @@ export function BusinessInsightsPage() {
                         style={{ padding: '4px 10px', fontSize: '11px' }}
                         onClick={() => setActiveTopPerformerCategory(idx)}
                       >
-                        {c.x_column || c.title?.split(' ')[1] || `View ${idx + 1}`}
+                        {c.title || c.x_label || c.dimension || `View ${idx + 1}`}
                       </button>
                     ))}
                   </div>
@@ -1497,7 +1531,7 @@ export function BusinessInsightsPage() {
                         type="button"
                         key={idx}
                         style={{ width: '100%', textAlign: 'left', background: 'transparent', border: 'none', padding: 0, marginBottom: '12px', cursor: 'pointer', display: 'block' }}
-                        onClick={() => handleOpenDrilldown(activeTopPerformer, pName)}
+                        onClick={() => handleOpenDrilldown(activeTopPerformer, String(pName), p)}
                         title={`Click to inspect records for ${pName}`}
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', marginBottom: '4px' }}>
@@ -1505,7 +1539,7 @@ export function BusinessInsightsPage() {
                             <span style={{ color: 'var(--primary)', marginRight: '6px' }}>#{idx + 1}</span> {pName}
                           </span>
                           <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
-                            {pVal >= 1000 ? pVal.toLocaleString() : pVal.toFixed(2)}
+                            {formatValue(pVal, activeTopPerformer?.format)}
                           </span>
                         </div>
                         <div style={{ height: '7px', background: 'var(--hover-bg, #f1f5f9)', borderRadius: '10px', overflow: 'hidden' }}>
@@ -1517,7 +1551,7 @@ export function BusinessInsightsPage() {
                 </div>
               ) : (
                 <div style={{ color: 'var(--text-secondary)', fontSize: '13px', textAlign: 'center', padding: '30px 0' }}>
-                  No ranking entities identified in dataset.
+                  No category breakdowns for this data.
                 </div>
               )}
             </div>
@@ -1529,10 +1563,10 @@ export function BusinessInsightsPage() {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '14px' }}>
               <h2 style={{ fontSize: '15px', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <Layers size={16} color="var(--primary)" />
-                Relational Dimensional Charts ({charts.length})
+                Charts ({charts.length})
               </h2>
               <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-                Click any bar or chart point to drill into underlying records
+                Click a bar or a month to see the records behind it
               </span>
             </div>
 
@@ -1540,7 +1574,12 @@ export function BusinessInsightsPage() {
               {charts.map((c: any, idx: number) => {
                 const chartType = (c.type || 'bar').toLowerCase();
                 const chartData = c.data || [];
-                const color = c.color || PALETTE[idx % PALETTE.length];
+                const color = chartType === 'line' || chartType === 'area' ? TREND_COLOR : BREAKDOWN_COLOR;
+                const tickFormatter = (v: any) => formatCompact(v, c.format);
+                const derivedSubtitle = c.y_label && c.x_label ? `${c.y_label} by ${String(c.x_label).toLowerCase()}` : c.subtitle;
+                const subtitle = derivedSubtitle && String(derivedSubtitle).toLowerCase() !== String(c.title || '').toLowerCase()
+                  ? derivedSubtitle
+                  : (chartType === 'line' || chartType === 'area') ? `${rangeLabel} · ${({ month: 'monthly', week: 'weekly', day: 'daily' } as Record<string, string>)[c.grain] || 'by period'}` : `Top ${chartData.filter((d: any) => !d.is_other).length} by value`;
 
                 return (
                   <div key={idx} className="glass-card">
@@ -1550,7 +1589,8 @@ export function BusinessInsightsPage() {
                           {c.title}
                         </h3>
                         <p style={{ fontSize: '11.5px', color: 'var(--text-secondary)', margin: '3px 0 0' }}>
-                          {c.subtitle || `Grouped along ${c.x_column || 'dimension'}`}
+                          {subtitle}
+                          {c.partial_last_period ? ' · latest period still in progress' : ''}
                         </p>
                       </div>
                       <span style={{ fontSize: '10.5px', fontWeight: 700, padding: '2px 8px', borderRadius: '6px', background: 'var(--hover-bg, rgba(255,255,255,0.06))', border: '1px solid var(--border)', textTransform: 'uppercase', color: 'var(--text-secondary)' }}>
@@ -1565,7 +1605,7 @@ export function BusinessInsightsPage() {
                             data={chartData}
                             onClick={(e: any) => {
                               if (e && e.activeLabel != null) {
-                                handleOpenDrilldown(c, e.activeLabel);
+                                handleOpenDrilldown(c, String(e.activeLabel));
                               }
                             }}
                           >
@@ -1577,13 +1617,13 @@ export function BusinessInsightsPage() {
                             </defs>
                             <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.5} vertical={false} />
                             <XAxis dataKey={c.xKey || 'period'} stroke="var(--text-secondary)" fontSize={11} tickLine={false} axisLine={false} />
-                            <YAxis stroke="var(--text-secondary)" fontSize={11} tickLine={false} axisLine={false} width={45} />
-                            <Tooltip content={<CustomChartTooltip />} />
+                            <YAxis stroke="var(--text-secondary)" fontSize={11} tickLine={false} axisLine={false} width={60} tickFormatter={tickFormatter} />
+                            <Tooltip content={<CustomChartTooltip format={c.format} seriesLabel={c.y_label} clickable={c.grain === 'month'} />} />
                             <Area type="monotone" dataKey={c.yKey || 'value'} stroke={color} strokeWidth={2.4} fill={`url(#grad-${idx})`} activeDot={{ r: 6, fill: color }} />
                           </AreaChart>
                         ) : chartType === 'donut' || chartType === 'pie' ? (
                           <PieChart>
-                            <Tooltip content={<CustomChartTooltip />} />
+                            <Tooltip content={<CustomChartTooltip format={c.format} seriesLabel={c.y_label} />} />
                             <Legend verticalAlign="bottom" iconType="circle" wrapperStyle={{ fontSize: '11px', color: 'var(--text-secondary)' }} />
                             <Pie
                               data={chartData}
@@ -1592,7 +1632,7 @@ export function BusinessInsightsPage() {
                               innerRadius={chartType === 'donut' ? 52 : 0}
                               outerRadius={84}
                               paddingAngle={2}
-                              onClick={(entry: any) => handleOpenDrilldown(c, entry?.name || entry?.category)}
+                              onClick={(entry: any) => handleOpenDrilldown(c, String(entry?.name ?? entry?.category), entry?.payload || entry)}
                               cursor="pointer"
                             >
                               {chartData.map((_: any, i: number) => (
@@ -1605,15 +1645,19 @@ export function BusinessInsightsPage() {
                             data={chartData}
                             onClick={(e: any) => {
                               if (e && e.activeLabel != null) {
-                                handleOpenDrilldown(c, e.activeLabel);
+                                handleOpenDrilldown(c, String(e.activeLabel), e.activePayload?.[0]?.payload);
                               }
                             }}
                           >
                             <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" opacity={0.5} vertical={false} />
-                            <XAxis dataKey={c.xKey || 'name'} stroke="var(--text-secondary)" fontSize={11} tickLine={false} axisLine={false} />
-                            <YAxis stroke="var(--text-secondary)" fontSize={11} tickLine={false} axisLine={false} width={45} />
-                            <Tooltip content={<CustomChartTooltip />} />
-                            <Bar dataKey={c.yKey || 'value'} fill={color} radius={[6, 6, 0, 0]} maxBarSize={38} cursor="pointer" />
+                            <XAxis dataKey={c.xKey || 'name'} stroke="var(--text-secondary)" fontSize={11} tickLine={false} axisLine={false} interval="preserveStartEnd" />
+                            <YAxis stroke="var(--text-secondary)" fontSize={11} tickLine={false} axisLine={false} width={60} tickFormatter={tickFormatter} />
+                            <Tooltip cursor={{ fill: 'var(--border)', opacity: 0.25 }} content={<CustomChartTooltip format={c.format} seriesLabel={c.y_label} />} />
+                            <Bar dataKey={c.yKey || 'value'} fill={color} radius={[4, 4, 0, 0]} maxBarSize={38} cursor="pointer">
+                              {chartData.map((point: any, i: number) => (
+                                <Cell key={i} fill={point?.is_other ? OTHER_COLOR : color} />
+                              ))}
+                            </Bar>
                           </BarChart>
                         )}
                       </ResponsiveContainer>
@@ -1624,7 +1668,7 @@ export function BusinessInsightsPage() {
                       <button
                         type="button"
                         style={{ background: 'transparent', border: 'none', padding: 0, color: 'var(--primary)', cursor: 'pointer', fontWeight: 600, fontSize: 'inherit' }}
-                        onClick={() => handleOpenDrilldown(c, 'All')}
+                        onClick={() => handleOpenDrilldown(c, null)}
                       >
                         Inspect All Records →
                       </button>
@@ -1633,6 +1677,16 @@ export function BusinessInsightsPage() {
                 );
               })}
             </div>
+            {charts.length === 0 && (
+              <div className="glass-card" style={{ color: 'var(--text-secondary)', fontSize: '13px', textAlign: 'center', padding: '30px 0' }}>
+                No charts could be drawn for this data.
+              </div>
+            )}
+            {unavailableCharts.length > 0 && (
+              <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: '12px 2px 0' }}>
+                Not shown: {unavailableCharts.map((u) => `${u.title} (${u.reason.toLowerCase()})`).join(' · ')}
+              </p>
+            )}
           </div>
 
           {/* STATISTICAL OUTLIER & ANOMALY BANNER */}
@@ -1697,7 +1751,7 @@ export function BusinessInsightsPage() {
                   gap: '6px',
                   background: darkMode ? 'rgba(217, 119, 6, 0.08)' : '#FEF3C7'
                 }}
-                onClick={() => handleOpenDrilldown({ title: anomalies[0]?.field, table: anomalies[0]?.table }, 'All')}
+                onClick={() => openTableRecords(anomalies[0]?.field || 'Outlier records', anomalies[0]?.table)}
               >
                 <Search size={13} /> Inspect Outlier Records →
               </button>
@@ -1712,13 +1766,8 @@ export function BusinessInsightsPage() {
                 Strategic Tactical Recommendations ({insights.length})
               </h3>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                {(!anomalies || anomalies.length === 0) && (
-                  <span style={{ fontSize: '11.5px', color: '#10B981', display: 'inline-flex', alignItems: 'center', gap: '4px', background: 'rgba(16, 185, 129, 0.1)', padding: '3px 10px', borderRadius: '999px', fontWeight: 600 }}>
-                    <CheckCircle2 size={13} /> Statistical Baselines Stable
-                  </span>
-                )}
                 <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-                  AI synthesized from multi-table metric recipes
+                  AI summary of the metrics above
                 </span>
               </div>
             </div>
@@ -1847,7 +1896,7 @@ export function BusinessInsightsPage() {
               </div>
             ) : (
               <div className="glass-card" style={{ color: 'var(--text-secondary)', fontSize: '13px', textAlign: 'center', padding: '36px 0' }}>
-                No tactical recommendations generated for current scope.
+                No recommendations for this scope.
               </div>
             )}
           </div>

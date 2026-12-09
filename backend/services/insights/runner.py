@@ -15,9 +15,11 @@ from services.insights.mongo import (
     DEFAULT_MAX_DEPTH as DEFAULT_MONGO_MAX_DEPTH, MONGO_PROFILE_VERSION, MongoCatalog, MongoMetricResult,
     build_mongo_plan, discover_mongo_catalog, execute_mongo_metric,
 )
-from services.insights.planner import MetricSpec, build_metric_plan
+from services.insights.planner import (
+    MetricSpec, build_metric_plan, classify_catalog_roles, humanize, parent_paths,
+)
 from services.insights.profiling import PROFILE_VERSION, ProfileSet, profile_catalog
-from services.insights.relationships import infer_relationships
+from services.insights.relationships import Relationship, infer_relationships
 from services.insights.sql_compiler import (
     MetricPlanValidationError, MetricResult, compile_metric, execute_metric,
 )
@@ -45,6 +47,11 @@ class PreparedMongoPlan:
 def _public_value(value: Any) -> Any:
     if isinstance(value, Decimal):
         return float(value)
+    if type(value).__name__ == "Decimal128":  # bson.Decimal128 from Mongo money fields
+        try:
+            return float(value.to_decimal())
+        except (AttributeError, ArithmeticError, ValueError):
+            return None
     if isinstance(value, tuple):
         return [_public_value(item) for item in value]
     if isinstance(value, list):
@@ -55,10 +62,12 @@ def _public_value(value: Any) -> Any:
 
 
 def _label(metric: MetricSpec) -> str:
-    if metric.semantic == "revenue":
+    if metric.semantic == "revenue" and metric.kind == "sum":
         return "Gross Revenue (all statuses)"
     if metric.semantic == "net_revenue":
         return "Net Revenue (delivered only)"
+    if metric.label:
+        return metric.label
     if metric.kind == "count":
         return f"Row count: {metric.table or 'selected table'}"
     if metric.kind == "distinct_count":
@@ -68,32 +77,59 @@ def _label(metric: MetricSpec) -> str:
     if metric.kind == "sum":
         return f"Sum of {metric.measure}"
     if metric.kind == "trend":
-        return f"Trend: {metric.measure}"
+        return f"Trend: {metric.measure or 'rows'}"
     if metric.kind == "breakdown":
-        return f"{metric.measure} by {metric.dimension}"
+        return f"{metric.measure or 'Rows'} by {metric.dimension}"
     return "Metric"
 
 
+_REASON_MESSAGES = {
+    "missing_role": "Required schema evidence was not found.",
+    "missing_table": "The selected table was not found in the discovered catalog.",
+    "missing_relationship": "No unique validated relationship path was found.",
+    "query_failed": "The metric query could not be completed.",
+    "no_rows": "The query produced no non-null aggregate value.",
+    "budget_exceeded": "The metric was not run because the planning time budget was reached.",
+    "unsupported_array_depth": "The Mongo array path exceeds the configured unwind depth.",
+    "unsupported_array_shape": "The Mongo plan requires multiple array unwinds and was skipped.",
+    "unsupported_dialect": "This SQL dialect is not supported by the planner.",
+    "invalid_date": "The requested calendar date range is invalid.",
+    "filter_not_applicable": "The active filter is on a table this metric cannot be joined to.",
+    "too_few_periods": "All rows fall in a single period, so there is no trend to draw.",
+}
+
+
 def _result_warning(metric_id: str, reason: str) -> str:
-    messages = {
-        "missing_role": "Required schema evidence was not found.",
-        "missing_table": "The selected table was not found in the discovered catalog.",
-        "missing_relationship": "No unique validated relationship path was found.",
-        "query_failed": "The metric query could not be completed.",
-        "no_rows": "The query produced no non-null aggregate value.",
-        "budget_exceeded": "The metric was not run because the planning time budget was reached.",
-        "unsupported_array_depth": "The Mongo array path exceeds the configured unwind depth.",
-        "unsupported_array_shape": "The Mongo plan requires multiple array unwinds and was skipped.",
-        "unsupported_dialect": "This SQL dialect is not supported by the planner.",
-        "invalid_date": "The requested calendar date range is invalid.",
-    }
-    return f"{metric_id}: {messages.get(reason, 'The metric is unavailable.') }"
+    return f"{metric_id}: {_REASON_MESSAGES.get(reason, 'The metric is unavailable.')}"
 
 
-def _format_metric_value(raw: Any, semantic: str | None) -> Any:
+def _value_format(metric: Any) -> str:
+    declared = getattr(metric, "value_format", None)
+    if declared and declared != "number":
+        return declared
+    semantic = getattr(metric, "semantic", None)
+    if semantic in {"revenue", "net_revenue", "money"}:
+        return "currency"
+    if semantic == "rate":
+        return "percent"
+    if getattr(metric, "kind", None) in {"count", "distinct_count"}:
+        return "integer"
+    return declared or "number"
+
+
+def _format_metric_value(raw: Any, semantic: str | None, value_format: str | None = None) -> Any:
     """Card text for a single KPI value; series (trend/breakdown) are charted, not printed."""
     if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        return f"${raw:,.2f}" if semantic in {"revenue", "net_revenue"} else f"{raw:,.2f}".rstrip("0").rstrip(".")
+        fmt = value_format or ("currency" if semantic in {"revenue", "net_revenue"} else "number")
+        if fmt == "currency":
+            return f"${raw:,.2f}"
+        if fmt == "percent":
+            # Rates are stored as fractions (0.15) unless they are clearly already percentages.
+            percent = raw * 100 if abs(raw) <= 1.5 else raw
+            return f"{percent:,.1f}%"
+        if fmt == "integer":
+            return f"{round(raw):,}"
+        return f"{raw:,.2f}".rstrip("0").rstrip(".")
     if raw is None or isinstance(raw, (list, dict)):
         return None
     return str(raw)
@@ -101,7 +137,8 @@ def _format_metric_value(raw: Any, semantic: str | None) -> Any:
 
 def _metric_payload(metric: MetricSpec, result: Any) -> dict[str, Any]:
     raw = _public_value(result.value)
-    formatted = _format_metric_value(raw, metric.semantic)
+    value_format = _value_format(metric)
+    formatted = _format_metric_value(raw, metric.semantic, value_format)
     return {
         "id": metric.id,
         "kind": metric.kind,
@@ -110,10 +147,69 @@ def _metric_payload(metric: MetricSpec, result: Any) -> dict[str, Any]:
         "raw_value": raw if result.status in {"available", "zero"} else None,
         "status": result.status,
         "reason": result.reason,
-        "format": "currency" if metric.semantic in {"revenue", "net_revenue"} else "number",
+        "format": value_format,
         "table": metric.table,
         "semantic": metric.semantic,
+        "tier": getattr(metric, "tier", "detail"),
+        "date_column": metric.date_column,
     }
+
+
+def _chart_payload(metric: MetricSpec, chart: Any, result: Any) -> dict[str, Any]:
+    points = result.value if isinstance(result.value, list) else []
+    is_trend = metric.kind == "trend"
+    measure_label = metric.measure_label or ("Rows" if metric.measure is None else humanize(metric.measure))
+    return {
+        "id": metric.id,
+        "title": _label(metric) if metric.kind not in {"trend", "breakdown"} or not metric.label else metric.label,
+        "type": "line" if is_trend else "bar",
+        "kind": metric.kind,
+        "xKey": "name",
+        "yKey": "value",
+        "data": [
+            {
+                "name": _public_value(point.get("category")),
+                "value": _public_value(point.get("value")),
+                **({"is_other": True} if point.get("is_other") else {}),
+            }
+            for point in points
+        ],
+        "status": result.status,
+        "reason": result.reason,
+        "table": metric.table,
+        "dimension": metric.dimension,
+        "dimension_table": metric.dimension_table or (metric.table if metric.dimension else None),
+        "date_column": metric.date_column,
+        "date_table": metric.date_table or (metric.table if metric.date_column else None),
+        "measure": metric.measure,
+        "aggregation": "count" if metric.measure is None and not metric.factors else "sum",
+        "format": _value_format(metric),
+        "semantic": metric.semantic,
+        "grain": metric.grain,
+        "x_label": (metric.grain or "period").title() if is_trend else (metric.dimension_label or humanize(metric.dimension)),
+        "y_label": measure_label,
+        "partial_last_period": bool(getattr(chart, "partial_last_period", False)),
+    }
+
+
+def _filter_joins(
+    metric: MetricSpec, filter_column: str | None, relationships: tuple[Relationship, ...],
+) -> tuple[Any, ...]:
+    """Reach a filter on a parent table through the same many-to-one paths the planner uses."""
+    if not filter_column or "." not in filter_column or not metric.table:
+        return ()
+    filter_table = filter_column.split(".", 1)[0]
+    reached = {metric.table, metric.dimension_table, metric.date_table, metric.status_table}
+    reached.update(step.join_table for step in metric.joins)
+    if filter_table in reached:
+        return ()
+    path = parent_paths(relationships, metric.table).get(filter_table)
+    return path.joins if path else ()
+
+
+PROFILE_BUDGET_SECONDS = 15.0
+# Minimum time left for metric queries after catalog discovery and profiling.
+EXECUTION_BUDGET_SECONDS = 15.0
 
 
 def prepare_sql_plan(
@@ -130,15 +226,32 @@ def prepare_sql_plan(
     profile_cache_get: Callable[[str], Any] | None = None,
     profile_cache_set: Callable[[str, Any], Any] | None = None,
 ) -> PreparedSQLPlan:
-    """Perform bounded discovery and planning before cache lookup or metric queries."""
-    deadline = time.monotonic() + max(0.1, min(float(time_budget_seconds), 30.0))
+    """Perform bounded discovery and planning before metric queries.
+
+    Profiling and relationship inference get at most half of the budget, so the
+    headline metrics always have time to run afterwards. Views are only profiled
+    when one is explicitly selected.
+    """
+    budget = max(0.1, min(float(time_budget_seconds), 30.0))
+    started = time.monotonic()
+    deadline = started + budget
+    profile_deadline = started + min(PROFILE_BUDGET_SECONDS, budget / 2)
     catalog = discover_sql_catalog(connection, max_tables=max_tables)
+    selected = catalog.table(selected_table) if selected_table else None
+    table_names = {
+        table.name for table in catalog.tables
+        if table.kind != "view" and not table.name.casefold().startswith("sqlite_")
+    }
+    if selected is not None:
+        table_names.add(selected.name)
     profile_key = None
     profiles = None
+    relationships = None
     if profile_cache_namespace and profile_cache_get:
+        scope = f":view={selected.name}" if selected is not None and selected.kind == "view" else ""
         profile_key = (
             f"{profile_cache_namespace}:p{PROFILE_VERSION}:{catalog.version}:s{sample_size}:"
-            f"c{max_columns_per_table}"
+            f"c{max_columns_per_table}{scope}"
         )
         cached_profiles = profile_cache_get(profile_key)
         if (
@@ -147,10 +260,17 @@ def prepare_sql_plan(
             and cached_profiles.sample_size == sample_size
         ):
             profiles = cached_profiles
+            cached_relationships = profile_cache_get(f"{profile_key}:relationships")
+            if isinstance(cached_relationships, tuple) and all(
+                isinstance(edge, Relationship) for edge in cached_relationships
+            ):
+                relationships = cached_relationships
+    profile_complete = True
     if profiles is None:
         profiles = profile_catalog(
             connection, catalog, sample_size=sample_size,
-            max_columns_per_table=max_columns_per_table, deadline=deadline,
+            max_columns_per_table=max_columns_per_table, deadline=profile_deadline,
+            table_names=table_names,
         )
         profile_complete = all(
             not table.profile_error and not table.budget_exceeded
@@ -158,15 +278,22 @@ def prepare_sql_plan(
         )
         if profile_key and profile_cache_set and profile_complete:
             profile_cache_set(profile_key, profiles)
-    base_plan = build_metric_plan(catalog, profiles, selected_table=selected_table)
-    relationships = infer_relationships(
-        connection, catalog, base_plan.roles, sample_size=min(sample_size, 1_000),
-        min_containment=0.95, deadline=deadline, max_checks=500,
-    )
+    if relationships is None:
+        relationships = infer_relationships(
+            connection, catalog, classify_catalog_roles(catalog, profiles),
+            sample_size=min(sample_size, 1_000), min_containment=0.95,
+            deadline=max(profile_deadline, time.monotonic() + 2.0) if profile_complete else profile_deadline,
+            max_checks=500,
+        )
+        if profile_key and profile_cache_set and profile_complete and time.monotonic() < deadline:
+            profile_cache_set(f"{profile_key}:relationships", relationships)
     plan = build_metric_plan(
         catalog, profiles, relationships=relationships, selected_table=selected_table,
     )
-    return PreparedSQLPlan(catalog, profiles, plan, deadline)
+    # Metric queries get their own window: slow catalog discovery on a remote
+    # database must not leave the headline KPIs and charts without time to run.
+    execution_deadline = max(deadline, time.monotonic() + min(EXECUTION_BUDGET_SECONDS, budget))
+    return PreparedSQLPlan(catalog, profiles, plan, execution_deadline)
 
 
 def execute_prepared_sql_plan(
@@ -179,14 +306,17 @@ def execute_prepared_sql_plan(
     filter_column: str | None = None,
     filter_value: str | None = None,
 ) -> dict[str, Any]:
-    """Execute a prepared plan; catalog/roles can participate in a generation-safe cache key."""
+    """Execute a prepared plan; headline KPIs and charts run before detail metrics."""
     catalog, profiles, plan, deadline = (
         prepared.catalog, prepared.profiles, prepared.plan, prepared.deadline,
     )
     results: dict[str, Any] = {}
     charts: list[dict[str, Any]] = []
+    unavailable_charts: list[dict[str, Any]] = []
     warnings = list(profiles.warnings) + list(plan.warnings)
     chart_ids = {chart.id: chart for chart in plan.charts}
+    relationships = getattr(plan, "relationships", ()) or ()
+    filter_skipped = 0
     for metric in plan.metrics:
         if metric.status != "available":
             result = MetricResult(metric.id, metric.kind, metric.status, metric.reason)
@@ -197,6 +327,7 @@ def execute_prepared_sql_plan(
                 compiled = compile_metric(
                     metric, catalog, date_from=date_from, date_to_excl=date_to_excl,
                     filter_column=filter_column, filter_value=filter_value,
+                    filter_joins=_filter_joins(metric, filter_column, relationships),
                 )
                 result = execute_metric(connection, compiled, deadline=deadline)
             except UnsupportedDialectError:
@@ -206,23 +337,36 @@ def execute_prepared_sql_plan(
                 logger.warning("Insights metric plan validation failed")
                 result = MetricResult(metric.id, metric.kind, "error", "query_failed")
         results[metric.id] = result
-        if result.status in {"unavailable", "error"} and result.reason:
-            warnings.append(_result_warning(metric.id, result.reason))
+        important = getattr(metric, "tier", "detail") == "headline" or metric.id in chart_ids
+        if result.reason == "filter_not_applicable":
+            filter_skipped += 1
+        elif result.status in {"unavailable", "error"} and result.reason and important:
+            warnings.append(_result_warning(_label(metric), result.reason))
         chart = chart_ids.get(metric.id)
         if chart is not None:
-            points = result.value if isinstance(result.value, list) else []
-            charts.append({
-                "id": chart.id,
-                "title": _label(metric),
-                "type": "line" if chart.kind == "trend" else "bar",
-                "xKey": "name",
-                "yKey": "value",
-                "data": [{"name": _public_value(point.get("category")), "value": _public_value(point.get("value"))} for point in points],
-                "status": result.status,
-                "reason": result.reason,
-            })
+            payload = _chart_payload(metric, chart, result)
+            if result.status == "available" and metric.kind == "trend" and len(payload["data"]) < 2:
+                unavailable_charts.append({
+                    "id": payload["id"], "title": payload["title"],
+                    "status": "unavailable", "reason": "too_few_periods",
+                })
+            elif result.status == "available" and payload["data"]:
+                charts.append(payload)
+            else:
+                unavailable_charts.append({
+                    "id": payload["id"], "title": payload["title"],
+                    "status": result.status, "reason": result.reason,
+                })
+    if filter_skipped:
+        warnings.append(
+            f"{filter_skipped} metric(s) cannot be filtered by the selected value and are hidden while it is active"
+        )
 
-    metrics = [_metric_payload(metric, results[metric.id]) for metric in plan.metrics]
+    metrics = [_metric_payload(metric, results[metric.id]) for metric in plan.metrics if metric.id not in chart_ids]
+    for metric in metrics:
+        # No row carries a delivered status: say so in the metric list, not as an empty headline card.
+        if metric["semantic"] == "net_revenue" and metric["status"] != "available" and metric["tier"] == "headline":
+            metric["tier"] = "detail"
     return {
         "planner_mode": "v2",
         "catalog_version": catalog.version,
@@ -233,7 +377,10 @@ def execute_prepared_sql_plan(
         ],
         "key_metrics": metrics,
         "charts": charts,
-        "data_quality": {"warnings": list(dict.fromkeys(warnings))},
+        "data_quality": {
+            "warnings": list(dict.fromkeys(warnings)),
+            "unavailable_charts": unavailable_charts,
+        },
     }
 
 
@@ -318,22 +465,22 @@ def execute_prepared_mongo_plan(
         warnings.append("The selected Mongo collection is absent from the discovered catalog")
         metrics.extend((
             {
-                "id": f"document_count_{selected_collection}", "label": "Document count",
+                "id": f"document_count_{selected_collection}", "kind": "count", "label": "Document count",
                 "value": None, "raw_value": None, "status": "unavailable",
-                "reason": "missing_table", "format": "number", "table": selected_collection,
-                "semantic": "neutral",
+                "reason": "missing_table", "format": "integer", "table": selected_collection,
+                "semantic": "count", "tier": "headline",
             },
             {
-                "id": "revenue_total", "label": "Gross Revenue (all statuses)",
+                "id": "revenue_total", "kind": "sum", "label": "Gross Revenue (all statuses)",
                 "value": None, "raw_value": None, "status": "unavailable",
                 "reason": "missing_table", "format": "currency", "table": selected_collection,
-                "semantic": "revenue",
+                "semantic": "revenue", "tier": "detail",
             },
             {
-                "id": "net_revenue", "label": "Net Revenue (delivered only)",
+                "id": "net_revenue", "kind": "sum", "label": "Net Revenue (delivered only)",
                 "value": None, "raw_value": None, "status": "unavailable",
                 "reason": "missing_table", "format": "currency", "table": selected_collection,
-                "semantic": "net_revenue",
+                "semantic": "net_revenue", "tier": "detail",
             },
         ))
         return {
@@ -341,8 +488,9 @@ def execute_prepared_mongo_plan(
             "plan_hash": plan.plan_hash,
             "available_tables": [collection.name for collection in catalog.collections],
             "key_metrics": metrics, "charts": charts,
-            "data_quality": {"warnings": list(dict.fromkeys(warnings))},
+            "data_quality": {"warnings": list(dict.fromkeys(warnings)), "unavailable_charts": []},
         }
+    unavailable_charts: list[dict[str, Any]] = []
     for metric in plan.metrics:
         if selected_collection and metric.collection != selected_collection:
             continue
@@ -363,34 +511,76 @@ def execute_prepared_mongo_plan(
                 filter_path=filter_path,
                 filter_value=filter_value,
             )
-        if result.status in {"error", "unavailable"} and result.reason:
-            warnings.append(_result_warning(metric.id, result.reason))
+        tier = getattr(metric, "tier", "detail")
+        is_chart = metric.kind in {"trend", "breakdown"}
+        if result.status in {"error", "unavailable"} and result.reason and (tier == "headline" or is_chart):
+            warnings.append(_result_warning(getattr(metric, "label", None) or metric.id, result.reason))
         value = _public_value(result.value)
-        if metric.semantic == "revenue":
+        if metric.semantic == "revenue" and metric.kind == "sum":
             label = "Gross Revenue (all statuses)"
         elif metric.semantic == "net_revenue":
             label = "Net Revenue (delivered only)"
+        elif getattr(metric, "label", None):
+            label = metric.label
         elif metric.kind == "count":
             label = f"Document count: {metric.collection}"
         else:
             label = f"{metric.kind.title()}: {metric.measure}"
+        if is_chart:
+            points = result.value if isinstance(result.value, list) else []
+            data = [
+                {
+                    "name": _public_value(point.get("category")),
+                    "value": _public_value(point.get("value")),
+                    **({"is_other": True} if point.get("is_other") else {}),
+                }
+                for point in points
+            ]
+            too_few = metric.kind == "trend" and result.status == "available" and len(data) < 2
+            if result.status == "available" and data and not too_few:
+                charts.append({
+                    "id": metric.id, "title": label,
+                    "type": "line" if metric.kind == "trend" else "bar",
+                    "kind": metric.kind, "xKey": "name", "yKey": "value", "data": data,
+                    "status": result.status, "reason": result.reason,
+                    "table": metric.collection, "dimension": metric.dimension,
+                    "dimension_table": metric.collection if metric.dimension else None,
+                    "date_column": metric.date_path, "date_table": metric.collection if metric.date_path else None,
+                    "measure": metric.measure, "aggregation": metric.aggregation_kind,
+                    "format": "currency" if metric.semantic in {"revenue", "net_revenue"} else (
+                        "integer" if metric.aggregation_kind == "count" else "number"
+                    ),
+                    "semantic": metric.semantic, "grain": "month" if metric.kind == "trend" else None,
+                    "x_label": "Month" if metric.kind == "trend" else humanize(metric.dimension),
+                    "y_label": "Revenue" if metric.semantic == "revenue" else (
+                        "Documents" if metric.aggregation_kind == "count" else humanize(metric.measure)
+                    ),
+                    "partial_last_period": False,
+                })
+            else:
+                unavailable_charts.append({
+                    "id": metric.id, "title": label,
+                    "status": "unavailable" if too_few else result.status,
+                    "reason": "too_few_periods" if too_few else result.reason,
+                })
+            continue
         raw_value = value if result.status in {"available", "zero"} else None
-        formatted = _format_metric_value(raw_value, metric.semantic)
+        if metric.semantic in {"revenue", "net_revenue", "money"}:
+            value_format = "currency"
+        elif metric.kind == "count":
+            value_format = "integer"
+        else:
+            value_format = "number"
+        formatted = _format_metric_value(raw_value, metric.semantic, value_format)
+        if metric.semantic == "net_revenue" and result.status != "available":
+            tier = "detail"
         metrics.append({
             "id": metric.id, "kind": metric.kind, "label": label, "value": formatted, "raw_value": raw_value,
             "status": result.status, "reason": result.reason,
-            "format": "currency" if metric.semantic in {"revenue", "net_revenue"} else "number",
-            "table": metric.collection, "semantic": "neutral",
+            "format": value_format,
+            "table": metric.collection, "semantic": metric.semantic or "neutral", "tier": tier,
+            "date_column": metric.date_path,
         })
-        if metric.kind in {"trend", "breakdown"}:
-            points = result.value if isinstance(result.value, list) else []
-            charts.append({
-                "id": metric.id, "title": label,
-                "type": "line" if metric.kind == "trend" else "bar",
-                "xKey": "name", "yKey": "value",
-                "data": [{"name": _public_value(point.get("category")), "value": _public_value(point.get("value"))} for point in points],
-                "status": result.status, "reason": result.reason,
-            })
     return {
         "planner_mode": "v2",
         "catalog_version": catalog.version,
@@ -401,7 +591,10 @@ def execute_prepared_mongo_plan(
         ],
         "key_metrics": metrics,
         "charts": charts,
-        "data_quality": {"warnings": list(dict.fromkeys(warnings))},
+        "data_quality": {
+            "warnings": list(dict.fromkeys(warnings)),
+            "unavailable_charts": unavailable_charts,
+        },
     }
 
 

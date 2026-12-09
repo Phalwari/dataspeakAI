@@ -17,7 +17,10 @@ import models
 import schemas
 from database import get_db
 from dependencies import get_current_user
-from services.db_pipeline_service import db_pipeline_service, _normalize_date_range, InvalidInsightScope
+from services.db_pipeline_service import (
+    db_pipeline_service, _normalize_date_range, InsightConnectionNotFound, InvalidInsightScope,
+)
+from services.llm_scope import set_llm_scope
 from services.insights_engine import insights_engine
 
 router = APIRouter(prefix="/api/insights", tags=["Database Insights"])
@@ -366,6 +369,7 @@ def generate_database_insights(
 
     date_from, date_to = _validated_dates(date_from, date_to)
     started = time.monotonic()
+    set_llm_scope(current_user.tenant_id, current_user.id)
     try:
         result = db_pipeline_service.run_db_pipeline(
             db=db,
@@ -387,8 +391,14 @@ def generate_database_insights(
         )
         if isinstance(error, InvalidInsightScope):
             raise HTTPException(status_code=422, detail=str(error)) from None
-        logger.exception("Database insights request could not resolve an owned connection")
-        raise HTTPException(status_code=404, detail="Database connection not found")
+        if isinstance(error, InsightConnectionNotFound):
+            raise HTTPException(status_code=404, detail="Database connection not found") from None
+        # Any other ValueError comes from the source database or its driver; never echo it.
+        logger.warning("Insights request rejected (%s)", type(error).__name__)
+        raise HTTPException(
+            status_code=422,
+            detail="Insights could not be generated for this connection. Check its settings and try Refresh.",
+        ) from None
     except Exception:
         _record_insight_audit(
             db, tenant_id=current_user.tenant_id, user_id=current_user.id,
@@ -424,6 +434,7 @@ def run_database_pipeline_post(
     filter_value = payload.get("filter_value")
     date_from, date_to = _validated_dates(date_from, date_to)
     started = time.monotonic()
+    set_llm_scope(current_user.tenant_id, current_user.id)
 
     try:
         result = db_pipeline_service.run_db_pipeline(
@@ -446,8 +457,14 @@ def run_database_pipeline_post(
         )
         if isinstance(error, InvalidInsightScope):
             raise HTTPException(status_code=422, detail=str(error)) from None
-        logger.exception("Database pipeline request could not resolve an owned connection")
-        raise HTTPException(status_code=404, detail="Database connection not found")
+        if isinstance(error, InsightConnectionNotFound):
+            raise HTTPException(status_code=404, detail="Database connection not found") from None
+        # Any other ValueError comes from the source database or its driver; never echo it.
+        logger.warning("Insights request rejected (%s)", type(error).__name__)
+        raise HTTPException(
+            status_code=422,
+            detail="Insights could not be generated for this connection. Check its settings and try Refresh.",
+        ) from None
     except Exception:
         _record_insight_audit(
             db, tenant_id=current_user.tenant_id, user_id=current_user.id,
@@ -492,6 +509,7 @@ def stream_database_pipeline(
 
     def event_generator():
         result_status = "error"
+        set_llm_scope(current_user.tenant_id, current_user.id)
         try:
             gen = db_pipeline_service.run_db_pipeline_stream(
                 db=db, connection_id=connection_id, tenant_id=current_user.tenant_id,
@@ -528,6 +546,7 @@ def export_insights(
     """Export cached or freshly generated business insights as an HTML report."""
     connection = _owned_connection(db, connection_id, current_user.tenant_id)
     started = time.monotonic()
+    set_llm_scope(current_user.tenant_id, current_user.id)
 
     try:
         insights_data = db_pipeline_service.run_db_pipeline(
@@ -564,7 +583,9 @@ def export_insights(
 
     business_name = connection.name or connection.database or connection.db_type.capitalize()
     observations = insights_data.get("observations", [])
-    anomalies = insights_data.get("anomalies", [])
+    # V2 does not compute anomalies; omit the section rather than claim a clean check.
+    anomalies_checked = "anomalies" in insights_data
+    anomalies = insights_data.get("anomalies", []) or []
     recommendations = insights_data.get("insights", []) or insights_data.get("recommendations", [])
 
     metrics_html = ""
@@ -572,6 +593,9 @@ def export_insights(
     if not key_metrics and "business_summary" in insights_data:
         key_metrics = insights_data["business_summary"].get("key_metrics", [])
 
+    headline_metrics = [m for m in key_metrics if m.get("tier") == "headline"]
+    if headline_metrics:
+        key_metrics = headline_metrics
     for m in key_metrics:
         metric_value = m.get("value")
         if m.get("status") in ("unavailable", "error") or metric_value is None:
@@ -602,10 +626,18 @@ def export_insights(
         </div>
         """
     if not anomalies:
-        anom_html = "<div class='card clean-card'>✓ No anomalies detected in current tables.</div>"
+        anom_html = (
+            "<div class='card clean-card'>✓ No anomalies detected in current tables.</div>"
+            if anomalies_checked else "<p>Anomaly detection is not part of this report.</p>"
+        )
 
     rec_html = ""
     for r in recommendations:
+        if isinstance(r, str):
+            rec_html += f'<div class="card rec-card"><p>{esc(r)}</p></div>'
+            continue
+        if not isinstance(r, dict):
+            continue
         impact = esc(str(r.get('impact', 'LOW')).upper())
         impact_class = esc(f"badge-{impact.lower()}")
         rec_html += f"""

@@ -135,8 +135,10 @@ def get_connection_tables(
             if isinstance(meta, str):
                 import json
                 meta = json.loads(meta)
-            if isinstance(meta, dict) and meta:
-                return list(meta.keys())
+            # A failed discovery is saved as {"error": "..."}: only table entries count.
+            tables = [name for name, value in meta.items() if isinstance(value, dict)] if isinstance(meta, dict) else []
+            if tables:
+                return tables
         except Exception:
             pass
 
@@ -265,6 +267,10 @@ def update_connection(
 
     old_url = DatabaseConnectionFactory.get_connection_url(c)
     update_dict = update_data.model_dump(exclude_unset=True)
+    target_changed = any(
+        update_dict.get(field) not in (None, "")
+        for field in ("db_type", "host", "port", "database", "username", "password", "connection_string")
+    )
     if "password" in update_dict and update_dict["password"]:
         c.password = encrypt_password(update_dict["password"])
         update_dict.pop("password")
@@ -278,8 +284,17 @@ def update_connection(
 
     for key, value in update_dict.items():
         if hasattr(c, key) and value is not None:
+            if key == "database" and str(update_dict.get("db_type") or c.db_type).lower() == "sqlite":
+                value = str(value).strip().strip('"\'')
             setattr(c, key, value)
 
+    # The connection may now point at a different database: drop every cached
+    # dashboard and schema snapshot instead of serving the old one for 24 hours.
+    c.insights_cache_version = int(c.insights_cache_version or 0) + 1
+    c.insights_cache = None
+    c.insights_cached_at = None
+    if target_changed:
+        c.tables_metadata = None
     db.commit()
     if old_url:
         invalidate_engine(old_url)
@@ -309,7 +324,7 @@ def preview_connection_table(
     raw_conn = c.connection_string or (c.host if c.host and ("mongodb" in str(c.host) or "://" in str(c.host)) else None)
     decrypted_conn = decrypt_password(raw_conn) if raw_conn else ""
 
-    return db_connection_service.preview_table(
+    result = db_connection_service.preview_table(
         db_type=c.db_type,
         host=c.host,
         port=c.port,
@@ -318,9 +333,13 @@ def preview_connection_table(
         database=c.database,
         connection_string=decrypted_conn,
         table_name=target_table,
-        limit=preview_req.limit or 50,
+        limit=min(preview_req.limit or 50, 500),
         filter_dict=preview_req.filter
     )
+    if isinstance(result, dict) and result.get("error"):
+        # A failed preview is an error response, never a 200 that looks like "no rows".
+        raise HTTPException(status_code=int(result.get("status") or 502), detail=result["error"])
+    return result
 
 
 @router.post("/{connection_id}/query")

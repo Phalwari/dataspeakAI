@@ -221,7 +221,7 @@ class ConnectionUpdate(BaseModel):
 class TablePreviewRequest(BaseModel):
     table_name: Optional[str] = None
     table: Optional[str] = None
-    limit: Optional[int] = 50
+    limit: Optional[int] = Field(50, ge=1, le=500)
     filter: Optional[Dict[str, Any]] = None
 
 class DBQueryRequest(BaseModel):

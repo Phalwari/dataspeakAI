@@ -47,11 +47,13 @@ def test_mongo_kpi_values_are_rounded_and_series_are_not_card_values(monkeypatch
     assert metrics["avg_latency"]["value"] == "429.7"
     assert metrics["count_events"]["value"] == "250"
     assert metrics["revenue_total"]["value"] == "$1,234.50"
-    for series_id in ("trend_latency", "breakdown_org"):
-        assert metrics[series_id]["kind"] in {"trend", "breakdown"}
-        assert metrics[series_id]["value"] is None
-        assert metrics[series_id]["raw_value"] == SERIES
+    # Series belong to charts only; they never become KPI cards.
+    assert "trend_latency" not in metrics and "breakdown_org" not in metrics
     assert {chart["id"] for chart in result["charts"]} == {"trend_latency", "breakdown_org"}
+    charts = {chart["id"]: chart for chart in result["charts"]}
+    assert charts["breakdown_org"]["dimension"] == "org_id"
+    assert charts["breakdown_org"]["table"] == "events"
+    assert [point["name"] for point in charts["trend_latency"]["data"]] == ["a", "b"]
     assert all(isinstance(item["value"], (str, type(None))) for item in result["key_metrics"])
 
 
