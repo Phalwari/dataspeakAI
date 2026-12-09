@@ -618,7 +618,7 @@ export function AICredentialsPage() {
               <Select value={form.provider} onValueChange={(v) => setForm({ ...form, provider: v as ByokProvider })}>
                 <SelectTrigger id="ai-provider"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {(config?.providers ?? ["gemini", "groq", "openrouter"]).map((p) => (
+                  {(config?.providers ?? ["azure", "gemini", "groq", "openrouter"]).map((p) => (
                     <SelectItem key={p} value={p}>{providerLabel(p)}</SelectItem>
                   ))}
                 </SelectContent>
@@ -632,15 +632,31 @@ export function AICredentialsPage() {
               <Label htmlFor="ai-key">API key</Label>
               <Input id="ai-key" type="password" autoComplete="off" placeholder="Paste your API key" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} />
             </div>
-            {(form.provider === "custom" || form.provider === "cloudflare") && (
+            {(form.provider === "custom" || form.provider === "cloudflare" || form.provider === "azure") && (
               <div className="space-y-1.5">
-                <Label htmlFor="ai-base-url">Base URL {form.provider === "custom" ? "(required)" : "(optional)"}</Label>
-                <Input id="ai-base-url" placeholder="https://..." value={form.baseUrl} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} />
+                <Label htmlFor="ai-base-url">
+                  {form.provider === "azure"
+                    ? "Azure Endpoint (required)"
+                    : `Base URL ${form.provider === "custom" ? "(required)" : "(optional)"}`}
+                </Label>
+                <Input
+                  id="ai-base-url"
+                  placeholder={form.provider === "azure" ? "https://<resource>.services.ai.azure.com/models" : "https://..."}
+                  value={form.baseUrl}
+                  onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
+                />
               </div>
             )}
             <div className="space-y-1.5">
-              <Label htmlFor="ai-model">Model (optional)</Label>
-              <Input id="ai-model" placeholder="Provider default" value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} />
+              <Label htmlFor="ai-model">
+                {form.provider === "azure" ? "Deployment Name (required)" : "Model (optional)"}
+              </Label>
+              <Input
+                id="ai-model"
+                placeholder={form.provider === "azure" ? "e.g. gpt-4o-mini" : "Provider default"}
+                value={form.model}
+                onChange={(e) => setForm({ ...form, model: e.target.value })}
+              />
             </div>
             <label className="flex items-center justify-between gap-3 text-sm text-foreground">
               Make this the default key for {providerLabel(form.provider)}

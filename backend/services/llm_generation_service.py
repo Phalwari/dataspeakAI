@@ -217,6 +217,7 @@ def _mask_key(key: str) -> str:
 GEMINI_MODELS = [
     "gemini-flash-latest",
     "gemini-flash-lite-latest",
+    "gemini-pro-latest",
 ]
 
 GEMINI_FAST_MODELS = [

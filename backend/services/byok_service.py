@@ -32,7 +32,7 @@ logger = logging.getLogger("dataspeak.byok")
 # Providers customers can add on the AI Credentials page. Validation code for
 # openai/mistral/sambanova/cloudflare/custom stays below so they can be re-enabled
 # here once they are supported end to end.
-SUPPORTED_PROVIDERS = ("gemini", "groq", "openrouter")
+SUPPORTED_PROVIDERS = ("azure", "gemini", "groq", "openrouter")
 MAX_KEYS_PER_PROVIDER = 10
 KEY_MODES_ORG = ("system", "own")
 KEY_MODES_USER = ("inherit", "own")
@@ -206,11 +206,24 @@ def create_credential(
         raise CredentialError("API key is required.")
 
     validated_base_url = None
-    if provider == "custom" or (base_url and base_url.strip()):
+    if provider in {"custom", "azure"} or (base_url and base_url.strip()):
         try:
             validated_base_url = validate_byok_base_url(base_url or "")
         except ValueError as exc:
             raise CredentialError(str(exc)) from exc
+    if provider == "azure":
+        from urllib.parse import urlparse
+        host = (urlparse(validated_base_url or "").hostname or "").lower()
+        if not (
+            host.endswith(".openai.azure.com")
+            or host.endswith(".cognitiveservices.azure.com")
+            or host.endswith(".services.ai.azure.com")
+        ):
+            raise CredentialError(
+                "Azure endpoint must be an *.openai.azure.com, *.cognitiveservices.azure.com, or *.services.ai.azure.com URL."
+            )
+        if not (model or "").strip():
+            raise CredentialError("Azure deployment name (model) is required.")
 
     owned = _owner_filter(db.query(models.TenantLLMProvider), tenant_id, user_id).filter(
         models.TenantLLMProvider.provider == provider

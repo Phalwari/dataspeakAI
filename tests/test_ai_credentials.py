@@ -262,7 +262,7 @@ def test_api_default_config_is_system(world, act_as):
     assert body["org_mode"] == "system"
     assert body["my_mode"] == "inherit"
     assert body["can_manage_org"] is False
-    assert body["providers"] == ["gemini", "groq", "openrouter"]
+    assert body["providers"] == ["azure", "gemini", "groq", "openrouter"]
 
 
 def test_api_only_gemini_groq_openrouter_can_be_added(world, act_as):

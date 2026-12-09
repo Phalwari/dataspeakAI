@@ -225,3 +225,80 @@ def test_gateway_cleanup_gemini_dead_ids_shared_keys_groq_order_ollama_gate_and_
         out = asyncio.run(gw.generate("deadline test"))
         assert out == "ok"
         assert observed_deadlines[0] is not None
+
+
+def test_azure_byok_create_validate_and_ssrf_host_allowlist(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from database import Base
+    import models
+    from services.byok_service import SUPPORTED_PROVIDERS, CredentialError, create_credential
+    from services.tenant_llm_config_service import validate_byok_base_url
+
+    assert "azure" in SUPPORTED_PROVIDERS
+
+    # Host allowlist: Azure hosts pass, internal SSRF hosts fail
+    assert (
+        validate_byok_base_url("https://my-foundry.services.ai.azure.com/models")
+        == "https://my-foundry.services.ai.azure.com/models"
+    )
+    assert (
+        validate_byok_base_url("https://my-res.openai.azure.com")
+        == "https://my-res.openai.azure.com"
+    )
+    with pytest.raises(ValueError):
+        validate_byok_base_url("https://169.254.169.254/latest/meta-data")
+
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    try:
+        tenant = models.Tenant(name="Azure BYOK Corp")
+        db.add(tenant)
+        db.commit()
+        db.refresh(tenant)
+
+        # Missing base_url or model fails closed for azure
+        with pytest.raises(CredentialError):
+            create_credential(
+                db,
+                tenant_id=tenant.id,
+                user_id=None,
+                provider="azure",
+                label="Az",
+                secret="az-byok-secret-1234",
+                base_url=None,
+                model="gpt-4o-mini",
+                validate=False,
+            )
+        with pytest.raises(CredentialError):
+            create_credential(
+                db,
+                tenant_id=tenant.id,
+                user_id=None,
+                provider="azure",
+                label="Az",
+                secret="az-byok-secret-1234",
+                base_url="https://my-res.openai.azure.com",
+                model="",
+                validate=False,
+            )
+
+        with patch("services.llm_generation_service.llm_gateway.generate_with_byok_provider", new=AsyncMock(return_value="OK")):
+            row = create_credential(
+                db,
+                tenant_id=tenant.id,
+                user_id=None,
+                provider="azure",
+                label="Prod Azure",
+                secret="az-byok-secret-1234",
+                base_url="https://my-res.openai.azure.com",
+                model="gpt-4o-mini",
+                validate=True,
+            )
+            assert row.provider == "azure"
+            assert row.base_url == "https://my-res.openai.azure.com"
+            assert row.model == "gpt-4o-mini"
+    finally:
+        db.close()

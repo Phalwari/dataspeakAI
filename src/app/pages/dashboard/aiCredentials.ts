@@ -125,6 +125,8 @@ export function buildAddKeyRequest(input: AddKeyInput): Record<string, unknown> 
   if (apiKey.length < 8) return null;
   const baseUrl = (input.baseUrl ?? "").trim();
   if (input.provider === "custom" && !/^https?:\/\//i.test(baseUrl)) return null;
+  const model = (input.model ?? "").trim();
+  if (input.provider === "azure" && (!/^https:\/\//i.test(baseUrl) || !model)) return null;
   const body: Record<string, unknown> = {
     scope: input.scope,
     provider: input.provider,
@@ -133,7 +135,6 @@ export function buildAddKeyRequest(input: AddKeyInput): Record<string, unknown> 
     make_default: Boolean(input.makeDefault),
   };
   if (baseUrl) body.base_url = baseUrl;
-  const model = (input.model ?? "").trim();
   if (model) body.model = model;
   return body;
 }
