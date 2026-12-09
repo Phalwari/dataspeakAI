@@ -3,7 +3,7 @@ title: "AI Credentials: extend tenant_llm_providers, default to system keys, sco
 author: Waliurehman
 date: 2026-12-09
 branch: feat/ai-credentials
-cost: { minutes: 48, tokens: 241278 }
+cost: { minutes: 53, tokens: 277989 }
 id: l-9672e62a
 scope: repo
 status: active
@@ -30,6 +30,7 @@ touches:
 - A customer's own Gemini key (personal or organization) tries the fast models first and, on a timeout or a per-model 429, moves to the next model on the same key, bounded by a separate budget. The product owner wants "the system picks the fast model, and if it's unavailable goes to the next". Before this, an own key started on the slowest model and a single timeout ended the attempt, so on a slow Gemini day every own-key request failed after ~11 s.
 - The system key pool keeps breaking on timeout (Phalwari's stream-budget learning still holds there: many system keys x models would exhaust the budget). A single customer key cannot, so the BYOK path gets its own budget instead.
 - A slow model is not the key's fault: BYOK timeouts do not put the key on cooldown.
+- A global autouse fixture in the test conftest clears the LLM request scope before and after every test. Route handlers (chat, query, widget, chat streams) bind the organization/member with set_llm_scope; in production each request has its own context, but many tests call chat_endpoint / process_widget_chat directly in the test's own context, so the scope stayed bound for every later test.
 
 ## Watch out
 - The baseline migration builds tables from current models, so a FRESH database already has 025's columns at revision 024. Backfills in 025 run only when the column was actually added; tests simulate a real pre-025 DB by dropping `llm_key_mode` first.
@@ -50,3 +51,7 @@ In the code: backend/routers/ai_credentials.py (_provider_error), test tests/tes
 - Mapping over `as const` tuple arrays with a destructured callback (`rows.map(([label, value]) => ...)`) fails tsc ("readonly ... cannot be assigned to the mutable type"). Index the row instead (`row[0]`, `row[1]`).
 
 In the code: .github/workflows/ci-cd.yml (Frontend CI steps), package.json "typecheck", src/app/components/landing/ProductScenes.tsx.
+- Symptom: test_llm_privacy_routing::test_strict_privacy_routes_groq_cloudflare_sambanova_only failed only in the full CI run (Gemini called despite LLM_STRICT_PRIVACY_MODE=true): the leaked tenant's strict_privacy_mode=False overrode the env flag. It passed alone and in per-file runs. Reproduce with `pytest tests/test_prod_qa_v111_fixes.py tests/test_llm_privacy_routing.py`.
+- Per-file local runs cannot catch cross-test leaks; only a single-process run in CI order does.
+
+In the code: tests/conftest.py (_isolate_llm_scope), backend/services/llm_scope.py, _resolve_ai_credentials in backend/services/llm_generation_service.py.
