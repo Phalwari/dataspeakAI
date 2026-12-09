@@ -1023,8 +1023,14 @@ def process_widget_chat(
                                     route_type = "sql"
                                     assistant_answer = "An error occurred while executing the query. Please try again or rephrase your request."
 
-        # Check Redis FAQ cache for stateless public RAG queries before retrieval/LLM
-        if not sql_executed and not assistant_answer and not allow_sql and not past_messages and len(user_query) <= 500:
+        # Check Redis FAQ cache for stateless/standalone public RAG queries before retrieval/LLM
+        from search.hybrid import needs_query_rewrite
+        is_standalone_faq = (
+            not allow_sql
+            and len(user_query) <= 500
+            and not needs_query_rewrite(user_query)
+        )
+        if not sql_executed and not assistant_answer and is_standalone_faq:
             try:
                 from services.llm_cache_service import llm_cache
                 from services.llm_metrics import llm_metrics
@@ -1250,6 +1256,24 @@ def process_widget_chat(
                     input_tokens=in_toks,
                     output_tokens=out_toks,
                 )
+                if (
+                    route_type == "rag"
+                    and is_standalone_faq
+                    and not guardrail_blocked
+                    and citations
+                    and persisted_answer
+                    and "temporarily unavailable" not in persisted_answer.lower()
+                ):
+                    try:
+                        from services.llm_cache_service import llm_cache
+                        llm_cache.set_widget_faq(
+                            tenant_id,
+                            widget_key.id,
+                            user_query,
+                            {"answer": persisted_answer},
+                        )
+                    except Exception:
+                        pass
                 res_payload: Dict[str, Any] = {
                     "message_id": int(assistant_msg.id),
                     "sources": meta_json.get("citations"),
@@ -1282,6 +1306,7 @@ def process_widget_chat(
                     on_abort=on_stream_abort,
                     provider=effective_provider,
                     model=effective_model,
+                    purpose="widget_chat",
                 ),
                 media_type="text/event-stream",
                 headers={"Vary": "Origin", "Cache-Control": "no-cache"}
@@ -1354,12 +1379,10 @@ def process_widget_chat(
 
         if (
             route_type == "rag"
-            and not allow_sql
-            and not past_messages
+            and is_standalone_faq
             and citations
             and assistant_answer
             and "temporarily unavailable" not in assistant_answer.lower()
-            and len(user_query) <= 500
         ):
             try:
                 from services.llm_cache_service import llm_cache

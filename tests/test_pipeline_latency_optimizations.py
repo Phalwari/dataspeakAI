@@ -91,3 +91,247 @@ def test_stream_chat_response_emits_query_type_and_forwards_purpose():
     assert recorded_purposes == ["widget_chat"]
     done_ev = [e for e in events if e.get("done") is True][-1]
     assert done_ev["query_type"] == "sql"
+
+
+def test_widget_stream_writes_redis_faq_cache_and_serves_turn2_standalone(monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from database import Base, get_db
+    import models
+    from main import app
+    from routers.widget import create_widget_session_token
+    from services.llm_cache_service import llm_cache
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+
+    cached_store = {}
+    set_calls = []
+
+    def fake_get_faq(tenant_id, widget_key_id, q):
+        return cached_store.get((tenant_id, widget_key_id, q.strip().lower()))
+
+    def fake_set_faq(tenant_id, widget_key_id, q, payload):
+        set_calls.append((tenant_id, widget_key_id, q, payload))
+        cached_store[(tenant_id, widget_key_id, q.strip().lower())] = payload
+
+    monkeypatch.setattr(llm_cache, "get_widget_faq", fake_get_faq)
+    monkeypatch.setattr(llm_cache, "set_widget_faq", fake_set_faq)
+
+    llm_stream_calls = []
+
+    async def fake_generate_stream(self, **kwargs):
+        llm_stream_calls.append(kwargs.get("purpose"))
+        yield "We offer a 30-day "
+        yield "full refund."
+
+    monkeypatch.setattr("services.llm_generation_service.LLMGateway.generate_stream", fake_generate_stream)
+    monkeypatch.setattr(
+        "routers.chat.retrieve_rag_chunks",
+        lambda *a, **kw: [
+            {
+                "content": "We offer a 30-day full refund on all plans.",
+                "metadata": {"source": "FAQ.md", "document_id": 1, "chunk_id": 1},
+                "score": 0.9,
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        "services.citation_service.citation_service.verify_grounding",
+        lambda **kw: {
+            "grounding_status": "supported",
+            "grounding_confidence": 0.95,
+            "has_low_confidence": False,
+            "has_contradiction": False,
+            "claims": [],
+            "citations": [],
+        },
+    )
+    monkeypatch.setattr(
+        "services.guardrail_service.enforce_output_policy",
+        lambda ans, *a, **kw: {"blocked": False, "answer": ans},
+    )
+    monkeypatch.setattr("routers.chat.get_embeddings", lambda: None)
+
+    try:
+        tenant = models.Tenant(name="Widget Cache Corp")
+        db.add(tenant)
+        db.commit()
+        db.refresh(tenant)
+
+        wk = models.WidgetKey(
+            tenant_id=tenant.id,
+            name="Public Widget",
+            public_key="pk_live_widget_cache_test",
+            enabled=True,
+            allowed_origins=["https://example.com"],
+            allow_sql=False,
+        )
+        db.add(wk)
+        db.commit()
+        db.refresh(wk)
+
+        app.dependency_overrides[get_db] = lambda: db
+        client = TestClient(app)
+        sess_resp = client.post(
+            "/api/widget/session",
+            json={"public_key": wk.public_key},
+            headers={"Origin": "https://example.com"},
+        )
+        assert sess_resp.status_code == 200
+        token = sess_resp.json()["session_token"]
+
+        # Turn 1: streaming RAG writes to Redis FAQ cache and passes purpose="widget_chat"
+        resp1 = client.post(
+            "/api/chat/widget",
+            json={"query": "What is your refund policy?", "session_token": token, "stream": True},
+            headers={"Authorization": f"Bearer {token}", "Origin": "https://example.com", "Accept": "text/event-stream"},
+        )
+        assert resp1.status_code == 200
+        assert len(set_calls) == 1
+        assert llm_stream_calls == ["widget_chat"]
+
+        # Parse conversation_id from Turn 1 SSE
+        conv_id = None
+        for line in resp1.text.splitlines():
+            if line.startswith("data: "):
+                ev = json.loads(line[6:])
+                if ev.get("done"):
+                    conv_id = ev["conversation_id"]
+        assert conv_id is not None
+
+        # Turn 2: standalone non-anaphoric repeat question in same conversation hits cache (0 LLM calls)
+        resp2 = client.post(
+            "/api/chat/widget",
+            json={
+                "query": "What is your refund policy?",
+                "session_token": token,
+                "conversation_id": conv_id,
+                "stream": True,
+            },
+            headers={"Authorization": f"Bearer {token}", "Origin": "https://example.com", "Accept": "text/event-stream"},
+        )
+        assert resp2.status_code == 200
+        assert len(llm_stream_calls) == 1  # No new LLM stream call!
+        assert "30-day" in resp2.text
+
+        # Turn 3: anaphoric follow-up bypasses FAQ cache
+        resp3 = client.post(
+            "/api/chat/widget",
+            json={
+                "query": "What about it for enterprise?",
+                "session_token": token,
+                "conversation_id": conv_id,
+                "stream": True,
+            },
+            headers={"Authorization": f"Bearer {token}", "Origin": "https://example.com", "Accept": "text/event-stream"},
+        )
+        assert resp3.status_code == 200
+        assert len(llm_stream_calls) == 2
+        assert len(set_calls) == 1  # Anaphoric turn not written to FAQ cache
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        db.close()
+
+
+def test_widget_stream_never_caches_guardrail_blocked_answers(monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+    from database import Base, get_db
+    import models
+    from main import app
+    from routers.widget import create_widget_session_token
+    from services.llm_cache_service import llm_cache
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+
+    set_calls = []
+    monkeypatch.setattr(llm_cache, "get_widget_faq", lambda *a, **kw: None)
+    monkeypatch.setattr(llm_cache, "set_widget_faq", lambda *a, **kw: set_calls.append(a))
+
+    async def fake_generate_stream(self, **kwargs):
+        yield "Contradictory claim."
+
+    monkeypatch.setattr("services.llm_generation_service.LLMGateway.generate_stream", fake_generate_stream)
+    monkeypatch.setattr(
+        "routers.chat.retrieve_rag_chunks",
+        lambda *a, **kw: [
+            {
+                "content": "Policy says no refunds after 30 days.",
+                "metadata": {"source": "FAQ.md", "document_id": 1, "chunk_id": 1},
+                "score": 0.9,
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        "services.citation_service.citation_service.verify_grounding",
+        lambda **kw: {
+            "grounding_status": "unverified",
+            "grounding_confidence": 0.1,
+            "has_low_confidence": True,
+            "has_contradiction": True,
+            "claims": [],
+            "citations": [],
+        },
+    )
+    monkeypatch.setattr(
+        "services.guardrail_service.enforce_output_policy",
+        lambda ans, *a, **kw: {"blocked": True, "answer": "Blocked", "reason": "contradiction"},
+    )
+    monkeypatch.setattr("routers.chat.get_embeddings", lambda: None)
+
+    try:
+        tenant = models.Tenant(name="Guardrail Widget Corp")
+        db.add(tenant)
+        db.commit()
+        db.refresh(tenant)
+
+        wk = models.WidgetKey(
+            tenant_id=tenant.id,
+            name="Public Widget",
+            public_key="pk_live_widget_guard_test",
+            enabled=True,
+            allowed_origins=["https://example.com"],
+            allow_sql=False,
+        )
+        db.add(wk)
+        db.commit()
+        db.refresh(wk)
+
+        app.dependency_overrides[get_db] = lambda: db
+        client = TestClient(app)
+        sess_resp = client.post(
+            "/api/widget/session",
+            json={"public_key": wk.public_key},
+            headers={"Origin": "https://example.com"},
+        )
+        assert sess_resp.status_code == 200
+        token = sess_resp.json()["session_token"]
+
+        resp = client.post(
+            "/api/chat/widget",
+            json={"query": "Can I get a refund after 90 days?", "session_token": token, "stream": True},
+            headers={"Authorization": f"Bearer {token}", "Origin": "https://example.com", "Accept": "text/event-stream"},
+        )
+        assert resp.status_code == 200
+        assert set_calls == []
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        db.close()
