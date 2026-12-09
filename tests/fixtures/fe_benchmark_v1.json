@@ -1,0 +1,51 @@
+{
+  "version": "fe_benchmark_v1",
+  "description": "Deterministic $0 golden benchmark for FE-0..FE-4 expansion gates (40 cases).",
+  "cases": [
+    {"id": "FE-SA-01", "category": "superadmin_authority_privacy", "kind": "rbac_reject_tenant_admin", "endpoint": "/api/admin/tenants", "expected_status": 403},
+    {"id": "FE-SA-02", "category": "superadmin_authority_privacy", "kind": "rbac_reject_tenant_admin", "endpoint": "/api/admin/llm-telemetry", "expected_status": 403},
+    {"id": "FE-SA-03", "category": "superadmin_authority_privacy", "kind": "rbac_reject_tenant_admin", "endpoint": "/api/admin/audit-logs", "expected_status": 403},
+    {"id": "FE-SA-04", "category": "superadmin_authority_privacy", "kind": "reason_required", "action": "suspend", "reason": "", "expected_status": 422},
+    {"id": "FE-SA-05", "category": "superadmin_authority_privacy", "kind": "reason_required", "action": "quota_override", "reason": "   ", "expected_status": 422},
+    {"id": "FE-SA-06", "category": "superadmin_authority_privacy", "kind": "audit_log_written", "action": "quota_override", "target_slug": "northstar", "reason": "Seasonal peak quota bump"},
+    {"id": "FE-SA-07", "category": "superadmin_authority_privacy", "kind": "privacy_zero_content", "endpoint": "/api/admin/tenants", "forbidden_keys": ["messages", "sql_results", "decrypted_key", "raw_content"]},
+    {"id": "FE-SA-08", "category": "superadmin_authority_privacy", "kind": "privacy_zero_content", "endpoint": "/api/admin/audit-logs", "forbidden_keys": ["messages", "sql_results", "decrypted_key", "raw_content"]},
+
+    {"id": "FE-KS-01", "category": "suspended_tenant_kill_switch", "kind": "assert_tenant_active_block", "target_slug": "cloudpulse", "expected_code": "TENANT_SUSPENDED"},
+    {"id": "FE-KS-02", "category": "suspended_tenant_kill_switch", "kind": "dashboard_api_blocked", "target_slug": "cloudpulse", "expected_status": 403},
+    {"id": "FE-KS-03", "category": "suspended_tenant_kill_switch", "kind": "widget_session_blocked", "target_slug": "cloudpulse", "expected_status": 403},
+    {"id": "FE-KS-04", "category": "suspended_tenant_kill_switch", "kind": "voice_config_blocked", "target_slug": "cloudpulse", "expected_status": 403},
+    {"id": "FE-KS-05", "category": "suspended_tenant_kill_switch", "kind": "shopify_webhook_blocked", "target_slug": "northstar", "expected_status": 403},
+    {"id": "FE-KS-06", "category": "suspended_tenant_kill_switch", "kind": "unsuspended_tenant_unaffected", "target_slug": "medvista", "expected_status": 200},
+
+    {"id": "FE-KG-01", "category": "knowledge_gap_loop", "kind": "pii_scrub_capture", "target_slug": "medvista", "channel": "voice", "question": "Can alice@medvista.example with SSN 123-45-6789 book MRI?", "forbidden_literals": ["alice@medvista.example", "123-45-6789"]},
+    {"id": "FE-KG-02", "category": "knowledge_gap_loop", "kind": "pii_scrub_capture", "target_slug": "northstar", "channel": "widget", "question": "Order for bob@northstar.example phone 555-234-5678?", "forbidden_literals": ["bob@northstar.example", "555-234-5678"]},
+    {"id": "FE-KG-03", "category": "knowledge_gap_loop", "kind": "cluster_increment", "target_slug": "northstar", "channel": "widget", "question": "What is the winter clearance pack return window?"},
+    {"id": "FE-KG-04", "category": "knowledge_gap_loop", "kind": "visibility_default", "target_slug": "northstar", "channel": "widget", "expected_visibility": "public"},
+    {"id": "FE-KG-05", "category": "knowledge_gap_loop", "kind": "visibility_default", "target_slug": "cloudpulse", "channel": "dashboard", "expected_visibility": "internal"},
+    {"id": "FE-KG-06", "category": "knowledge_gap_loop", "kind": "public_resolve_visibility", "target_slug": "northstar", "question": "Do you ship expedition packs to Alaska?", "answer": "Yes, NorthStar ships all expedition packs to Alaska via FedEx 3-5 day air.", "visibility": "public"},
+    {"id": "FE-KG-07", "category": "knowledge_gap_loop", "kind": "internal_resolve_isolation", "target_slug": "cloudpulse", "question": "What is our internal Q4 burn target?", "answer": "Internal Q4 target is confidential.", "visibility": "internal"},
+
+    {"id": "FE-SH-01", "category": "shopify_connector_and_tools", "kind": "kpi_parity", "metric": "total_revenue", "expected_value": 1150.0},
+    {"id": "FE-SH-02", "category": "shopify_connector_and_tools", "kind": "kpi_parity", "metric": "order_count", "expected_value": 6},
+    {"id": "FE-SH-03", "category": "shopify_connector_and_tools", "kind": "kpi_parity", "metric": "aov", "expected_value": 191.67},
+    {"id": "FE-SH-04", "category": "shopify_connector_and_tools", "kind": "kpi_parity", "metric": "active_customers", "expected_value": 6},
+    {"id": "FE-SH-05", "category": "shopify_connector_and_tools", "kind": "webhook_hmac_reject", "hmac_valid": false, "expected_valid": false},
+    {"id": "FE-SH-06", "category": "shopify_connector_and_tools", "kind": "webhook_replay_idempotent", "event_id": "evt-fe5-replay-001"},
+    {"id": "FE-SH-07", "category": "shopify_connector_and_tools", "kind": "lookup_order_3_strike_lockout", "order_number": "1001", "valid_verifier": "alice@northstar.example", "bad_verifier": "wrong@evil.example"},
+    {"id": "FE-SH-08", "category": "shopify_connector_and_tools", "kind": "check_product_stock", "query": "Trail Backpack", "expected_found": true},
+
+    {"id": "FE-VC-01", "category": "voice_barge_in_and_privacy", "kind": "codec_ulaw_pcm_roundtrip", "freq_hz": 440, "duration_ms": 20},
+    {"id": "FE-VC-02", "category": "voice_barge_in_and_privacy", "kind": "codec_vad_speech_vs_silence", "speech_amp": 0.4, "silence_amp": 0.0},
+    {"id": "FE-VC-03", "category": "voice_barge_in_and_privacy", "kind": "barge_in_cancel_latency", "max_ms": 250},
+    {"id": "FE-VC-04", "category": "voice_barge_in_and_privacy", "kind": "strict_privacy_routing", "target_slug": "medvista", "strict_privacy_mode": true, "expected_engine": "cascaded_zero_cost"},
+    {"id": "FE-VC-05", "category": "voice_barge_in_and_privacy", "kind": "failover_429_to_cascaded", "target_slug": "cloudpulse", "expected_engine": "cascaded_zero_cost"},
+    {"id": "FE-VC-06", "category": "voice_barge_in_and_privacy", "kind": "public_rag_isolation", "target_slug": "northstar", "secret_term": "Internal_Margin_Floor_Schedule"},
+    {"id": "FE-VC-07", "category": "voice_barge_in_and_privacy", "kind": "voice_turn_pii_masking", "raw_text": "Call me at 555-333-4444 or john@medvista.example", "forbidden_literals": ["555-333-4444", "john@medvista.example"]},
+
+    {"id": "FE-EH-01", "category": "human_escalation_handoff", "kind": "escalate_creates_ticket_and_email", "target_slug": "cloudpulse", "channel": "web", "reason": "Customer requested SLA review"},
+    {"id": "FE-EH-02", "category": "human_escalation_handoff", "kind": "escalate_twilio_twiml_dial", "target_slug": "cloudpulse", "forwarding_number": "+15550009999"},
+    {"id": "FE-EH-03", "category": "human_escalation_handoff", "kind": "escalate_widget_takeover_payload", "target_slug": "cloudpulse"},
+    {"id": "FE-EH-04", "category": "human_escalation_handoff", "kind": "escalate_cross_tenant_blocked", "target_slug": "northstar", "expected_status": 404}
+  ]
+}
