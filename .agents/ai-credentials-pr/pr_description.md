@@ -88,8 +88,18 @@ Paused, invalid or cooling-down keys are skipped automatically. The default key 
   - fallback on (system keys take over);
   - a personal Gemini key answering first;
   - the usage tab counts per source and per key, with no full key ever shown.
+- **Full A-to-Z run in a real browser with the AI Assistant**, each step checked against the usage log:
+  - system default answered by system keys;
+  - organization's own Groq key only (fallback off);
+  - personal Gemini key first (answered in about 4 seconds);
+  - personal key paused, so the organization key answered;
+  - all own keys paused with fallback on, so system keys answered;
+  - wrong Gemini and OpenRouter keys rejected;
+  - resume and test again;
+  - the usage tab in light and dark.
+  Screenshots: `.agents/ai-credentials-visual-check/az-*.png`.
 - Up to date with `main` (dependency, CI and v1.4.0 release changes merged in, no conflicts).
-- New backend tests: `tests/test_ai_credentials.py`, **23/23 passing**. They cover:
+- New backend tests: `tests/test_ai_credentials.py`, **24/24 passing**. They cover:
   - key routing: default system, organization keys, personal keys, fallback on/off, and skipping paused, invalid and cooling-down keys;
   - permissions;
   - duplicate and limit checks;
@@ -97,7 +107,8 @@ Paused, invalid or cooling-down keys are skipped automatically. The default key 
   - usage logging;
   - the database upgrade;
   - only Gemini, Groq and OpenRouter can be added;
-  - own Gemini keys moving to the next model.
+  - own Gemini keys moving to the next model;
+  - a wrong Gemini key showing "The provider rejected this API key."
 - The existing AI routing, privacy, failover, FE-0/FE-1/FE-2 tests still pass. The upgrade path now ends at `025`, with a single head.
 - Frontend: **113/113** tests passing, including 6 new ones for the AI Credentials page. `npm run build` succeeds.
 - Visual check in light and dark (mocked data): AI Credentials (keys + usage), Dashboard Overview, AI Assistant and the landing page.

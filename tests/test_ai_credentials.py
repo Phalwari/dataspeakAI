@@ -575,3 +575,14 @@ def test_gateway_byok_gemini_stream_moves_to_next_model_before_first_token():
     assert asyncio.run(_run()) == ["fast ", "answer"]
     assert calls == _byok_gemini_models(None)[:2]
     _key_cooldowns.clear()
+
+
+def test_api_gemini_invalid_key_400_reads_as_rejected():
+    """Gemini answers a bad key with 400 + API_KEY_INVALID; users should see "rejected", not a raw status."""
+    from routers.ai_credentials import _provider_error
+    req = httpx.Request("GET", "https://generativelanguage.googleapis.com/v1beta/models")
+    invalid = httpx.Response(400, request=req, json={"error": {"status": "INVALID_ARGUMENT", "details": [{"reason": "API_KEY_INVALID"}]}})
+    err = _provider_error(httpx.HTTPStatusError("bad", request=req, response=invalid))
+    assert err.status_code == 400 and err.detail == "The provider rejected this API key."
+    other = httpx.Response(400, request=req, json={"error": {"message": "bad request"}})
+    assert "HTTP 400" in _provider_error(httpx.HTTPStatusError("bad", request=req, response=other)).detail

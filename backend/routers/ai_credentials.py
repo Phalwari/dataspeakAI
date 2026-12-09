@@ -86,7 +86,12 @@ def _provider_error(exc: Exception) -> HTTPException:
         return HTTPException(status_code=422, detail=str(exc))
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
-        if code in {401, 403}:
+        try:
+            body = exc.response.text.lower()
+        except Exception:  # streamed/unread body
+            body = ""
+        # Gemini answers an invalid key with 400 + API_KEY_INVALID rather than 401.
+        if code in {401, 403} or (code == 400 and ("api_key_invalid" in body or "api key not valid" in body)):
             return HTTPException(status_code=400, detail="The provider rejected this API key.")
         if code == 429:
             return HTTPException(status_code=400, detail="The provider says this key is rate limited right now.")
