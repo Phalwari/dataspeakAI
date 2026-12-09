@@ -611,7 +611,7 @@ export function BusinessInsightsPage() {
   const analysisDateLabel = PRESETS.find(([id]) => id === preset)?.[1] || 'All dates';
 
   return (
-    <div style={{ flex: 1, minHeight: '100vh', background: 'var(--bg)', color: 'var(--text-primary)', padding: '20px 28px 80px', transition: 'background-color 0.3s ease, color 0.3s ease' }}>
+    <div className="premium-page premium-business-insights-page" style={{ flex: 1, minHeight: '100vh', background: 'var(--bg)', color: 'var(--text-primary)', padding: '20px 28px 80px', transition: 'background-color 0.3s ease, color 0.3s ease' }}>
       
       {/* Dynamic CSS Styling matching Light Enterprise Theme */}
       <style dangerouslySetInnerHTML={{ __html: `
@@ -619,9 +619,6 @@ export function BusinessInsightsPage() {
           max-width: 1280px;
           margin: 0 auto;
           width: 100%;
-          --bg: #f8fafc;
-          --card: #ffffff;
-          --card-elevated: #ffffff;
           --primary-light: var(--accent);
         }
         .glass-card {
@@ -752,7 +749,7 @@ export function BusinessInsightsPage() {
           transition={{ duration: 0.35 }}
         >
           {/* Header Bar */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px', marginBottom: '22px' }}>
+          <div className="premium-page-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px', marginBottom: '22px' }}>
             <div>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '3px 9px', borderRadius: '20px', background: 'rgba(0,194,203,0.1)', border: '1px solid rgba(0,194,203,0.25)', color: '#00c2cb', fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: '8px' }}>
                 <Activity size={12} /> Enterprise SQL / Relational Pipeline
@@ -1076,7 +1073,7 @@ export function BusinessInsightsPage() {
           }}
         >
           {/* Dashboard Header Bar - Solid & High Contrast for Both Screen & Export */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px', marginBottom: '22px', borderBottom: `1px solid ${darkMode ? 'rgba(255,255,255,0.08)' : '#E2E8F0'}`, paddingBottom: '18px' }}>
+          <div className="premium-page-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px', marginBottom: '22px', borderBottom: `1px solid ${darkMode ? 'rgba(255,255,255,0.08)' : '#E2E8F0'}`, paddingBottom: '18px' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap' }}>
               <button
                 className="btn-outline no-export"

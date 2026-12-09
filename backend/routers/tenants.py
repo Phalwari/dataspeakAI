@@ -364,6 +364,7 @@ def _build_tenant_llm_config_response(db: Session, tenant_id: int) -> schemas.Te
     providers = (
         db.query(models.TenantLLMProvider)
         .filter(models.TenantLLMProvider.tenant_id == tenant_id)
+        .filter(models.TenantLLMProvider.user_id.is_(None))  # organization keys only
         .order_by(models.TenantLLMProvider.priority.asc(), models.TenantLLMProvider.id.asc())
         .all()
     )
@@ -496,6 +497,7 @@ def update_tenant_llm_provider(
         .filter(
             models.TenantLLMProvider.id == provider_id,
             models.TenantLLMProvider.tenant_id == current_user.tenant_id,
+            models.TenantLLMProvider.user_id.is_(None),
         )
         .first()
     )
@@ -560,6 +562,7 @@ def delete_tenant_llm_provider(
         .filter(
             models.TenantLLMProvider.id == provider_id,
             models.TenantLLMProvider.tenant_id == current_user.tenant_id,
+            models.TenantLLMProvider.user_id.is_(None),
         )
         .first()
     )
@@ -599,6 +602,7 @@ async def test_tenant_llm_provider(
         .filter(
             models.TenantLLMProvider.id == provider_id,
             models.TenantLLMProvider.tenant_id == current_user.tenant_id,
+            models.TenantLLMProvider.user_id.is_(None),
         )
         .first()
     )

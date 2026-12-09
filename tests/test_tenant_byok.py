@@ -172,6 +172,7 @@ def test_gateway_multi_provider_byok_priority_and_no_system_fallback(monkeypatch
         tenant_id=42,
         strict_privacy_mode=True,
         byok_fallback_to_system=False,
+        key_mode="own",  # AI Credentials: the organization chose its own keys
         providers=(
             TenantBYOKProviderConfig(
                 id=1, provider="openai", label="P1", api_key="sk-byok-1",

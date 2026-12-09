@@ -1657,6 +1657,119 @@ def get_analytics_overview(
     }
 
 
+def get_overview_query_timeline(
+    days: int = Query(30, ge=1, le=730),
+    start_date: Optional[str] = Query(None, description="Inclusive start date YYYY-MM-DD"),
+    end_date: Optional[str] = Query(None, description="Inclusive end date YYYY-MM-DD"),
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Return daily workspace query execution counts across QueryLog, Chat messages, and LLM usage."""
+    tenant_id = current_user.tenant_id
+    if not tenant_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User does not belong to an active tenant.",
+        )
+
+    today = datetime.now(timezone.utc).date()
+    try:
+        parsed_end = datetime.strptime(end_date, "%Y-%m-%d").date() if end_date else today
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid end_date format; expected YYYY-MM-DD.") from exc
+
+    try:
+        parsed_start = (
+            datetime.strptime(start_date, "%Y-%m-%d").date()
+            if start_date
+            else parsed_end - timedelta(days=days - 1)
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Invalid start_date format; expected YYYY-MM-DD.") from exc
+
+    if parsed_start > parsed_end:
+        parsed_start, parsed_end = parsed_end, parsed_start
+
+    span_days = (parsed_end - parsed_start).days + 1
+    if span_days > 730:
+        parsed_start = parsed_end - timedelta(days=729)
+        span_days = 730
+
+    start_naive = datetime(parsed_start.year, parsed_start.month, parsed_start.day, 0, 0, 0)
+    end_excl_naive = datetime(parsed_end.year, parsed_end.month, parsed_end.day, 0, 0, 0) + timedelta(days=1)
+
+    ql_counts: Dict[str, int] = {}
+    ql_rows = (
+        db.query(models.QueryLog.created_at)
+        .filter(
+            models.QueryLog.tenant_id == tenant_id,
+            models.QueryLog.created_at >= start_naive,
+            models.QueryLog.created_at < end_excl_naive,
+        )
+        .all()
+    )
+    for (ts,) in ql_rows:
+        if ts:
+            key = ts.strftime("%Y-%m-%d")
+            ql_counts[key] = ql_counts.get(key, 0) + 1
+
+    msg_counts: Dict[str, int] = {}
+    msg_rows = (
+        db.query(models.Message.created_at)
+        .join(models.Conversation, models.Message.conversation_id == models.Conversation.id)
+        .filter(
+            models.Conversation.tenant_id == tenant_id,
+            models.Message.sender_role == "user",
+            models.Message.created_at >= start_naive,
+            models.Message.created_at < end_excl_naive,
+        )
+        .all()
+    )
+    for (ts,) in msg_rows:
+        if ts:
+            key = ts.strftime("%Y-%m-%d")
+            msg_counts[key] = msg_counts.get(key, 0) + 1
+
+    # One question can make several LLM calls, so LLM usage contributes tokens only.
+    llm_tokens: Dict[str, int] = {}
+    if hasattr(models, "LlmRequestUsage"):
+        try:
+            llm_rows = (
+                db.query(models.LlmRequestUsage.created_at, models.LlmRequestUsage.total_tokens)
+                .filter(
+                    models.LlmRequestUsage.tenant_id == tenant_id,
+                    models.LlmRequestUsage.created_at >= start_naive,
+                    models.LlmRequestUsage.created_at < end_excl_naive,
+                )
+                .all()
+            )
+            for ts, toks in llm_rows:
+                if ts:
+                    key = ts.strftime("%Y-%m-%d")
+                    llm_tokens[key] = llm_tokens.get(key, 0) + int(toks or 0)
+        except Exception:
+            pass
+
+    daily = []
+    total_queries = 0
+    for offset in range(span_days):
+        day_str = (parsed_start + timedelta(days=offset)).strftime("%Y-%m-%d")
+        req_count = max(ql_counts.get(day_str, 0), msg_counts.get(day_str, 0))
+        total_queries += req_count
+        daily.append({
+            "date": day_str,
+            "requests": req_count,
+            "tokens": llm_tokens.get(day_str, 0),
+        })
+
+    return {
+        "start_date": parsed_start.strftime("%Y-%m-%d"),
+        "end_date": parsed_end.strftime("%Y-%m-%d"),
+        "total_queries": total_queries,
+        "daily": daily,
+    }
+
+
 def get_query_logs(
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
@@ -2173,6 +2286,7 @@ def get_admin_tenants(
 # These endpoints back Dashboard, Logs, Usage and Platform Admin; they are not
 # part of the retired visualization feature.
 core_router.add_api_route("/overview", get_analytics_overview, methods=["GET"], response_model=schemas.AnalyticsOverviewResponse)
+core_router.add_api_route("/overview/query-timeline", get_overview_query_timeline, methods=["GET"])
 core_router.add_api_route("/logs", get_query_logs, methods=["GET"], response_model=schemas.QueryLogsResponse)
 core_router.add_api_route("/logs/export", export_query_logs, methods=["GET"])
 core_router.add_api_route("/usage", get_tenant_usage, methods=["GET"], response_model=schemas.TenantUsageResponse)

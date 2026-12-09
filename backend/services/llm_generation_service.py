@@ -19,6 +19,9 @@ import random
 import asyncio
 import threading
 import logging
+import contextvars
+import re
+import uuid
 from dataclasses import dataclass
 from typing import List, Optional, Any, Dict, AsyncGenerator, Callable
 from dotenv import load_dotenv
@@ -41,11 +44,14 @@ logger = logging.getLogger("dataspeak.llm_generation")
 class LLMFailure(RuntimeError):
     """A safe, categorized LLM failure; provider details stay internal."""
 
-    def __init__(self, category: str, *, retryable: bool = False):
+    def __init__(self, category: str, *, retryable: bool = False, status_code: Optional[int] = None):
         if category not in {"Timeout", "Quota", "ProviderError", "InvalidResponse"}:
             raise ValueError("Unsupported LLM failure category")
         self.category = category
         self.retryable = retryable
+        # Upstream HTTP status (when known) so BYOK key health can tell a revoked
+        # key (401) from a rate limit (402/403/429). Never shown to end users.
+        self.status_code = status_code
         super().__init__(category)
 
 
@@ -515,6 +521,91 @@ def _openai_provider_config(
 
 # ── Unified Non-Blocking Async LLMGateway ────────────────────────────────────
 
+# ── AI Credentials (BYOK) routing & usage ─────────────────────────────────────
+
+async def _resolve_ai_credentials(tenant_id: Optional[int], user: Optional[Any], api_key: Optional[str]):
+    """Resolve (tenant_id, user_id, tenant_cfg, key_chain) for one generation.
+
+    An explicit ``api_key`` bypasses AI Credentials entirely. Otherwise the
+    organization/member come from the arguments or the request's LLM scope.
+    """
+    from services.tenant_llm_config_service import LLMKeyChain, get_tenant_llm_config, resolve_key_chain
+    from services.llm_scope import get_llm_scope
+
+    if api_key is not None:
+        return tenant_id, None, None, LLMKeyChain(keys=(), system_allowed=True)
+    scope = get_llm_scope()
+    user_id: Optional[int] = None
+    if tenant_id is None and scope is not None:
+        tenant_id = scope.tenant_id
+    if scope is not None and scope.tenant_id == tenant_id:
+        user_id = scope.user_id
+    if user_id is None and user is not None and getattr(user, "tenant_id", None) == tenant_id:
+        raw_id = getattr(user, "id", None)
+        user_id = raw_id if isinstance(raw_id, int) else None
+    if tenant_id is None:
+        return None, None, None, LLMKeyChain(keys=(), system_allowed=True)
+    tenant_cfg = await asyncio.to_thread(get_tenant_llm_config, tenant_id)
+    return tenant_id, user_id, tenant_cfg, resolve_key_chain(tenant_cfg, user_id)
+
+
+async def _record_ai_usage(
+    *, tenant_id, user_id, key_source, provider, credential_id, request_id, purpose, model,
+    started, prompt_tokens, text_out, err,
+) -> None:
+    if tenant_id is None:
+        return
+    from services.byok_service import record_usage
+
+    status_code = getattr(err, "status_code", None) if err is not None else None
+    await asyncio.to_thread(
+        record_usage,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        key_source=key_source,
+        provider=provider,
+        status="success" if text_out is not None else "failed",
+        feature=purpose,
+        request_id=request_id,
+        credential_id=credential_id,
+        requested_model=model,
+        http_status=status_code,
+        error_code=getattr(err, "category", None) if err is not None else None,
+        input_tokens=prompt_tokens,
+        output_tokens=max(1, len(text_out) // 4) if text_out else 0,
+        latency_ms=int((time.time() - started) * 1000),
+    )
+
+
+_STATUS_IN_MESSAGE = re.compile(r"\(([1-5]\d\d)\)|returned ([1-5]\d\d)")
+
+
+async def _record_stream_usage(
+    key_meta, cand_index, provider, tenant_id, user_id, purpose, model, started,
+    prompt_tokens, full_text, err,
+) -> None:
+    """Record one streamed candidate. ``err=None`` means it completed successfully."""
+    if tenant_id is None:
+        return
+    credential_id, key_source = key_meta.get(cand_index, (None, "system"))
+    failure: Optional[LLMFailure] = None
+    if err is not None:
+        status_code = getattr(err, "status_code", None)
+        if status_code is None:
+            # Stream errors are plain RuntimeErrors like "... throttled (429)".
+            match = _STATUS_IN_MESSAGE.search(str(err))
+            status_code = int(match.group(1) or match.group(2)) if match else None
+        category = "Quota" if status_code in QUOTA_STATUS_CODES else _classify_failure(err).category
+        failure = LLMFailure(category, status_code=status_code)
+    await _record_ai_usage(
+        tenant_id=tenant_id, user_id=user_id, key_source=key_source, provider=provider,
+        credential_id=credential_id, request_id=f"stream-{uuid.uuid4().hex}", purpose=purpose,
+        model=model, started=started, prompt_tokens=prompt_tokens,
+        text_out=None if failure is not None else (full_text or ""),
+        err=failure,
+    )
+
+
 class LLMGateway:
     """
     Unified Non-Blocking Async LLM Gateway with Multi-Key Harvesting,
@@ -736,7 +827,7 @@ class LLMGateway:
                                 tier=tier,
                             )
                             logger.warning("provider=gemini category=Quota duration_ms=%d", int(latency_ms))
-                            last_err = LLMFailure("Quota")
+                            last_err = LLMFailure("Quota", status_code=resp.status_code)
                             if resp.status_code == 429 and _is_truthy_env("GEMINI_SHARED_PROJECT_KEYS", False):
                                 for sibling_key in gemini_keys:
                                     _key_cooldowns[sibling_key] = cooldown_until
@@ -754,12 +845,12 @@ class LLMGateway:
                                 masked_key=masked,
                                 tier=tier,
                             )
-                            last_err = LLMFailure("ProviderError", retryable=resp.status_code >= 500)
+                            last_err = LLMFailure("ProviderError", retryable=resp.status_code >= 500, status_code=resp.status_code)
                             logger.warning("provider=gemini category=%s duration_ms=%d", last_err.category, int(latency_ms))
                             continue
 
                         else:
-                            last_err = LLMFailure("ProviderError")
+                            last_err = LLMFailure("ProviderError", status_code=resp.status_code)
                             break
 
                     except Exception as ex:
@@ -865,7 +956,7 @@ class LLMGateway:
                                 tier=tier,
                             )
                             logger.warning("provider=%s category=Quota duration_ms=%d", metric_prov, int(latency_ms))
-                            last_err = LLMFailure("Quota")
+                            last_err = LLMFailure("Quota", status_code=resp.status_code)
                             break
 
                         elif resp.status_code in RETRYABLE_STATUS_CODES or resp.status_code == 404:
@@ -878,7 +969,7 @@ class LLMGateway:
                                 error=f"Server status {resp.status_code}",
                                 masked_key=masked
                             )
-                            last_err = LLMFailure("ProviderError", retryable=resp.status_code >= 500)
+                            last_err = LLMFailure("ProviderError", retryable=resp.status_code >= 500, status_code=resp.status_code)
                             logger.warning("provider=%s category=%s status=%d duration_ms=%d", metric_prov, last_err.category, resp.status_code, int(latency_ms))
                             continue
 
@@ -892,7 +983,7 @@ class LLMGateway:
                                 error=f"HTTP {resp.status_code}",
                                 masked_key=masked
                             )
-                            last_err = LLMFailure("ProviderError")
+                            last_err = LLMFailure("ProviderError", status_code=resp.status_code)
                             break
 
                     except Exception as ex:
@@ -965,34 +1056,38 @@ class LLMGateway:
 
         prov = (provider or "auto").strip().lower()
 
-        tenant_cfg = None
-        if tenant_id is not None and api_key is None:
-            from services.tenant_llm_config_service import get_tenant_llm_config
-            tenant_cfg = await asyncio.to_thread(get_tenant_llm_config, tenant_id)
+        tenant_id, scope_user_id, tenant_cfg, chain = await _resolve_ai_credentials(tenant_id, user, api_key)
+        request_id = uuid.uuid4().hex
 
-        if tenant_cfg and tenant_cfg.providers:
-            for byok in tenant_cfg.providers:
-                if prov not in ("", "auto") and byok.provider != prov:
-                    continue
-                if byok.provider == "gemini":
-                    text_out, err = await self._generate_gemini(
-                        prompt, model or byok.model, temperature, byok.api_key, user,
-                        tenant_id, purpose, deadline, start_time, prompt_tokens_est,
-                    )
-                else:
-                    text_out, err = await self._generate_openai_compat(
-                        byok.provider, prompt, model or byok.model, temperature, byok.api_key, user,
-                        tenant_id, purpose, deadline, start_time, prompt_tokens_est,
-                        base_url_override=byok.base_url,
-                        metrics_provider=f"byok:{byok.provider}",
-                        follow_redirects=(byok.provider != "custom"),
-                    )
-                if text_out is not None:
-                    return text_out
-                if err is not None:
-                    last_err = err
-            if not tenant_cfg.byok_fallback_to_system:
-                raise last_err or LLMFailure("ProviderError")
+        for byok, key_source in chain.keys:
+            if prov not in ("", "auto") and byok.provider != prov:
+                continue
+            attempt_started = time.time()
+            if byok.provider == "gemini":
+                text_out, err = await self._generate_gemini(
+                    prompt, model or byok.model, temperature, byok.api_key, user,
+                    tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+                )
+            else:
+                text_out, err = await self._generate_openai_compat(
+                    byok.provider, prompt, model or byok.model, temperature, byok.api_key, user,
+                    tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+                    base_url_override=byok.base_url,
+                    metrics_provider=f"byok:{byok.provider}",
+                    follow_redirects=(byok.provider != "custom"),
+                )
+            await _record_ai_usage(
+                tenant_id=tenant_id, user_id=scope_user_id, key_source=key_source,
+                provider=byok.provider, credential_id=byok.id, request_id=request_id,
+                purpose=purpose, model=model or byok.model, started=attempt_started,
+                prompt_tokens=prompt_tokens_est, text_out=text_out, err=err,
+            )
+            if text_out is not None:
+                return text_out
+            if err is not None:
+                last_err = err
+        if not chain.system_allowed:
+            raise last_err or LLMFailure("ProviderError")
 
         effective_strict_privacy = _is_strict_privacy_enabled(
             strict_privacy,
@@ -1015,6 +1110,13 @@ class LLMGateway:
                     tenant_id, purpose, deadline, start_time, prompt_tokens_est,
                 )
             if text_out is not None:
+                if tenant_id is not None and api_key is None:
+                    await _record_ai_usage(
+                        tenant_id=tenant_id, user_id=scope_user_id, key_source="system",
+                        provider=current_provider, credential_id=None, request_id=request_id,
+                        purpose=purpose, model=model, started=start_time,
+                        prompt_tokens=prompt_tokens_est, text_out=text_out, err=None,
+                    )
                 return text_out
             if err is not None:
                 last_err = err
@@ -1064,34 +1166,32 @@ class LLMGateway:
         prov = (provider or "auto").strip().lower()
         tier = _resolve_tier(purpose)
 
-        tenant_cfg = None
-        if tenant_id is not None and api_key is None:
-            from services.tenant_llm_config_service import get_tenant_llm_config
-            tenant_cfg = await asyncio.to_thread(get_tenant_llm_config, tenant_id)
+        tenant_id, scope_user_id, tenant_cfg, chain = await _resolve_ai_credentials(tenant_id, user, api_key)
 
         effective_strict_privacy = _is_strict_privacy_enabled(
             strict_privacy,
             tenant_cfg.strict_privacy_mode if tenant_cfg else None,
         )
 
-        # Evaluate tenant BYOK chain first (in priority order) before system pool
+        # AI Credentials chain first (personal, then organization keys), then the system pool
         stream_candidates: List[tuple[str, Optional[str], Optional[str], Optional[str], bool]] = []
-        if tenant_cfg and tenant_cfg.providers:
-            for byok in tenant_cfg.providers:
-                if prov not in ("", "auto") and byok.provider != prov:
-                    continue
-                stream_candidates.append(
-                    (byok.provider, byok.api_key, byok.model or model, byok.base_url, True)
-                )
+        stream_key_meta: Dict[int, tuple[int, str]] = {}
+        for byok, key_source in chain.keys:
+            if prov not in ("", "auto") and byok.provider != prov:
+                continue
+            stream_key_meta[len(stream_candidates)] = (byok.id, key_source)
+            stream_candidates.append(
+                (byok.provider, byok.api_key, byok.model or model, byok.base_url, True)
+            )
 
-        if not (tenant_cfg and tenant_cfg.providers and not tenant_cfg.byok_fallback_to_system):
+        if chain.system_allowed:
             for sys_prov in _resolve_provider_order(
                 prov, purpose=purpose, strict_privacy=effective_strict_privacy
             ):
                 eff = api_key if prov in (sys_prov, "auto") else None
                 stream_candidates.append((sys_prov, eff, model, None, False))
 
-        for current_provider, effective_key, active_model, base_url_override, is_byok in stream_candidates:
+        for cand_index, (current_provider, effective_key, active_model, base_url_override, is_byok) in enumerate(stream_candidates):
             if time.monotonic() >= stream_deadline:
                 break
             metric_prov = f"byok:{current_provider}" if is_byok else current_provider
@@ -1171,6 +1271,10 @@ class LLMGateway:
                                             latency_ms=total_latency,
                                             status_code=200,
                                             masked_key=masked
+                                        )
+                                        await _record_stream_usage(
+                                            stream_key_meta, cand_index, current_provider, tenant_id, scope_user_id,
+                                            purpose, active_model, start_time, prompt_tokens_est, "".join(total_text_yielded), None,
                                         )
                                         return
 
@@ -1316,6 +1420,10 @@ class LLMGateway:
                                                 status_code=200,
                                                 masked_key=masked
                                             )
+                                            await _record_stream_usage(
+                                                stream_key_meta, cand_index, current_provider, tenant_id, scope_user_id,
+                                                purpose, active_model, start_time, prompt_tokens_est, "".join(total_text_yielded), None,
+                                            )
                                             return
 
                                         elif resp.status_code in QUOTA_STATUS_CODES:
@@ -1363,6 +1471,11 @@ class LLMGateway:
                                     if failure.category == "InvalidResponse":
                                         break
                                     continue
+            if is_byok:
+                await _record_stream_usage(
+                    stream_key_meta, cand_index, current_provider, tenant_id, scope_user_id,
+                    purpose, active_model, start_time, prompt_tokens_est, "", last_err,
+                )
 
         failure = _classify_failure(last_err) if last_err else LLMFailure("ProviderError")
         logger.error("provider=auto category=%s duration_ms=%d", failure.category, int((time.time() - start_time) * 1000))
@@ -1394,7 +1507,10 @@ class LLMGateway:
             import concurrent.futures
             pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
             try:
+                # Carry the request's LLM scope (organization/member) into the helper thread.
+                ctx = contextvars.copy_context()
                 future = pool.submit(
+                    ctx.run,
                     asyncio.run,
                     self.generate(
                         prompt=prompt,

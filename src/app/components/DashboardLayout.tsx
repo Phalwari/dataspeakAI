@@ -109,6 +109,12 @@ const navigationGroups: NavSection[] = [
     items: [
       { name: "Chatbot Widget", href: "/dashboard/chatbot", icon: MessageSquareCode },
       { name: "API Keys", href: "/dashboard/api-keys", icon: Key },
+      { name: "AI Credentials", href: "/dashboard/ai-credentials", icon: Sparkles },
+    ],
+  },
+  {
+    title: "System",
+    items: [
       { name: "Usage", href: "/dashboard/usage", icon: Activity },
       { name: "Logs", href: "/dashboard/logs", icon: FileText },
       { name: "Identity & Audit", href: "/dashboard/enterprise-identity", icon: KeyRound },
@@ -631,7 +637,7 @@ export function DashboardLayout() {
 
         {/* Page Content */}
         <main
-          className={`flex-1 min-h-0 bg-background ${
+          className={`premium-dashboard premium-page flex-1 min-h-0 bg-background ${
             isChatRoute ? "overflow-hidden p-0" : "overflow-auto p-3 sm:p-6"
           }`}
         >

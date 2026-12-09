@@ -17,6 +17,7 @@ import json
 import logging
 import threading
 from typing import AsyncGenerator, Optional, List, Dict, Any, Callable
+from services.llm_scope import set_llm_scope
 from starlette.requests import Request
 from services.widget_rate_limiter import widget_limiter
 
@@ -41,6 +42,7 @@ async def stream_chat_response(
     on_abort: Optional[Callable[[str], Any]] = None,
     provider: str = "auto",
     model: Optional[str] = None,
+    user_id: Optional[int] = None,
 ) -> AsyncGenerator[str, None]:
     """
     Yields real-time Server-Sent Events (SSE) lines from the LLM token stream.
@@ -52,6 +54,8 @@ async def stream_chat_response(
     if gateway is None:
         from services.llm_generation_service import llm_gateway
         gateway = llm_gateway
+    # AI Credentials: streams run outside the handler's context, so bind the scope here.
+    set_llm_scope(tenant_id, user_id)
 
     collected_tokens = []
     completed_normally = False
@@ -392,6 +396,8 @@ async def stream_hybrid_agent_response(
     if orchestrator is None:
         from services.hybrid_agent_service import HybridAgentOrchestrator
         orchestrator = HybridAgentOrchestrator()
+    hybrid_user_id = getattr(current_user, "id", None)
+    set_llm_scope(tenant_id, hybrid_user_id if isinstance(hybrid_user_id, int) else None)
 
     step_queue: asyncio.Queue = asyncio.Queue()
     loop = asyncio.get_running_loop()
@@ -543,6 +549,7 @@ async def stream_hybrid_agent_response(
         message_id=message_id,
         static_fallback=static_fallback,
         stream_lease_id=stream_lease_id,
+        user_id=hybrid_user_id if isinstance(hybrid_user_id, int) else None,
         on_abort=on_abort,
         provider=provider,
         model=model,

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Text, Float, JSON, Index, UniqueConstraint, text
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Text, Float, JSON, Index, UniqueConstraint, text, false
 from sqlalchemy.orm import relationship
 from database import Base
 from datetime import datetime, timezone
@@ -50,6 +50,9 @@ class TenantSettings(Base):
     branding_logo_url = Column(String(500), nullable=True)
     strict_privacy_mode = Column(Boolean, default=False, nullable=False)
     byok_fallback_to_system = Column(Boolean, default=False, nullable=False)
+    # Which keys power this organization's AI: "system" (platform-managed, default)
+    # or "own" (the organization's BYOK keys in tenant_llm_providers with user_id NULL).
+    llm_key_mode = Column(String(20), default="system", nullable=False, server_default="system")
     created_at = Column(DateTime, default=utc_now)
 
     tenant = relationship("Tenant", back_populates="settings")
@@ -67,11 +70,50 @@ class TenantLLMProvider(Base):
     base_url = Column(String(500), nullable=True)
     model = Column(String(150), nullable=True)
     priority = Column(Integer, default=1, nullable=False)
-    is_enabled = Column(Boolean, default=True, nullable=False)
+    is_enabled = Column(Boolean, default=True, nullable=False)  # False = paused
+    # NULL = organization key; set = a member's personal key (used only for that member).
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    status = Column(String(20), default="active", nullable=False, server_default="active")  # active | invalid
+    is_default = Column(Boolean, default=False, nullable=False, server_default=false())
+    fingerprint = Column(String(64), nullable=True, index=True)
+    suffix = Column(String(8), nullable=True)
+    last_validated_at = Column(DateTime, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+    cooldown_until = Column(DateTime, nullable=True)
+    last_error = Column(String(300), nullable=True)
     created_at = Column(DateTime, default=utc_now)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     tenant = relationship("Tenant", back_populates="llm_providers")
+
+
+class LlmRequestUsage(Base):
+    """Append-only record of one LLM provider attempt. Never stores prompts, answers or secrets."""
+    __tablename__ = "llm_request_usage"
+    __table_args__ = (
+        Index("ix_llm_usage_tenant_created", "tenant_id", "created_at"),
+        Index("ix_llm_usage_user_created", "user_id", "created_at"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    request_id = Column(String(64), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    credential_id = Column(Integer, ForeignKey("tenant_llm_providers.id", ondelete="SET NULL"), nullable=True, index=True)
+    credential_label = Column(String(100), nullable=True)
+    credential_suffix = Column(String(8), nullable=True)
+    key_source = Column(String(20), nullable=False, default="system")  # system | organization | personal
+    provider = Column(String(50), nullable=False)
+    feature = Column(String(100), nullable=False, default="general")
+    requested_model = Column(String(150), nullable=True)
+    status = Column(String(20), nullable=False, default="success")  # success | failed
+    http_status = Column(Integer, nullable=True)
+    error_code = Column(String(50), nullable=True)
+    input_tokens = Column(Integer, nullable=False, default=0)
+    output_tokens = Column(Integer, nullable=False, default=0)
+    total_tokens = Column(Integer, nullable=False, default=0)
+    latency_ms = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime, default=utc_now, nullable=False, index=True)
 
 class User(Base):
     __tablename__ = "users"
@@ -82,6 +124,8 @@ class User(Base):
     full_name = Column(String)
     role = Column(String, default="Admin") # Admin, Business Owner, Developer
     is_platform_admin = Column(Boolean, default=False, nullable=False)
+    # Personal AI key choice: "inherit" (follow the organization, default) or "own" (use my BYOK keys first).
+    llm_key_mode = Column(String(20), default="inherit", nullable=False, server_default="inherit")
     token_version = Column(Integer, default=1, nullable=False)
     is_active = Column(Boolean, default=True)
     is_verified = Column(Boolean, default=False)

@@ -29,7 +29,8 @@ from auth import create_access_token
 from dependencies import assert_tenant_active, get_authenticated_api_key, get_current_user
 
 BACKEND_DIR = Path(__file__).parent.parent / "backend"
-HEAD_REVISION = "024_platform_governance_and_knowledge_gaps"
+FE0_REVISION = "024_platform_governance_and_knowledge_gaps"
+FE0_PARENT_REVISION = "023_tenant_llm_byok_and_privacy"
 
 
 def _suspend(db, tenant, reason="Abuse investigation"):
@@ -70,8 +71,11 @@ def test_fe0_single_alembic_head_is_024():
 
     cfg = Config(str(BACKEND_DIR / "alembic.ini"))
     cfg.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
-    heads = ScriptDirectory.from_config(cfg).get_heads()
-    assert heads == [HEAD_REVISION]
+    script = ScriptDirectory.from_config(cfg)
+    heads = script.get_heads()
+    # Later phases add revisions on top; FE-0's 024 must stay on the single linear chain.
+    assert len(heads) == 1
+    assert FE0_REVISION in {rev.revision for rev in script.walk_revisions("base", heads[0])}
 
 
 def test_fe0_migration_024_upgrade_downgrade_roundtrip(tmp_path):
@@ -92,7 +96,7 @@ def test_fe0_migration_024_upgrade_downgrade_roundtrip(tmp_path):
     forbidden = {"message", "content", "query", "sql", "sql_query", "rows", "result", "api_key", "api_key_encrypted", "secret"}
     assert not (audit_cols & forbidden)
 
-    down = _alembic("downgrade", "-1", db_url=db_url)
+    down = _alembic("downgrade", FE0_PARENT_REVISION, db_url=db_url)
     assert down.returncode == 0, down.stderr
     engine = create_engine(db_url)
     insp = inspect(engine)
