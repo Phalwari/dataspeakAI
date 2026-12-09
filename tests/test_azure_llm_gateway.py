@@ -1,0 +1,227 @@
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
+import pytest
+
+BACKEND_DIR = Path(__file__).resolve().parent.parent / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+import services.llm_generation_service as llm_svc  # noqa: E402
+from services.llm_generation_service import LLMFailure, LLMGateway  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _clean_gateway_state(monkeypatch):
+    llm_svc._key_cooldowns.clear()
+    llm_svc._provider_counters.clear()
+    for var in (
+        "AZURE_OPENAI_ENDPOINT",
+        "AZURE_OPENAI_API_KEY",
+        "AZURE_OPENAI_API_KEYS",
+        "AZURE_OPENAI_DEPLOYMENT",
+        "AZURE_OPENAI_FAST_DEPLOYMENT",
+        "AZURE_OPENAI_VISION_DEPLOYMENT",
+        "AZURE_OPENAI_API_VERSION",
+        "LLM_PROVIDER_ORDER",
+        "LLM_FAST_PROVIDER_ORDER",
+        "VISION_PROVIDER_ORDER",
+        "GEMINI_API_KEY",
+        "GEMINI_API_KEYS",
+        "GEMINI_SHARED_PROJECT_KEYS",
+        "GROQ_API_KEY",
+        "GROQ_API_KEYS",
+        "OLLAMA_ENABLED",
+        "LLM_GENERATE_DEADLINE_SECONDS",
+    ):
+        monkeypatch.delenv(var, raising=False)
+    yield
+    llm_svc._key_cooldowns.clear()
+    llm_svc._provider_counters.clear()
+
+
+def test_build_azure_chat_url_classic_and_foundry_variants():
+    from services.llm_generation_service import _build_azure_chat_url
+
+    url1, send_model1 = _build_azure_chat_url(
+        "https://my-res.openai.azure.com/", "gpt-4o-mini", "2024-10-21"
+    )
+    assert (
+        url1
+        == "https://my-res.openai.azure.com/openai/deployments/gpt-4o-mini/chat/completions?api-version=2024-10-21"
+    )
+    assert send_model1 is False
+
+    url2, send_model2 = _build_azure_chat_url(
+        "https://my-res.cognitiveservices.azure.com", "gpt-4o", "2024-10-21"
+    )
+    assert (
+        url2
+        == "https://my-res.cognitiveservices.azure.com/openai/deployments/gpt-4o/chat/completions?api-version=2024-10-21"
+    )
+    assert send_model2 is False
+
+    url3, send_model3 = _build_azure_chat_url(
+        "https://my-foundry.services.ai.azure.com/models/", "gpt-4.1-mini", "2024-05-01-preview"
+    )
+    assert (
+        url3
+        == "https://my-foundry.services.ai.azure.com/models/chat/completions?api-version=2024-05-01-preview"
+    )
+    assert send_model3 is True
+
+    full_url = "https://my-res.openai.azure.com/openai/deployments/custom/chat/completions?api-version=2024-10-21"
+    url4, send_model4 = _build_azure_chat_url(full_url, "ignored", "2024-10-21")
+    assert url4 == full_url
+    assert send_model4 is False
+
+
+def test_azure_tier1_generation_and_429_failover_to_groq(monkeypatch):
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://ds-foundry.services.ai.azure.com/models")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "az-key-1")
+    monkeypatch.setenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4.1")
+    monkeypatch.setenv("AZURE_OPENAI_FAST_DEPLOYMENT", "gpt-4.1-mini")
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test_1")
+
+    gw = LLMGateway(request_timeout=5.0)
+    calls = []
+
+    async def fake_post(self, url, json=None, headers=None, timeout=None):
+        calls.append((url, json, headers))
+        if "azure.com" in url:
+            if len(calls) == 1:
+                return httpx.Response(
+                    200,
+                    json={
+                        "choices": [{"message": {"content": "Azure OK"}}],
+                        "usage": {"prompt_tokens": 17, "completion_tokens": 9},
+                    },
+                    request=httpx.Request("POST", url),
+                )
+            return httpx.Response(429, json={"error": "rate_limit"}, request=httpx.Request("POST", url))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": "Groq failover OK"}}],
+                "usage": {"prompt_tokens": 11, "completion_tokens": 5},
+            },
+            request=httpx.Request("POST", url),
+        )
+
+    recorded_usage = []
+    monkeypatch.setattr(
+        "services.llm_metrics.llm_metrics.record_request",
+        lambda **kw: recorded_usage.append(kw),
+    )
+
+    with patch.object(httpx.AsyncClient, "post", new=fake_post):
+        out1 = asyncio.run(gw.generate("Hello", purpose="widget_chat"))
+        assert out1 == "Azure OK"
+        assert calls[0][2]["api-key"] == "az-key-1"
+        assert calls[0][1]["model"] == "gpt-4.1-mini"
+        assert recorded_usage[-1]["provider"] == "azure"
+        assert recorded_usage[-1]["prompt_tokens"] == 17
+        assert recorded_usage[-1]["completion_tokens"] == 9
+
+        # Second call hits 429 on Azure -> instant cooldown -> fails over to Groq
+        out2 = asyncio.run(gw.generate("Hello again", purpose="nl_to_sql"))
+        assert out2 == "Groq failover OK"
+        assert "groq.com" in calls[-1][0]
+
+
+def test_azure_skipped_zero_overhead_when_unconfigured(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_only")
+    gw = LLMGateway(request_timeout=5.0)
+    called_urls = []
+
+    async def fake_post(self, url, json=None, headers=None, timeout=None):
+        called_urls.append(url)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Groq direct"}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    with patch.object(httpx.AsyncClient, "post", new=fake_post):
+        out = asyncio.run(gw.generate("Ping"))
+        assert out == "Groq direct"
+        assert len(called_urls) == 1
+        assert "groq.com" in called_urls[0]
+
+
+def test_azure_multimodal_vision_payload(monkeypatch):
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://ds-res.openai.azure.com")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "az-vis-1")
+    monkeypatch.setenv("AZURE_OPENAI_VISION_DEPLOYMENT", "gpt-4o")
+    monkeypatch.setenv("VISION_PROVIDER_ORDER", "azure,groq")
+
+    captured = {}
+
+    def fake_post(url, json=None, headers=None, timeout=None):
+        captured["url"] = url
+        captured["json"] = json
+        captured["headers"] = headers
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": "Chart shows +18% revenue"}}]},
+            request=httpx.Request("POST", url),
+        )
+
+    with patch("httpx.post", side_effect=fake_post):
+        res = llm_svc.generate_multimodal_vision("Describe chart", ["ZmFrZQ=="])
+        assert res == "Chart shows +18% revenue"
+        assert "/openai/deployments/gpt-4o/chat/completions" in captured["url"]
+        assert captured["headers"]["api-key"] == "az-vis-1"
+        parts = captured["json"]["messages"][0]["content"]
+        assert parts[1]["type"] == "image_url"
+        assert parts[1]["image_url"]["url"] == "data:image/png;base64,ZmFrZQ=="
+
+
+def test_gateway_cleanup_gemini_dead_ids_shared_keys_groq_order_ollama_gate_and_deadline(monkeypatch):
+    assert "gemini-3.5-flash" not in llm_svc.GEMINI_MODELS
+    assert "gemini-3.6-flash" not in llm_svc.GEMINI_MODELS
+    assert "gemini-3.5-flash" not in llm_svc.GEMINI_FAST_MODELS
+    assert llm_svc.GROQ_MODELS[0] == "llama-3.3-70b-versatile"
+    assert llm_svc.DEFAULT_PROVIDER_ORDER[0] == "azure"
+    assert llm_svc.DEFAULT_FAST_PROVIDER_ORDER[0] == "azure"
+
+    # Shared-project Gemini keys default to true -> 429 on key1 cools down key2 immediately
+    monkeypatch.setenv("GEMINI_API_KEYS", "gem-key-1,gem-key-2")
+    monkeypatch.setenv("LLM_PROVIDER_ORDER", "gemini")
+    gemini_calls = []
+
+    async def fake_gemini_429(self, url, json=None, headers=None, timeout=None):
+        gemini_calls.append(url)
+        return httpx.Response(429, json={"error": "quota"}, request=httpx.Request("POST", url))
+
+    gw = LLMGateway(request_timeout=2.0)
+    with patch.object(httpx.AsyncClient, "post", new=fake_gemini_429):
+        with pytest.raises(LLMFailure):
+            asyncio.run(gw.generate("test"))
+    # Only key1 should be tried (across valid GEMINI_MODELS), never key2
+    assert all("gem-key-2" not in u for u in gemini_calls)
+
+    # OLLAMA_ENABLED=false by default -> never probes localhost:11434
+    with patch("httpx.post") as mock_ollama_post:
+        with pytest.raises(LLMFailure):
+            llm_svc.generate_with_ollama("hello")
+        mock_ollama_post.assert_not_called()
+
+    # generate() enforces default 15s deadline when caller passes deadline=None
+    observed_deadlines = []
+
+    async def capture_deadline(self, provider_name, prompt, model, temperature, api_key, user, tenant_id, purpose, deadline, *args, **kwargs):
+        observed_deadlines.append(deadline)
+        return "ok", None
+
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_1")
+    monkeypatch.setenv("LLM_PROVIDER_ORDER", "groq")
+    with patch.object(LLMGateway, "_generate_openai_compat", new=capture_deadline):
+        out = asyncio.run(gw.generate("deadline test"))
+        assert out == "ok"
+        assert observed_deadlines[0] is not None

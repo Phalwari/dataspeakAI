@@ -216,14 +216,11 @@ def _mask_key(key: str) -> str:
 
 GEMINI_MODELS = [
     "gemini-flash-latest",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash",
     "gemini-flash-lite-latest",
 ]
 
 GEMINI_FAST_MODELS = [
     "gemini-flash-lite-latest",
-    "gemini-3.5-flash",
 ]
 
 
@@ -243,8 +240,8 @@ def _byok_model_budget() -> float:
     return _configured_seconds("LLM_BYOK_MODEL_BUDGET_SECONDS", 25.0)
 
 GROQ_MODELS = [
-    "openai/gpt-oss-120b",
     "llama-3.3-70b-versatile",
+    "openai/gpt-oss-120b",
     "openai/gpt-oss-20b",
     "llama-3.1-8b-instant",
 ]
@@ -351,6 +348,15 @@ OPENAI_COMPAT_PROVIDERS: Dict[str, ProviderSpec] = {
         trains_on_free_tier=True,
     ),
     # BYOK-only OpenAI-compatible specs (excluded from DEFAULT_PROVIDER_ORDER)
+    "azure": ProviderSpec(
+        name="azure",
+        base_url_template="",
+        env_key_prefixes=("AZURE_OPENAI_API_KEY",),
+        env_model_var="AZURE_OPENAI_DEPLOYMENT",
+        default_models=("gpt-4o", "gpt-4.1"),
+        fast_models=("gpt-4o-mini", "gpt-4.1-mini"),
+        trains_on_free_tier=False,
+    ),
     "openai": ProviderSpec(
         name="openai",
         base_url_template="https://api.openai.com/v1/chat/completions",
@@ -371,9 +377,9 @@ OPENAI_COMPAT_PROVIDERS: Dict[str, ProviderSpec] = {
     ),
 }
 
-DEFAULT_PROVIDER_ORDER = ("gemini", "groq", "cloudflare", "openrouter", "sambanova", "mistral")
-DEFAULT_FAST_PROVIDER_ORDER = ("groq", "cloudflare", "gemini", "sambanova", "openrouter", "mistral")
-VISION_PROVIDERS = ("gemini", "groq", "openrouter")
+DEFAULT_PROVIDER_ORDER = ("azure", "gemini", "groq", "cloudflare", "openrouter", "sambanova", "mistral")
+DEFAULT_FAST_PROVIDER_ORDER = ("azure", "groq", "cloudflare", "gemini", "sambanova", "openrouter", "mistral")
+VISION_PROVIDERS = ("azure", "gemini", "groq", "openrouter")
 TRAINING_FREE_TIER_PROVIDERS = frozenset(
     {"gemini"} | {name for name, spec in OPENAI_COMPAT_PROVIDERS.items() if spec.trains_on_free_tier}
 )
@@ -506,12 +512,48 @@ def _resolve_vision_provider_order(
     ]
 
 
+def _build_azure_chat_url(
+    endpoint: str,
+    deployment: str,
+    api_version: str = "2024-10-21",
+) -> tuple[str, bool]:
+    """Build Azure OpenAI or Azure AI Foundry chat completions URL.
+
+    Returns ``(url, send_model_in_body)``.
+    """
+    base = (endpoint or "").strip().rstrip("/")
+    if not base:
+        raise ValueError("Missing required AZURE_OPENAI_ENDPOINT for azure")
+    ver = (api_version or os.getenv("AZURE_OPENAI_API_VERSION") or "2024-10-21").strip()
+    lower = base.lower()
+    if "/chat/completions" in lower:
+        sep = "&" if "?" in base else "?"
+        url = base if "api-version=" in lower else f"{base}{sep}api-version={ver}"
+        return url, ("/openai/deployments/" not in lower)
+    if ".services.ai.azure.com" in lower:
+        if lower.endswith("/models"):
+            return f"{base}/chat/completions?api-version={ver}", True
+        return f"{base}/models/chat/completions?api-version={ver}", True
+    return f"{base}/openai/deployments/{deployment}/chat/completions?api-version={ver}", False
+
+
 def _openai_provider_config(
     provider_name: str,
     key: str,
     base_url_override: Optional[str] = None,
+    model: Optional[str] = None,
 ) -> tuple[str, Dict[str, str]]:
     """Build endpoint URL and auth headers for OpenAI-compatible providers."""
+    if provider_name == "azure":
+        endpoint = (base_url_override or os.getenv("AZURE_OPENAI_ENDPOINT") or "").strip()
+        deployment = (model or os.getenv("AZURE_OPENAI_DEPLOYMENT") or "gpt-4o-mini").strip()
+        api_version = (os.getenv("AZURE_OPENAI_API_VERSION") or "2024-10-21").strip()
+        url, _ = _build_azure_chat_url(endpoint, deployment, api_version)
+        return url, {
+            "api-key": key,
+            "Content-Type": "application/json",
+        }
+
     spec = OPENAI_COMPAT_PROVIDERS.get(provider_name)
     if base_url_override:
         url = base_url_override
@@ -685,6 +727,10 @@ class LLMGateway:
         if spec is None:
             return [], []
 
+        if provider_name == "azure" and not api_key and not (os.getenv("AZURE_OPENAI_ENDPOINT") or "").strip():
+            logger.debug("Skipping provider=azure because AZURE_OPENAI_ENDPOINT is unset")
+            return [], []
+
         if spec.requires_account_id_env and not (os.getenv(spec.requires_account_id_env) or "").strip():
             logger.debug("Skipping provider=%s because %s is unset", provider_name, spec.requires_account_id_env)
             return [], []
@@ -702,7 +748,10 @@ class LLMGateway:
             ordered_keys = _get_active_ordered_keys(harvested, provider_name)
 
         if tier == "fast_lightweight":
-            env_model = os.getenv(f"{provider_name.upper()}_FAST_MODEL") or os.getenv(spec.env_model_var)
+            if provider_name == "azure":
+                env_model = os.getenv("AZURE_OPENAI_FAST_DEPLOYMENT") or os.getenv(spec.env_model_var)
+            else:
+                env_model = os.getenv(f"{provider_name.upper()}_FAST_MODEL") or os.getenv(spec.env_model_var)
             base_models = list(spec.fast_models)
         else:
             env_model = os.getenv(spec.env_model_var)
@@ -741,8 +790,9 @@ class LLMGateway:
         provider_name: str,
         key: str,
         base_url_override: Optional[str] = None,
+        model: Optional[str] = None,
     ) -> tuple[str, Dict[str, str]]:
-        return _openai_provider_config(provider_name, key, base_url_override=base_url_override)
+        return _openai_provider_config(provider_name, key, base_url_override=base_url_override, model=model)
 
     def _resolve_candidates(
         self,
@@ -862,7 +912,7 @@ class LLMGateway:
                             )
                             logger.warning("provider=gemini category=Quota duration_ms=%d", int(latency_ms))
                             last_err = LLMFailure("Quota", status_code=resp.status_code)
-                            if resp.status_code == 429 and _is_truthy_env("GEMINI_SHARED_PROJECT_KEYS", False):
+                            if resp.status_code == 429 and _is_truthy_env("GEMINI_SHARED_PROJECT_KEYS", True):
                                 for sibling_key in gemini_keys:
                                     _key_cooldowns[sibling_key] = cooldown_until
                                 provider_timed_out = True
@@ -951,11 +1001,29 @@ class LLMGateway:
 
                 for m in models:
                     request_timeout = _remaining(deadline, self.request_timeout)
-                    payload = {
-                        "model": m,
-                        "messages": [{"role": "user", "content": prompt}],
-                        "temperature": temperature,
-                    }
+                    if provider_name == "azure":
+                        try:
+                            url, send_model = _build_azure_chat_url(
+                                base_url_override or os.getenv("AZURE_OPENAI_ENDPOINT") or "",
+                                m,
+                                os.getenv("AZURE_OPENAI_API_VERSION") or "2024-10-21",
+                            )
+                            headers = {"api-key": key, "Content-Type": "application/json"}
+                        except ValueError as cfg_err:
+                            logger.warning("provider=%s config_error=%s", metric_prov, cfg_err)
+                            return None, None
+                        payload: Dict[str, Any] = {
+                            "messages": [{"role": "user", "content": prompt}],
+                            "temperature": temperature,
+                        }
+                        if send_model:
+                            payload["model"] = m
+                    else:
+                        payload = {
+                            "model": m,
+                            "messages": [{"role": "user", "content": prompt}],
+                            "temperature": temperature,
+                        }
                     try:
                         resp = await client.post(url, json=payload, headers=headers, timeout=request_timeout)
                         latency_ms = (time.time() - start_time) * 1000
@@ -963,14 +1031,19 @@ class LLMGateway:
                         if resp.status_code == 200:
                             _key_cooldowns.pop(key, None)
                             text_out = _provider_text(resp, provider_name)
-
-                            comp_tokens_est = max(1, len(text_out) // 4)
+                            try:
+                                resp_json = resp.json()
+                                usage_obj = resp_json.get("usage") if isinstance(resp_json, dict) else None
+                            except Exception:
+                                usage_obj = None
+                            real_prompt = int(usage_obj.get("prompt_tokens") or prompt_tokens_est) if isinstance(usage_obj, dict) else prompt_tokens_est
+                            comp_tokens_est = int(usage_obj.get("completion_tokens") or max(1, len(text_out) // 4)) if isinstance(usage_obj, dict) else max(1, len(text_out) // 4)
                             llm_metrics.record_request(
                                 provider=metric_prov,
                                 model=m,
                                 tenant_id=tenant_id,
                                 purpose=purpose,
-                                prompt_tokens=prompt_tokens_est,
+                                prompt_tokens=real_prompt,
                                 completion_tokens=comp_tokens_est,
                                 latency_ms=latency_ms,
                                 status_code=200,
@@ -1051,6 +1124,8 @@ class LLMGateway:
     ) -> str:
         """Execute a single BYOK provider request (used for runtime BYOK and /test probe)."""
         start_time = time.time()
+        if deadline is None:
+            deadline = time.monotonic() + _configured_seconds("LLM_GENERATE_DEADLINE_SECONDS", 15.0)
         prompt_tokens_est = max(1, len(prompt) // 4)
         prov = (provider or "").strip().lower()
         if prov == "gemini":
@@ -1089,6 +1164,8 @@ class LLMGateway:
         and configurable provider failover.
         """
         start_time = time.time()
+        if deadline is None:
+            deadline = time.monotonic() + _configured_seconds("LLM_GENERATE_DEADLINE_SECONDS", 15.0)
         prompt_tokens_est = max(1, len(prompt) // 4)
         last_err: Optional[LLMFailure] = None
 
@@ -1343,7 +1420,7 @@ class LLMGateway:
                                         )
                                         logger.warning("provider=gemini category=Quota duration_ms=%d", int((time.time() - start_time) * 1000))
                                         last_err = RuntimeError(f"Gemini key {masked} throttled ({resp.status_code})")
-                                        if resp.status_code == 429 and _is_truthy_env("GEMINI_SHARED_PROJECT_KEYS", False):
+                                        if resp.status_code == 429 and _is_truthy_env("GEMINI_SHARED_PROJECT_KEYS", True):
                                             for sibling_key in gemini_keys:
                                                 _key_cooldowns[sibling_key] = cooldown_until
                                             provider_timed_out = True
@@ -1416,12 +1493,31 @@ class LLMGateway:
                                 remaining = stream_deadline - time.monotonic()
                                 if remaining <= 0:
                                     break
-                                payload = {
-                                    "model": m,
-                                    "messages": [{"role": "user", "content": prompt}],
-                                    "temperature": temperature,
-                                    "stream": True,
-                                }
+                                if current_provider == "azure":
+                                    try:
+                                        url, send_model = _build_azure_chat_url(
+                                            base_url_override or os.getenv("AZURE_OPENAI_ENDPOINT") or "",
+                                            m,
+                                            os.getenv("AZURE_OPENAI_API_VERSION") or "2024-10-21",
+                                        )
+                                        headers = {"api-key": key, "Content-Type": "application/json"}
+                                    except ValueError as cfg_err:
+                                        logger.warning("provider=%s config_error=%s", metric_prov, cfg_err)
+                                        break
+                                    payload = {
+                                        "messages": [{"role": "user", "content": prompt}],
+                                        "temperature": temperature,
+                                        "stream": True,
+                                    }
+                                    if send_model:
+                                        payload["model"] = m
+                                else:
+                                    payload = {
+                                        "model": m,
+                                        "messages": [{"role": "user", "content": prompt}],
+                                        "temperature": temperature,
+                                        "stream": True,
+                                    }
                                 try:
                                     async with client.stream(
                                         "POST", url, json=payload, headers=headers,
@@ -1647,7 +1743,9 @@ def generate_with_ollama(
     temperature: float = 0.2,
     timeout: float = 60.0,
 ) -> str:
-    """Local Ollama endpoint fallback."""
+    """Local Ollama endpoint fallback (strictly gated behind OLLAMA_ENABLED=true)."""
+    if not _is_truthy_env("OLLAMA_ENABLED", False):
+        raise LLMFailure("ProviderError")
     ollama_host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
     url = f"{ollama_host}/api/generate"
     payload = {
@@ -1737,9 +1835,14 @@ def generate_multimodal_with_gemini(
 
 
 def has_any_vision_key(gemini_api_key: Optional[str] = None) -> bool:
-    """Return True if any Gemini, Groq, or OpenRouter API key is configured for vision."""
+    """Return True if any Azure, Gemini, Groq, or OpenRouter API key is configured for vision."""
+    has_azure = bool(
+        (os.getenv("AZURE_OPENAI_ENDPOINT") or "").strip()
+        and _get_keys_for_prefixes(("AZURE_OPENAI_API_KEY",))
+    )
     return bool(
-        _extract_keys(gemini_api_key)
+        has_azure
+        or _extract_keys(gemini_api_key)
         or _get_all_gemini_keys()
         or _get_all_groq_keys()
         or _get_all_openrouter_keys()
@@ -1755,9 +1858,16 @@ def _generate_multimodal_openai_compat(
     deadline: Optional[float] = None,
     req_timeout: float = 15.0,
 ) -> str:
-    """Send multimodal text + Base64 PNG images to Groq or OpenRouter with multi-key failover."""
+    """Send multimodal text + Base64 PNG images to Azure, Groq, or OpenRouter with multi-key failover."""
     keys: List[str] = []
-    if provider_name == "openrouter":
+    if provider_name == "azure":
+        keys.extend(_get_keys_for_prefixes(("AZURE_OPENAI_API_KEY",)))
+        vision_model = (
+            os.getenv("AZURE_OPENAI_VISION_DEPLOYMENT")
+            or os.getenv("AZURE_OPENAI_DEPLOYMENT")
+            or "gpt-4o"
+        )
+    elif provider_name == "openrouter":
         if user and getattr(user, "openrouter_api_key", None):
             keys.extend(_extract_keys(user.openrouter_api_key))
         keys.extend(_get_all_openrouter_keys())
@@ -1788,7 +1898,7 @@ def _generate_multimodal_openai_compat(
 
     last_err: Optional[Exception] = None
     for key in ordered_keys:
-        url, headers = _openai_provider_config(provider_name, key)
+        url, headers = _openai_provider_config(provider_name, key, model=vision_model)
         try:
             resp = httpx.post(
                 url,
@@ -1869,7 +1979,7 @@ def generate_multimodal_vision(
                     user=user,
                     deadline=provider_deadline,
                 )
-            elif prov in {"groq", "openrouter"}:
+            elif prov in {"azure", "groq", "openrouter"}:
                 out = _generate_multimodal_openai_compat(
                     prov,
                     prompt,
