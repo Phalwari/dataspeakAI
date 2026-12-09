@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "react-router";
-import { Github } from "lucide-react";
+import { GithubIcon } from "../components/icons/GithubIcon";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
@@ -90,7 +90,7 @@ export function SignupPage() {
         disabled={isLoading}
         type="button"
       >
-        <Github className="w-4 h-4" />
+        <GithubIcon className="w-4 h-4" />
         Sign up with GitHub
       </Button>
 

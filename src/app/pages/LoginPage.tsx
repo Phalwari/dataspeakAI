@@ -1,6 +1,6 @@
 import { Link, useNavigate } from "react-router";
+import { GithubIcon } from "../components/icons/GithubIcon";
 import {
-  Github,
   ShieldCheck,
   KeyRound,
   ChevronDown,
@@ -374,7 +374,7 @@ export function LoginPage() {
         onClick={handleGithubLogin}
         disabled={isLoading}
       >
-        <Github className="w-4 h-4" />
+        <GithubIcon className="w-4 h-4" />
         Sign in with GitHub
       </Button>
 

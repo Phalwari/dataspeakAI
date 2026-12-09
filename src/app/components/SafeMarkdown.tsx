@@ -260,7 +260,7 @@ export function SafeMarkdown({ content, className = "", onCitationClick }: SafeM
         5: "font-semibold text-gray-800 text-[11px] mt-2 mb-1",
         6: "font-medium text-gray-700 text-[11px] mt-2 mb-0.5"
       };
-      const Tag = (`h${Math.min(level + 1, 6)}`) as keyof JSX.IntrinsicElements;
+      const Tag = (`h${Math.min(level + 1, 6)}`) as `h${1 | 2 | 3 | 4 | 5 | 6}`;
       elements.push(
         <Tag key={`h-${i}`} className={headingClasses[level] || headingClasses[4]}>
           {formatInlineText(title, onCitationClick)}
