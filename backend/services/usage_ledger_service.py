@@ -236,6 +236,37 @@ def enforce_database_override(db: Session, tenant_id: int) -> None:
         )
 
 
+def check_voice_minutes_quota(db: Session, tenant_id: int, now: Optional[datetime] = None) -> None:
+    """Raise ``QuotaExceededError`` when a tenant with ``monthly_voice_minutes_limit`` hits its voice cap."""
+    override = get_quota_override(db, tenant_id)
+    if override is None or override.monthly_voice_minutes_limit is None:
+        return
+    limit = int(override.monthly_voice_minutes_limit)
+    period = current_billing_period(now)
+    used = int(
+        db.query(func.coalesce(func.sum(models.UsageLedgerEntry.billable_units), 0))
+        .filter(
+            models.UsageLedgerEntry.tenant_id == tenant_id,
+            models.UsageLedgerEntry.billing_period == period,
+            models.UsageLedgerEntry.feature == "voice_call",
+        )
+        .scalar()
+        or 0
+    )
+    if used >= limit:
+        _, end = _period_bounds(now)
+        retry_after = max(1, int((end - _utc_now_naive(now)).total_seconds()))
+        widget_limiter.record_quota_exceeded_429(tenant_id)
+        raise QuotaExceededError(
+            f"Monthly voice minutes limit reached for period {period} ({used}/{limit} minutes)",
+            billing_period=period,
+            limit=limit,
+            used=used,
+            reserved=0,
+            retry_after=retry_after,
+        )
+
+
 def _acquire_db_tenant_lock(db: Session, tenant_id: int) -> None:
     bind = db.get_bind()
     dialect = bind.dialect.name if bind is not None else ""

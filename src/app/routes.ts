@@ -179,6 +179,13 @@ export const router = createBrowserRouter([
         },
       },
       {
+        path: "voice-support",
+        async lazy() {
+          const mod = await import("./pages/dashboard/VoiceSupportPage");
+          return { Component: mod.VoiceSupportPage };
+        },
+      },
+      {
         path: "usage",
         async lazy() {
           const mod = await import("./pages/dashboard/UsagePage");

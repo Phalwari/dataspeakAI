@@ -64,9 +64,9 @@ All AI agents must strictly adhere to the guidelines, architectural patterns, se
   * Google Gemini API (`gemini-2.5-flash` REST endpoint for OCR and visual chart/diagram comprehension)
 
 ### 2.4 Database Architecture & Model Coverage
-* **Enterprise SQL Schema & Migrations:** Defined in `docs/database/Full_Project_Schemas.sql` and evolved through the linear Alembic migration chain `001`–`025` (head: `025_llm_key_modes_and_usage`) in `backend/migrations/versions/`.
-* **Backend ORM Implementation:** Implemented in `backend/models.py` (79 SQLAlchemy ORM models spanning multi-tenant auth/RBAC, platform governance (tenant suspension, quota overrides, `PlatformAuditLog`, `KnowledgeGap`), AI Credentials (organization/personal BYOK keys in `TenantLLMProvider`, `LlmRequestUsage`), OIDC/SCIM identity, database connections & ERD metadata, documents & chunks, conversations & structured context, glossary, evidence, saved analyses, evaluations, KPI alerts, governed joins, schema drift/quality monitoring, usage ledger/quotas, and Stripe billing/budgets).
-* **Architectural Note:** `backend/models.py` and the Alembic `001`–`025` migration chain are the runtime source of truth; additive schema changes must be authored as new Alembic revisions.
+* **Enterprise SQL Schema & Migrations:** Defined in `docs/database/Full_Project_Schemas.sql` and evolved through the linear Alembic migration chain `001`–`027` (head: `027_voice_sessions_and_escalations`) in `backend/migrations/versions/`.
+* **Backend ORM Implementation:** Implemented in `backend/models.py` (87 SQLAlchemy ORM models spanning multi-tenant auth/RBAC, platform governance (tenant suspension, quota overrides, `PlatformAuditLog`, `KnowledgeGap`), AI Credentials (organization/personal BYOK keys in `TenantLLMProvider`, `LlmRequestUsage`), pluggable connectors (`ConnectorInstallation`, `ConnectorSyncRun`, `ConnectorWebhookEvent`), dual-channel voice support (`VoiceConfig`, `VoiceCallSession`, `VoiceCallTurn`, `SupportEscalation`, `SupportEscalationMessage`), OIDC/SCIM identity, database connections & ERD metadata, documents & chunks, conversations & structured context, glossary, evidence, saved analyses, evaluations, KPI alerts, governed joins, schema drift/quality monitoring, usage ledger/quotas, and Stripe billing/budgets).
+* **Architectural Note:** `backend/models.py` and the Alembic `001`–`027` migration chain are the runtime source of truth; additive schema changes must be authored as new Alembic revisions.
 
 ---
 
@@ -164,7 +164,8 @@ src/
             ├── JoinsPage.tsx          # Governed cross-table join policies [LIVE API]
             ├── ApiKeysPage.tsx        # API key & widget key management [LIVE API]
             ├── AICredentialsPage.tsx  # AI Credentials: system vs own keys, BYOK keys & usage [LIVE API]
-            ├── ChatbotWidgetPage.tsx  # Chatbot customization [LIVE API]
+            ├── ChatbotWidgetPage.tsx  # Chatbot customization & VoiceConfig [LIVE API]
+            ├── VoiceSupportPage.tsx   # Voice call transcripts & live escalation inbox [LIVE API]
             ├── UsagePage.tsx          # Reconciled usage ledger & quotas [LIVE API]
             ├── LogsPage.tsx           # Execution audit logs [LIVE API]
             ├── EnterpriseIdentityPage.tsx # OIDC SSO, SCIM 2.0 & audit logs [LIVE API]

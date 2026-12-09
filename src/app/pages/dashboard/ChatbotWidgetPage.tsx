@@ -33,6 +33,7 @@ import { Checkbox } from "../../components/ui/checkbox";
 import { toast } from "sonner";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 import { canManageKeys, getStoredUser } from "../../utils/permissions";
+import { fetchVoiceConfigs, upsertVoiceConfig } from "./voiceSupport";
 
 interface WidgetKeyData {
   id: number;
@@ -80,6 +81,14 @@ export function ChatbotWidgetPage() {
   const [newOriginInput, setNewOriginInput] = useState("");
   const [allowSql, setAllowSql] = useState(false);
   const [allowConnectorTools, setAllowConnectorTools] = useState(false);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [webVoiceEnabled, setWebVoiceEnabled] = useState(true);
+  const [twilioVoiceEnabled, setTwilioVoiceEnabled] = useState(false);
+  const [twilioPhone, setTwilioPhone] = useState("");
+  const [forwardingPhone, setForwardingPhone] = useState("");
+  const [voiceGreeting, setVoiceGreeting] = useState("");
+  const [voiceName, setVoiceName] = useState("en-US-AriaNeural");
+  const [isSavingVoice, setIsSavingVoice] = useState(false);
   const [allowedDbIds, setAllowedDbIds] = useState<number[]>([]);
   const [connectedDatabases, setConnectedDatabases] = useState<DatabaseConnection[]>([]);
 
@@ -228,6 +237,24 @@ export function ChatbotWidgetPage() {
       setIsLoadingDocs(false);
     }
   };
+
+  useEffect(() => {
+    if (!widgetKey?.id) return;
+    fetchVoiceConfigs()
+      .then((cfgs) => {
+        const match = cfgs.find((c) => c.widget_key_id === widgetKey.id);
+        if (match) {
+          setVoiceEnabled(match.enabled);
+          setWebVoiceEnabled(match.web_voice_enabled);
+          setTwilioVoiceEnabled(match.twilio_enabled);
+          setTwilioPhone(match.twilio_phone_number || "");
+          setForwardingPhone(match.forwarding_phone_number || "");
+          setVoiceGreeting(match.greeting_text || "");
+          setVoiceName(match.voice_name || "en-US-AriaNeural");
+        }
+      })
+      .catch(() => {});
+  }, [widgetKey?.id]);
 
   // Toggle individual document publication
   const handleToggleDocument = async (docId: number) => {
@@ -1112,6 +1139,87 @@ export function ChatbotWidgetPage() {
                       </p>
                     </div>
                     <Switch checked={allowConnectorTools} onCheckedChange={setAllowConnectorTools} disabled={!userCanManageKeys} />
+                  </div>
+
+                  {/* Voice Support Configuration (FE-4) */}
+                  <div className="p-4 bg-muted/40 border border-border rounded-xl space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <Label className="text-sm font-semibold text-foreground">AI Voice Support (Web &amp; Twilio)</Label>
+                        <p className="text-xs text-muted-foreground">
+                          Enable the &ldquo;Call Support&rdquo; button in the widget and Twilio PSTN Media Streams.
+                        </p>
+                      </div>
+                      <Switch checked={voiceEnabled} onCheckedChange={setVoiceEnabled} disabled={!userCanManageKeys} />
+                    </div>
+                    {voiceEnabled && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-border">
+                        <div className="flex items-center justify-between">
+                          <Label className="text-xs">Browser Web Voice</Label>
+                          <Switch checked={webVoiceEnabled} onCheckedChange={setWebVoiceEnabled} disabled={!userCanManageKeys} />
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <Label className="text-xs">Twilio Phone Stream</Label>
+                          <Switch checked={twilioVoiceEnabled} onCheckedChange={setTwilioVoiceEnabled} disabled={!userCanManageKeys} />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs">Twilio Number</Label>
+                          <Input
+                            value={twilioPhone}
+                            onChange={(e) => setTwilioPhone(e.target.value)}
+                            placeholder="+15550001111"
+                            disabled={!userCanManageKeys}
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <Label className="text-xs">Human Forwarding Number</Label>
+                          <Input
+                            value={forwardingPhone}
+                            onChange={(e) => setForwardingPhone(e.target.value)}
+                            placeholder="+15559998888"
+                            disabled={!userCanManageKeys}
+                          />
+                        </div>
+                        <div className="space-y-1 md:col-span-2">
+                          <Label className="text-xs">Voice Greeting</Label>
+                          <Input
+                            value={voiceGreeting}
+                            onChange={(e) => setVoiceGreeting(e.target.value)}
+                            placeholder="Hello! Thanks for calling support."
+                            disabled={!userCanManageKeys}
+                          />
+                        </div>
+                      </div>
+                    )}
+                    <div className="flex justify-end pt-1">
+                      <Button
+                        size="sm"
+                        disabled={!userCanManageKeys || isSavingVoice || !widgetKey}
+                        onClick={async () => {
+                          if (!widgetKey) return;
+                          setIsSavingVoice(true);
+                          try {
+                            await upsertVoiceConfig({
+                              widget_key_id: widgetKey.id,
+                              enabled: voiceEnabled,
+                              web_voice_enabled: webVoiceEnabled,
+                              twilio_enabled: twilioVoiceEnabled,
+                              twilio_phone_number: twilioPhone.trim() || null,
+                              forwarding_phone_number: forwardingPhone.trim() || null,
+                              greeting_text: voiceGreeting.trim() || null,
+                              voice_name: voiceName || "en-US-AriaNeural",
+                            });
+                            toast.success("Voice settings saved");
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : "Failed to save voice settings");
+                          } finally {
+                            setIsSavingVoice(false);
+                          }
+                        }}
+                      >
+                        {isSavingVoice ? "Saving..." : "Save Voice Settings"}
+                      </Button>
+                    </div>
                   </div>
 
                   {/* Warning / Guardrail Notice */}

@@ -12,6 +12,7 @@ import {
   streamWidgetChat,
 } from '../api';
 import { SafeMarkdown } from '../markdown';
+import { VoiceCallModal } from './VoiceCallModal';
 
 export interface MessageItem {
   id: string;
@@ -36,6 +37,17 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [retryCountdown, setRetryCountdown] = useState<number | null>(null);
   const [lastFailedQuery, setLastFailedQuery] = useState<string | null>(null);
+  const [voiceEnabled, setVoiceEnabled] = useState(false);
+  const [voiceGreeting, setVoiceGreeting] = useState<string | null>(null);
+  const [voiceModalOpen, setVoiceModalOpen] = useState(false);
+  const [activeEscalationId, setActiveEscalationId] = useState<number | null>(() => {
+    try {
+      const saved = sessionStorage.getItem(`ds_voice_esc_${initialConfig.publicKey}`);
+      return saved ? Number(saved) : null;
+    } catch {
+      return null;
+    }
+  });
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -93,6 +105,45 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
       messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages, isStreaming]);
+
+  const handleEscalationChange = (escId: number | null) => {
+    setActiveEscalationId(escId);
+    try {
+      const k = `ds_voice_esc_${config.publicKey}`;
+      if (escId) {
+        sessionStorage.setItem(k, String(escId));
+      } else {
+        sessionStorage.removeItem(k);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    let active = true;
+    (async () => {
+      try {
+        const currentSession = await ensureActiveWidgetSession(config.apiBase, config.publicKey, session);
+        if (!active) return;
+        setSession(currentSession);
+        const res = await fetch(`${config.apiBase.replace(/\/$/, '')}/api/voice/widget/config`, {
+          headers: { Authorization: `Bearer ${currentSession.sessionToken}` },
+        });
+        if (res.ok && active) {
+          const data = await res.json();
+          setVoiceEnabled(Boolean(data.voice_enabled && data.web_voice_enabled));
+          setVoiceGreeting(data.greeting_text || null);
+        }
+      } catch {
+        // voice remains disabled if config probe fails
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isOpen, config.apiBase, config.publicKey]);
 
   const wasOpenRef = useRef(false);
 
@@ -309,6 +360,16 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
         },
         [
           // Header
+          voiceModalOpen &&
+            session &&
+            h(VoiceCallModal, {
+              apiBase: config.apiBase,
+              sessionToken: session.sessionToken,
+              greetingText: voiceGreeting,
+              initialEscalationId: activeEscalationId,
+              onEscalationChange: handleEscalationChange,
+              onClose: () => setVoiceModalOpen(false),
+            }),
           h('div', { class: 'dataspeak-header' }, [
             h('div', { class: 'dataspeak-header-left' }, [
               h('div', { class: 'dataspeak-avatar' }, 'AI'),
@@ -321,6 +382,21 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
               ]),
             ]),
             h('div', { class: 'dataspeak-header-actions' }, [
+              (voiceEnabled || activeEscalationId) &&
+                h(
+                  'button',
+                  {
+                    class: 'dataspeak-icon-btn',
+                    onClick: () => setVoiceModalOpen(true),
+                    title: 'Call Support',
+                    'aria-label': 'Call Support',
+                  },
+                  h(
+                    'svg',
+                    { width: '18', height: '18', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2' },
+                    h('path', { d: 'M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z' })
+                  )
+                ),
               // New Chat Button
               h(
                 'button',

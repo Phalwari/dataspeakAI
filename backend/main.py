@@ -24,7 +24,7 @@ from routers import (
     users, tenants, databases, api_keys, chatbot_config, documents,
     query, chat, analytics, connections, insights, files, file_insights,
     widget, erd, glossary, evidence, analyses, feedback, evaluations, alerts, joins, monitoring,
-    enterprise_identity, usage, billing, admin, knowledge_gaps, ai_credentials, connectors,
+    enterprise_identity, usage, billing, admin, knowledge_gaps, ai_credentials, connectors, voice,
 )
 from dotenv import load_dotenv
 
@@ -143,6 +143,7 @@ class DecoupledCORSMiddleware(CORSMiddleware):
         path = scope.get("path", "")
         is_widget_endpoint = (
             path.startswith("/api/widget")
+            or path.startswith("/api/voice/widget")
             or path == "/api/chat/widget"
             or path == "/widget.js"
             or path.startswith("/embed")
@@ -242,6 +243,7 @@ app.include_router(billing.router)
 app.include_router(knowledge_gaps.router)  # FE-2: knowledge gap triage & FAQ loop
 app.include_router(ai_credentials.router)  # AI Credentials: key-source choice & BYOK keys
 app.include_router(connectors.router)  # FE-3: pluggable connectors & Shopify
+app.include_router(voice.router)  # FE-4: dual-channel AI voice support & escalations
 
 
 @app.get("/")
