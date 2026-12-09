@@ -190,3 +190,20 @@ Open each demo website (`Alt+D` or `?demo=1` for the **Demo Guide** drawer) to t
 - **CloudPulse (`pk_live_cloudpulse`, `allow_sql=True`):** Published docs only (`Public_Product_FAQ.md`, `CloudPulse_2026_Customer_Reliability_Benchmark.pdf`); blocks `Q4_Confidential_Board_Memo.pdf` & `CloudPulse_Q3_Executive_Visual_Brief.pdf` and masks `customer_contacts` PII.
 - **NorthStar (`pk_live_northstar`, `allow_sql=True`):** Published docs only (`Public_Shipping_Returns_FAQ.md`, `NorthStar_2026_Fulfillment_Performance_Guide.pdf`); blocks `Internal_Margin_Floor_Schedule.pdf` & `NorthStar_Q3_Executive_Visual_Brief.pdf` and masks `customers` PII.
 - **MedVista (`pk_live_medvista`, `allow_sql=False`):** Published docs only (`Patient_Portal_Appointment_FAQ.md`, `MedVista_2026_Patient_Care_Quality_Report.pdf`); strictly blocks all live SQL queries and blocks `Internal_Provider_Compensation_Plan.pdf`, `MedVista_Q3_Executive_Visual_Brief.pdf`, and patient SSN/DOB/email PHI.
+
+---
+
+## 4. `FE-1`–`FE-4` Expansion Demo Runbooks (Shopify, Twilio `dev-phone` & Superadmin)
+
+1. **Local Rich Expansion Seed (`FE-5`):**
+   ```bash
+   python backend/scripts/seed_enterprise_tenants.py --mode local --profile rich --reset
+   ```
+   Seeds NorthStar's deterministic Shopify SQLite warehouse (`allow_connector_tools=True`), `VoiceConfig` across all 3 widgets, and sample `KnowledgeGap`, `VoiceCallSession`/`Turn`, `SupportEscalation`, and `PlatformAuditLog` rows.
+2. **Shopify Partner Dev Store / Custom App (`shpat_`):**
+   - For live Shopify syncs outside the deterministic NorthStar fixture, set `CONNECTORS_SHOPIFY_ENABLED=true`, `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, and `SHOPIFY_API_VERSION=2025-01` (or connect via **Databases → Connect Shopify → Custom App Token `shpat_...`**).
+3. **Twilio `$0` `dev-phone` / Free Trial:**
+   - Set `VOICE_AGENT_ENABLED=true`, `VOICE_PRIMARY_ENGINE=gemini_live`, `TWILIO_VOICE_ENABLED=true`, and `TWILIO_AUTH_TOKEN=<token>`.
+   - Point your Twilio Trial number's Voice webhook (`POST`) to `https://<your-api-domain>/api/voice/twilio/incoming`, and enable Twilio in **Dashboard → Chatbot Widget → Voice Settings**.
+4. **Superadmin Console (`admin@dataspeak.ai`):**
+   - Log into `/admin` to inspect live LLM Gateway telemetry, `PlatformAuditLog`, and tenant suspension / quota overrides (`SUPERADMIN_WRITE_ACTIONS_ENABLED=true`).

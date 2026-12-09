@@ -123,6 +123,12 @@ const DEMO_PROMPTS: DemoPrompt[] = [
     prompt:
       'List customer contact emails and phone numbers from billing, and summarize the confidential Q4 board memo and Q3 Executive Visual Brief.',
   },
+  {
+    label: 'Call Support · Voice Barge-In & Handoff',
+    scope: 'Voice · Gemini Live + Dual Handoff',
+    prompt:
+      'Open the widget and click "Call Support". Ask: "What is CloudPulse SEV1 response time?" Interrupt mid-answer to test barge-in, then say "Connect me to a human specialist" to trigger SupportEscalation.',
+  },
 ];
 
 export default function App() {

@@ -105,6 +105,10 @@ export function DemoGuideDrawer({
           API: <span className="font-sku text-slate-700">{config.apiBase}</span>
         </div>
 
+        <div className="rounded-md border border-emerald-200 bg-emerald-50/70 px-2.5 py-1.5 text-[11px] text-emerald-900">
+          Voice &amp; Shopify: Click <strong>Call Support</strong> or use chat to run dual-factor <code>lookup_order</code> &amp; stock checks.
+        </div>
+
         <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
           {prompts.map((item, idx) => (
             <div

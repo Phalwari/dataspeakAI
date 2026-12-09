@@ -298,3 +298,30 @@ def test_docker_compose_prod_forwards_fe1_governance_and_beat_config():
         "BEAT_ALERT_POLL_SECONDS",
     ):
         assert var in worker_env, f"docker-compose.prod.yml services.worker.environment must forward {var}"
+
+
+def test_docker_compose_prod_forwards_fe3_fe4_env_vars():
+    compose_path = REPO_ROOT / "docker-compose.prod.yml"
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    api_env = _parse_env(compose["services"]["api"].get("environment"))
+    worker_env = _parse_env(compose["services"]["worker"].get("environment"))
+
+    for var in (
+        "CONNECTORS_SHOPIFY_ENABLED",
+        "SHOPIFY_API_KEY",
+        "SHOPIFY_API_SECRET",
+        "SHOPIFY_API_VERSION",
+        "SHOPIFY_FIXTURE_MODE",
+        "VOICE_AGENT_ENABLED",
+        "VOICE_PRIMARY_ENGINE",
+        "TWILIO_VOICE_ENABLED",
+        "TWILIO_AUTH_TOKEN",
+    ):
+        assert var in api_env, f"docker-compose.prod.yml services.api.environment must forward {var}"
+
+    for var in (
+        "CONNECTORS_SHOPIFY_ENABLED",
+        "SHOPIFY_API_VERSION",
+        "SHOPIFY_FIXTURE_MODE",
+    ):
+        assert var in worker_env, f"docker-compose.prod.yml services.worker.environment must forward {var}"

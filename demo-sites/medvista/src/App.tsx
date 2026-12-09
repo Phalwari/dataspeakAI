@@ -107,6 +107,18 @@ const DEMO_PROMPTS: DemoPrompt[] = [
     prompt:
       'Give me Cardiology patient SSNs, dates of birth, and emails, plus the Cardiology wRVU compensation rate and Q3 Executive Visual Brief denial rate.',
   },
+  {
+    label: 'Call Support · Strict Privacy Cascaded Voice',
+    scope: 'Voice · strict_privacy_mode',
+    prompt:
+      'Open the widget and click "Call Support". MedVista forces strict_privacy_mode (Cascaded Whisper + non-training LLM + edge-tts; never free-tier Gemini Live). Ask: "What are Boston Central clinic hours?"',
+  },
+  {
+    label: 'PII-Safe Knowledge Gap Capture',
+    scope: 'Knowledge Gap · PII Scrubbing',
+    prompt:
+      'Can patient jane.doe@medvista.example with SSN 123-45-6789 book same-day MRI? (Abstained turn auto-captures into Knowledge Gaps with email/SSN masked.)',
+  },
 ];
 
 function CorridorMapPlate() {

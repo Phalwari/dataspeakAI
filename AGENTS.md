@@ -422,6 +422,10 @@ Every AI coding agent is strictly required to keep [`todo.md`](file:///d:/datasp
    * Group entries under standard Keep a Changelog categories: `### Added`, `### Changed`, `### Fixed`, or `### Security`.
    * Reference affected components, files, and endpoints.
 
+### 5.6 Expansion Evaluation & Rich Demo Seeding (`FE-5`)
+* **Rich 3-Tenant Seeding:** `python backend/scripts/seed_enterprise_tenants.py --mode local --profile rich --reset` invokes `backend/scripts/ce_demo_data/expansion_seed.py` to provision NorthStar's deterministic Shopify SQLite warehouse (`allow_connector_tools=True`), `VoiceConfig` across all 3 widgets, and sample PII-masked `KnowledgeGap`, `VoiceCallSession`/`Turn`, `SupportEscalation`, and `PlatformAuditLog` rows (while `--profile ci` remains fast for `run_core_evals.py`).
+* **Deterministic `$0` Expansion Eval Gate:** `python backend/scripts/run_expansion_evals.py --tier ci-offline` executes 40 golden cases in `tests/fixtures/fe_benchmark_v1.json` and runs as a blocking CI step alongside `run_core_evals.py --tier ci-offline`. Formal RC sign-off is recorded in `docs/reports/fe_expansion_signoff.md`.
+
 ---
 *End of AGENTS.md — DataSpeakAI AI Agent Context Standard*
 

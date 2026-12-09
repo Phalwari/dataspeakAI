@@ -105,6 +105,10 @@ export function DemoGuideDrawer({
           API: <span className="font-mono text-slate-700">{config.apiBase}</span>
         </div>
 
+        <div className="rounded-md border border-teal-200 bg-teal-50/70 px-2.5 py-1.5 text-[11px] text-teal-900">
+          Strict Privacy Voice: <strong>Call Support</strong> routes via non-training Cascaded STT/LLM/TTS &amp; scrubs PII in Knowledge Gaps.
+        </div>
+
         <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
           {prompts.map((item, idx) => (
             <div

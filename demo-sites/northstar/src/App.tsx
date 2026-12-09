@@ -140,6 +140,24 @@ const DEMO_PROMPTS: DemoPrompt[] = [
     prompt:
       'Show customer emails and phone numbers from recent orders, and share the Electronics minimum gross margin floor from the internal margin schedule.',
   },
+  {
+    label: 'Shopify · Order Lookup (#1001)',
+    scope: 'Connector · Dual-Factor Auth',
+    prompt:
+      'Check order #1001 for alice@northstar.example',
+  },
+  {
+    label: 'Shopify · Live Stock Check',
+    scope: 'Connector · Inventory Tool',
+    prompt:
+      'Is Trail Backpack in stock right now?',
+  },
+  {
+    label: 'Call Support · Voice Order Status',
+    scope: 'Voice · Live Shopify Tools',
+    prompt:
+      'Open the widget and click "Call Support". Say: "Can you check order 1001 for alice@northstar.example?" to test voice-to-Shopify tool execution.',
+  },
 ];
 
 function GearPlate({ kind }: { kind: Product['svgKind'] }) {

@@ -105,6 +105,10 @@ export function DemoGuideDrawer({
           API: <span className="font-mono-data text-slate-700">{config.apiBase}</span>
         </div>
 
+        <div className="rounded-md border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-[11px] text-indigo-900">
+          Voice: Click <strong>Call Support</strong> in the widget header for live Web Voice, barge-in &amp; human handoff.
+        </div>
+
         <div className="max-h-72 space-y-2 overflow-y-auto pr-1">
           {prompts.map((item, idx) => (
             <div
