@@ -140,7 +140,7 @@ def add_database(
             if db_conn.database:
                 DatabaseConnectionFactory.validate_sqlite_path(db_conn.database)
         elif target_host:
-            DatabaseConnectionFactory.validate_host_ssrf(
+            DatabaseConnectionFactory.validate_network_target(
                 target_host,
                 db_conn.port,
                 database=db_conn.database,

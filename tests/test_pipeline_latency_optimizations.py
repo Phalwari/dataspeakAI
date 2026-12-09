@@ -133,7 +133,9 @@ def test_widget_stream_writes_redis_faq_cache_and_serves_turn2_standalone(monkey
         yield "We offer a 30-day "
         yield "full refund."
 
+    from services.llm_generation_service import llm_gateway
     monkeypatch.setattr("services.llm_generation_service.LLMGateway.generate_stream", fake_generate_stream)
+    monkeypatch.setattr(llm_gateway, "generate_stream", lambda **kw: fake_generate_stream(llm_gateway, **kw))
     monkeypatch.setattr(
         "routers.chat.retrieve_rag_chunks",
         lambda *a, **kw: [
@@ -269,7 +271,9 @@ def test_widget_stream_never_caches_guardrail_blocked_answers(monkeypatch):
     async def fake_generate_stream(self, **kwargs):
         yield "Contradictory claim."
 
+    from services.llm_generation_service import llm_gateway
     monkeypatch.setattr("services.llm_generation_service.LLMGateway.generate_stream", fake_generate_stream)
+    monkeypatch.setattr(llm_gateway, "generate_stream", lambda **kw: fake_generate_stream(llm_gateway, **kw))
     monkeypatch.setattr(
         "routers.chat.retrieve_rag_chunks",
         lambda *a, **kw: [

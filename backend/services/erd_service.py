@@ -150,15 +150,17 @@ def build_erd_connection_url(db_conn: models.DatabaseConnection) -> str:
         if any(str(k).lower() in forbidden_query_keys for k in query):
             raise ValueError("Query parameter host/socket overrides are not permitted for ERD")
 
-        validate_db_host_security(url_obj.host, allow_private=allow_private, port=url_obj.port, database=url_obj.database)
+        from services.connection_factory import DatabaseConnectionFactory
+        if not DatabaseConnectionFactory.is_allowed_internal_db_target(url_obj.host, url_obj.port, url_obj.database, dialect=backend):
+            validate_db_host_security(url_obj.host, allow_private=allow_private)
         if db_conn.host and db_conn.host.strip() and db_conn.host.strip() != (url_obj.host or "").strip():
-            validate_db_host_security(db_conn.host, allow_private=allow_private, port=db_conn.port, database=db_conn.database)
+            if not DatabaseConnectionFactory.is_allowed_internal_db_target(db_conn.host, db_conn.port, db_conn.database, dialect=db_type):
+                validate_db_host_security(db_conn.host, allow_private=allow_private)
 
         host_lower = (url_obj.host or "").lower()
         is_local = host_lower in ("localhost", "127.0.0.1", "::1")
-        from services.connection_factory import DatabaseConnectionFactory
         is_internal_target = DatabaseConnectionFactory.is_allowed_internal_db_target(
-            url_obj.host, url_obj.port, url_obj.database
+            url_obj.host, url_obj.port, url_obj.database, dialect=backend
         )
 
         if db_type == "postgresql":
@@ -187,7 +189,9 @@ def build_erd_connection_url(db_conn: models.DatabaseConnection) -> str:
         return f"sqlite:///{cleaned}"
 
     # For network DBs, validate host
-    validate_db_host_security(db_conn.host, allow_private=allow_private, port=db_conn.port, database=db_conn.database)
+    from services.connection_factory import DatabaseConnectionFactory
+    if not DatabaseConnectionFactory.is_allowed_internal_db_target(db_conn.host, db_conn.port, db_conn.database, dialect=db_type):
+        validate_db_host_security(db_conn.host, allow_private=allow_private)
 
     raw_password = decrypt_password(db_conn.password) if db_conn.password else ""
     safe_user = quote_plus(db_conn.username) if db_conn.username else ""

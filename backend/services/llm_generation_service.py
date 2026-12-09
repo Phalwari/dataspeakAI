@@ -480,6 +480,21 @@ def _resolve_provider_order(
     else:
         ordered = configured
 
+    azure_configured = bool(
+        (os.getenv("AZURE_OPENAI_ENDPOINT") or "").strip()
+        and (
+            (os.getenv("AZURE_OPENAI_API_KEY") or "").strip()
+            or (os.getenv("AZURE_OPENAI_API_KEYS") or "").strip()
+        )
+    )
+    explicit_order_set = bool(
+        (os.getenv("LLM_FAST_PROVIDER_ORDER") or "").strip()
+        if tier == "fast_lightweight" and prov in ("", "auto")
+        else (os.getenv("LLM_PROVIDER_ORDER") or "").strip()
+    )
+    if prov in ("", "auto") and not azure_configured and not explicit_order_set:
+        ordered = [p for p in ordered if p != "azure"]
+
     if strict_privacy:
         ordered = [p for p in ordered if p not in TRAINING_FREE_TIER_PROVIDERS]
     return ordered
@@ -937,7 +952,7 @@ class LLMGateway:
                             )
                             logger.warning("provider=gemini category=Quota duration_ms=%d", int(latency_ms))
                             last_err = LLMFailure("Quota", status_code=resp.status_code)
-                            if resp.status_code == 429 and _is_truthy_env("GEMINI_SHARED_PROJECT_KEYS", True):
+                            if resp.status_code == 429 and _is_truthy_env("GEMINI_SHARED_PROJECT_KEYS", False):
                                 for sibling_key in gemini_keys:
                                     _key_cooldowns[sibling_key] = cooldown_until
                                 provider_timed_out = True
@@ -1461,7 +1476,7 @@ class LLMGateway:
                                         )
                                         logger.warning("provider=gemini category=Quota duration_ms=%d", int((time.time() - start_time) * 1000))
                                         last_err = RuntimeError(f"Gemini key {masked} throttled ({resp.status_code})")
-                                        if resp.status_code == 429 and _is_truthy_env("GEMINI_SHARED_PROJECT_KEYS", True):
+                                        if resp.status_code == 429 and _is_truthy_env("GEMINI_SHARED_PROJECT_KEYS", False):
                                             for sibling_key in gemini_keys:
                                                 _key_cooldowns[sibling_key] = cooldown_until
                                             provider_timed_out = True

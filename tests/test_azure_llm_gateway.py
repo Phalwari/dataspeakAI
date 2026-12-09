@@ -190,7 +190,8 @@ def test_gateway_cleanup_gemini_dead_ids_shared_keys_groq_order_ollama_gate_and_
     assert llm_svc.DEFAULT_PROVIDER_ORDER[0] == "azure"
     assert llm_svc.DEFAULT_FAST_PROVIDER_ORDER[0] == "azure"
 
-    # Shared-project Gemini keys default to true -> 429 on key1 cools down key2 immediately
+    # Shared-project Gemini keys (enabled in prod compose/.env.example) -> 429 on key1 cools down key2 immediately
+    monkeypatch.setenv("GEMINI_SHARED_PROJECT_KEYS", "true")
     monkeypatch.setenv("GEMINI_API_KEYS", "gem-key-1,gem-key-2")
     monkeypatch.setenv("LLM_PROVIDER_ORDER", "gemini")
     gemini_calls = []

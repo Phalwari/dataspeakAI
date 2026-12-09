@@ -96,6 +96,25 @@ class DatabaseConnectionFactory:
         return False
 
     @classmethod
+    def validate_network_target(
+        cls,
+        host: str,
+        port: Optional[int] = None,
+        *,
+        database: Optional[str] = None,
+        dialect: Optional[str] = None,
+    ) -> str:
+        """Validate a network DB host, honoring the narrow internal allowlist before calling validate_host_ssrf."""
+        if not host:
+            raise ValueError("Host name or IP address is required.")
+        host_clean = host.strip()
+        default_port = cls.DEFAULT_DIALECT_PORTS.get((dialect or "").strip().lower(), 5432)
+        port_num = port if port is not None else default_port
+        if cls.is_allowed_internal_db_target(host_clean, port_num, database, dialect=dialect):
+            return host_clean
+        return cls.validate_host_ssrf(host_clean, port_num)
+
+    @classmethod
     def validate_host_ssrf(
         cls,
         host: str,
@@ -231,10 +250,15 @@ class DatabaseConnectionFactory:
             cls.validate_sqlite_path(db_path)
         else:
             query = url_obj.query or {}
+            if any(key.lower() in {"unix_socket", "socket", "socket_path"} for key in query):
+                raise SSRFSecurityViolation("Unix socket database connections are not permitted.")
+            for key in query:
+                if key.lower() in {"host", "hostaddr"}:
+                    val = query.get(key)
+                    vals = val if isinstance(val, (tuple, list)) else [val]
+                    if any(str(v or "").startswith(("/", "\\\\")) for v in vals):
+                        raise SSRFSecurityViolation("Unix socket database connections are not permitted.")
             forbidden_query_keys = {
-                "unix_socket",
-                "socket",
-                "socket_path",
                 "host",
                 "hostaddr",
                 "dbname",
@@ -252,7 +276,7 @@ class DatabaseConnectionFactory:
                 raise ValueError("A network database host is required.")
             if str(url_obj.host).startswith(("/", "\\\\")):
                 raise SSRFSecurityViolation("Unix socket database connections are not permitted.")
-            cls.validate_host_ssrf(
+            cls.validate_network_target(
                 str(url_obj.host),
                 url_obj.port,
                 database=url_obj.database,
@@ -337,7 +361,7 @@ class DatabaseConnectionFactory:
             )
         
         # Network dialects: validate host SSRF
-        validated_host = cls.validate_host_ssrf(host, port, database=database, dialect=dialect)
+        validated_host = cls.validate_network_target(host, port, database=database, dialect=dialect)
         
         driver_map = {
             "postgresql": "postgresql+psycopg2",
