@@ -480,21 +480,6 @@ def _resolve_provider_order(
     else:
         ordered = configured
 
-    azure_configured = bool(
-        (os.getenv("AZURE_OPENAI_ENDPOINT") or "").strip()
-        and (
-            (os.getenv("AZURE_OPENAI_API_KEY") or "").strip()
-            or (os.getenv("AZURE_OPENAI_API_KEYS") or "").strip()
-        )
-    )
-    explicit_order_set = bool(
-        (os.getenv("LLM_FAST_PROVIDER_ORDER") or "").strip()
-        if tier == "fast_lightweight" and prov in ("", "auto")
-        else (os.getenv("LLM_PROVIDER_ORDER") or "").strip()
-    )
-    if prov in ("", "auto") and not azure_configured and not explicit_order_set:
-        ordered = [p for p in ordered if p != "azure"]
-
     if strict_privacy:
         ordered = [p for p in ordered if p not in TRAINING_FREE_TIER_PROVIDERS]
     return ordered
