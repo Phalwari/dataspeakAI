@@ -29,7 +29,10 @@ from services.tenant_llm_config_service import (
 
 logger = logging.getLogger("dataspeak.byok")
 
-SUPPORTED_PROVIDERS = ("gemini", "groq", "openai", "openrouter", "mistral", "sambanova", "cloudflare", "custom")
+# Providers customers can add on the AI Credentials page. Validation code for
+# openai/mistral/sambanova/cloudflare/custom stays below so they can be re-enabled
+# here once they are supported end to end.
+SUPPORTED_PROVIDERS = ("gemini", "groq", "openrouter")
 MAX_KEYS_PER_PROVIDER = 10
 KEY_MODES_ORG = ("system", "own")
 KEY_MODES_USER = ("inherit", "own")

@@ -36,7 +36,7 @@ function config(overrides: Partial<AICredentialConfig> = {}): AICredentialConfig
     strict_privacy_mode: false,
     my_mode: "inherit",
     can_manage_org: false,
-    providers: ["groq", "gemini", "openai"],
+    providers: ["gemini", "groq", "openrouter"],
     max_keys_per_provider: 10,
     org_key_count: 0,
     org_active_key_count: 0,

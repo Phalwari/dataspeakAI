@@ -226,6 +226,22 @@ GEMINI_FAST_MODELS = [
     "gemini-3.5-flash",
 ]
 
+
+def _byok_gemini_models(model: Optional[str]) -> List[str]:
+    """Model order for a customer's own Gemini key.
+
+    The key's chosen model (if any) first, then the fast models, then the rest,
+    so one slow or unavailable model moves on to the next instead of ending the
+    attempt. A single customer key cannot exhaust the budget the way the system
+    key pool can, so it is bounded by ``_byok_model_budget()`` instead.
+    """
+    ordered = ([model] if model else []) + GEMINI_FAST_MODELS + GEMINI_MODELS
+    return list(dict.fromkeys(m for m in ordered if m))
+
+
+def _byok_model_budget() -> float:
+    return _configured_seconds("LLM_BYOK_MODEL_BUDGET_SECONDS", 25.0)
+
 GROQ_MODELS = [
     "openai/gpt-oss-120b",
     "llama-3.3-70b-versatile",
@@ -764,12 +780,19 @@ class LLMGateway:
         deadline: Optional[float],
         start_time: float,
         prompt_tokens_est: int,
+        *,
+        byok: bool = False,
     ) -> tuple[Optional[str], Optional[LLMFailure]]:
         last_err: Optional[LLMFailure] = None
         tier = _resolve_tier(purpose)
         gemini_keys, gemini_models = self._resolve_candidates("gemini", model, api_key, user, tier)
         if not gemini_keys:
             return None, None
+        # A customer's own key: fast models first, and a slow/unavailable model
+        # moves on to the next one within a bounded budget.
+        byok_budget_end = time.monotonic() + _byok_model_budget() if byok else None
+        if byok:
+            gemini_models = _byok_gemini_models(model)
 
         has_active_gemini = any(_key_cooldowns.get(k, 0) <= time.time() for k in gemini_keys)
         provider_timed_out = False
@@ -784,6 +807,11 @@ class LLMGateway:
 
                 for m in gemini_models:
                     request_timeout = _remaining(deadline, self.request_timeout)
+                    if byok_budget_end is not None:
+                        budget_left = byok_budget_end - time.monotonic()
+                        if budget_left <= 1.0:
+                            break
+                        request_timeout = min(request_timeout, budget_left)
                     url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={key}"
                     payload = {
                         "contents": [{"parts": [{"text": prompt}]}],
@@ -811,6 +839,12 @@ class LLMGateway:
                                 tier=tier,
                             )
                             return text_out, None
+
+                        elif byok and resp.status_code == 429:
+                            # Gemini quotas are per model: try the next model on the same key.
+                            last_err = LLMFailure("Quota", status_code=429)
+                            logger.warning("provider=byok:gemini model=%s category=Quota", m)
+                            continue
 
                         elif resp.status_code in QUOTA_STATUS_CODES:
                             cooldown_until = time.time() + 60.0
@@ -856,6 +890,9 @@ class LLMGateway:
                     except Exception as ex:
                         last_err = _classify_failure(ex)
                         logger.warning("provider=gemini category=%s duration_ms=%d", last_err.category, int((time.time() - start_time) * 1000))
+                        if last_err.category == "Timeout" and byok:
+                            # A slow model is not the key's fault: no cooldown, try the next model.
+                            continue
                         if last_err.category == "Timeout":
                             _key_cooldowns[key] = time.time() + 60.0
                             llm_metrics.record_key_cooldown(masked, "gemini", 60.0)
@@ -1020,6 +1057,7 @@ class LLMGateway:
             text_out, err = await self._generate_gemini(
                 prompt, model, temperature, api_key, None,
                 tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+                byok=True,
             )
         else:
             text_out, err = await self._generate_openai_compat(
@@ -1067,6 +1105,7 @@ class LLMGateway:
                 text_out, err = await self._generate_gemini(
                     prompt, model or byok.model, temperature, byok.api_key, user,
                     tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+                    byok=True,
                 )
             else:
                 text_out, err = await self._generate_openai_compat(
@@ -1198,6 +1237,11 @@ class LLMGateway:
 
             if current_provider == "gemini":
                 gemini_keys, gemini_models = self._resolve_candidates("gemini", active_model, effective_key, user, tier)
+                gemini_deadline = stream_deadline
+                if is_byok:
+                    # Customer key: fast models first, next model on slow/unavailable, bounded budget.
+                    gemini_models = _byok_gemini_models(active_model)
+                    gemini_deadline = min(stream_deadline, time.monotonic() + _byok_model_budget())
                 has_active_gemini = any(_key_cooldowns.get(k, 0) <= time.time() for k in gemini_keys)
                 provider_timed_out = False
                 async with httpx.AsyncClient(timeout=self.request_timeout) as client:
@@ -1210,8 +1254,8 @@ class LLMGateway:
                             continue
 
                         for m in gemini_models:
-                            remaining = stream_deadline - time.monotonic()
-                            if remaining <= 0:
+                            remaining = gemini_deadline - time.monotonic()
+                            if remaining <= (1.0 if is_byok else 0):
                                 break
                             url = f"https://generativelanguage.googleapis.com/v1beta/models/{m}:streamGenerateContent?alt=sse&key={key}"
                             payload = {
@@ -1278,6 +1322,12 @@ class LLMGateway:
                                         )
                                         return
 
+                                    elif is_byok and resp.status_code == 429 and not total_text_yielded:
+                                        # Gemini quotas are per model: try the next model on the same key.
+                                        logger.warning("provider=byok:gemini model=%s category=Quota", m)
+                                        last_err = RuntimeError(f"Gemini stream returned {resp.status_code}")
+                                        continue
+
                                     elif resp.status_code in QUOTA_STATUS_CODES:
                                         cooldown_until = time.time() + 60.0
                                         _key_cooldowns[key] = cooldown_until
@@ -1320,6 +1370,10 @@ class LLMGateway:
                                 last_err = ex
                                 failure = _classify_failure(ex)
                                 logger.warning("provider=gemini category=%s duration_ms=%d", failure.category, int((time.time() - start_time) * 1000))
+                                if failure.category == "Timeout" and is_byok and not total_text_yielded:
+                                    # A slow model is not the key's fault: no cooldown, try the next
+                                    # model. Only before any token was sent, so text is never repeated.
+                                    continue
                                 if failure.category == "Timeout":
                                     _key_cooldowns[key] = time.time() + 60.0
                                     llm_metrics.record_key_cooldown(masked, "gemini", 60.0)

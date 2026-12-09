@@ -262,7 +262,17 @@ def test_api_default_config_is_system(world, act_as):
     assert body["org_mode"] == "system"
     assert body["my_mode"] == "inherit"
     assert body["can_manage_org"] is False
-    assert "groq" in body["providers"]
+    assert body["providers"] == ["gemini", "groq", "openrouter"]
+
+
+def test_api_only_gemini_groq_openrouter_can_be_added(world, act_as):
+    client = act_as(world["member"])
+    for provider in ("openai", "mistral", "sambanova", "cloudflare", "custom"):
+        r = _add(client, RAW_KEYS[0], provider=provider, base_url="https://llm.example.com/v1")
+        assert r.status_code in (400, 422), (provider, r.text)
+        validate = client.post("/api/ai-credentials/keys/validate", json={"provider": provider, "api_key": RAW_KEYS[0]})
+        assert validate.status_code in (400, 422), (provider, validate.text)
+    assert client.get("/api/ai-credentials/keys", params={"scope": "me"}).json()["credentials"] == []
 
 
 def test_api_member_manages_personal_keys_but_not_org_keys(world, act_as):
@@ -451,3 +461,117 @@ def test_migration_025_backfills_existing_byok_tenants_and_roundtrips(tmp_path):
     assert "user_id" not in {c["name"] for c in insp.get_columns("tenant_llm_providers")}
     engine.dispose()
     assert _alembic("upgrade", "head", db_url=db_url).returncode == 0
+
+
+# ── Own Gemini keys pick a fast model and move on when one is slow/unavailable ──
+
+def _gemini_ok(text_out="hi"):
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.json.return_value = {"candidates": [{"content": {"parts": [{"text": text_out}]}}]}
+    return resp
+
+
+def _byok_gemini_chain():
+    from services.tenant_llm_config_service import LLMKeyChain, TenantBYOKProviderConfig
+    key = TenantBYOKProviderConfig(
+        id=41, provider="gemini", label="mine", api_key="AIza-own-gemini-key-0001", base_url=None,
+        model=None, priority=1, is_enabled=True, user_id=7, is_default=True,
+    )
+    return LLMKeyChain(keys=((key, "personal"),), system_allowed=False)
+
+
+def _model_of(url: str) -> str:
+    return url.split("/models/")[1].split(":")[0]
+
+
+def test_gateway_byok_gemini_model_order_is_fast_first():
+    from services.llm_generation_service import GEMINI_FAST_MODELS, _byok_gemini_models
+    order = _byok_gemini_models(None)
+    assert order[: len(GEMINI_FAST_MODELS)] == GEMINI_FAST_MODELS
+    assert len(order) == len(set(order))
+    assert _byok_gemini_models("gemini-custom-x")[0] == "gemini-custom-x"
+
+
+def test_gateway_byok_gemini_moves_to_next_model_on_timeout_and_429():
+    _key_cooldowns.clear()
+    calls = []
+
+    async def fake_post(self, url, json=None, timeout=None, **kw):
+        calls.append(_model_of(url))
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("slow model")
+        if len(calls) == 2:
+            resp = MagicMock()
+            resp.status_code = 429
+            return resp
+        return _gemini_ok("third model answered")
+
+    async def _run():
+        with patch("services.llm_generation_service._resolve_ai_credentials", AsyncMock(return_value=(1, 7, None, _byok_gemini_chain()))), \
+             patch("services.llm_generation_service._record_ai_usage", AsyncMock()), \
+             patch("httpx.AsyncClient.post", fake_post):
+            return await LLMGateway().generate(prompt="hello", purpose="chat")
+
+    from services.llm_generation_service import _byok_gemini_models
+    assert asyncio.run(_run()) == "third model answered"
+    assert calls == _byok_gemini_models(None)[:3]
+    # A slow model is not the key's fault: the key is not put on cooldown.
+    assert "AIza-own-gemini-key-0001" not in _key_cooldowns
+
+
+def test_gateway_system_gemini_still_stops_on_timeout(monkeypatch):
+    """The system key pool keeps its fail-fast timeout behaviour (stream budget)."""
+    _key_cooldowns.clear()
+    monkeypatch.setenv("GEMINI_API_KEY", "gem_sys_only")
+    calls = []
+
+    async def fake_post(self, url, json=None, timeout=None, **kw):
+        calls.append(_model_of(url))
+        raise httpx.ReadTimeout("slow")
+
+    async def _run():
+        gw = LLMGateway()
+        return await gw._generate_gemini("hi", None, 0.2, None, None, None, "chat", None, 0.0, 1)
+
+    with patch("httpx.AsyncClient.post", fake_post):
+        text_out, err = asyncio.run(_run())
+    assert text_out is None and err.category == "Timeout"
+    assert len(calls) == 1
+    _key_cooldowns.clear()
+
+
+def test_gateway_byok_gemini_stream_moves_to_next_model_before_first_token():
+    _key_cooldowns.clear()
+    calls = []
+    ok = MagicMock()
+    ok.status_code = 200
+
+    async def _lines():
+        yield 'data: {"candidates": [{"content": {"parts": [{"text": "fast "}]}}]}'
+        yield 'data: {"candidates": [{"content": {"parts": [{"text": "answer"}]}}]}'
+    ok.aiter_lines = _lines
+
+    def fake_stream(self, method, url, json=None, timeout=None, **kw):
+        calls.append(_model_of(url))
+        ctx = MagicMock()
+        if len(calls) == 1:
+            ctx.__aenter__ = AsyncMock(side_effect=httpx.ReadTimeout("slow model"))
+        else:
+            ctx.__aenter__ = AsyncMock(return_value=ok)
+        ctx.__aexit__ = AsyncMock(return_value=None)
+        return ctx
+
+    async def _run():
+        out = []
+        with patch("services.llm_generation_service._resolve_ai_credentials", AsyncMock(return_value=(1, 7, None, _byok_gemini_chain()))), \
+             patch("services.llm_generation_service._record_stream_usage", AsyncMock()), \
+             patch("httpx.AsyncClient.stream", fake_stream):
+            async for token in LLMGateway().generate_stream(prompt="hello", purpose="chat"):
+                out.append(token)
+        return out
+
+    from services.llm_generation_service import _byok_gemini_models
+    assert asyncio.run(_run()) == ["fast ", "answer"]
+    assert calls == _byok_gemini_models(None)[:2]
+    _key_cooldowns.clear()

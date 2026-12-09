@@ -618,7 +618,7 @@ export function AICredentialsPage() {
               <Select value={form.provider} onValueChange={(v) => setForm({ ...form, provider: v as ByokProvider })}>
                 <SelectTrigger id="ai-provider"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {(config?.providers ?? ["groq", "gemini"]).map((p) => (
+                  {(config?.providers ?? ["gemini", "groq", "openrouter"]).map((p) => (
                     <SelectItem key={p} value={p}>{providerLabel(p)}</SelectItem>
                   ))}
                 </SelectContent>
