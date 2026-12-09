@@ -230,6 +230,9 @@ jobs:
             else
               git checkout -B "$DEPLOY_REF" "origin/$DEPLOY_REF"
             fi
+            if [ -f deploy/backup_db.sh ] && docker compose -f docker-compose.prod.yml --env-file .env.production ps -q postgres 2>/dev/null | grep -q .; then
+              bash deploy/backup_db.sh || echo "[WARN] Pre-deploy backup failed; continuing deploy"
+            fi
             docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build --remove-orphans
             docker image prune -f
           EOF
