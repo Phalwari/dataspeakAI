@@ -58,3 +58,42 @@ def test_migration_026_roundtrip_and_models(tmp_path):
     assert hasattr(models, "ConnectorSyncRun")
     assert hasattr(models, "ConnectorWebhookEvent")
     assert hasattr(models.WidgetKey, "allow_connector_tools")
+
+
+def test_base_connector_abc_and_registry():
+    from services.connectors.base import BaseConnector, SyncResult, ToolResult
+    from services.connectors.registry import ConnectorRegistry
+
+    class IncompleteConnector(BaseConnector):
+        provider_name = "incomplete"
+
+    with pytest.raises(TypeError):
+        IncompleteConnector()  # type: ignore[abstract]
+
+    class DummyConnector(BaseConnector):
+        provider_name = "dummy"
+
+        def authorize(self, **kwargs):
+            return {"ok": True}
+
+        def sync_initial(self, **kwargs):
+            return SyncResult(records_synced=1, cursor={"c": "1"})
+
+        def sync_incremental(self, **kwargs):
+            return SyncResult(records_synced=0, cursor={"c": "1"})
+
+        def handle_webhook(self, topic: str, payload: dict):
+            return {"topic": topic}
+
+        def get_agent_tools(self):
+            return {"ping": lambda: ToolResult(ok=True, data={}, message="pong")}
+
+        def health_check(self):
+            return {"ok": True}
+
+    reg = ConnectorRegistry()
+    reg.register("dummy", DummyConnector)
+    assert "dummy" in reg.list_providers()
+    assert reg.get("DUMMY") is DummyConnector
+    with pytest.raises(KeyError):
+        reg.get("unknown_provider")
