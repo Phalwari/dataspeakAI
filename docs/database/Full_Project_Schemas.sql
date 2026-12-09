@@ -352,3 +352,49 @@ CREATE TABLE system_metrics (
     active_connections INTEGER,
     timestamp TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+-- ==========================================
+-- 10. PLUGGABLE CONNECTORS & SHOPIFY (FE-3)
+-- ==========================================
+
+ALTER TABLE widget_keys
+    ADD COLUMN IF NOT EXISTS allow_connector_tools BOOLEAN NOT NULL DEFAULT FALSE;
+
+CREATE TABLE connector_installations (
+    id SERIAL PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    provider VARCHAR(50) NOT NULL,
+    external_account_id VARCHAR(255) NOT NULL,
+    encrypted_credentials TEXT,
+    encrypted_webhook_secret TEXT,
+    status VARCHAR(32) NOT NULL DEFAULT 'active',
+    database_connection_id INTEGER REFERENCES database_connections(id) ON DELETE SET NULL,
+    cursor_json JSONB,
+    last_sync_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (tenant_id, provider, external_account_id)
+);
+
+CREATE TABLE connector_sync_runs (
+    id SERIAL PRIMARY KEY,
+    installation_id INTEGER NOT NULL REFERENCES connector_installations(id) ON DELETE CASCADE,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    sync_type VARCHAR(32) NOT NULL,
+    status VARCHAR(32) NOT NULL DEFAULT 'running',
+    records_synced INTEGER NOT NULL DEFAULT 0,
+    error_detail TEXT,
+    started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at TIMESTAMP WITH TIME ZONE
+);
+
+CREATE TABLE connector_webhook_events (
+    id SERIAL PRIMARY KEY,
+    provider VARCHAR(50) NOT NULL,
+    external_event_id VARCHAR(255) NOT NULL,
+    topic VARCHAR(128) NOT NULL,
+    installation_id INTEGER REFERENCES connector_installations(id) ON DELETE SET NULL,
+    status VARCHAR(32) NOT NULL DEFAULT 'processed',
+    processed_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (provider, external_event_id)
+);

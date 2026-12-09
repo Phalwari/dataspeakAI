@@ -287,6 +287,7 @@ class WidgetKeyCreate(BaseModel):
     allowed_origins: List[str]
     monthly_message_cap: Optional[int] = 1000
     allow_sql: Optional[bool] = False
+    allow_connector_tools: Optional[bool] = False
     allowed_database_ids: Optional[List[int]] = []
     allowed_tables: Optional[List[str]] = []
 
@@ -303,6 +304,7 @@ class WidgetKeyUpdate(BaseModel):
     enabled: Optional[bool] = None
     monthly_message_cap: Optional[int] = None
     allow_sql: Optional[bool] = None
+    allow_connector_tools: Optional[bool] = None
     allowed_database_ids: Optional[List[int]] = None
     allowed_tables: Optional[List[str]] = None
 
@@ -324,6 +326,7 @@ class WidgetKeyResponse(BaseModel):
     enabled: bool
     monthly_message_cap: int
     allow_sql: bool
+    allow_connector_tools: bool = False
     allowed_database_ids: Optional[List[int]] = None
     allowed_tables: Optional[List[str]] = None
     previous_key: Optional[str] = None
@@ -2894,3 +2897,45 @@ class KnowledgeGapResolveResponse(BaseModel):
     gap: KnowledgeGapResponse
     document_id: int
     index_status: str
+
+
+# ==========================================
+# FE-3: Pluggable Connectors & Shopify
+# ==========================================
+
+
+class ShopifyConnectRequest(BaseModel):
+    shop_domain: str
+    access_token: str
+    webhook_secret: Optional[str] = None
+    use_fixture: bool = False
+
+
+class ConnectorSyncRunResponse(BaseModel):
+    id: int
+    installation_id: int
+    sync_type: str
+    status: str
+    records_synced: int
+    error_detail: Optional[str] = None
+    started_at: datetime
+    finished_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class ConnectorInstallationResponse(BaseModel):
+    id: int
+    tenant_id: int
+    provider: str
+    external_account_id: str
+    status: str
+    database_connection_id: Optional[int] = None
+    token_suffix: Optional[str] = None
+    last_sync_at: Optional[datetime] = None
+    created_at: datetime
+    last_run: Optional[ConnectorSyncRunResponse] = None
+
+    class Config:
+        from_attributes = True

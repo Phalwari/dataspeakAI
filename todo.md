@@ -93,13 +93,13 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release FE2 — Pluggable Connector Engine & Shopify BI + Support / Phase FE-3 — Pluggable BaseConnector & Shopify Integration (docs/feature_expansion_pathway.md §7); previous: Phase FE-2 (completed 7/7), Phase FE-1 (completed 8/8), Phase FE-0 (completed 5/5), AI Credentials BYOK port (completed 4/4, PR #78) |
-| Planning status | **Ready for implementation** — Phase FE-3 mapped (11 tasks: Sprint FE-3.1-A 0/4, Sprint FE-3.1-B 0/4, Sprint FE-3.1-C 0/3) and checked against current code. Phase FE-2 completed & verified (7/7). Phase FE-1 completed & verified (8/8). |
-| Baseline revision / working directory | `main` @ `8ee7388` (FE-0..FE-2 + PR #78 AI Credentials + PR #77 npm deps merged; Alembic head `025_llm_key_modes_and_usage`) |
+| Selected release / phase | Release FE3 — `$0` AI Voice Agent, 3-Tenant Showcase & Sign-Off / Phase FE-4 — `$0` Dual-Channel AI Voice Calling Customer Support Agent (docs/feature_expansion_pathway.md §8); previous: Phase FE-3 (completed 11/11), Phase FE-2 (completed 7/7), Phase FE-1 (completed 8/8), Phase FE-0 (completed 5/5) |
+| Planning status | **Ready for implementation** — Phase FE-4 mapped (12 tasks: Sprint FE-4.1-A 0/4, Sprint FE-4.1-B 0/4, Sprint FE-4.2-A 0/4) onto Alembic head `026_pluggable_connectors_and_shopify`. Phase FE-3 completed & verified (11/11). |
+| Baseline revision / working directory | `pull_main_into_trail_branch_v2` (FE-3 completed; Alembic head `026_pluggable_connectors_and_shopify`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `FE-3.1-A-T01` — Migration `026` + ORM models |
-| Last update | 2026-12-09 — Synced with main @ 8ee7388 and aligned FE-3/FE-4 migration numbers onto Alembic head 025_llm_key_modes_and_usage. |
+| First ready task | `FE-4.1-A-T01` — Migration `027` + ORM models |
+| Last update | 2026-12-09 — Phase FE-3 completed (11/11) and Phase FE-4 mapped (12 tasks) onto Alembic head `026_pluggable_connectors_and_shopify`. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
@@ -148,89 +148,99 @@ Insert the selected phase's actual milestone, sprint, and task blocks here, befo
 <!-- ai-credentials-port:end -->
 
 <!-- phase-fe3-plan:start -->
-### Phase FE-3 — Pluggable `BaseConnector` & Shopify Integration (BI Sync + Live Support Tools) (READY FOR IMPLEMENTATION — 0/11)
+### Phase FE-3 — Pluggable `BaseConnector` & Shopify Integration (BI Sync + Live Support Tools) (COMPLETED & VERIFIED — 11/11)
 - Release: `FE2` — Pluggable Connector Engine & Shopify BI + Support
-- Source: [Feature Expansion Pathway — Section 7](docs/feature_expansion_pathway.md#7-release-fe2--phase-fe-3--pluggable-baseconnector--shopify-integration-bi-sync--live-support-tools) (`FE-3.1-A`, `FE-3.1-B`, `FE-3.1-C`); gaps `FE-I07`, `FE-I08`, `FE-I09`; scorecard rows "Shopify `ECOMMERCE_TEMPLATE` Parity", "Webhook Security & Replay Protection", "Order Lookup Anti-Enumeration" (pathway §10).
-- Outcome: a reusable `BaseConnector` adapter powers a Shopify connector (OAuth 2.0 or `shpat_...` custom-app token, plus a deterministic offline NorthStar fixture) that syncs customers, orders, products, variants, inventory and refunds into a physically isolated per-tenant SQLite warehouse registered as a normal `DatabaseConnection` (ERD, NL-to-SQL, `ECOMMERCE_TEMPLATE` KPIs), kept fresh by replay-safe HMAC webhooks, and exposes dual-factor `lookup_order` + `check_product_stock` support tools to the text widget.
-- Baseline: branch from `main` @ `8ee7388` (after FE-1, FE-2, and PR #78 AI Credentials merged). Alembic head `025_llm_key_modes_and_usage`; this phase adds `026_pluggable_connectors_and_shopify` (keep the full revision id — see learnings on Alembic `version_num` width).
-- Phase gate (release `FE2`): **100%** bad-HMAC webhooks rejected (`401`) and **100%** duplicate `X-Shopify-Webhook-Id` deliveries idempotent; **0%** order data returned without a matching verifier, and lockout after 3 failed attempts; **100%** `ECOMMERCE_TEMPLATE` KPI parity (`Total Revenue`, `Total Orders`, `AOV`, `Active Customers`) on the NorthStar fixture warehouse.
-- Feature flag: `CONNECTORS_SHOPIFY_ENABLED` (default `true`; does not exist yet — add to `backend/.env.example` in `FE-3.1-B-T01`). Off = no new installs, syncs or webhook processing; existing warehouses stay readable as SQLite connections.
-- Verified facts and corrections to the pathway text (2026-12-09 code check):
-  - **The LLM gateway has no tool/function-calling support** (`backend/services/llm_generation_service.py` exposes text `generate_sync`/`generate_stream` only) and the widget has no tool branch. `FE-3.1-C-T03` therefore uses a **deterministic** order/stock intent detector + regex parameter extraction (order number, email, phone-last-4) that calls the tools directly, then lets the LLM phrase only the masked tool result. Native tool calling is out of scope for FE-3.
-  - Widget sessions are stateless HMAC tokens and a visitor can mint a new one with `POST /api/widget/session`, so a per-session 3-strike lock alone is bypassable. The lockout must also count failures per `(widget_key_id, client IP)` and per `order_number`, in Redis when `REDIS_URL` is set with an in-memory fallback (same pattern as `backend/services/widget_rate_limiter.py`).
-  - Existing pieces to reuse: `ECOMMERCE_TEMPLATE` (`backend/services/domain_templates.py:71`, KPIs at :138 / :156 / :165); `encrypt_secret` / `decrypt_secret` (`backend/services/crypto_service.py:61` / :76); `DatabaseConnectionFactory.validate_sqlite_path()` with root `data/sqlite_dbs` (`backend/services/connection_factory.py:25`, :107); storage `put_bytes` / `get_bytes` on both local and S3 adapters (`backend/services/storage.py`); `sync_schema_catalog()` (`backend/services/erd_service.py:623`); `profile_database_schema()` and `is_pii_column_name()` (`backend/services/schema_profiler.py:137`, :413); `ApprovedJoin` (`backend/models.py:1194`, list-valued `source_columns`/`target_columns`); `ColumnMetadata.is_pii` (`backend/models.py:226`); `assert_tenant_active()` (`backend/dependencies.py:32`); `assert_database_capacity()` (FE-1) must guard warehouse registration.
-  - `WidgetKey` has no `allow_connector_tools` column yet (added by migration `026`). No Shopify code exists in `backend/` today.
-  - Shopify webhook HMAC is signed with the app's client secret (OAuth apps) or the custom app's webhook signing secret: store the per-installation verification secret encrypted on `connector_installations`, never in plaintext env per tenant.
-- Progress summary: `Milestone FE-3.1`: `0/11` (`Sprint FE-3.1-A`: `0/4`; `Sprint FE-3.1-B`: `0/4`; `Sprint FE-3.1-C`: `0/3`).
-- First ready task: `FE-3.1-A-T01`.
-
-#### Milestone FE-3.1 — Connector Adapter Engine & Shopify Warehouse
-
-##### Sprint FE-3.1-A — `BaseConnector` Contract, Migration `026` & Sandboxed SQLite Warehouse (Owner: Backend/Data; Depends on: `FE-0.1-A` — archived)
-
-- [ ] **FE-3.1-A-T01 — Migration `026` + ORM models** · `P1` / `Ready`
-  - Owner: unclaimed. Depends on: `FE-0.1-A` (archived). Blocks: every other FE-3 task.
-  - Target files: `backend/migrations/versions/026_pluggable_connectors_and_shopify.py` (new), `backend/models.py`, `docs/database/Full_Project_Schemas.sql`.
-  - Steps: (1) `revision="026_pluggable_connectors_and_shopify"`, `down_revision="025_llm_key_modes_and_usage"`; (2) guard every create/add with `sa.inspect(bind)` (`has_table` / column check); (3) create `connector_installations` (`tenant_id` FK cascade, `provider`, `external_account_id`, `encrypted_credentials`, `encrypted_webhook_secret`, `status`, `database_connection_id` FK set-null, `cursor_json`, `last_sync_at`, `created_at`; unique `(tenant_id, provider, external_account_id)`), `connector_sync_runs`, `connector_webhook_events` (unique `(provider, external_event_id)`); (4) add `widget_keys.allow_connector_tools` (`Boolean`, `server_default=false`); (5) matching ORM models.
-  - Acceptance: single head; `upgrade → downgrade -1 → upgrade` clean on SQLite; ORM and migration columns match.
-  - Verification: `python -m alembic -c backend/alembic.ini heads`; `python -m pytest tests/test_fe3_shopify_connector.py -k migration -q`.
-
-- [ ] **FE-3.1-A-T02 — `BaseConnector` ABC + `ConnectorRegistry`** · `P1` / `Blocked` (on `FE-3.1-A-T01`)
-  - Target files: `backend/services/connectors/__init__.py`, `base.py`, `registry.py` (new).
-  - Steps: ABC with `authorize()`, `sync_initial()`, `sync_incremental()`, `handle_webhook(topic, payload)`, `get_agent_tools()`, `health_check()`; typed result dataclasses (`SyncResult`, `ToolResult`); registry keyed by provider name; unknown provider → explicit error.
-  - Acceptance: registry resolves `"shopify"`; a connector missing an abstract method cannot be instantiated.
-
-- [ ] **FE-3.1-A-T03 — `ConnectorWarehouseManager` (isolated SQLite + snapshots)** · `P1` / `Blocked` (on `FE-3.1-A-T01`)
-  - Target files: `backend/services/connectors/warehouse.py` (new).
-  - Steps: (1) provision `data/sqlite_dbs/shopify_t{tenant_id}_{installation_id}.db`, validated through `DatabaseConnectionFactory.validate_sqlite_path()`; (2) create the normalised schema (`customers`, `orders`, `order_line_items`, `products`, `product_variants`, `inventory_levels`, `refunds`) with real FKs; (3) idempotent upserts keyed on Shopify GIDs; (4) snapshot to / restore from storage via `put_bytes`/`get_bytes` (key `connectors/{tenant}/{installation}/warehouse.db`) so ephemeral containers survive restarts; (5) never write synced rows to the application database.
-  - Acceptance: two tenants get two physically separate files; path traversal rejected; restore after deleting the local file returns identical row counts.
-
-- [ ] **FE-3.1-A-T04 — Register warehouse as a `DatabaseConnection` with ERD, joins, PII and KPIs** · `P1` / `Blocked` (on `FE-3.1-A-T03`)
-  - Target files: `backend/services/connectors/warehouse.py`, `tests/test_fe3_shopify_connector.py`.
-  - Steps: create `DatabaseConnection(db_type="sqlite")` after `assert_database_capacity()`; run `sync_schema_catalog()` and `profile_database_schema()`; seed `ApprovedJoin` rows (`orders↔order_line_items`, `orders↔customers`, `products↔product_variants`, `source_kind="foreign_key"`); force `ColumnMetadata.is_pii=True` on `customers.email`, `customers.phone`, `customers.shipping_address`; map to `ECOMMERCE_TEMPLATE`.
-  - Acceptance: the four `ECOMMERCE_TEMPLATE` KPIs computed through the normal insights path equal hand-computed values from the fixture (100% parity); PII columns flagged.
-
-##### Sprint FE-3.1-B — Shopify Auth, GraphQL Admin Sync & Replay-Safe Webhooks (Owner: Backend/Data & Frontend; Depends on: `FE-3.1-A`)
-
-- [ ] **FE-3.1-B-T01 — Shopify OAuth 2.0 + custom-app token connect** · `P1` / `Blocked` (on `FE-3.1-A-T02`)
-  - Target files: `backend/services/connectors/shopify_connector.py` (new), `backend/routers/connectors.py` (new), `backend/main.py`, `backend/schemas.py`, `backend/.env.example`.
-  - Steps: `GET /api/connectors/shopify/oauth/start` (shop-domain validation `^[a-z0-9-]+\.myshopify\.com$`, signed state nonce bound to tenant + user, short TTL); `GET /oauth/callback` (verify Shopify query HMAC with `hmac.compare_digest`, verify state, exchange code); `POST /api/connectors/shopify/connect` for `shpat_...` tokens (validate with a cheap `shop { name }` GraphQL call); credentials and webhook secret stored via `encrypt_secret()`; all routes behind `require_source_manager`; `CONNECTORS_SHOPIFY_ENABLED` flag; env `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SHOPIFY_API_VERSION`.
-  - Acceptance: forged state or HMAC → `401`; tokens never returned by any API (masked suffix only); cross-tenant installation ids → `404`.
-
-- [ ] **FE-3.1-B-T02 — Initial + incremental GraphQL sync (with offline fixture)** · `P1` / `Blocked` (on `FE-3.1-A-T03`, `FE-3.1-B-T01`)
-  - Target files: `backend/services/connectors/shopify_connector.py`, `backend/ingestion/task_queue.py` (Celery task), `tests/fixtures/shopify/northstar_*.json` (new).
-  - Steps: cursor-paginated GraphQL (`orders`, `products`, `customers`, `inventoryLevels`) with `updated_at` cursor in `cursor_json`; respect throttle cost / `429` back-off; record every run in `connector_sync_runs`; deterministic fixture transport for NorthStar/CI (`SHOPIFY_FIXTURE_MODE` or injected transport) — no network in tests; after a sync, snapshot the warehouse and invalidate insights cache (`DatabaseConnection.insights_cache_version += 1`); dispatch via Celery when `CELERY_BROKER_URL` is set, else `BackgroundTasks` (same pattern as `documents.py`); skip suspended tenants.
-  - Acceptance: initial sync of the fixture produces exact row counts; a second incremental run with one changed order updates one row and inserts none.
-
-- [ ] **FE-3.1-B-T03 — Replay-safe webhooks** · `P0` / `Blocked` (on `FE-3.1-B-T01`, `FE-3.1-A-T03`)
-  - Target files: `backend/routers/connectors.py`.
-  - Steps: `POST /api/connectors/shopify/webhooks` reads the **raw body**, verifies `X-Shopify-Hmac-Sha256` (base64 HMAC-SHA256, `hmac.compare_digest`) against the installation's decrypted secret resolved from `X-Shopify-Shop-Domain`; rejects unknown shop → `401` (no oracle); dedups `X-Shopify-Webhook-Id` by inserting into `connector_webhook_events` first (unique violation → `200` no-op); calls `assert_tenant_active()`; applies `orders/create`, `orders/updated`, `products/update`, `inventory_levels/update`, `app/uninstalled` (marks installation `uninstalled`, wipes credentials).
-  - Acceptance: bad HMAC `401`; identical replay `200` with no second write; suspended tenant `403 TENANT_SUSPENDED`; `app/uninstalled` disables future syncs.
-
-- [ ] **FE-3.1-B-T04 — "Connect Shopify" UI + offline test suite** · `P1` / `Blocked` (on `FE-3.1-B-T01`..`T03`)
-  - Target files: `src/app/pages/dashboard/DatabasesPage.tsx`, `src/app/pages/dashboard/shopifyConnector.ts` (new, pure helpers), `src/app/pages/dashboard/ShopifyConnector.test.tsx` (new), `tests/test_fe3_shopify_connector.py`.
-  - Steps: "Connect Shopify" card + modal (OAuth button, `shpat_...` form, sync status, Sync now, last run result); toasts; hidden for roles without `canManageSources`; semantic theme tokens only; jsdom tests for request building and disabled states.
-  - Acceptance: synced warehouse appears in `DatabasesPage`, `DatabaseErdPage` and `BusinessInsightsPage`; `npm test` + `npm run build` pass.
-
-##### Sprint FE-3.1-C — Dual-Factor Connector Support Tools for the Text Widget (Owner: Backend/Security & Frontend; Depends on: `FE-3.1-B`)
-
-- [ ] **FE-3.1-C-T01 — `lookup_order` + `check_product_stock` tools** · `P0` / `Blocked` (on `FE-3.1-B-T02`)
-  - Target files: `backend/services/connectors/shopify_connector.py`.
-  - Steps: `lookup_order(order_number, verifier, verified_caller_phone=None)` runs a parameterised read-only query on the tenant's own warehouse and succeeds only when `verifier` matches the order's customer email (case-insensitive) or phone last-4 (or a verified caller id later in FE-4); output limited to status, items, fulfilment ETA and tracking URL — never name, address, email or phone; `check_product_stock(query)` returns public title/variant/in-stock only; uniform failure message for "no such order" and "wrong verifier" (no enumeration oracle).
-  - Acceptance: no SQL built from strings; wrong verifier and unknown order return the identical response.
-
-- [ ] **FE-3.1-C-T02 — 3-strike lockout + security audit** · `P0` / `Blocked` (on `FE-3.1-C-T01`)
-  - Target files: `backend/services/connectors/lookup_guard.py` (new).
-  - Steps: count failed verifications per widget session **and** per `(widget_key_id, client IP)` **and** per `order_number`; lock for 15 minutes after 3 failures on any counter (Redis when `REDIS_URL`, in-memory fallback); write `AuditLog` events (`connector.lookup_failed`, `connector.lookup_locked`) with masked order number and no verifier value.
-  - Acceptance: 3 failures lock; a fresh widget session from the same IP is still locked; a correct verifier during lockout is still refused.
-
-- [ ] **FE-3.1-C-T03 — Widget wiring + `allow_connector_tools` toggle** · `P1` / `Blocked` (on `FE-3.1-C-T02`)
-  - Target files: `backend/routers/widget.py`, `backend/routers/api_keys.py`, `backend/schemas.py`, `src/app/pages/dashboard/ChatbotWidgetPage.tsx`, `tests/test_fe3_shopify_connector.py`.
-  - Steps: when `WidgetKey.allow_connector_tools` is true and the tenant has an active Shopify installation, a deterministic intent detector routes order-status / stock questions to the tools before RAG (extracting order number, email, phone-last-4 by regex; asking for the missing verifier otherwise); the LLM only rephrases the masked tool result; tool turns are recorded in the engine trace; default `False`; toggle + explanation in `ChatbotWidgetPage.tsx`.
-  - Acceptance: tools off → behaviour unchanged; tools on → verified lookup answers with status/ETA/tracking only; unverified attempts never reveal whether an order exists; 3 failures lock.
-
-- Exit criteria: all 11 tasks archived; single Alembic head `026_pluggable_connectors_and_shopify`; `tests/test_fe3_shopify_connector.py` green with no network access; phase gate rows met; `npm test` + `npm run build` pass; AGENTS.md gains an FE-3 contract section; `trail check` clean or explained.
+- Source: [Feature Expansion Pathway — Section 7](docs/feature_expansion_pathway.md#7-release-fe2--phase-fe-3--pluggable-baseconnector--shopify-integration-bi-sync--live-support-tools) (`FE-3.1-A`, `FE-3.1-B`, `FE-3.1-C`); gaps `FE-I07`, `FE-I08`, `FE-I09`.
+- Branch / baseline: `pull_main_into_trail_branch_v2` from `24d0c46`; Alembic head `026_pluggable_connectors_and_shopify`.
+- Progress summary: `Milestone FE-3.1`: `11/11` completed (`Sprint FE-3.1-A`: `4/4`; `Sprint FE-3.1-B`: `4/4`; `Sprint FE-3.1-C`: `3/3`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- Exit criteria (MET): single Alembic head `026_pluggable_connectors_and_shopify` (upgrade → downgrade -1 → upgrade verified on SQLite); isolated per-tenant SQLite warehouse in `data/sqlite_dbs/` with `put_bytes`/`get_bytes` snapshot & restore; 100% `ECOMMERCE_TEMPLATE` KPI parity, ERD, `ApprovedJoin`, and `customers.{email,phone,shipping_address}` PII tagging; replay-safe HMAC-SHA256 webhooks (`401` on invalid HMAC/missing secret, `200` no-op on replay, `403 TENANT_SUSPENDED` when suspended); dual-factor `lookup_order` + `check_product_stock` with 3-strike lockout and 2-turn widget `pending_order_lookup`; `tests/test_fe3_shopify_connector.py` 13/13; `npm run typecheck`, `npm test` (118/118), `npm run build` pass.
 <!-- phase-fe3-plan:end -->
+
+<!-- phase-fe4-plan:start -->
+### Phase FE-4 — `$0` Dual-Channel AI Voice Calling Customer Support Agent (READY FOR IMPLEMENTATION — 0/12)
+- Release: `FE3` — `$0` AI Voice Agent, 3-Tenant Showcase & Sign-Off
+- Source: [Feature Expansion Pathway — Section 8](docs/feature_expansion_pathway.md#8-release-fe3--phase-fe-4--0-dual-channel-ai-voice-calling-customer-support-agent) (`FE-4.1-A`, `FE-4.1-B`, `FE-4.2-A`); gaps `FE-I10`, `FE-I11`, `FE-I12`.
+- Outcome: Customers can click `"Call Support"` inside any tenant's embedded widget (`16 kHz` PCM WebSocket) or dial a tenant's Twilio number (`8 kHz μ-law` Media Streams) to speak with an interruptible AI agent powered by **Gemini Live Native Audio** with `$0` **Groq/Cloudflare Whisper + `LLMGateway` + `edge-tts`** failover and `strict_privacy_mode` enforcement, backed by public RAG, Shopify live tools, and Pragmatic Dual Handoff.
+- Baseline: `pull_main_into_trail_branch_v2` (FE-3 completed; Alembic head `026_pluggable_connectors_and_shopify`). This phase adds `027_voice_sessions_and_escalations` (keep full revision ID).
+- Phase gate (release `FE3`): `100%` active-stream barge-in cancellation on `speech_started` (`<= 250ms` in harness); `0%` training-provider routing when `strict_privacy_mode=True` (`MedVista`); `0%` unpublished-doc or cross-tenant bleed; `100%` `SupportEscalation` + email alert + TwiML/Widget takeover payload on `escalate_to_human`.
+- Feature flags: `VOICE_AGENT_ENABLED=true`, `VOICE_PRIMARY_ENGINE=gemini_live` (rollback `cascaded`), `TWILIO_VOICE_ENABLED=true`.
+- Progress summary: `Milestone FE-4.1`: `0/8` (`Sprint FE-4.1-A`: `0/4`; `Sprint FE-4.1-B`: `0/4`); `Milestone FE-4.2`: `0/4` (`Sprint FE-4.2-A`: `0/4`).
+- First ready task: `FE-4.1-A-T01`.
+
+#### Milestone FE-4.1 — Voice Persistence, `$0` Dual-Engine Runtime & WebSocket Bridge
+
+##### Sprint FE-4.1-A — Migration `027` & `$0` Dual-Engine `VoiceProvider` Runtime (Owner: AI/Backend; Depends on: `FE-0.1-A`, `FE-3.1-C` — archived)
+
+- [ ] **FE-4.1-A-T01 — Migration `027` + Voice & Escalation ORM models** · `P1` / `Ready`
+  - Owner: unclaimed. Depends on: `FE-0.1-A`, `FE-3.1-C` (archived). Blocks: `FE-4.1-A-T02..T04`, `FE-4.1-B`, `FE-4.2-A`.
+  - Target files: `backend/migrations/versions/027_voice_sessions_and_escalations.py` (new), `backend/models.py`, `docs/database/Full_Project_Schemas.sql`.
+  - Steps: Author additive migration chained onto `026_pluggable_connectors_and_shopify` (guarded by `sa.inspect(bind)`): create `voice_configs` (`tenant_id`, `widget_key_id`, `enabled`, `web_voice_enabled`, `twilio_enabled`, `twilio_phone_number`, `forwarding_phone_number`, `greeting_text`, `voice_name`), `voice_call_sessions`, `voice_call_turns` (PII-masked transcript + `citations_json` + `tool_calls_json`), and `support_escalations`; add matching ORM models.
+  - Acceptance: single Alembic head `027_voice_sessions_and_escalations`; `upgrade → downgrade -1 → upgrade` clean on SQLite.
+  - Verification: `Push-Location backend; python -m alembic -c alembic.ini heads; Pop-Location`; `python -m pytest tests/test_fe4_voice_agent.py -k migration -q`.
+
+- [ ] **FE-4.1-A-T02 — Audio codec bridge & `VoiceProvider` base interface** · `P1` / `Blocked` (on `FE-4.1-A-T01`)
+  - Target files: `backend/services/voice/__init__.py`, `backend/services/voice/audio_codec.py`, `backend/services/voice/providers.py` (new).
+  - Steps: Implement Python stdlib/numpy `8 kHz μ-law ↔ 16/24 kHz PCM` transcoding + resampling (avoiding removed Python 3.13+ `audioop` module) and `VoiceProvider` ABC.
+  - Acceptance: unit tests verify `μ-law ↔ PCM` round-trip and resampling accuracy.
+
+- [ ] **FE-4.1-A-T03 — `GeminiLiveVoiceProvider` & `CascadedZeroCostVoiceProvider`** · `P1` / `Blocked` (on `FE-4.1-A-T02`)
+  - Target files: `backend/services/voice/providers.py`.
+  - Steps: Implement `GeminiLiveVoiceProvider` (`bidiGenerateContent` WebSocket with Google AI Studio key rotation, native barge-in, tool calling) and `CascadedZeroCostVoiceProvider` (`Groq/Cloudflare whisper-large-v3-turbo` STT → `LLMGateway` tool loop → keyless `edge-tts` streaming audio).
+  - Acceptance: both providers stream audio and handle tool calls cleanly in offline mocked tests.
+
+- [ ] **FE-4.1-A-T04 — Automatic 429 failover & `strict_privacy_mode` routing** · `P0` / `Blocked` (on `FE-4.1-A-T03`)
+  - Target files: `backend/services/voice/providers.py`.
+  - Steps: Wire automatic failover (`GeminiLive` 429/timeout → `CascadedZeroCost`) and mandatory `strict_privacy_mode=True` routing (`MedVista` always selects `CascadedZeroCost` with non-training LLM providers, never free-tier Gemini Live).
+  - Acceptance: unit tests verify `GeminiLive` 429 failover and `strict_privacy_mode=True` blocking free-tier Gemini Live.
+
+##### Sprint FE-4.1-B — Dual-Channel WebSocket Bridge, Barge-In & Tool Sandbox (Owner: AI/Backend & Security; Depends on: `FE-4.1-A`, `FE-2.1-A`)
+
+- [ ] **FE-4.1-B-T01 — `VoiceSessionOrchestrator` with barge-in & usage metering** · `P1` / `Blocked` (on `FE-4.1-A-T04`)
+  - Target files: `backend/services/voice/orchestrator.py` (new).
+  - Steps: Manage full-duplex turn state, instant barge-in (`speech_started` / RMS VAD cancels active TTS/Live output stream and emits Twilio `clear`), and `UsageReservation`/`UsageLedgerEntry` (`feature="voice_call"`) accounting.
+  - Acceptance: simulated `speech_started` cancels active output within `<= 250ms` in test harness.
+
+- [ ] **FE-4.1-B-T02 — Sandboxed voice tools, PII masking & `KnowledgeGap` capture** · `P0` / `Blocked` (on `FE-4.1-B-T01`)
+  - Target files: `backend/services/voice/orchestrator.py`.
+  - Steps: Restrict voice tool execution strictly to: (1) `search_public_kb` (filtered by `WidgetKeyDocument` allowlist + `sanitize_evidence_text`), (2) `BaseConnector.get_agent_tools()` when `allow_connector_tools=True`, and (3) `escalate_to_human`; enforce `guardrail_service` + `pii_service.mask_for_display()` on persisted `VoiceCallTurn` rows and auto-capture abstained/escalated turns into `KnowledgeGap`.
+  - Acceptance: zero raw NL-to-SQL or unpublished-doc exposure; zero raw PII in `voice_call_turns`.
+
+- [ ] **FE-4.1-B-T03 — Unified Web & Twilio voice router endpoints** · `P1` / `Blocked` (on `FE-4.1-B-T02`)
+  - Target files: `backend/routers/voice.py` (new), `backend/main.py`.
+  - Steps: Implement WebSocket `/api/voice/web/ws` (validating Widget HMAC session token, `assert_tenant_active`, per-key concurrent call cap), `POST /api/voice/twilio/incoming` (`X-Twilio-Signature` validation returning TwiML `<Connect><Stream>`), and WebSocket `/api/voice/twilio/ws`; register router in `backend/main.py`.
+  - Acceptance: suspended tenants rejected; invalid Twilio signatures or widget tokens rejected.
+
+- [ ] **FE-4.1-B-T04 — Offline Web `PCM` & Twilio `μ-law` CI voice suite** · `P1` / `Blocked` (on `FE-4.1-B-T03`)
+  - Target files: `tests/test_fe4_voice_agent.py` (new).
+  - Steps: Add deterministic `$0` WebSocket tests for barge-in cancellation, `WidgetKeyDocument` filtering, Shopify `lookup_order`, `strict_privacy_mode`, and `KnowledgeGap` capture.
+  - Acceptance: `python -m pytest tests/test_fe4_voice_agent.py -q` passes 100% offline.
+
+#### Milestone FE-4.2 — Pragmatic Dual Handoff, Widget `"Call Support"` & Voice Inbox
+
+##### Sprint FE-4.2-A — Pragmatic Dual Handoff, Widget `"Call Support"` UI & Dashboard Voice Inbox (Owner: Frontend & Backend; Depends on: `FE-4.1-B`)
+
+- [ ] **FE-4.2-A-T01 — Pragmatic Dual Handoff (`escalate_to_human`)** · `P1` / `Blocked` (on `FE-4.1-B-T03`)
+  - Target files: `backend/routers/voice.py`, `backend/services/voice/orchestrator.py`.
+  - Steps: Create `SupportEscalation` row with AI call summary + transcript, send `email_service.send_email()` alert to tenant admins, return TwiML `<Dial>{forwarding_phone_number}</Dial>` on Twilio calls when configured, and publish an escalation state event to `WidgetApp.tsx` for live human text-chat takeover.
+  - Acceptance: escalation creates ticket, sends email, and emits takeover/TwiML payload.
+
+- [ ] **FE-4.2-A-T02 — Embedded `"Call Support"` button & `VoiceCallModal.tsx`** · `P1` / `Blocked` (on `FE-4.2-A-T01`)
+  - Target files: `src/widget/ui/WidgetApp.tsx`, `src/widget/ui/VoiceCallModal.tsx` (new).
+  - Steps: Add `"Call Support"` button and `VoiceCallModal.tsx` using Web Audio (`AudioContext` + `16 kHz` PCM downsampler + client VAD barge-in), live caption stream, mute/hangup controls, and human text-takeover banner (preserving `WidgetApp.tsx` `isOpen` `true -> false` focus-restore rule).
+  - Acceptance: widget builds cleanly and preserves focus-restore invariant.
+
+- [ ] **FE-4.2-A-T03 — `VoiceSupportPage.tsx` & `ChatbotWidgetPage.tsx` voice settings** · `P1` / `Blocked` (on `FE-4.2-A-T01`)
+  - Target files: `src/app/pages/dashboard/VoiceSupportPage.tsx` (new), `src/app/pages/dashboard/ChatbotWidgetPage.tsx`, `src/app/components/EvidenceInspector.tsx`, `src/app/routes.ts`.
+  - Steps: Create `VoiceSupportPage.tsx` (`/dashboard/voice-support`, Direction B Dual-Theme) showing call sessions, transcripts, grounding/citation badges (`EvidenceInspector` drawer), escalation inbox with live human text-reply box, 1-click `"Promote to Eval"` / `"Send to Knowledge Gaps"`, and `VoiceConfig` settings in `ChatbotWidgetPage.tsx`.
+  - Acceptance: Direction B dual-theme compliant; routes and controls wired.
+
+- [ ] **FE-4.2-A-T04 — Widget & frontend build verification** · `P1` / `Blocked` (on `FE-4.2-A-T02`, `FE-4.2-A-T03`)
+  - Target files: `tests/test_fe4_voice_agent.py`.
+  - Steps: Run `npm run build:widget`, `npm run typecheck`, `npm test`, `npm run build`, and `trail.cmd check`.
+  - Acceptance: all builds and tests pass with 0 errors.
+
+- Exit criteria: all 12 tasks archived; single Alembic head `027_voice_sessions_and_escalations`; `tests/test_fe4_voice_agent.py` green `$0` offline; `npm run build` + `npm run build:widget` pass; `AGENTS.md` updated; `trail.cmd check` clean or explained.
+<!-- phase-fe4-plan:end -->
 
 <!-- hotfix-v112-plan:start -->
 ### Hotfix v1.1.2 — Frontend RBAC `currentUser` Hydration (COMPLETED & VERIFIED — 1/1)
@@ -884,6 +894,19 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **FE-3.1-A-T01..FE-3.1-C-T03 (Phase FE-3 Pluggable BaseConnector & Shopify Integration — 11/11)**:
+  - [x] **FE-3.1-A-T01**: Migration `026_pluggable_connectors_and_shopify` (guarded, reversible) + `ConnectorInstallation`, `ConnectorSyncRun`, `ConnectorWebhookEvent`, `WidgetKey.allow_connector_tools` + `Full_Project_Schemas.sql`. [Completed: 2026-12-09 | Antigravity AI Engineer | `alembic heads` single head `026`; `test_migration_026_roundtrip_and_models` passed]
+  - [x] **FE-3.1-A-T02**: `BaseConnector` ABC, `SyncResult`/`ToolResult`, `ConnectorRegistry` in `backend/services/connectors/{base.py,registry.py}`. [Completed: 2026-12-09 | Antigravity AI Engineer | `test_base_connector_abc_and_registry` passed]
+  - [x] **FE-3.1-A-T03**: `ConnectorWarehouseManager` (`warehouse.py`) with isolated `data/sqlite_dbs/shopify_t{tenant_id}_{installation_id}.db`, 7-table schema, idempotent upserts, and `put_bytes`/`get_bytes` snapshots. [Completed: 2026-12-09 | Antigravity AI Engineer | `test_warehouse_isolation_and_snapshot_restore` & `test_warehouse_rejects_path_traversal` passed]
+  - [x] **FE-3.1-A-T04**: `register_database_connection()` with `assert_database_capacity`, ERD reflection, `ApprovedJoin` seeding, `customers.{email,phone,shipping_address}` PII flags, and `ECOMMERCE_TEMPLATE` KPI parity. [Completed: 2026-12-09 | Antigravity AI Engineer | `test_warehouse_registration_erd_pii_joins_and_kpi_parity` passed]
+  - [x] **FE-3.1-B-T01**: `ShopifyConnector` OAuth 2.0 + `shpat_...` custom token connect + reconnect reactivation + `backend/routers/connectors.py`. [Completed: 2026-12-09 | Antigravity AI Engineer | `test_shopify_oauth_start_and_callback` & `test_shopify_connect_route_reconnect_and_delete` passed]
+  - [x] **FE-3.1-B-T02**: Cursor-paginated GraphQL initial/incremental sync, `tests/fixtures/shopify/northstar_store.json`, `sync_connector_task`, `POST /{id}/sync`, `GET /{id}/runs`. [Completed: 2026-12-09 | Antigravity AI Engineer | `test_shopify_initial_and_incremental_sync_and_suspended_skip` passed]
+  - [x] **FE-3.1-B-T03**: Replay-safe HMAC-SHA256 webhooks (`POST /api/connectors/shopify/webhooks`) with `X-Shopify-Webhook-Id` dedup, `assert_tenant_active`, synchronous upserts, and `app/uninstalled`. [Completed: 2026-12-09 | Antigravity AI Engineer | `test_shopify_webhooks_hmac_replay_suspended_and_uninstall` passed]
+  - [x] **FE-3.1-B-T04**: `"Connect Shopify"` card & modal in `DatabasesPage.tsx` (`shopifyConnector.tsx`, `ShopifyConnector.test.tsx`). [Completed: 2026-12-09 | Antigravity AI Engineer | `ShopifyConnector.test.tsx` 5/5, `npm run typecheck` 0 errors]
+  - [x] **FE-3.1-C-T01**: Parameterized `lookup_order` (dual-factor email/phone-last-4/`verified_caller_phone`, uniform failure, zero PII) & `check_product_stock`. [Completed: 2026-12-09 | Antigravity AI Engineer | `test_shopify_lookup_order_and_product_stock` passed]
+  - [x] **FE-3.1-C-T02**: `LookupGuard` (`lookup_guard.py`) 3-strike 15-min lockout across session, `(widget_key_id, client_ip)`, and `order_number` + masked `AuditLog` events. [Completed: 2026-12-09 | Antigravity AI Engineer | `test_lookup_guard_three_strike_lockout_and_audit` passed]
+  - [x] **FE-3.1-C-T03**: `widget_tools.py` 2-turn `pending_order_lookup` + `widget.py` + `api_keys.py` + `ChatbotWidgetPage.tsx` toggle. [Completed: 2026-12-09 | Antigravity AI Engineer | `test_widget_connector_tools_two_turn_and_toggle` passed; `tests/test_fe3_shopify_connector.py` 12/12; `npm test` 118/118]
 
 - [x] **AIC-T01..T04 (AI Credentials & UI port — 4/4)** — owner's BYOK feature and dashboard UI brought onto current `main`:
   - [x] **AIC-T01** (`backend/migrations/versions/025_llm_key_modes_and_usage.py` (new), `backend/models.py`): `tenant_settings.llm_key_mode`, `users.llm_key_mode`, personal keys + key health on `tenant_llm_providers`, `LlmRequestUsage`; backfill keeps existing BYOK organizations on their keys. [Completed: 2026-12-09 | Claude Code | guarded, reversible; migration round trip + backfill tested]

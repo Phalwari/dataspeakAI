@@ -326,6 +326,7 @@ class WidgetKey(Base):
     enabled = Column(Boolean, default=True)
     monthly_message_cap = Column(Integer, default=1000)
     allow_sql = Column(Boolean, default=False)
+    allow_connector_tools = Column(Boolean, default=False, nullable=False)
     allowed_database_ids = Column(JSON, nullable=True, default=list)
     allowed_tables = Column(JSON, nullable=True, default=list)
     previous_key = Column(String(64), nullable=True)
@@ -1537,3 +1538,63 @@ class TenantBudgetPolicy(Base):
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     tenant = relationship("Tenant")
+
+
+class ConnectorInstallation(Base):
+    """Tenant-scoped external SaaS connector installation (FE-3)."""
+    __tablename__ = "connector_installations"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "provider", "external_account_id", name="uq_connector_tenant_provider_account"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(50), nullable=False, index=True)
+    external_account_id = Column(String(255), nullable=False)
+    encrypted_credentials = Column(Text, nullable=True)
+    encrypted_webhook_secret = Column(Text, nullable=True)
+    status = Column(String(32), default="active", nullable=False)
+    database_connection_id = Column(Integer, ForeignKey("database_connections.id", ondelete="SET NULL"), nullable=True)
+    cursor_json = Column(JSON, nullable=True)
+    last_sync_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+    tenant = relationship("Tenant")
+    database_connection = relationship("DatabaseConnection")
+
+
+class ConnectorSyncRun(Base):
+    """Audit and progress record for each connector sync execution (FE-3)."""
+    __tablename__ = "connector_sync_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    installation_id = Column(Integer, ForeignKey("connector_installations.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    sync_type = Column(String(32), nullable=False)
+    status = Column(String(32), default="running", nullable=False)
+    records_synced = Column(Integer, default=0, nullable=False)
+    error_detail = Column(Text, nullable=True)
+    started_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+
+    installation = relationship("ConnectorInstallation")
+    tenant = relationship("Tenant")
+
+
+class ConnectorWebhookEvent(Base):
+    """Replay-protection deduplication ledger for incoming connector webhooks (FE-3)."""
+    __tablename__ = "connector_webhook_events"
+    __table_args__ = (
+        UniqueConstraint("provider", "external_event_id", name="uq_connector_webhook_provider_event"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    provider = Column(String(50), nullable=False, index=True)
+    external_event_id = Column(String(255), nullable=False)
+    topic = Column(String(128), nullable=False)
+    installation_id = Column(Integer, ForeignKey("connector_installations.id", ondelete="SET NULL"), nullable=True, index=True)
+    status = Column(String(32), default="processed", nullable=False)
+    processed_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    installation = relationship("ConnectorInstallation")

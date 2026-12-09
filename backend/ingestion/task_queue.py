@@ -74,3 +74,14 @@ def reindex_document_task(self, document_id: int, tenant_id: int):
         _retry_transient(self, exc, db, document_id)
     finally:
         db.close()
+
+
+@celery_app.task(bind=True, max_retries=2, default_retry_delay=30)
+def sync_connector_task(self, installation_id: int, sync_type: str = "incremental"):
+    """Celery background task wrapper for connector syncs (FE-3)."""
+    db = SessionLocal()
+    try:
+        from services.connectors.shopify_connector import sync_connector_installation
+        return sync_connector_installation(db, installation_id, sync_type=sync_type)
+    finally:
+        db.close()
