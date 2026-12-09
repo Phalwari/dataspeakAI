@@ -279,7 +279,37 @@ def _purge_tenant(db, tenant: models.Tenant, vector_store_dir: str) -> None:
         db.query(models.SchemaRegistry).filter(models.SchemaRegistry.connection_id.in_(conn_ids)).delete(synchronize_session=False)
 
     db.query(models.AiInsight).filter(models.AiInsight.tenant_id == tid).delete(synchronize_session=False)
-    # FE-0.1-A-T01 governance rows (PlatformAuditLog keeps operator history via SET NULL)
+    # FE-0..FE-4 expansion rows (Voice, Escalations, Connectors, Governance)
+    db.query(models.SupportEscalationMessage).filter(models.SupportEscalationMessage.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.SupportEscalation).filter(models.SupportEscalation.tenant_id == tid).delete(synchronize_session=False)
+    voice_session_ids = [
+        vs.id for vs in db.query(models.VoiceCallSession.id).filter(models.VoiceCallSession.tenant_id == tid).all()
+    ]
+    if voice_session_ids:
+        db.query(models.VoiceCallTurn).filter(models.VoiceCallTurn.session_id.in_(voice_session_ids)).delete(synchronize_session=False)
+    db.query(models.VoiceCallSession).filter(models.VoiceCallSession.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.VoiceConfig).filter(models.VoiceConfig.tenant_id == tid).delete(synchronize_session=False)
+
+    inst_ids = [
+        ci.id for ci in db.query(models.ConnectorInstallation.id).filter(models.ConnectorInstallation.tenant_id == tid).all()
+    ]
+    if inst_ids:
+        db.query(models.ConnectorWebhookEvent).filter(models.ConnectorWebhookEvent.installation_id.in_(inst_ids)).delete(synchronize_session=False)
+        db.query(models.ConnectorSyncRun).filter(models.ConnectorSyncRun.installation_id.in_(inst_ids)).delete(synchronize_session=False)
+    db.query(models.ConnectorSyncRun).filter(models.ConnectorSyncRun.tenant_id == tid).delete(synchronize_session=False)
+    db.query(models.ConnectorInstallation).filter(models.ConnectorInstallation.tenant_id == tid).delete(synchronize_session=False)
+    try:
+        from services.connectors.warehouse import SQLITE_SANDBOX_DIR
+        for wh_file in SQLITE_SANDBOX_DIR.glob(f"shopify_t{tid}_*.db"):
+            try:
+                wh_file.unlink()
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    # FE-0.1-A-T01 governance rows (PlatformAuditLog keeps operator history via SET NULL, or clears target_tenant_id)
+    db.query(models.PlatformAuditLog).filter(models.PlatformAuditLog.target_tenant_id == tid).delete(synchronize_session=False)
     db.query(models.KnowledgeGap).filter(models.KnowledgeGap.tenant_id == tid).delete(synchronize_session=False)
     db.query(models.TenantQuotaOverride).filter(models.TenantQuotaOverride.tenant_id == tid).delete(synchronize_session=False)
     db.query(models.ApiKey).filter(models.ApiKey.tenant_id == tid).delete(synchronize_session=False)
@@ -433,6 +463,43 @@ def verify_enterprise_tenants(db, profile: str = "ci") -> Dict[str, Any]:
             })
 
         summary["tenants"][slug] = tenant_info
+
+    if resolved_profile == "rich":
+        for slug, spec in TENANT_SPECS.items():
+            tenant = db.query(models.Tenant).filter(models.Tenant.name == spec["name"]).first()
+            if tenant is None:
+                continue
+            vc_count = db.query(models.VoiceConfig).filter(models.VoiceConfig.tenant_id == tenant.id).count()
+            if vc_count < 1:
+                summary["ok"] = False
+                summary["errors"].append(f"{spec['name']}: expected >= 1 VoiceConfig, got {vc_count}")
+            if slug == "northstar":
+                wk = db.query(models.WidgetKey).filter(models.WidgetKey.public_key == spec["widget_public_key"]).first()
+                if not wk or not wk.allow_connector_tools:
+                    summary["ok"] = False
+                    summary["errors"].append("NorthStar Commerce: expected WidgetKey.allow_connector_tools=True")
+                inst_count = (
+                    db.query(models.ConnectorInstallation)
+                    .filter(
+                        models.ConnectorInstallation.tenant_id == tenant.id,
+                        models.ConnectorInstallation.provider == "shopify",
+                        models.ConnectorInstallation.status == "active",
+                    )
+                    .count()
+                )
+                if inst_count < 1:
+                    summary["ok"] = False
+                    summary["errors"].append("NorthStar Commerce: expected active Shopify ConnectorInstallation")
+
+        for label, cnt, minimum in (
+            ("knowledge_gaps", db.query(models.KnowledgeGap).count(), 2),
+            ("voice_sessions", db.query(models.VoiceCallSession).count(), 2),
+            ("support_escalations", db.query(models.SupportEscalation).count(), 1),
+            ("platform_audit_logs", db.query(models.PlatformAuditLog).count(), 1),
+        ):
+            if cnt < minimum:
+                summary["ok"] = False
+                summary["errors"].append(f"expansion: expected >= {minimum} {label}, got {cnt}")
     return summary
 
 
@@ -582,6 +649,9 @@ def seed_enterprise_tenants(
                         pre_extracted[rel_path] = fut.result()
 
         seeded_summary: Dict[str, Any] = {}
+        tenants_by_slug: Dict[str, models.Tenant] = {}
+        widget_keys_by_slug: Dict[str, models.WidgetKey] = {}
+        admin_users_by_slug: Dict[str, models.User] = {}
         chunker = SemanticHierarchicalChunker(target_chunk_size=600, chunk_overlap=80)
         emb_model = None if skip_embeddings else _get_cached_embeddings()
 
@@ -1041,14 +1111,41 @@ def seed_enterprise_tenants(
             if module_counts is not None:
                 tenant_summary["modules"] = module_counts
             seeded_summary[slug] = tenant_summary
+            tenants_by_slug[slug] = tenant
+            wk_row = db.query(models.WidgetKey).filter(models.WidgetKey.public_key == spec["widget_public_key"]).first()
+            if wk_row is not None:
+                widget_keys_by_slug[slug] = wk_row
+            if admin_user is not None:
+                admin_users_by_slug[slug] = admin_user
 
-        return {
+        expansion_summary: Optional[Dict[str, Any]] = None
+        if resolved_profile == "rich" and tenants_by_slug:
+            from scripts.ce_demo_data.expansion_seed import seed_expansion_artifacts
+
+            superadmin_user = (
+                db.query(models.User)
+                .filter(models.User.is_platform_admin == True)  # noqa: E712
+                .first()
+            )
+            expansion_summary = seed_expansion_artifacts(
+                db,
+                tenants_by_slug=tenants_by_slug,
+                widget_keys_by_slug=widget_keys_by_slug,
+                admin_users_by_slug=admin_users_by_slug,
+                superadmin_user=superadmin_user,
+            )
+            db.commit()
+
+        out_payload: Dict[str, Any] = {
             "mode": mode,
             "profile": resolved_profile,
             "ok": True,
             "elapsed_seconds": round(time.monotonic() - t0, 3),
             "tenants": seeded_summary,
         }
+        if expansion_summary is not None:
+            out_payload["expansion"] = expansion_summary
+        return out_payload
     finally:
         if temp_data_dir is not None and temp_data_dir.exists():
             shutil.rmtree(temp_data_dir, ignore_errors=True)
