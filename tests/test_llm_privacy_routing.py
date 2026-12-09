@@ -62,10 +62,10 @@ def _err_resp(code: int):
 def test_training_providers_excluded_in_strict_privacy_mode(monkeypatch):
     assert TRAINING_FREE_TIER_PROVIDERS == frozenset({"gemini", "mistral", "openrouter"})
     order = _resolve_provider_order("auto", strict_privacy=True)
-    assert order == ["groq", "cloudflare", "sambanova"]
+    assert order == ["azure", "groq", "cloudflare", "sambanova"]
     # Even explicit provider="gemini" is excluded when strict_privacy=True
     assert "gemini" not in _resolve_provider_order("gemini", strict_privacy=True)
-    assert _resolve_vision_provider_order(strict_privacy=True) == ["groq"]
+    assert _resolve_vision_provider_order(strict_privacy=True) == ["azure", "groq"]
 
 
 def test_strict_privacy_routes_groq_cloudflare_sambanova_only(monkeypatch):

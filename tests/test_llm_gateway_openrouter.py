@@ -85,21 +85,21 @@ def test_multi_key_harvesting_and_rotation(monkeypatch):
 
 def test_resolve_provider_order(monkeypatch):
     assert _resolve_provider_order("auto") == [
-        "gemini", "groq", "cloudflare", "openrouter", "sambanova", "mistral"
+        "azure", "gemini", "groq", "cloudflare", "openrouter", "sambanova", "mistral"
     ]
 
     monkeypatch.setenv("LLM_PROVIDER_ORDER", "openrouter, groq, gemini")
     assert _resolve_provider_order("auto") == [
-        "openrouter", "groq", "gemini", "cloudflare", "sambanova", "mistral"
+        "openrouter", "groq", "gemini", "azure", "cloudflare", "sambanova", "mistral"
     ]
 
     monkeypatch.setenv("LLM_PROVIDER_ORDER", "openrouter, invalid_provider")
     assert _resolve_provider_order("auto") == [
-        "openrouter", "gemini", "groq", "cloudflare", "sambanova", "mistral"
+        "openrouter", "azure", "gemini", "groq", "cloudflare", "sambanova", "mistral"
     ]
 
     assert _resolve_provider_order("groq") == [
-        "groq", "openrouter", "gemini", "cloudflare", "sambanova", "mistral"
+        "groq", "openrouter", "azure", "gemini", "cloudflare", "sambanova", "mistral"
     ]
 
 

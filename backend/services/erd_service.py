@@ -53,10 +53,15 @@ def clear_cooldowns_for_testing() -> None:
 
 # ── Host & Path Security Validation (D5) ───────────────────────────────────────
 
-def validate_db_host_security(host: Optional[str], allow_private: bool = False) -> None:
+def validate_db_host_security(
+    host: Optional[str],
+    allow_private: bool = False,
+    port: Optional[int] = None,
+    database: Optional[str] = None,
+) -> None:
     """
     Rejects loopback (127.0.0.1, localhost, ::1), link-local (169.254.0.0/16), and private ranges
-    unless allow_private is True.
+    unless allow_private is True (or exact tuple matches ALLOWED_INTERNAL_DB_TARGETS).
     """
     if not host:
         return
@@ -79,12 +84,14 @@ def validate_db_host_security(host: Optional[str], allow_private: bool = False) 
         except Exception:
             return
 
+    from services.connection_factory import DatabaseConnectionFactory
+    allowed_internal = DatabaseConnectionFactory.is_allowed_internal_db_target(host, port, database)
     if not allow_private:
         if ip.is_loopback:
             raise ValueError(f"Connection to loopback IP ({ip}) is not permitted for ERD")
         if ip.is_link_local:
             raise ValueError(f"Connection to link-local IP ({ip}) is not permitted for ERD")
-        if ip.is_private:
+        if ip.is_private and not allowed_internal:
             raise ValueError(f"Connection to private network IP ({ip}) is not permitted for ERD")
         if ip.is_reserved or ip.is_multicast:
             raise ValueError(f"Connection to reserved/multicast IP ({ip}) is not permitted for ERD")
@@ -143,18 +150,24 @@ def build_erd_connection_url(db_conn: models.DatabaseConnection) -> str:
         if any(str(k).lower() in forbidden_query_keys for k in query):
             raise ValueError("Query parameter host/socket overrides are not permitted for ERD")
 
-        validate_db_host_security(url_obj.host, allow_private=allow_private)
+        from services.connection_factory import DatabaseConnectionFactory
+        if not DatabaseConnectionFactory.is_allowed_internal_db_target(url_obj.host, url_obj.port, url_obj.database, dialect=backend):
+            validate_db_host_security(url_obj.host, allow_private=allow_private)
         if db_conn.host and db_conn.host.strip() and db_conn.host.strip() != (url_obj.host or "").strip():
-            validate_db_host_security(db_conn.host, allow_private=allow_private)
+            if not DatabaseConnectionFactory.is_allowed_internal_db_target(db_conn.host, db_conn.port, db_conn.database, dialect=db_type):
+                validate_db_host_security(db_conn.host, allow_private=allow_private)
 
         host_lower = (url_obj.host or "").lower()
         is_local = host_lower in ("localhost", "127.0.0.1", "::1")
+        is_internal_target = DatabaseConnectionFactory.is_allowed_internal_db_target(
+            url_obj.host, url_obj.port, url_obj.database, dialect=backend
+        )
 
         if db_type == "postgresql":
             if backend not in ("postgresql", "postgres"):
                 raise ValueError(f"Dialect mismatch: expected postgresql connection string, got {backend}")
             url_obj = url_obj.set(drivername="postgresql")
-            if not is_local and "sslmode" not in {k.lower() for k in query}:
+            if not is_local and not is_internal_target and "sslmode" not in {k.lower() for k in query}:
                 query["sslmode"] = "require"
             url_obj = url_obj.set(query=query)
             return url_obj.render_as_string(hide_password=False)
@@ -176,7 +189,9 @@ def build_erd_connection_url(db_conn: models.DatabaseConnection) -> str:
         return f"sqlite:///{cleaned}"
 
     # For network DBs, validate host
-    validate_db_host_security(db_conn.host, allow_private=allow_private)
+    from services.connection_factory import DatabaseConnectionFactory
+    if not DatabaseConnectionFactory.is_allowed_internal_db_target(db_conn.host, db_conn.port, db_conn.database, dialect=db_type):
+        validate_db_host_security(db_conn.host, allow_private=allow_private)
 
     raw_password = decrypt_password(db_conn.password) if db_conn.password else ""
     safe_user = quote_plus(db_conn.username) if db_conn.username else ""

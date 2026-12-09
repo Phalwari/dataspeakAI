@@ -2,6 +2,7 @@ import * as React from "react";
 import { Cpu } from "lucide-react";
 
 export type ByokProvider =
+  | "azure"
   | "groq"
   | "gemini"
   | "openai"
@@ -23,6 +24,7 @@ const LOGO_SRC: Partial<Record<ByokProvider, string>> = {
 };
 
 const LABELS: Record<ByokProvider, string> = {
+  azure: "Azure AI Foundry",
   groq: "Groq",
   gemini: "Gemini",
   openai: "OpenAI",

@@ -43,31 +43,83 @@ def test_hf_space_packaging_and_lf_line_endings():
     assert "${PORT:-7860}" in sh_text
 
 
-def test_docker_compose_prod_stateless_contract():
+def test_docker_compose_prod_colocated_lightsail_contract():
     compose_path = REPO_ROOT / "docker-compose.prod.yml"
     assert compose_path.is_file(), "docker-compose.prod.yml must exist at repository root"
 
     compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
     services = compose.get("services") or {}
-    assert "api" in services
-    assert "worker" in services
-    for local_only in ("postgres", "redis", "minio", "minio-init"):
-        assert local_only not in services, f"docker-compose.prod.yml must not bundle local {local_only}"
+    for required in ("postgres", "redis", "api", "worker"):
+        assert required in services, f"docker-compose.prod.yml must define {required}"
+    for excluded in ("minio", "minio-init"):
+        assert excluded not in services, f"docker-compose.prod.yml must not bundle {excluded}"
+
+    pg = services["postgres"]
+    assert str(pg.get("mem_limit", "")).lower() == "512m"
+    assert not pg.get("ports"), "postgres must stay on private Docker network (no host ports)"
+    pg_cmd = " ".join(pg.get("command") or []) if isinstance(pg.get("command"), list) else str(pg.get("command") or "")
+    assert "shared_buffers=128MB" in pg_cmd
+    assert "max_connections=60" in pg_cmd
+
+    rd = services["redis"]
+    assert str(rd.get("mem_limit", "")).lower() == "300m"
+    assert not rd.get("ports"), "redis must stay on private Docker network (no host ports)"
+    rd_cmd = " ".join(rd.get("command") or []) if isinstance(rd.get("command"), list) else str(rd.get("command") or "")
+    assert "volatile-lru" in rd_cmd
+
+    assert str(services["api"].get("mem_limit", "")).lower() == "1536m"
+    assert "127.0.0.1:8000:8000" in [str(p) for p in (services["api"].get("ports") or [])]
+    assert str(services["worker"].get("mem_limit", "")).lower() == "1100m"
+    assert "--concurrency=${CELERY_CONCURRENCY:-1}" in str(services["worker"].get("command") or "")
 
     for svc_name in ("api", "worker"):
         svc = services[svc_name]
         env = _parse_env(svc.get("environment"))
         assert env.get("STORAGE_BACKEND") == "s3", f"{svc_name} must set STORAGE_BACKEND=s3"
-        volumes = svc.get("volumes") or []
-        for vol in volumes:
-            vol_str = str(vol).lower()
-            assert "storage" not in vol_str, f"{svc_name} must not mount shared storage volume: {vol}"
-            assert "vector_store" not in vol_str, f"{svc_name} must not mount shared vector_store volume: {vol}"
-        assert volumes == ["hf_cache:/home/appuser/.cache/huggingface"]
+        volumes = [str(v) for v in (svc.get("volumes") or [])]
+        assert "hf_cache:/home/appuser/.cache/huggingface" in volumes
+        assert "storage_cache:/app/storage_cache" in volumes
+        assert "sqlite_dbs:/app/data/sqlite_dbs" in volumes
+
+    api_env = _parse_env(services["api"].get("environment"))
+    assert "ALLOWED_INTERNAL_DB_TARGETS" in api_env
+    for az_var in (
+        "AZURE_OPENAI_ENDPOINT",
+        "AZURE_OPENAI_API_KEY",
+        "AZURE_OPENAI_API_KEYS",
+        "AZURE_OPENAI_DEPLOYMENT",
+        "AZURE_OPENAI_FAST_DEPLOYMENT",
+        "AZURE_OPENAI_VISION_DEPLOYMENT",
+        "AZURE_OPENAI_API_VERSION",
+        "OLLAMA_ENABLED",
+    ):
+        assert az_var in api_env, f"services.api.environment must forward {az_var}"
+
+    top_volumes = compose.get("volumes") or {}
+    for vol_name in ("postgres_data", "redis_data", "hf_cache", "storage_cache", "sqlite_dbs"):
+        assert vol_name in top_volumes
 
     api_health = services["api"].get("healthcheck") or {}
     health_test = " ".join(api_health.get("test") or []) if isinstance(api_health.get("test"), list) else str(api_health.get("test") or "")
     assert "/health/ready" in health_test
+
+
+def test_lightsail_deploy_scripts_lf_and_caddy_contract():
+    required_files = (
+        REPO_ROOT / "deploy" / "Caddyfile",
+        REPO_ROOT / "deploy" / "init_local_pg.sql",
+        REPO_ROOT / "deploy" / "lightsail_setup.sh",
+        REPO_ROOT / "deploy" / "migrate_neon_to_local.sh",
+        REPO_ROOT / "deploy" / "backup_db.sh",
+    )
+    for path in required_files:
+        assert path.is_file(), f"Missing Lightsail deploy file: {path}"
+        raw = path.read_bytes()
+        assert b"\r\n" not in raw, f"{path.name} must use LF line endings (no CRLF)"
+
+    caddy_text = (REPO_ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8")
+    assert "flush_interval -1" in caddy_text
+    assert "127.0.0.1:8000" in caddy_text
 
 
 def test_env_example_and_render_yaml_document_track2_vars():
@@ -325,3 +377,16 @@ def test_docker_compose_prod_forwards_fe3_fe4_env_vars():
         "SHOPIFY_FIXTURE_MODE",
     ):
         assert var in worker_env, f"docker-compose.prod.yml services.worker.environment must forward {var}"
+
+
+def test_dockerfile_precreates_volume_mount_dirs_before_chown():
+    df_text = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "/app/storage_cache" in df_text
+    assert "/app/data/sqlite_dbs" in df_text
+    assert df_text.index("/app/storage_cache") < df_text.index("chown -R appuser:appuser")
+    assert df_text.index("/app/data/sqlite_dbs") < df_text.index("chown -R appuser:appuser")
+
+
+def test_lightsail_setup_chowns_backup_dir_for_deploy_user():
+    setup_sh = (REPO_ROOT / "deploy" / "lightsail_setup.sh").read_text(encoding="utf-8")
+    assert "chown" in setup_sh and "/var/backups/dataspeak" in setup_sh

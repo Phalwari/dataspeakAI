@@ -120,6 +120,8 @@ describe("aiCredentials helpers", () => {
     expect(
       buildAddKeyRequest({ scope: "org", provider: "custom", apiKey: " sk-123456789 ", baseUrl: "https://llm.example.com/v1", label: " Prod " }),
     ).toEqual({ scope: "org", provider: "custom", api_key: "sk-123456789", label: "Prod", make_default: false, base_url: "https://llm.example.com/v1" });
+    expect(buildAddKeyRequest({ scope: "org", provider: "azure", apiKey: "az-12345678", baseUrl: "https://my-res.openai.azure.com" })).toBeNull();
+    expect(buildAddKeyRequest({ scope: "org", provider: "azure", apiKey: "az-12345678", baseUrl: "https://my-res.openai.azure.com", model: "gpt-4o-mini" })).not.toBeNull();
   });
 
   it("only allows modes that belong to the scope", () => {
@@ -176,5 +178,24 @@ describe("AICredentialsPage", () => {
     expect(within(card).getByTestId("org-mode-own")).not.toBeDisabled();
     expect(screen.getByRole("group", { name: "Key owner" })).toBeInTheDocument();
     expect(screen.getByLabelText("Fall back to system keys")).toBeInTheDocument();
+  });
+
+  it("shows Azure endpoint and deployment inputs when azure is selected", async () => {
+    if (!Element.prototype.hasPointerCapture) {
+      Element.prototype.hasPointerCapture = () => false;
+    }
+    if (!Element.prototype.scrollIntoView) {
+      Element.prototype.scrollIntoView = () => {};
+    }
+    const user = userEvent.setup();
+    mockApi(config({ providers: ["azure", "gemini", "groq", "openrouter"] }), [key()]);
+    render(<AICredentialsPage />);
+    const addBtn = await screen.findByRole("button", { name: /Add key/i });
+    await user.click(addBtn);
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("combobox"));
+    await user.click(await screen.findByRole("option", { name: /Azure AI Foundry/i }));
+    expect(within(dialog).getByLabelText(/Azure Endpoint/i)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/Deployment/i)).toBeInTheDocument();
   });
 });

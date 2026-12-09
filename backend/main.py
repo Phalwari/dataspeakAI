@@ -77,6 +77,10 @@ else:
 # Startup embedding model warm-up (non-blocking background thread; controlled by WARMUP_EMBEDDINGS_ON_STARTUP / EMBEDDING_WARMUP)
 try:
     start_embedding_warmup_async()
+    if os.getenv("WARMUP_EMBEDDINGS_ON_STARTUP", "false").lower() == "true" or os.getenv("EMBEDDING_WARMUP", "false").lower() == "true":
+        import threading as _warmup_threading
+        from search.hybrid import warmup_cross_encoder as _warmup_cross_encoder
+        _warmup_threading.Thread(target=_warmup_cross_encoder, daemon=True, name="cross-encoder-warmup").start()
 except Exception as e:
     print(f"[EMBEDDING WARMUP] Note: {e}")
 

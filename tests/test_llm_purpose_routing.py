@@ -82,8 +82,8 @@ def test_fast_purpose_routes_to_groq_fast_model_before_gemini(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "gem_k1")
     monkeypatch.setenv("GROQ_API_KEY", "groq_k1")
 
-    assert _resolve_provider_order("auto", purpose="conversation_title")[0] == "groq"
-    assert _resolve_provider_order("auto", purpose="nl_to_sql")[0] == "gemini"
+    assert _resolve_provider_order("auto", purpose="conversation_title")[:2] == ["azure", "groq"]
+    assert _resolve_provider_order("auto", purpose="nl_to_sql")[:2] == ["azure", "gemini"]
 
     async def _run():
         gateway = LLMGateway()

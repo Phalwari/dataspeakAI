@@ -336,14 +336,12 @@ export function BusinessInsightsPage() {
       const data = await res.json();
       fetchedData = data;
       pipelineDone = true;
-
-      if (animationDone) {
-        setPipelineData(fetchedData);
-        setPreset(requestedPreset);
-        setActiveTable(tableChoice);
-        setAutoGenerateStep(null);
-        setLoading(false);
-      }
+      clearInterval(animInterval);
+      setPipelineData(fetchedData);
+      setPreset(requestedPreset);
+      setActiveTable(tableChoice);
+      setAutoGenerateStep(null);
+      setLoading(false);
     } catch (err: any) {
       clearInterval(animInterval);
       setAutoGenerateStep(null);

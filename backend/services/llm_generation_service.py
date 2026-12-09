@@ -216,14 +216,12 @@ def _mask_key(key: str) -> str:
 
 GEMINI_MODELS = [
     "gemini-flash-latest",
-    "gemini-3.6-flash",
-    "gemini-3.5-flash",
     "gemini-flash-lite-latest",
+    "gemini-pro-latest",
 ]
 
 GEMINI_FAST_MODELS = [
     "gemini-flash-lite-latest",
-    "gemini-3.5-flash",
 ]
 
 
@@ -243,8 +241,8 @@ def _byok_model_budget() -> float:
     return _configured_seconds("LLM_BYOK_MODEL_BUDGET_SECONDS", 25.0)
 
 GROQ_MODELS = [
-    "openai/gpt-oss-120b",
     "llama-3.3-70b-versatile",
+    "openai/gpt-oss-120b",
     "openai/gpt-oss-20b",
     "llama-3.1-8b-instant",
 ]
@@ -351,6 +349,15 @@ OPENAI_COMPAT_PROVIDERS: Dict[str, ProviderSpec] = {
         trains_on_free_tier=True,
     ),
     # BYOK-only OpenAI-compatible specs (excluded from DEFAULT_PROVIDER_ORDER)
+    "azure": ProviderSpec(
+        name="azure",
+        base_url_template="",
+        env_key_prefixes=("AZURE_OPENAI_API_KEY",),
+        env_model_var="AZURE_OPENAI_DEPLOYMENT",
+        default_models=("gpt-4o", "gpt-4.1"),
+        fast_models=("gpt-4o-mini", "gpt-4.1-mini"),
+        trains_on_free_tier=False,
+    ),
     "openai": ProviderSpec(
         name="openai",
         base_url_template="https://api.openai.com/v1/chat/completions",
@@ -371,9 +378,9 @@ OPENAI_COMPAT_PROVIDERS: Dict[str, ProviderSpec] = {
     ),
 }
 
-DEFAULT_PROVIDER_ORDER = ("gemini", "groq", "cloudflare", "openrouter", "sambanova", "mistral")
-DEFAULT_FAST_PROVIDER_ORDER = ("groq", "cloudflare", "gemini", "sambanova", "openrouter", "mistral")
-VISION_PROVIDERS = ("gemini", "groq", "openrouter")
+DEFAULT_PROVIDER_ORDER = ("azure", "gemini", "groq", "cloudflare", "openrouter", "sambanova", "mistral")
+DEFAULT_FAST_PROVIDER_ORDER = ("azure", "groq", "cloudflare", "gemini", "sambanova", "openrouter", "mistral")
+VISION_PROVIDERS = ("azure", "gemini", "groq", "openrouter")
 TRAINING_FREE_TIER_PROVIDERS = frozenset(
     {"gemini"} | {name for name, spec in OPENAI_COMPAT_PROVIDERS.items() if spec.trains_on_free_tier}
 )
@@ -506,12 +513,48 @@ def _resolve_vision_provider_order(
     ]
 
 
+def _build_azure_chat_url(
+    endpoint: str,
+    deployment: str,
+    api_version: str = "2024-10-21",
+) -> tuple[str, bool]:
+    """Build Azure OpenAI or Azure AI Foundry chat completions URL.
+
+    Returns ``(url, send_model_in_body)``.
+    """
+    base = (endpoint or "").strip().rstrip("/")
+    if not base:
+        raise ValueError("Missing required AZURE_OPENAI_ENDPOINT for azure")
+    ver = (api_version or os.getenv("AZURE_OPENAI_API_VERSION") or "2024-10-21").strip()
+    lower = base.lower()
+    if "/chat/completions" in lower:
+        sep = "&" if "?" in base else "?"
+        url = base if "api-version=" in lower else f"{base}{sep}api-version={ver}"
+        return url, ("/openai/deployments/" not in lower)
+    if ".services.ai.azure.com" in lower:
+        if lower.endswith("/models"):
+            return f"{base}/chat/completions?api-version={ver}", True
+        return f"{base}/models/chat/completions?api-version={ver}", True
+    return f"{base}/openai/deployments/{deployment}/chat/completions?api-version={ver}", False
+
+
 def _openai_provider_config(
     provider_name: str,
     key: str,
     base_url_override: Optional[str] = None,
+    model: Optional[str] = None,
 ) -> tuple[str, Dict[str, str]]:
     """Build endpoint URL and auth headers for OpenAI-compatible providers."""
+    if provider_name == "azure":
+        endpoint = (base_url_override or os.getenv("AZURE_OPENAI_ENDPOINT") or "").strip()
+        deployment = (model or os.getenv("AZURE_OPENAI_DEPLOYMENT") or "gpt-4o-mini").strip()
+        api_version = (os.getenv("AZURE_OPENAI_API_VERSION") or "2024-10-21").strip()
+        url, _ = _build_azure_chat_url(endpoint, deployment, api_version)
+        return url, {
+            "api-key": key,
+            "Content-Type": "application/json",
+        }
+
     spec = OPENAI_COMPAT_PROVIDERS.get(provider_name)
     if base_url_override:
         url = base_url_override
@@ -567,13 +610,18 @@ async def _resolve_ai_credentials(tenant_id: Optional[int], user: Optional[Any],
 
 async def _record_ai_usage(
     *, tenant_id, user_id, key_source, provider, credential_id, request_id, purpose, model,
-    started, prompt_tokens, text_out, err,
+    started, prompt_tokens, text_out, err, output_tokens: Optional[int] = None,
 ) -> None:
     if tenant_id is None:
         return
     from services.byok_service import record_usage
 
     status_code = getattr(err, "status_code", None) if err is not None else None
+    resolved_output_tokens = (
+        int(output_tokens)
+        if output_tokens is not None
+        else (max(1, len(text_out) // 4) if text_out else 0)
+    )
     await asyncio.to_thread(
         record_usage,
         tenant_id=tenant_id,
@@ -588,7 +636,7 @@ async def _record_ai_usage(
         http_status=status_code,
         error_code=getattr(err, "category", None) if err is not None else None,
         input_tokens=prompt_tokens,
-        output_tokens=max(1, len(text_out) // 4) if text_out else 0,
+        output_tokens=resolved_output_tokens,
         latency_ms=int((time.time() - started) * 1000),
     )
 
@@ -598,7 +646,7 @@ _STATUS_IN_MESSAGE = re.compile(r"\(([1-5]\d\d)\)|returned ([1-5]\d\d)")
 
 async def _record_stream_usage(
     key_meta, cand_index, provider, tenant_id, user_id, purpose, model, started,
-    prompt_tokens, full_text, err,
+    prompt_tokens, full_text, err, output_tokens: Optional[int] = None,
 ) -> None:
     """Record one streamed candidate. ``err=None`` means it completed successfully."""
     if tenant_id is None:
@@ -619,6 +667,7 @@ async def _record_stream_usage(
         model=model, started=started, prompt_tokens=prompt_tokens,
         text_out=None if failure is not None else (full_text or ""),
         err=failure,
+        output_tokens=output_tokens,
     )
 
 
@@ -685,6 +734,10 @@ class LLMGateway:
         if spec is None:
             return [], []
 
+        if provider_name == "azure" and not api_key and not (os.getenv("AZURE_OPENAI_ENDPOINT") or "").strip():
+            logger.debug("Skipping provider=azure because AZURE_OPENAI_ENDPOINT is unset")
+            return [], []
+
         if spec.requires_account_id_env and not (os.getenv(spec.requires_account_id_env) or "").strip():
             logger.debug("Skipping provider=%s because %s is unset", provider_name, spec.requires_account_id_env)
             return [], []
@@ -702,7 +755,10 @@ class LLMGateway:
             ordered_keys = _get_active_ordered_keys(harvested, provider_name)
 
         if tier == "fast_lightweight":
-            env_model = os.getenv(f"{provider_name.upper()}_FAST_MODEL") or os.getenv(spec.env_model_var)
+            if provider_name == "azure":
+                env_model = os.getenv("AZURE_OPENAI_FAST_DEPLOYMENT") or os.getenv(spec.env_model_var)
+            else:
+                env_model = os.getenv(f"{provider_name.upper()}_FAST_MODEL") or os.getenv(spec.env_model_var)
             base_models = list(spec.fast_models)
         else:
             env_model = os.getenv(spec.env_model_var)
@@ -741,8 +797,9 @@ class LLMGateway:
         provider_name: str,
         key: str,
         base_url_override: Optional[str] = None,
+        model: Optional[str] = None,
     ) -> tuple[str, Dict[str, str]]:
-        return _openai_provider_config(provider_name, key, base_url_override=base_url_override)
+        return _openai_provider_config(provider_name, key, base_url_override=base_url_override, model=model)
 
     def _resolve_candidates(
         self,
@@ -782,6 +839,7 @@ class LLMGateway:
         prompt_tokens_est: int,
         *,
         byok: bool = False,
+        usage_out: Optional[Dict[str, int]] = None,
     ) -> tuple[Optional[str], Optional[LLMFailure]]:
         last_err: Optional[LLMFailure] = None
         tier = _resolve_tier(purpose)
@@ -825,13 +883,30 @@ class LLMGateway:
                             _key_cooldowns.pop(key, None)
                             text_out = _provider_text(resp, "gemini")
 
-                            comp_tokens_est = max(1, len(text_out) // 4)
+                            try:
+                                resp_json = resp.json()
+                                usage_meta = resp_json.get("usageMetadata") if isinstance(resp_json, dict) else None
+                            except Exception:
+                                usage_meta = None
+                            real_prompt = (
+                                int(usage_meta.get("promptTokenCount") or prompt_tokens_est)
+                                if isinstance(usage_meta, dict)
+                                else prompt_tokens_est
+                            )
+                            comp_tokens_est = (
+                                int(usage_meta.get("candidatesTokenCount") or max(1, len(text_out) // 4))
+                                if isinstance(usage_meta, dict)
+                                else max(1, len(text_out) // 4)
+                            )
+                            if usage_out is not None:
+                                usage_out["prompt_tokens"] = real_prompt
+                                usage_out["completion_tokens"] = comp_tokens_est
                             llm_metrics.record_request(
                                 provider="gemini",
                                 model=m,
                                 tenant_id=tenant_id,
                                 purpose=purpose,
-                                prompt_tokens=prompt_tokens_est,
+                                prompt_tokens=real_prompt,
                                 completion_tokens=comp_tokens_est,
                                 latency_ms=latency_ms,
                                 status_code=200,
@@ -919,6 +994,7 @@ class LLMGateway:
         base_url_override: Optional[str] = None,
         metrics_provider: Optional[str] = None,
         follow_redirects: bool = True,
+        usage_out: Optional[Dict[str, int]] = None,
     ) -> tuple[Optional[str], Optional[LLMFailure]]:
         last_err: Optional[LLMFailure] = None
         tier = _resolve_tier(purpose)
@@ -951,11 +1027,29 @@ class LLMGateway:
 
                 for m in models:
                     request_timeout = _remaining(deadline, self.request_timeout)
-                    payload = {
-                        "model": m,
-                        "messages": [{"role": "user", "content": prompt}],
-                        "temperature": temperature,
-                    }
+                    if provider_name == "azure":
+                        try:
+                            url, send_model = _build_azure_chat_url(
+                                base_url_override or os.getenv("AZURE_OPENAI_ENDPOINT") or "",
+                                m,
+                                os.getenv("AZURE_OPENAI_API_VERSION") or "2024-10-21",
+                            )
+                            headers = {"api-key": key, "Content-Type": "application/json"}
+                        except ValueError as cfg_err:
+                            logger.warning("provider=%s config_error=%s", metric_prov, cfg_err)
+                            return None, None
+                        payload: Dict[str, Any] = {
+                            "messages": [{"role": "user", "content": prompt}],
+                            "temperature": temperature,
+                        }
+                        if send_model:
+                            payload["model"] = m
+                    else:
+                        payload = {
+                            "model": m,
+                            "messages": [{"role": "user", "content": prompt}],
+                            "temperature": temperature,
+                        }
                     try:
                         resp = await client.post(url, json=payload, headers=headers, timeout=request_timeout)
                         latency_ms = (time.time() - start_time) * 1000
@@ -963,14 +1057,22 @@ class LLMGateway:
                         if resp.status_code == 200:
                             _key_cooldowns.pop(key, None)
                             text_out = _provider_text(resp, provider_name)
-
-                            comp_tokens_est = max(1, len(text_out) // 4)
+                            try:
+                                resp_json = resp.json()
+                                usage_obj = resp_json.get("usage") if isinstance(resp_json, dict) else None
+                            except Exception:
+                                usage_obj = None
+                            real_prompt = int(usage_obj.get("prompt_tokens") or prompt_tokens_est) if isinstance(usage_obj, dict) else prompt_tokens_est
+                            comp_tokens_est = int(usage_obj.get("completion_tokens") or max(1, len(text_out) // 4)) if isinstance(usage_obj, dict) else max(1, len(text_out) // 4)
+                            if usage_out is not None:
+                                usage_out["prompt_tokens"] = real_prompt
+                                usage_out["completion_tokens"] = comp_tokens_est
                             llm_metrics.record_request(
                                 provider=metric_prov,
                                 model=m,
                                 tenant_id=tenant_id,
                                 purpose=purpose,
-                                prompt_tokens=prompt_tokens_est,
+                                prompt_tokens=real_prompt,
                                 completion_tokens=comp_tokens_est,
                                 latency_ms=latency_ms,
                                 status_code=200,
@@ -1051,6 +1153,8 @@ class LLMGateway:
     ) -> str:
         """Execute a single BYOK provider request (used for runtime BYOK and /test probe)."""
         start_time = time.time()
+        if deadline is None:
+            deadline = time.monotonic() + _configured_seconds("LLM_GENERATE_DEADLINE_SECONDS", 15.0)
         prompt_tokens_est = max(1, len(prompt) // 4)
         prov = (provider or "").strip().lower()
         if prov == "gemini":
@@ -1089,6 +1193,8 @@ class LLMGateway:
         and configurable provider failover.
         """
         start_time = time.time()
+        if deadline is None:
+            deadline = time.monotonic() + _configured_seconds("LLM_GENERATE_DEADLINE_SECONDS", 15.0)
         prompt_tokens_est = max(1, len(prompt) // 4)
         last_err: Optional[LLMFailure] = None
 
@@ -1101,11 +1207,13 @@ class LLMGateway:
             if prov not in ("", "auto") and byok.provider != prov:
                 continue
             attempt_started = time.time()
+            byok_usage: Dict[str, int] = {}
             if byok.provider == "gemini":
                 text_out, err = await self._generate_gemini(
                     prompt, model or byok.model, temperature, byok.api_key, user,
                     tenant_id, purpose, deadline, start_time, prompt_tokens_est,
                     byok=True,
+                    usage_out=byok_usage,
                 )
             else:
                 text_out, err = await self._generate_openai_compat(
@@ -1114,12 +1222,16 @@ class LLMGateway:
                     base_url_override=byok.base_url,
                     metrics_provider=f"byok:{byok.provider}",
                     follow_redirects=(byok.provider != "custom"),
+                    usage_out=byok_usage,
                 )
             await _record_ai_usage(
                 tenant_id=tenant_id, user_id=scope_user_id, key_source=key_source,
                 provider=byok.provider, credential_id=byok.id, request_id=request_id,
                 purpose=purpose, model=model or byok.model, started=attempt_started,
-                prompt_tokens=prompt_tokens_est, text_out=text_out, err=err,
+                prompt_tokens=byok_usage.get("prompt_tokens", prompt_tokens_est),
+                text_out=text_out,
+                err=err,
+                output_tokens=byok_usage.get("completion_tokens"),
             )
             if text_out is not None:
                 return text_out
@@ -1138,15 +1250,18 @@ class LLMGateway:
 
         for current_provider in provider_order:
             effective_key = api_key if prov in (current_provider, "auto") else None
+            sys_usage: Dict[str, int] = {}
             if current_provider == "gemini":
                 text_out, err = await self._generate_gemini(
                     prompt, model, temperature, effective_key, user,
                     tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+                    usage_out=sys_usage,
                 )
             else:
                 text_out, err = await self._generate_openai_compat(
                     current_provider, prompt, model, temperature, effective_key, user,
                     tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+                    usage_out=sys_usage,
                 )
             if text_out is not None:
                 if tenant_id is not None and api_key is None:
@@ -1154,7 +1269,10 @@ class LLMGateway:
                         tenant_id=tenant_id, user_id=scope_user_id, key_source="system",
                         provider=current_provider, credential_id=None, request_id=request_id,
                         purpose=purpose, model=model, started=start_time,
-                        prompt_tokens=prompt_tokens_est, text_out=text_out, err=None,
+                        prompt_tokens=sys_usage.get("prompt_tokens", prompt_tokens_est),
+                        text_out=text_out,
+                        err=None,
+                        output_tokens=sys_usage.get("completion_tokens"),
                     )
                 return text_out
             if err is not None:
@@ -1416,13 +1534,35 @@ class LLMGateway:
                                 remaining = stream_deadline - time.monotonic()
                                 if remaining <= 0:
                                     break
-                                payload = {
-                                    "model": m,
-                                    "messages": [{"role": "user", "content": prompt}],
-                                    "temperature": temperature,
-                                    "stream": True,
-                                }
+                                if current_provider == "azure":
+                                    try:
+                                        url, send_model = _build_azure_chat_url(
+                                            base_url_override or os.getenv("AZURE_OPENAI_ENDPOINT") or "",
+                                            m,
+                                            os.getenv("AZURE_OPENAI_API_VERSION") or "2024-10-21",
+                                        )
+                                        headers = {"api-key": key, "Content-Type": "application/json"}
+                                    except ValueError as cfg_err:
+                                        logger.warning("provider=%s config_error=%s", metric_prov, cfg_err)
+                                        break
+                                    payload = {
+                                        "messages": [{"role": "user", "content": prompt}],
+                                        "temperature": temperature,
+                                        "stream": True,
+                                        "stream_options": {"include_usage": True},
+                                    }
+                                    if send_model:
+                                        payload["model"] = m
+                                else:
+                                    payload = {
+                                        "model": m,
+                                        "messages": [{"role": "user", "content": prompt}],
+                                        "temperature": temperature,
+                                        "stream": True,
+                                        "stream_options": {"include_usage": True},
+                                    }
                                 try:
+                                    stream_usage: Dict[str, int] = {}
                                     async with client.stream(
                                         "POST", url, json=payload, headers=headers,
                                         timeout=min(self.request_timeout, max(1.0, remaining))
@@ -1438,6 +1578,12 @@ class LLMGateway:
 
                                                 try:
                                                     chunk_data = json.loads(raw_json)
+                                                    usage_chunk = chunk_data.get("usage")
+                                                    if isinstance(usage_chunk, dict):
+                                                        if usage_chunk.get("prompt_tokens") is not None:
+                                                            stream_usage["prompt_tokens"] = int(usage_chunk["prompt_tokens"])
+                                                        if usage_chunk.get("completion_tokens") is not None:
+                                                            stream_usage["completion_tokens"] = int(usage_chunk["completion_tokens"])
                                                     choices = chunk_data.get("choices", [])
                                                     if choices and "delta" in choices[0]:
                                                         token = choices[0]["delta"].get("content", "")
@@ -1463,20 +1609,23 @@ class LLMGateway:
                                             # Stream completed successfully
                                             total_latency = (time.time() - start_time) * 1000
                                             full_text = "".join(total_text_yielded)
+                                            real_stream_prompt = stream_usage.get("prompt_tokens", prompt_tokens_est)
+                                            real_stream_comp = stream_usage.get("completion_tokens", max(1, len(full_text) // 4))
                                             llm_metrics.record_request(
                                                 provider=current_provider,
                                                 model=m,
                                                 tenant_id=tenant_id,
                                                 purpose=purpose,
-                                                prompt_tokens=prompt_tokens_est,
-                                                completion_tokens=max(1, len(full_text) // 4),
+                                                prompt_tokens=real_stream_prompt,
+                                                completion_tokens=real_stream_comp,
                                                 latency_ms=total_latency,
                                                 status_code=200,
                                                 masked_key=masked
                                             )
                                             await _record_stream_usage(
                                                 stream_key_meta, cand_index, current_provider, tenant_id, scope_user_id,
-                                                purpose, active_model, start_time, prompt_tokens_est, "".join(total_text_yielded), None,
+                                                purpose, active_model, start_time, real_stream_prompt, full_text, None,
+                                                output_tokens=stream_usage.get("completion_tokens"),
                                             )
                                             return
 
@@ -1647,7 +1796,9 @@ def generate_with_ollama(
     temperature: float = 0.2,
     timeout: float = 60.0,
 ) -> str:
-    """Local Ollama endpoint fallback."""
+    """Local Ollama endpoint fallback (strictly gated behind OLLAMA_ENABLED=true)."""
+    if not _is_truthy_env("OLLAMA_ENABLED", False):
+        raise LLMFailure("ProviderError")
     ollama_host = os.getenv("OLLAMA_HOST", "http://localhost:11434")
     url = f"{ollama_host}/api/generate"
     payload = {
@@ -1737,9 +1888,14 @@ def generate_multimodal_with_gemini(
 
 
 def has_any_vision_key(gemini_api_key: Optional[str] = None) -> bool:
-    """Return True if any Gemini, Groq, or OpenRouter API key is configured for vision."""
+    """Return True if any Azure, Gemini, Groq, or OpenRouter API key is configured for vision."""
+    has_azure = bool(
+        (os.getenv("AZURE_OPENAI_ENDPOINT") or "").strip()
+        and _get_keys_for_prefixes(("AZURE_OPENAI_API_KEY",))
+    )
     return bool(
-        _extract_keys(gemini_api_key)
+        has_azure
+        or _extract_keys(gemini_api_key)
         or _get_all_gemini_keys()
         or _get_all_groq_keys()
         or _get_all_openrouter_keys()
@@ -1755,9 +1911,16 @@ def _generate_multimodal_openai_compat(
     deadline: Optional[float] = None,
     req_timeout: float = 15.0,
 ) -> str:
-    """Send multimodal text + Base64 PNG images to Groq or OpenRouter with multi-key failover."""
+    """Send multimodal text + Base64 PNG images to Azure, Groq, or OpenRouter with multi-key failover."""
     keys: List[str] = []
-    if provider_name == "openrouter":
+    if provider_name == "azure":
+        keys.extend(_get_keys_for_prefixes(("AZURE_OPENAI_API_KEY",)))
+        vision_model = (
+            os.getenv("AZURE_OPENAI_VISION_DEPLOYMENT")
+            or os.getenv("AZURE_OPENAI_DEPLOYMENT")
+            or "gpt-4o"
+        )
+    elif provider_name == "openrouter":
         if user and getattr(user, "openrouter_api_key", None):
             keys.extend(_extract_keys(user.openrouter_api_key))
         keys.extend(_get_all_openrouter_keys())
@@ -1788,7 +1951,7 @@ def _generate_multimodal_openai_compat(
 
     last_err: Optional[Exception] = None
     for key in ordered_keys:
-        url, headers = _openai_provider_config(provider_name, key)
+        url, headers = _openai_provider_config(provider_name, key, model=vision_model)
         try:
             resp = httpx.post(
                 url,
@@ -1869,7 +2032,7 @@ def generate_multimodal_vision(
                     user=user,
                     deadline=provider_deadline,
                 )
-            elif prov in {"groq", "openrouter"}:
+            elif prov in {"azure", "groq", "openrouter"}:
                 out = _generate_multimodal_openai_compat(
                     prov,
                     prompt,

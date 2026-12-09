@@ -43,6 +43,7 @@ async def stream_chat_response(
     provider: str = "auto",
     model: Optional[str] = None,
     user_id: Optional[int] = None,
+    purpose: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
     """
     Yields real-time Server-Sent Events (SSE) lines from the LLM token stream.
@@ -188,6 +189,7 @@ async def stream_chat_response(
                 "chunk": "",
                 "done": True,
                 "conversation_id": conversation_id,
+                "query_type": query_type,
                 "sources": static_sources_list
             }
             if returned_msg_id is not None:
@@ -205,12 +207,13 @@ async def stream_chat_response(
             yield f"data: {json.dumps(final_payload)}\n\n"
             return
 
+        effective_purpose = purpose or ("sql_summary" if query_type == "sql" else "chat")
         token_stream = gateway.generate_stream(
             prompt=prompt,
             provider=provider,
             model=model,
             tenant_id=tenant_id,
-            purpose="chat" if query_type != "sql" else "sql_summary"
+            purpose=effective_purpose
         )
 
         async for token in token_stream:
@@ -286,6 +289,7 @@ async def stream_chat_response(
             "chunk": "",
             "done": True,
             "conversation_id": conversation_id,
+            "query_type": query_type,
             "sources": sources_list
         }
         if returned_msg_id is not None:

@@ -269,3 +269,90 @@ def test_connection_string_ssrf_and_encryption(monkeypatch):
         assert decrypt_secret(rows[0][1]) == "postgresql://u:p@8.8.8.8:5432/d1"
         assert rows[1][1] == "v1:already_encrypted"
 
+
+
+def test_allowed_internal_db_targets_allows_only_exact_tuple_and_blocks_imds_redis_appdb(monkeypatch):
+    from unittest.mock import patch
+    from services.connection_factory import DatabaseConnectionFactory, SSRFSecurityViolation
+
+    monkeypatch.setenv("ALLOW_PRIVATE_DB_HOSTS", "false")
+    monkeypatch.setenv("ALLOWED_INTERNAL_DB_TARGETS", "postgres:5432/cloudpulse_billing")
+
+    # Exact tuple passes even when host resolves to RFC-1918 private IP
+    with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("172.18.0.2", 5432))]):
+        assert (
+            DatabaseConnectionFactory.is_allowed_internal_db_target(
+                "POSTGRES", 5432, "cloudpulse_billing"
+            )
+            is True
+        )
+        url = DatabaseConnectionFactory.build_connection_url(
+            db_type="postgresql",
+            host="POSTGRES",
+            port=5432,
+            database="cloudpulse_billing",
+            username="demo_readonly",
+            password="secret",
+        )
+        assert url.host == "POSTGRES"
+        assert url.database == "cloudpulse_billing"
+
+        # Wrong DB (app DB!), wrong port (Redis!), or query-param trick must be blocked
+        with pytest.raises(SSRFSecurityViolation):
+            DatabaseConnectionFactory.build_connection_url(
+                db_type="postgresql",
+                host="postgres",
+                port=5432,
+                database="dataspeak",
+                username="postgres",
+                password="secret",
+            )
+        with pytest.raises(SSRFSecurityViolation):
+            DatabaseConnectionFactory.build_connection_url(
+                db_type="postgresql",
+                host="postgres",
+                port=6379,
+                database="cloudpulse_billing",
+                username="demo_readonly",
+                password="secret",
+            )
+        with pytest.raises(SSRFSecurityViolation):
+            DatabaseConnectionFactory.validate_connection_string(
+                "postgresql://demo_readonly:secret@postgres:5432/cloudpulse_billing?host=169.254.169.254"
+            )
+        for sneaky_uri in (
+            "postgresql://demo_readonly:secret@postgres:5432/cloudpulse_billing?dbname=dataspeak",
+            "postgresql://demo_readonly:secret@postgres:5432/cloudpulse_billing?database=dataspeak",
+            "postgresql://demo_readonly:secret@postgres:5432/cloudpulse_billing?port=6379",
+            "postgresql://demo_readonly:secret@postgres:5432/cloudpulse_billing?HOST=169.254.169.254",
+            "mysql://demo_readonly:secret@postgres/cloudpulse_billing",
+        ):
+            with pytest.raises(SSRFSecurityViolation):
+                DatabaseConnectionFactory.validate_connection_string(sneaky_uri)
+
+    # AWS IMDS & loopback stay blocked even if listed or probed
+    with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("169.254.169.254", 5432))]):
+        with pytest.raises(SSRFSecurityViolation):
+            DatabaseConnectionFactory.validate_host_ssrf(
+                "169.254.169.254", 5432, database="cloudpulse_billing"
+            )
+
+
+def test_crypto_multifernet_decrypts_legacy_secret_key_rows_after_key_separation(monkeypatch):
+    from services.crypto_service import decrypt_secret, encrypt_secret
+
+    monkeypatch.delenv("DATA_ENCRYPTION_KEY", raising=False)
+    monkeypatch.delenv("ENCRYPTION_KEY", raising=False)
+    monkeypatch.setenv("SECRET_KEY", "legacy-secret-key-0001")
+    legacy_cipher = encrypt_secret("my-db-password")
+
+    # Separate DATA_ENCRYPTION_KEY (and optional ENCRYPTION_KEY)
+    monkeypatch.setenv("DATA_ENCRYPTION_KEY", "new-dedicated-data-key-9999")
+    assert decrypt_secret(legacy_cipher) == "my-db-password"
+
+    new_cipher = encrypt_secret("new-db-password")
+    assert decrypt_secret(new_cipher) == "new-db-password"
+    # New ciphertext must NOT decrypt with legacy key alone
+    monkeypatch.delenv("DATA_ENCRYPTION_KEY", raising=False)
+    with pytest.raises(ValueError):
+        decrypt_secret(new_cipher)

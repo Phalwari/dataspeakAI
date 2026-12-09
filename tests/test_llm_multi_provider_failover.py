@@ -104,7 +104,7 @@ def test_provider_registry_and_vision_scope():
     assert "@cf/openai/gpt-oss-120b" in CLOUDFLARE_MODELS
     assert "gpt-oss-120b" in SAMBANOVA_MODELS
     assert "mistral-small-latest" in MISTRAL_MODELS
-    assert _resolve_vision_provider_order() == ["gemini", "groq", "openrouter"]
+    assert _resolve_vision_provider_order() == ["azure", "gemini", "groq", "openrouter"]
 
 
 def test_failover_chain_gemini_groq_cloudflare_generate(monkeypatch):
