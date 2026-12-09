@@ -13,6 +13,7 @@ from typing import Optional, List, Dict, Any
 import ipaddress
 import models, schemas
 from database import get_db
+from services.llm_scope import set_llm_scope
 from dependencies import assert_query_quota_available, assert_tenant_active
 from services.widget_session_service import (
     extract_request_origin,
@@ -386,6 +387,8 @@ def process_widget_chat(
     claims = verify_widget_session_token(token, expected_origin=origin)
 
     tenant_id = claims["tenant_id"]
+    # AI Credentials: widget visitors are anonymous, so the organization's key choice applies.
+    set_llm_scope(tenant_id, None)
     # FE-0.1-A-T02: Already-issued session tokens stop working the moment a tenant is suspended.
     assert_tenant_active(db, tenant_id)
     public_key = claims["public_key"]

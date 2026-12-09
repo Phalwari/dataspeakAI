@@ -2607,6 +2607,41 @@ class TenantLLMTestResponse(BaseModel):
 
 
 # ==========================================
+# AI Credentials (BYOK) — key-source choice and key management
+# ==========================================
+
+AICredentialScope = Literal["org", "me"]
+
+
+class AICredentialModeUpdate(BaseModel):
+    scope: AICredentialScope
+    mode: Literal["system", "own", "inherit"]
+    byok_fallback_to_system: Optional[bool] = None
+    strict_privacy_mode: Optional[bool] = None
+
+
+class AICredentialValidateRequest(BaseModel):
+    provider: ALLOWED_BYOK_PROVIDERS
+    api_key: str = Field(..., min_length=8, max_length=2000)
+    base_url: Optional[str] = Field(None, max_length=500)
+    model: Optional[str] = Field(None, max_length=150)
+
+
+class AICredentialCreate(AICredentialValidateRequest):
+    scope: AICredentialScope = "me"
+    label: Optional[str] = Field(None, max_length=100)
+    priority: int = Field(default=1, ge=1, le=100)
+    make_default: bool = False
+
+
+class AICredentialUpdate(BaseModel):
+    label: Optional[str] = Field(None, min_length=1, max_length=100)
+    status: Optional[Literal["active", "paused"]] = None
+    priority: Optional[int] = Field(None, ge=1, le=100)
+    is_default: Optional[bool] = None
+
+
+# ==========================================
 # FE-0.1-A-T01: Platform Governance & Knowledge Gap Contracts
 # ==========================================
 

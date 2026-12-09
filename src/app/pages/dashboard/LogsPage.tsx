@@ -224,8 +224,8 @@ export function LogsPage() {
   const totalPages = Math.ceil(total / limit) || 1;
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="premium-page premium-logs-page space-y-6">
+      <div className="premium-page-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold mb-1 text-foreground">Query Logs & Audit History</h1>
           <p className="text-muted-foreground text-sm">

@@ -64,9 +64,9 @@ All AI agents must strictly adhere to the guidelines, architectural patterns, se
   * Google Gemini API (`gemini-2.5-flash` REST endpoint for OCR and visual chart/diagram comprehension)
 
 ### 2.4 Database Architecture & Model Coverage
-* **Enterprise SQL Schema & Migrations:** Defined in `docs/database/Full_Project_Schemas.sql` and evolved through the linear Alembic migration chain `001`–`024` (head: `024_platform_governance_and_knowledge_gaps`) in `backend/migrations/versions/`.
-* **Backend ORM Implementation:** Implemented in `backend/models.py` (78 SQLAlchemy ORM models spanning multi-tenant auth/RBAC, platform governance (tenant suspension, quota overrides, `PlatformAuditLog`, `KnowledgeGap`), tenant BYOK LLM providers, OIDC/SCIM identity, database connections & ERD metadata, documents & chunks, conversations & structured context, glossary, evidence, saved analyses, evaluations, KPI alerts, governed joins, schema drift/quality monitoring, usage ledger/quotas, and Stripe billing/budgets).
-* **Architectural Note:** `backend/models.py` and the Alembic `001`–`024` migration chain are the runtime source of truth; additive schema changes must be authored as new Alembic revisions.
+* **Enterprise SQL Schema & Migrations:** Defined in `docs/database/Full_Project_Schemas.sql` and evolved through the linear Alembic migration chain `001`–`025` (head: `025_llm_key_modes_and_usage`) in `backend/migrations/versions/`.
+* **Backend ORM Implementation:** Implemented in `backend/models.py` (79 SQLAlchemy ORM models spanning multi-tenant auth/RBAC, platform governance (tenant suspension, quota overrides, `PlatformAuditLog`, `KnowledgeGap`), AI Credentials (organization/personal BYOK keys in `TenantLLMProvider`, `LlmRequestUsage`), OIDC/SCIM identity, database connections & ERD metadata, documents & chunks, conversations & structured context, glossary, evidence, saved analyses, evaluations, KPI alerts, governed joins, schema drift/quality monitoring, usage ledger/quotas, and Stripe billing/budgets).
+* **Architectural Note:** `backend/models.py` and the Alembic `001`–`025` migration chain are the runtime source of truth; additive schema changes must be authored as new Alembic revisions.
 
 ---
 
@@ -163,6 +163,7 @@ src/
             ├── MonitoringPage.tsx     # Schema drift & data-quality monitoring [LIVE API]
             ├── JoinsPage.tsx          # Governed cross-table join policies [LIVE API]
             ├── ApiKeysPage.tsx        # API key & widget key management [LIVE API]
+            ├── AICredentialsPage.tsx  # AI Credentials: system vs own keys, BYOK keys & usage [LIVE API]
             ├── ChatbotWidgetPage.tsx  # Chatbot customization [LIVE API]
             ├── UsagePage.tsx          # Reconciled usage ledger & quotas [LIVE API]
             ├── LogsPage.tsx           # Execution audit logs [LIVE API]
@@ -177,13 +178,13 @@ src/
 backend/
 ├── main.py                            # FastAPI app, CORS configuration, router bindings, SECRET_KEY fail-close
 ├── database.py                        # SQLAlchemy engine, SessionLocal, get_db dependency
-├── models.py                          # 78 SQLAlchemy ORM models
+├── models.py                          # 79 SQLAlchemy ORM models
 ├── schemas.py                         # Pydantic validation schemas
 ├── auth.py                            # Passlib bcrypt hashing, PyJWT tokens & centralized RBAC capabilities
 ├── dependencies.py                    # get_current_user & get_current_admin_user dependencies
 ├── requirements.txt                   # Backend Python dependencies (+ requirements.lock)
-├── migrations/                        # Alembic migrations (001..024, head: 024_platform_governance_and_knowledge_gaps)
-├── routers/                           # 28 API routers (admin, alerts, analyses, analytics, api_keys, billing,
+├── migrations/                        # Alembic migrations (001..025, head: 025_llm_key_modes_and_usage)
+├── routers/                           # 29 API routers (admin, ai_credentials, alerts, analyses, analytics, api_keys, billing,
 │                                      # chat, chatbot_config, connections, databases, documents,
 │                                      # enterprise_identity, erd, evaluations, evidence, feedback,
 │                                      # file_insights, files, glossary, insights, joins, knowledge_gaps,
@@ -350,6 +351,16 @@ backend/
 * **Resolve → FAQ:** `resolve_gap_to_kb()` appends `## <question>` + the answer to the tenant's managed `Verified_Support_FAQ.md` (public) or `Verified_Internal_FAQ.md` (internal) `Document`, under one per-tenant lock that also re-checks the gap is still `open`. A managed FAQ is found via `managed_faq_document()` — it must be referenced by a gap's `resolved_document_id`, so a user-uploaded file with the same name never receives answers. These documents are created directly and **never through `upload_document`**, which auto-binds uploads to every widget key. Public FAQs are bound to every enabled `WidgetKey` via `WidgetKeyDocument`; internal FAQs have all bindings removed (an empty widget allow-list fails closed), and `POST /api/keys/widget/{id}/documents` rejects the managed internal FAQ with `400`. `create_widget_key` binds the managed public FAQ to every new widget key. The FAQ file, bindings and gap resolution commit together; `process_document()` then runs **synchronously** in the request so the next question retrieves the answer, followed by `llm_cache.bump_tenant_doc_epoch()`.
 * **Privacy:** `knowledge_gaps` never holds raw PII: `scrubbed_question` is masked at capture and `curated_answer` stores a masked copy. The FAQ document publishes the staff-written answer as written (it may contain intentional contact details).
 * **Evidence:** `tests/test_fe2_knowledge_gap_loop.py` (`-k capture|hook|api|resolve|e2e|privacy`) and `src/app/pages/dashboard/KnowledgeGapsPanel.test.tsx`.
+
+### 4.15 AI Credentials (BYOK) Key-Source Contract
+
+* **Default is system keys.** `tenant_settings.llm_key_mode` is `system` (default) or `own`; `users.llm_key_mode` is `inherit` (default) or `own`. With nothing configured, routing is identical to the platform key pool. Migration `025` backfills `own` only for organizations that already had an enabled BYOK key.
+* **One key table.** All customer keys live in `tenant_llm_providers` (Fernet via `crypto_service`): `user_id IS NULL` = organization key, set = that member's personal key. Do not add a second credentials table. Only `masked_key` (last four) is ever returned; responses must never contain a raw key (`tests/test_ai_credentials.py::test_api_privacy_responses_never_contain_raw_keys`).
+* **Routing order (`resolve_key_chain`)**: member on `own` → their usable personal keys; organization on `own` → its usable keys; then system keys unless the organization is on `own` **with** at least one enabled key **and** `byok_fallback_to_system` off (fail closed). Usable = `is_enabled` (pause) and not `status="invalid"` and not cooling down; default key first, then `priority`. Widget visitors, schedules and alerts have no member, so they follow the organization choice. `strict_privacy_mode` still filters the system provider order.
+* **Request scope.** `set_llm_scope(tenant_id, user_id)` (`services/llm_scope.py`) is called by `/api/chat`, `/api/query`, widget chat and inside `stream_chat_response` / `stream_hybrid_agent_response` (pass `user_id`). The gateway reads it when `tenant_id` is not passed, and `generate_sync` copies the context into its helper thread. New LLM-calling entry points must set the scope. An explicit `api_key` argument bypasses AI Credentials.
+* **Key health & usage.** Every BYOK attempt and every system success with a known organization writes one `llm_request_usage` row via `byok_service.record_usage()` (best-effort, never raises; no prompts, answers or keys). `401` marks a key `invalid`; `402/403/429` sets a 60 s `cooldown_until`; success clears both. Writes invalidate `get_tenant_llm_config()`'s 60 s cache.
+* **API.** `/api/ai-credentials` (`routers/ai_credentials.py`): organization keys, organization mode and organization usage need `auth.can_manage_tenant`; a personal key is visible only to its owner (others, including admins, get `404`); keys are validated with the provider before saving (≤10 per provider per owner, duplicates rejected by fingerprint). Legacy `/api/tenant/llm-config*` acts on organization keys only.
+* **Evidence:** `tests/test_ai_credentials.py` (`-k chain|gateway|api|usage|migration`) and `src/app/pages/dashboard/AICredentialsPage.test.tsx`.
 
 ## 5. Instructions for AI Agents
 

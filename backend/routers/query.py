@@ -12,6 +12,7 @@ import models
 import schemas
 import logging
 from database import get_db
+from services.llm_scope import set_llm_scope
 from dependencies import assert_query_quota_available, get_current_user
 from services import sql_engine
 
@@ -34,6 +35,8 @@ def execute_nl_to_sql_query(
 
     # FE-1 follow-up: platform-operator monthly query limit (no-op without an override)
     assert_query_quota_available(db, current_user.tenant_id)
+    # AI Credentials: route this request's LLM calls through the member/organization key choice.
+    set_llm_scope(current_user.tenant_id, current_user.id)
 
     # 1. Verify tenant and UserDatabaseAccess to database connection
     from auth import resolve_accessible_database

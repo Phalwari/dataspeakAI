@@ -140,6 +140,13 @@ Insert the selected phase's actual milestone, sprint, and task blocks here, befo
 - Follow-ups closed (2026-12-09): new widget keys now receive the managed public FAQ at creation; the managed internal FAQ can no longer be published to a widget key (`400`); managed FAQs are identified through gap references so a same-named user upload is never appended to; concurrent resolves of one gap are serialized per tenant with a status re-check; Feedback Workspace active tab gains `dark:text-indigo-300`; `formatLastSeen` handles negative UTC offsets. Evidence: `tests/test_fe2_knowledge_gap_loop.py` 26/26, `KnowledgeGapsPanel.test.tsx` 9/9, widget/ingestion/guardrail/FE-1 regressions 142/142.
 <!-- phase-fe2-plan:end -->
 
+<!-- ai-credentials-port:start -->
+### AI Credentials (BYOK) unification & dashboard UI port (COMPLETED & VERIFIED — 4/4)
+- Source: owner's branch `backup/dashboard-saas-ui-pre-sync` (forked from `main` @ `fd934ba3` before CE/FE-0..FE-2), ported onto `feat/ai-credentials` from `origin/main` @ `88f5a00`. The branch was **not** merged wholesale: it would have reverted `chat.py`, `widget.py`, the LLM gateway and the SQL engine.
+- Decision (owner): system keys stay the default; an organization (admins) or a member (for their own requests) can opt into their own keys, with validate / pause / resume per key. One BYOK system: main's `tenant_llm_providers` extended, branch's `llm_credentials` table dropped.
+- Alembic head: `025_llm_key_modes_and_usage`. Task blocks archived in `## 📦 Archived / Completed Tasks`.
+<!-- ai-credentials-port:end -->
+
 <!-- phase-fe3-plan:start -->
 ### Phase FE-3 — Pluggable `BaseConnector` & Shopify Integration (BI Sync + Live Support Tools) (READY FOR IMPLEMENTATION — 0/11)
 - Release: `FE2` — Pluggable Connector Engine & Shopify BI + Support
@@ -877,6 +884,12 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **AIC-T01..T04 (AI Credentials & UI port — 4/4)** — owner's BYOK feature and dashboard UI brought onto current `main`:
+  - [x] **AIC-T01** (`backend/migrations/versions/025_llm_key_modes_and_usage.py` (new), `backend/models.py`): `tenant_settings.llm_key_mode`, `users.llm_key_mode`, personal keys + key health on `tenant_llm_providers`, `LlmRequestUsage`; backfill keeps existing BYOK organizations on their keys. [Completed: 2026-12-09 | Claude Code | guarded, reversible; migration round trip + backfill tested]
+  - [x] **AIC-T02** (`backend/services/tenant_llm_config_service.py`, `backend/services/llm_scope.py` (new), `backend/services/llm_generation_service.py`, `backend/routers/chat.py`, `backend/routers/widget.py`, `backend/routers/query.py`, `backend/services/chat_stream.py`): `resolve_key_chain()` (personal → organization → system; skips paused/invalid/cooling keys), request-scoped organization/member for every LLM call, usage + key-health recording. [Completed: 2026-12-09 | Claude Code | `tests/test_ai_credentials.py` chain/gateway groups]
+  - [x] **AIC-T03** (`backend/routers/ai_credentials.py` (new), `backend/services/byok_service.py` (new), `backend/schemas.py`, `backend/main.py`, `backend/routers/tenants.py`): `/api/ai-credentials` config/mode/keys/validate/usage; admin-only organization keys, owner-only personal keys, masked responses, audit events; legacy `/api/tenant/llm-config*` limited to organization keys. [Completed: 2026-12-09 | Claude Code | `tests/test_ai_credentials.py` 18/18; `test_tenant_byok.py`, privacy routing, multi-provider failover green]
+  - [x] **AIC-T04** (`src/app/pages/dashboard/AICredentialsPage.tsx` (new), `aiCredentials.ts` (new), `AICredentialsPage.test.tsx` (new), `src/app/components/ProviderLogo.tsx` (new), `src/app/routes.ts`, `src/app/components/DashboardLayout.tsx`, `SettingsPage.tsx`, plus the branch UI: `theme.css`, `DashboardOverview.tsx`, `ChatPage.tsx`, landing, Billing/Glossary/Logs/Usage/AI Insights/Business Insights/Chatbot Widget, `backend/routers/analytics.py` query timeline): AI Credentials page and dashboard UI refresh; Settings BYOK section replaced by a link. [Completed: 2026-12-09 | Claude Code | `npm test` 113/113, `npm run build` passes, light/dark visual check]
 
 - [x] **FE-2.1-A-T01..T03 & FE-2.1-B-T01..T04 (Phase FE-2 Complete — 7/7)** — Knowledge Gap & Self-Improving Support Loop:
   - [x] **FE-2.1-A-T01** (`backend/services/knowledge_gap_service.py` (new), `backend/schemas.py`): `capture_knowledge_gap()` masks with `mask_pii_text()` first, normalises + `sha256` hashes, upserts on `(tenant_id, normalized_hash)` with a savepoint race retry, reopens `resolved` rows, keeps `dismissed` rows, never raises and never logs question text. [Completed: 2026-12-09 | Claude Code | `pytest tests/test_fe2_knowledge_gap_loop.py -k capture` passing]

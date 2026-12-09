@@ -52,3 +52,9 @@
   - Top Bar: Dynamic route breadcrumb + `Cmd/Ctrl+K` quick-jump palette + Sun/Moon Theme Toggle + Alerts link + User menu.
 - **Destructive Actions:** Always use `ConfirmActionDialog` (`ui/alert-dialog.tsx`) naming the target resource and blast radius. Never use `window.confirm()` or unguarded 1-click deletes.
 - **Auth Surfaces (`AuthShell`):** All 4 auth routes (`Login`, `Signup`, `ForgotPassword`, `EmailVerification`) render inside `AuthShell` with solid brand wordmarks (no gradient text or rainbow top bars) and paste-safe, labeled 6-digit OTP inputs.
+
+## 5. Legacy Dark-Mode Compatibility
+
+- `DashboardLayout` applies `.premium-dashboard.premium-page` to the content surface for every dashboard route. Shared cards and page headers use semantic tokens in both themes; its dark-mode compatibility rules map legacy light surfaces, text, borders, hover states, and status colors to dark tokens.
+- New and substantially revised UI should use semantic tokens directly rather than relying on compatibility selectors.
+- Dashboard labels must remain at least 12px. Dashboard Overview follows the reference-inspired KPI, analytics, data-source, activity, and quick-action layout. Its analytics row uses equal-width purple-accented chart cards, a violet area chart, and a live inventory donut. Hovering or keyboard-focusing a source highlights its slice and updates the donut center; clicking pins or clears that selection. Existing dashboard pages retain their workflows and receive the shared visual treatment.

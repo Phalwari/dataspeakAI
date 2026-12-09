@@ -19,6 +19,7 @@ import auth
 import models
 import schemas
 from database import get_db
+from services.llm_scope import set_llm_scope
 from dependencies import assert_query_quota_available, get_current_user, require_query_executor, require_rag_reader, resolve_accessible_database
 from services.query_router import classify_query_route, auto_select_database
 from services.connection_factory import DatabaseConnectionFactory
@@ -1135,6 +1136,8 @@ def chat_endpoint(
         raise HTTPException(status_code=404, detail="User has no associated tenant")
 
     tenant_id: int = int(current_user.tenant_id)
+    # AI Credentials: every LLM call for this request uses this organization/member's key choice.
+    set_llm_scope(tenant_id, current_user.id)
     user_query = req.query.strip()
     if not user_query:
         raise HTTPException(status_code=400, detail="Query cannot be empty")
@@ -1248,6 +1251,7 @@ def chat_endpoint(
                     user_query=user_query,
                     prompt="",
                     tenant_id=tenant_id,
+                    user_id=current_user.id,
                     citations=[],
                     sql_data=None,
                     query_type="guardrail",
@@ -1418,6 +1422,7 @@ def chat_endpoint(
                     user_query=user_query,
                     prompt="",
                     tenant_id=tenant_id,
+                    user_id=current_user.id,
                     citations=[],
                     sql_data=None,
                     query_type="clarification",
@@ -2667,6 +2672,7 @@ def chat_endpoint(
                 user_query=user_query,
                 prompt=synthesis_prompt,
                 tenant_id=tenant_id,
+                user_id=current_user.id,
                 citations=citations,
                 sql_data=sql_response_obj,
                 query_type=route_type,

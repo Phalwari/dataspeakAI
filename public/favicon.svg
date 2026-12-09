@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="DataSpeakAI">
+  <rect width="64" height="64" rx="15" fill="#4f46e5"/>
+  <path d="M16 19h32a5 5 0 0 1 5 5v17a5 5 0 0 1-5 5H31l-9 9v-9h-6a5 5 0 0 1-5-5V24a5 5 0 0 1 5-5z" fill="#ffffff"/>
+  <rect x="22" y="34" width="5" height="8" rx="1.6" fill="#4f46e5"/>
+  <rect x="30" y="29" width="5" height="13" rx="1.6" fill="#4f46e5"/>
+  <rect x="38" y="24" width="5" height="18" rx="1.6" fill="#4f46e5"/>
+</svg>

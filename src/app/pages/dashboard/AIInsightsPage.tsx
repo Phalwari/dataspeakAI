@@ -317,9 +317,9 @@ export function AIInsightsPage() {
   const categories = ["All", "Revenue", "Performance", "Customer Success", "Operational"];
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12">
+    <div className="premium-page premium-ai-insights-page space-y-6 max-w-7xl mx-auto pb-12">
       {/* ── Top Header & Global Actions ───────────────────────────────────── */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="premium-page-header flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
             <div className="p-2 bg-indigo-50 text-indigo-600 rounded-xl">
@@ -504,7 +504,7 @@ export function AIInsightsPage() {
         </div>
       ) : !hasConnectedSources ? (
         /* ── Cold Start / Onboarding State ── */
-        <Card className="border-dashed border-2 bg-gradient-to-b from-slate-50 to-white p-12 text-center">
+        <Card className="border-dashed border-2 bg-card p-12 text-center">
           <div className="mx-auto w-14 h-14 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center mb-4">
             <Sparkles className="w-7 h-7 text-indigo-600" />
           </div>

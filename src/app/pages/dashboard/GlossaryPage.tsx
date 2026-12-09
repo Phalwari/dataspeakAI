@@ -41,11 +41,7 @@ export function GlossaryPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const token = localStorage.getItem("token") || localStorage.getItem("access_token") || "";
-  const rawUser = localStorage.getItem("user");
-  const parsedUser = rawUser ? (() => { try { return JSON.parse(rawUser); } catch { return null; } })() : null;
-  const isTenantAdmin = ["admin", "owner", "tenant_admin", "tenantadmin"].includes(
-    String(parsedUser?.role || "").toLowerCase()
-  );
+  const [isTenantAdmin, setIsTenantAdmin] = useState(false);
 
   const fetchTerms = useCallback(async () => {
     setLoading(true);
@@ -68,6 +64,31 @@ export function GlossaryPage() {
   useEffect(() => {
     fetchTerms();
   }, [fetchTerms]);
+
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/auth/me`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const me = await res.json();
+        if (cancelled) return;
+        const role = String(me?.role || "").toLowerCase();
+        setIsTenantAdmin(
+          Boolean(me?.is_platform_admin) ||
+            ["admin", "owner", "tenant_admin", "tenantadmin"].includes(role)
+        );
+      } catch {
+        setIsTenantAdmin(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();

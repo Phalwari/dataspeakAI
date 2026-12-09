@@ -154,3 +154,19 @@ def mock_llm_gateway():
 
     llm_gateway.generate_stream = original_generate_stream
     llm_gateway.generate_sync = original_generate_sync
+
+
+@pytest.fixture(autouse=True)
+def _isolate_llm_scope():
+    """Route handlers bind the request's organization/member with ``set_llm_scope``.
+
+    In production every request runs in its own context, but tests often call
+    handlers such as ``chat_endpoint`` directly, which would leave that scope bound
+    for every later test (e.g. a tenant's strict-privacy setting overriding
+    ``LLM_STRICT_PRIVACY_MODE``). Clear it around each test.
+    """
+    from services.llm_scope import clear_llm_scope
+
+    clear_llm_scope()
+    yield
+    clear_llm_scope()
