@@ -1189,37 +1189,37 @@ export function ChatbotWidgetPage() {
                             disabled={!userCanManageKeys}
                           />
                         </div>
-                        <div className="md:col-span-2 flex justify-end">
-                          <Button
-                            size="sm"
-                            disabled={!userCanManageKeys || isSavingVoice || !widgetKey}
-                            onClick={async () => {
-                              if (!widgetKey) return;
-                              setIsSavingVoice(true);
-                              try {
-                                await upsertVoiceConfig({
-                                  widget_key_id: widgetKey.id,
-                                  enabled: voiceEnabled,
-                                  web_voice_enabled: webVoiceEnabled,
-                                  twilio_enabled: twilioVoiceEnabled,
-                                  twilio_phone_number: twilioPhone.trim() || null,
-                                  forwarding_phone_number: forwardingPhone.trim() || null,
-                                  greeting_text: voiceGreeting.trim() || null,
-                                  voice_name: voiceName || "en-US-AriaNeural",
-                                });
-                                toast.success("Voice settings saved");
-                              } catch (err) {
-                                toast.error(err instanceof Error ? err.message : "Failed to save voice settings");
-                              } finally {
-                                setIsSavingVoice(false);
-                              }
-                            }}
-                          >
-                            {isSavingVoice ? "Saving..." : "Save Voice Settings"}
-                          </Button>
-                        </div>
                       </div>
                     )}
+                    <div className="flex justify-end pt-1">
+                      <Button
+                        size="sm"
+                        disabled={!userCanManageKeys || isSavingVoice || !widgetKey}
+                        onClick={async () => {
+                          if (!widgetKey) return;
+                          setIsSavingVoice(true);
+                          try {
+                            await upsertVoiceConfig({
+                              widget_key_id: widgetKey.id,
+                              enabled: voiceEnabled,
+                              web_voice_enabled: webVoiceEnabled,
+                              twilio_enabled: twilioVoiceEnabled,
+                              twilio_phone_number: twilioPhone.trim() || null,
+                              forwarding_phone_number: forwardingPhone.trim() || null,
+                              greeting_text: voiceGreeting.trim() || null,
+                              voice_name: voiceName || "en-US-AriaNeural",
+                            });
+                            toast.success("Voice settings saved");
+                          } catch (err) {
+                            toast.error(err instanceof Error ? err.message : "Failed to save voice settings");
+                          } finally {
+                            setIsSavingVoice(false);
+                          }
+                        }}
+                      >
+                        {isSavingVoice ? "Saving..." : "Save Voice Settings"}
+                      </Button>
+                    </div>
                   </div>
 
                   {/* Warning / Guardrail Notice */}

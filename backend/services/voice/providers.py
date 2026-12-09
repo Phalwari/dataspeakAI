@@ -7,9 +7,12 @@ import io
 import json
 import logging
 import os
+import shutil
+import uuid
 import wave
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Literal, Optional
 
 from services.voice.audio_codec import is_speech_rms
@@ -108,6 +111,14 @@ def _default_groq_keys() -> List[str]:
     return keys
 
 
+def _map_gemini_voice_name(voice_name: str) -> str:
+    """Map Edge-TTS style voices (e.g. 'en-US-AriaNeural') to a valid Gemini Live voice."""
+    raw = (voice_name or "").strip()
+    if not raw or "-" in raw or "neural" in raw.lower():
+        return "Aoede"
+    return raw
+
+
 class GeminiLiveVoiceProvider(VoiceProvider):
     """Gemini Live Native Audio (bidiGenerateContent WebSocket) with key rotation."""
 
@@ -127,6 +138,7 @@ class GeminiLiveVoiceProvider(VoiceProvider):
         self._ws: Any = None
         self._closed = False
         self._cancelled = False
+        self._assistant_text_buf: List[str] = []
 
     async def connect(
         self,
@@ -138,6 +150,7 @@ class GeminiLiveVoiceProvider(VoiceProvider):
         if not self.api_keys:
             raise VoiceRateLimitError("No Gemini API keys configured for Gemini Live.")
 
+        gemini_voice = _map_gemini_voice_name(voice_name)
         last_exc: Optional[Exception] = None
         for key in self.api_keys:
             url = (
@@ -161,9 +174,11 @@ class GeminiLiveVoiceProvider(VoiceProvider):
                         "generationConfig": {
                             "responseModalities": ["AUDIO"],
                             "speechConfig": {
-                                "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name or "Aoede"}}
+                                "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": gemini_voice}}
                             },
                         },
+                        "inputAudioTranscription": {},
+                        "outputAudioTranscription": {},
                         "systemInstruction": {"parts": [{"text": system_prompt}]},
                     }
                 }
@@ -175,9 +190,6 @@ class GeminiLiveVoiceProvider(VoiceProvider):
                 return
             except Exception as exc:
                 last_exc = exc
-                msg = str(exc).lower()
-                if "429" in msg or "quota" in msg or "timeout" in msg:
-                    continue
                 continue
 
         raise VoiceRateLimitError(f"Gemini Live connection failed: {last_exc}")
@@ -242,7 +254,19 @@ class GeminiLiveVoiceProvider(VoiceProvider):
             if isinstance(server_content, dict):
                 if server_content.get("interrupted"):
                     self._cancelled = True
+                    self._assistant_text_buf.clear()
                     yield VoiceEvent(type="speech_started", role="user")
+
+                in_tx = server_content.get("inputTranscription")
+                if isinstance(in_tx, dict) and in_tx.get("text"):
+                    yield VoiceEvent(type="transcript_final", role="user", text=str(in_tx["text"]).strip())
+
+                out_tx = server_content.get("outputTranscription")
+                if isinstance(out_tx, dict) and out_tx.get("text"):
+                    txt = str(out_tx["text"])
+                    self._assistant_text_buf.append(txt)
+                    yield VoiceEvent(type="transcript_delta", role="assistant", text=txt)
+
                 model_turn = server_content.get("modelTurn") or {}
                 for part in model_turn.get("parts") or []:
                     if not isinstance(part, dict):
@@ -253,8 +277,16 @@ class GeminiLiveVoiceProvider(VoiceProvider):
                         audio_bytes = base64.b64decode(inline["data"])
                         yield VoiceEvent(type="audio_chunk", audio=audio_bytes, sample_rate=24000)
                     if part.get("text"):
-                        yield VoiceEvent(type="transcript_delta", role="assistant", text=str(part["text"]))
+                        txt = str(part["text"])
+                        self._assistant_text_buf.append(txt)
+                        yield VoiceEvent(type="transcript_delta", role="assistant", text=txt)
+
                 if server_content.get("turnComplete"):
+                    if self._assistant_text_buf:
+                        full_text = "".join(self._assistant_text_buf).strip()
+                        self._assistant_text_buf.clear()
+                        if full_text:
+                            yield VoiceEvent(type="transcript_final", role="assistant", text=full_text)
                     yield VoiceEvent(type="turn_complete")
 
             tool_call = data.get("toolCall")
@@ -306,15 +338,67 @@ async def _default_groq_stt(pcm16_16k: bytes, api_keys: List[str]) -> str:
     return ""
 
 
+async def _decode_mp3_to_pcm16_16k(mp3_bytes: bytes) -> bytes:
+    """Decode edge-tts MP3 bytes to 16 kHz mono int16 PCM via ffmpeg if available."""
+    if not mp3_bytes or not shutil.which("ffmpeg"):
+        return b""
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "mp3",
+        "-i",
+        "pipe:0",
+        "-f",
+        "s16le",
+        "-acodec",
+        "pcm_s16le",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "pipe:1",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    stdout, _ = await proc.communicate(mp3_bytes)
+    return stdout or b""
+
+
 async def _default_edge_tts_stream(text: str, voice_name: str) -> AsyncIterator[bytes]:
     if not text.strip():
         return
     import edge_tts  # lazy import so offline tests never require edge_tts
 
     communicate = edge_tts.Communicate(text, voice_name or "en-US-AriaNeural")
+    mp3_buf = bytearray()
     async for chunk in communicate.stream():
         if chunk.get("type") == "audio" and chunk.get("data"):
-            yield chunk["data"]
+            mp3_buf.extend(chunk["data"])
+    if mp3_buf:
+        pcm = await _decode_mp3_to_pcm16_16k(bytes(mp3_buf))
+        if pcm:
+            chunk_size = 6400  # 200ms at 16 kHz PCM16
+            for i in range(0, len(pcm), chunk_size):
+                yield pcm[i : i + chunk_size]
+
+
+def _extract_tool_directive(text: str) -> Optional[Dict[str, Any]]:
+    raw = (text or "").strip()
+    if not raw.startswith("{"):
+        return None
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, dict) and isinstance(parsed.get("tool_call"), dict):
+            tc = parsed["tool_call"]
+            if tc.get("name"):
+                return {"name": str(tc["name"]), "args": dict(tc.get("args") or {})}
+    except Exception:
+        return None
+    return None
 
 
 class CascadedZeroCostVoiceProvider(VoiceProvider):
@@ -339,6 +423,7 @@ class CascadedZeroCostVoiceProvider(VoiceProvider):
         self._llm_fn = llm_fn
         self._tts_fn = tts_fn
         self._system_prompt = ""
+        self._tools: List[Dict[str, Any]] = []
         self._voice_name = "en-US-AriaNeural"
         self._buffer = bytearray()
         self._speech_active = False
@@ -346,6 +431,7 @@ class CascadedZeroCostVoiceProvider(VoiceProvider):
         self._queue: asyncio.Queue[Optional[VoiceEvent]] = asyncio.Queue()
         self._closed = False
         self._cancelled = False
+        self._turn_task: Optional[asyncio.Task] = None
         self._pending_tool_results: Dict[str, asyncio.Future[Dict[str, Any]]] = {}
 
     async def connect(
@@ -356,6 +442,7 @@ class CascadedZeroCostVoiceProvider(VoiceProvider):
         voice_name: str = "en-US-AriaNeural",
     ) -> None:
         self._system_prompt = system_prompt
+        self._tools = list(tools or [])
         self._voice_name = voice_name or "en-US-AriaNeural"
         self._closed = False
 
@@ -372,7 +459,25 @@ class CascadedZeroCostVoiceProvider(VoiceProvider):
             self._buffer.extend(pcm16_16k)
             self._silence_frames += 1
             if self._silence_frames >= 12:
-                await self.flush_utterance()
+                # Non-blocking background turn dispatch so send_audio / barge-in / stop stay responsive
+                if self._turn_task is None or self._turn_task.done():
+                    self._turn_task = asyncio.create_task(self.flush_utterance())
+
+    async def _call_llm(self, prompt: str) -> str:
+        if self._llm_fn is not None:
+            return await self._llm_fn(
+                prompt,
+                strict_privacy=self.strict_privacy,
+                tenant_id=self.tenant_id,
+            )
+        from services.llm_generation_service import LLMGateway
+
+        return await LLMGateway().generate(
+            prompt=prompt,
+            tenant_id=self.tenant_id,
+            purpose="voice_call",
+            strict_privacy=self.strict_privacy,
+        )
 
     async def flush_utterance(self) -> None:
         if not self._buffer or self._closed:
@@ -395,25 +500,47 @@ class CascadedZeroCostVoiceProvider(VoiceProvider):
 
         await self._queue.put(VoiceEvent(type="transcript_final", role="user", text=transcript))
 
-        if self._llm_fn is not None:
-            reply = await self._llm_fn(
-                transcript,
-                strict_privacy=self.strict_privacy,
-                tenant_id=self.tenant_id,
+        tool_hint = ""
+        if self._tools:
+            tool_names = ", ".join(str(t.get("name")) for t in self._tools if t.get("name"))
+            tool_hint = (
+                f"\nAvailable tools: [{tool_names}]. "
+                'To call a tool, respond ONLY with JSON: {"tool_call": {"name": "<tool>", "args": {...}}}.'
             )
-        else:
-            from services.llm_generation_service import LLMGateway
+        prompt = f"{self._system_prompt}{tool_hint}\n\nCustomer: {transcript}"
+        reply = await self._call_llm(prompt)
 
-            reply = await asyncio.to_thread(
-                LLMGateway().generate_answer,
-                prompt=f"{self._system_prompt}\n\nCustomer: {transcript}",
-                tenant_id=self.tenant_id,
-                strict_privacy=self.strict_privacy,
-                feature="voice_call",
+        # Support up to 2 tool-call rounds
+        for _ in range(2):
+            directive = _extract_tool_directive(reply)
+            if directive is None or self._cancelled or self._closed:
+                break
+            call_id = f"tc-{uuid.uuid4().hex[:8]}"
+            loop = asyncio.get_running_loop()
+            fut: asyncio.Future[Dict[str, Any]] = loop.create_future()
+            self._pending_tool_results[call_id] = fut
+            await self._queue.put(
+                VoiceEvent(
+                    type="tool_call",
+                    call_id=call_id,
+                    tool_name=directive["name"],
+                    tool_args=directive["args"],
+                )
             )
+            try:
+                tool_res = await asyncio.wait_for(fut, timeout=15.0)
+            except asyncio.TimeoutError:
+                self._pending_tool_results.pop(call_id, None)
+                tool_res = {"ok": False, "message": "Tool execution timed out."}
+            prompt = (
+                f"{self._system_prompt}\n\nCustomer: {transcript}\n"
+                f"Tool result ({directive['name']}): {json.dumps(tool_res)}\n"
+                "Provide a concise spoken answer to the customer."
+            )
+            reply = await self._call_llm(prompt)
 
         reply_text = (reply or "").strip()
-        if reply_text and not self._cancelled:
+        if reply_text and not self._cancelled and not self._closed:
             await self._queue.put(VoiceEvent(type="transcript_final", role="assistant", text=reply_text))
             tts_stream = (
                 self._tts_fn(reply_text, self._voice_name)
@@ -435,6 +562,10 @@ class CascadedZeroCostVoiceProvider(VoiceProvider):
 
     async def cancel_output(self) -> None:
         self._cancelled = True
+        for fut in list(self._pending_tool_results.values()):
+            if not fut.done():
+                fut.cancel()
+        self._pending_tool_results.clear()
 
     async def events(self) -> AsyncIterator[VoiceEvent]:
         while True:
@@ -446,6 +577,8 @@ class CascadedZeroCostVoiceProvider(VoiceProvider):
     async def close(self) -> None:
         self._closed = True
         self._cancelled = True
+        if self._turn_task is not None and not self._turn_task.done():
+            self._turn_task.cancel()
         await self._queue.put(None)
 
 
@@ -462,20 +595,37 @@ class VoiceProviderRouter:
         self._cascaded_factory = cascaded_factory or (lambda **kw: CascadedZeroCostVoiceProvider(**kw))
 
     def _resolve_keys(self, runtime_config: Any) -> tuple[List[str], List[str], bool]:
-        """Return (gemini_keys, groq_keys, strict_privacy) honoring BYOK fail-closed policy."""
+        """Return (gemini_keys, groq_keys, strict_privacy) honoring org-only BYOK policy."""
         if runtime_config is None:
             return _default_gemini_keys(), _default_groq_keys(), False
 
         strict = bool(getattr(runtime_config, "strict_privacy_mode", False))
         key_mode = getattr(runtime_config, "key_mode", "system")
         allow_fallback = bool(getattr(runtime_config, "byok_fallback_to_system", False))
-        providers = list(getattr(runtime_config, "providers", ()) or ())
+        now = datetime.now(timezone.utc)
 
-        byok_gemini = [p.api_key for p in providers if p.provider in ("gemini", "google") and p.is_enabled and p.api_key]
-        byok_groq = [p.api_key for p in providers if p.provider == "groq" and p.is_enabled and p.api_key]
+        if key_mode == "system":
+            return _default_gemini_keys(), _default_groq_keys(), strict
+
+        providers = list(getattr(runtime_config, "providers", ()) or ())
+        org_active = [
+            p
+            for p in providers
+            if getattr(p, "user_id", None) is None
+            and p.is_enabled
+            and (getattr(p, "status", "active") or "active") != "invalid"
+            and (
+                getattr(p, "cooldown_until", None) is None
+                or p.cooldown_until.replace(tzinfo=timezone.utc) <= now
+            )
+            and p.api_key
+        ]
+
+        byok_gemini = [p.api_key for p in org_active if p.provider in ("gemini", "google")]
+        byok_groq = [p.api_key for p in org_active if p.provider == "groq"]
 
         if key_mode == "own" and not allow_fallback and not byok_gemini and not byok_groq:
-            raise RuntimeError("Tenant BYOK policy requires an organization key (byok_fallback_to_system=False).")
+            raise RuntimeError("Tenant BYOK policy requires an active organization key (byok_fallback_to_system=False).")
 
         gemini_keys = byok_gemini if (key_mode == "own" and not allow_fallback) else (byok_gemini or _default_gemini_keys())
         groq_keys = byok_groq if (key_mode == "own" and not allow_fallback) else (byok_groq or _default_groq_keys())

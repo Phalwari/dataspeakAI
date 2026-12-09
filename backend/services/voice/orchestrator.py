@@ -66,6 +66,7 @@ class VoiceSessionOrchestrator:
 
         self.session: Optional[models.VoiceCallSession] = None
         self.request_id = f"voice-{uuid.uuid4().hex}"
+        self._reservation_active: bool = False
         self._started_mono = time.monotonic()
         self._audio_queue: asyncio.Queue[Optional[bytes]] = asyncio.Queue()
         self._outbound_task: Optional[asyncio.Task] = None
@@ -87,6 +88,7 @@ class VoiceSessionOrchestrator:
             feature="voice_call",
             ttl_seconds=1800,
         )
+        self._reservation_active = True
         masked_caller = pii_service.mask_pii_text(self.caller_phone) if self.caller_phone else None
         sess = models.VoiceCallSession(
             tenant_id=self.tenant_id,
@@ -259,15 +261,17 @@ class VoiceSessionOrchestrator:
             return {"ok": bool(chunks), "evidence": "\n---\n".join(parts), "citations": citations}
 
         if tool_name in ("lookup_order", "check_product_stock"):
-            wk = (
-                self.db.query(models.WidgetKey).filter(models.WidgetKey.id == self.widget_key_id).first()
-                if self.widget_key_id
-                else None
-            )
-            if wk is not None and not getattr(wk, "allow_connector_tools", False):
+            if self.widget_key_id is None:
+                return {"ok": False, "message": "Connector tools require a valid widget key."}
+            wk = self.db.query(models.WidgetKey).filter(models.WidgetKey.id == self.widget_key_id).first()
+            if wk is None or not getattr(wk, "allow_connector_tools", False):
                 return {"ok": False, "message": "Connector tools are disabled for this widget key."}
 
-            from services.connectors.shopify_connector import ShopifyConnector
+            from services.connectors.lookup_guard import default_lookup_guard
+            from services.connectors.shopify_connector import ShopifyConnector, is_shopify_enabled
+
+            if not is_shopify_enabled():
+                return {"ok": False, "message": "Shopify connector is currently disabled."}
 
             installs = (
                 self.db.query(models.ConnectorInstallation)
@@ -281,17 +285,44 @@ class VoiceSessionOrchestrator:
             if not installs:
                 return {"ok": False, "message": "No active Shopify store connected."}
 
-            connector = ShopifyConnector(self.db, tenant_id=self.tenant_id, installation_id=installs[0].id)
+            connector = ShopifyConnector(tenant_id=self.tenant_id, installation_id=installs[0].id)
             tools = connector.get_agent_tools()
             if tool_name == "lookup_order":
-                res = tools["lookup_order"](
-                    order_number=str(args.get("order_number") or ""),
-                    verifier=str(args.get("verifier") or ""),
-                    verified_caller_phone=self.caller_phone if self.channel == "twilio" else None,
-                    session_id=self.widget_session_id,
-                    widget_key_id=self.widget_key_id or 0,
+                order_num = str(args.get("order_number") or "")
+                verifier = str(args.get("verifier") or "")
+                if default_lookup_guard.is_locked(
+                    tenant_id=self.tenant_id,
+                    widget_key_id=self.widget_key_id,
                     client_ip=self.client_ip,
+                    session_id=self.widget_session_id,
+                    order_number=order_num,
+                ):
+                    return {
+                        "ok": False,
+                        "message": "Too many failed order verification attempts. Please try again later.",
+                    }
+                res = tools["lookup_order"](
+                    order_number=order_num,
+                    verifier=verifier,
+                    verified_caller_phone=self.caller_phone if self.channel == "twilio" else None,
                 )
+                if res.ok:
+                    default_lookup_guard.reset(
+                        tenant_id=self.tenant_id,
+                        widget_key_id=self.widget_key_id,
+                        client_ip=self.client_ip,
+                        session_id=self.widget_session_id,
+                        order_number=order_num,
+                    )
+                else:
+                    default_lookup_guard.record_failure(
+                        db=self.db,
+                        tenant_id=self.tenant_id,
+                        widget_key_id=self.widget_key_id,
+                        client_ip=self.client_ip,
+                        session_id=self.widget_session_id,
+                        order_number=order_num,
+                    )
                 return {"ok": res.ok, "message": res.message, "data": res.data}
             res = tools["check_product_stock"](query=str(args.get("query") or ""))
             return {"ok": res.ok, "message": res.message, "data": res.data}
@@ -428,16 +459,17 @@ class VoiceSessionOrchestrator:
             self.session.ended_at = _utc_now()
             self.db.commit()
 
-        try:
-            usage_ledger_service.settle_usage_reservation(
-                self.db,
-                self.request_id,
-                tenant_id=self.tenant_id,
-                feature="voice_call",
-                provider=self.provider.engine_name,
-                billable_units=billable_minutes,
-                outcome="completed",
-                metadata={"channel": self.channel, "duration_seconds": duration},
-            )
-        except Exception as exc:
-            logger.warning("Voice usage settlement failed: %s", exc)
+        if self._reservation_active:
+            try:
+                usage_ledger_service.settle_usage_reservation(
+                    self.db,
+                    self.request_id,
+                    tenant_id=self.tenant_id,
+                    feature="voice_call",
+                    provider=self.provider.engine_name,
+                    billable_units=billable_minutes,
+                    outcome="completed",
+                    metadata={"channel": self.channel, "duration_seconds": duration},
+                )
+            except Exception as exc:
+                logger.warning("Voice usage settlement failed: %s", exc)

@@ -9,11 +9,12 @@ import json
 import logging
 import os
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html import escape
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect, status
+import jwt
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
@@ -23,9 +24,15 @@ import schemas
 from database import SessionLocal, get_db
 from dependencies import assert_tenant_active, get_current_user
 from services import knowledge_gap_service, pii_service, tenant_llm_config_service, usage_ledger_service
+from services.llm_scope import set_llm_scope
 from services.voice.orchestrator import VoiceSessionOrchestrator
 from services.voice.providers import VoiceProviderRouter
-from services.widget_session_service import verify_widget_session_token
+from services.widget_session_service import (
+    extract_request_origin,
+    get_widget_hmac_secret,
+    is_origin_allowed,
+    verify_widget_session_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +66,29 @@ def _verify_twilio_signature(request: Request, form_params: Dict[str, str]) -> N
         raise HTTPException(status_code=403, detail="Invalid X-Twilio-Signature.")
 
 
+def _create_twilio_stream_token(*, tenant_id: int, widget_key_id: int, caller: str, call_sid: str) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {
+        "purpose": "twilio_stream",
+        "tenant_id": tenant_id,
+        "widget_key_id": widget_key_id,
+        "caller": caller,
+        "call_sid": call_sid,
+        "iat": now,
+        "exp": now + timedelta(minutes=10),
+    }
+    return jwt.encode(payload, get_widget_hmac_secret(), algorithm="HS256")
+
+
+def _verify_twilio_stream_token(token: str) -> Dict[str, Any]:
+    if not token:
+        raise ValueError("Missing stream token")
+    claims = jwt.decode(token, get_widget_hmac_secret(), algorithms=["HS256"])
+    if claims.get("purpose") != "twilio_stream":
+        raise ValueError("Invalid stream token purpose")
+    return claims
+
+
 def _extract_bearer_token(request: Request) -> str:
     hdr = request.headers.get("Authorization", "")
     if hdr.lower().startswith("bearer "):
@@ -70,6 +100,29 @@ def _widget_session_id_from_claims(claims: Dict[str, Any]) -> str:
     if claims.get("conversation_id") is not None:
         return str(claims["conversation_id"])
     return str(claims.get("visitor_id") or claims.get("jti") or "")
+
+
+def _validate_widget_request(
+    db: Session,
+    *,
+    token: str,
+    origin: Optional[str],
+) -> tuple[Dict[str, Any], int, models.WidgetKey]:
+    claims = verify_widget_session_token(token, expected_origin=origin if origin else None)
+    tenant_id = int(claims["tenant_id"])
+    assert_tenant_active(db, tenant_id)
+    wk_id = claims.get("widget_key_id")
+    if not wk_id:
+        raise HTTPException(status_code=403, detail="Missing widget key")
+    wk = db.query(models.WidgetKey).filter(
+        models.WidgetKey.id == int(wk_id),
+        models.WidgetKey.tenant_id == tenant_id,
+    ).first()
+    if wk is None or not wk.enabled:
+        raise HTTPException(status_code=403, detail="Widget key is disabled or revoked")
+    if origin and not is_origin_allowed(origin, wk.allowed_origins):
+        raise HTTPException(status_code=403, detail="Origin not permitted for this widget key")
+    return claims, tenant_id, wk
 
 
 def _build_voice_system_prompt(tenant: models.Tenant, voice_cfg: Optional[models.VoiceConfig]) -> str:
@@ -139,16 +192,14 @@ def _voice_tools_schema(allow_connector_tools: bool) -> List[Dict[str, Any]]:
 @router.get("/widget/config", response_model=schemas.WidgetVoiceConfigResponse)
 def get_widget_voice_config(request: Request, db: Session = Depends(get_db)):
     token = _extract_bearer_token(request)
-    claims = verify_widget_session_token(token)
-    tenant_id = int(claims["tenant_id"])
-    assert_tenant_active(db, tenant_id)
-    wk_id = claims.get("widget_key_id")
-    if not _is_voice_enabled() or not wk_id:
+    origin = extract_request_origin(request)
+    _, tenant_id, wk = _validate_widget_request(db, token=token, origin=origin)
+    if not _is_voice_enabled():
         return schemas.WidgetVoiceConfigResponse(voice_enabled=False, web_voice_enabled=False)
 
     cfg = db.query(models.VoiceConfig).filter(
         models.VoiceConfig.tenant_id == tenant_id,
-        models.VoiceConfig.widget_key_id == int(wk_id),
+        models.VoiceConfig.widget_key_id == wk.id,
     ).first()
     if cfg is None or not cfg.enabled:
         return schemas.WidgetVoiceConfigResponse(voice_enabled=False, web_voice_enabled=False)
@@ -166,26 +217,35 @@ async def web_voice_ws(websocket: WebSocket, token: str = Query(...)):
     wk_id: Optional[int] = None
     acquired = False
     orch: Optional[VoiceSessionOrchestrator] = None
+    event_task: Optional[asyncio.Task] = None
     try:
         if not _is_voice_enabled():
             await websocket.close(code=1008, reason="Voice agent disabled")
             return
-        try:
-            claims = verify_widget_session_token(token)
-        except HTTPException:
-            await websocket.close(code=1008, reason="Invalid widget session token")
-            return
 
-        tenant_id = int(claims["tenant_id"])
+        origin_hdr = websocket.headers.get("origin") or websocket.headers.get("referer")
         try:
+            claims = verify_widget_session_token(token, expected_origin=origin_hdr if origin_hdr else None)
+            tenant_id = int(claims["tenant_id"])
             assert_tenant_active(db, tenant_id)
-        except HTTPException:
-            await websocket.close(code=1008, reason="Tenant suspended")
+        except HTTPException as exc:
+            await websocket.close(code=1008, reason=str(exc.detail))
             return
 
         wk_id = int(claims["widget_key_id"]) if claims.get("widget_key_id") else None
         if wk_id is None:
             await websocket.close(code=1008, reason="Missing widget key")
+            return
+
+        wk = db.query(models.WidgetKey).filter(
+            models.WidgetKey.id == wk_id,
+            models.WidgetKey.tenant_id == tenant_id,
+        ).first()
+        if wk is None or not wk.enabled:
+            await websocket.close(code=1008, reason="Widget key disabled or revoked")
+            return
+        if origin_hdr and not is_origin_allowed(origin_hdr, wk.allowed_origins):
+            await websocket.close(code=1008, reason="Origin not permitted")
             return
 
         cfg = db.query(models.VoiceConfig).filter(
@@ -210,20 +270,25 @@ async def web_voice_ws(websocket: WebSocket, token: str = Query(...)):
             await websocket.close(code=1008, reason="Monthly voice minutes quota exceeded")
             return
 
-        await websocket.accept()
+        set_llm_scope(tenant_id, None)
         tenant = db.query(models.Tenant).filter(models.Tenant.id == tenant_id).first()
-        wk = db.query(models.WidgetKey).filter(models.WidgetKey.id == wk_id).first()
         runtime_cfg = tenant_llm_config_service.get_tenant_llm_config(tenant_id)
         strict_mode = bool(runtime_cfg.strict_privacy_mode) if runtime_cfg else False
 
-        provider = await _voice_router.open_session(
-            tenant_id=tenant_id,
-            strict_privacy_mode=strict_mode,
-            system_prompt=_build_voice_system_prompt(tenant, cfg),
-            tools=_voice_tools_schema(bool(wk and wk.allow_connector_tools)),
-            voice_name=cfg.voice_name,
-            runtime_config=runtime_cfg,
-        )
+        try:
+            provider = await _voice_router.open_session(
+                tenant_id=tenant_id,
+                strict_privacy_mode=strict_mode,
+                system_prompt=_build_voice_system_prompt(tenant, cfg),
+                tools=_voice_tools_schema(bool(wk.allow_connector_tools)),
+                voice_name=cfg.voice_name,
+                runtime_config=runtime_cfg,
+            )
+        except Exception as exc:
+            await websocket.close(code=1008, reason=f"Voice provider unavailable: {exc}")
+            return
+
+        await websocket.accept()
 
         async def _send_ws(payload: Any) -> None:
             if isinstance(payload, (bytes, bytearray)):
@@ -241,7 +306,12 @@ async def web_voice_ws(websocket: WebSocket, token: str = Query(...)):
             widget_session_id=_widget_session_id_from_claims(claims),
             client_ip=websocket.client.host if websocket.client else "0.0.0.0",
         )
-        await orch.start()
+        try:
+            await orch.start()
+        except usage_ledger_service.QuotaExceededError:
+            await websocket.close(code=1008, reason="Quota exceeded")
+            return
+
         event_task = asyncio.create_task(orch.run_event_loop())
 
         try:
@@ -260,11 +330,15 @@ async def web_voice_ws(websocket: WebSocket, token: str = Query(...)):
                         break
         except WebSocketDisconnect:
             pass
-        finally:
-            await event_task
     finally:
+        # Close provider & finish orchestrator BEFORE awaiting event_task to avoid teardown deadlock
         if orch is not None:
             await orch.finish()
+        if event_task is not None and not event_task.done():
+            try:
+                await asyncio.wait_for(event_task, timeout=1.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                event_task.cancel()
         if acquired and wk_id is not None:
             with _active_calls_lock:
                 _active_calls_by_key[wk_id] = max(0, _active_calls_by_key.get(wk_id, 1) - 1)
@@ -274,9 +348,8 @@ async def web_voice_ws(websocket: WebSocket, token: str = Query(...)):
 @router.get("/widget/escalations/{escalation_id}/messages", response_model=List[schemas.SupportEscalationMessageResponse])
 def get_widget_escalation_messages(escalation_id: int, request: Request, db: Session = Depends(get_db)):
     token = _extract_bearer_token(request)
-    claims = verify_widget_session_token(token)
-    tenant_id = int(claims["tenant_id"])
-    assert_tenant_active(db, tenant_id)
+    origin = extract_request_origin(request)
+    claims, tenant_id, _ = _validate_widget_request(db, token=token, origin=origin)
     w_sess_id = _widget_session_id_from_claims(claims)
 
     esc = db.query(models.SupportEscalation).filter(
@@ -303,9 +376,8 @@ def post_widget_escalation_message(
     db: Session = Depends(get_db),
 ):
     token = _extract_bearer_token(request)
-    claims = verify_widget_session_token(token)
-    tenant_id = int(claims["tenant_id"])
-    assert_tenant_active(db, tenant_id)
+    origin = extract_request_origin(request)
+    claims, tenant_id, _ = _validate_widget_request(db, token=token, origin=origin)
     w_sess_id = _widget_session_id_from_claims(claims)
 
     esc = db.query(models.SupportEscalation).filter(
@@ -345,6 +417,7 @@ async def twilio_incoming_webhook(request: Request, db: Session = Depends(get_db
 
     to_num = params.get("To", "").strip()
     from_num = params.get("From", "").strip()
+    call_sid = params.get("CallSid", "").strip()
     cfg = db.query(models.VoiceConfig).filter(
         models.VoiceConfig.twilio_phone_number == to_num,
         models.VoiceConfig.enabled.is_(True),
@@ -365,15 +438,19 @@ async def twilio_incoming_webhook(request: Request, db: Session = Depends(get_db
             media_type="application/xml",
         )
 
+    stream_token = _create_twilio_stream_token(
+        tenant_id=cfg.tenant_id,
+        widget_key_id=cfg.widget_key_id,
+        caller=from_num,
+        call_sid=call_sid,
+    )
     base_url = str(request.base_url).rstrip("/")
     ws_url = base_url.replace("https://", "wss://").replace("http://", "ws://") + "/api/voice/twilio/ws"
     action_url = f"{base_url}/api/voice/twilio/connect-action"
     twiml = (
         f'<Response><Connect action="{escape(action_url)}">'
         f'<Stream url="{escape(ws_url)}">'
-        f'<Parameter name="tenant_id" value="{cfg.tenant_id}"/>'
-        f'<Parameter name="widget_key_id" value="{cfg.widget_key_id}"/>'
-        f'<Parameter name="caller" value="{escape(from_num)}"/>'
+        f'<Parameter name="stream_token" value="{escape(stream_token)}"/>'
         f"</Stream></Connect></Response>"
     )
     return Response(content=twiml, media_type="application/xml")
@@ -388,7 +465,10 @@ async def twilio_connect_action(request: Request, db: Session = Depends(get_db))
     call_sid = params.get("CallSid", "").strip()
     to_num = params.get("To", "").strip()
     sess = db.query(models.VoiceCallSession).filter(models.VoiceCallSession.external_call_sid == call_sid).first() if call_sid else None
-    cfg = db.query(models.VoiceConfig).filter(models.VoiceConfig.twilio_phone_number == to_num).first() if to_num else None
+    cfg = db.query(models.VoiceConfig).filter(
+        models.VoiceConfig.twilio_phone_number == to_num,
+        models.VoiceConfig.enabled.is_(True),
+    ).first() if to_num else None
 
     if sess and sess.status == "escalated" and cfg and cfg.forwarding_phone_number:
         twiml = f"<Response><Dial>{escape(cfg.forwarding_phone_number)}</Dial></Response>"
@@ -411,31 +491,63 @@ async def twilio_media_ws(websocket: WebSocket):
             msg = json.loads(raw_text)
             ev = msg.get("event")
             if ev == "start":
+                if not _is_voice_enabled() or not _is_twilio_enabled():
+                    await websocket.close(code=1008, reason="Twilio voice disabled")
+                    return
                 start_meta = msg.get("start") or {}
                 custom = start_meta.get("customParameters") or {}
-                tenant_id = int(custom.get("tenant_id") or 0)
-                wk_id = int(custom["widget_key_id"]) if custom.get("widget_key_id") else None
-                call_sid = str(start_meta.get("callSid") or "")
+                stream_token = str(custom.get("stream_token") or "")
+                try:
+                    claims = _verify_twilio_stream_token(stream_token)
+                except Exception:
+                    await websocket.close(code=1008, reason="Invalid or missing stream_token")
+                    return
+
+                tenant_id = int(claims["tenant_id"])
+                wk_id = int(claims["widget_key_id"])
+                call_sid = str(claims.get("call_sid") or start_meta.get("callSid") or "")
                 stream_sid = str(msg.get("streamSid") or "")
-                caller = custom.get("caller")
+                caller = claims.get("caller")
+
+                try:
+                    assert_tenant_active(db, tenant_id)
+                    usage_ledger_service.check_voice_minutes_quota(db, tenant_id)
+                except (HTTPException, usage_ledger_service.QuotaExceededError):
+                    await websocket.close(code=1008, reason="Tenant unavailable or quota exceeded")
+                    return
+
+                cfg = db.query(models.VoiceConfig).filter(
+                    models.VoiceConfig.tenant_id == tenant_id,
+                    models.VoiceConfig.widget_key_id == wk_id,
+                    models.VoiceConfig.enabled.is_(True),
+                    models.VoiceConfig.twilio_enabled.is_(True),
+                ).first()
+                if cfg is None:
+                    await websocket.close(code=1008, reason="Twilio voice not enabled")
+                    return
 
                 tenant = db.query(models.Tenant).filter(models.Tenant.id == tenant_id).first()
-                cfg = db.query(models.VoiceConfig).filter(models.VoiceConfig.widget_key_id == wk_id).first() if wk_id else None
-                wk = db.query(models.WidgetKey).filter(models.WidgetKey.id == wk_id).first() if wk_id else None
-                if tenant is None or tenant.status == "suspended":
+                wk = db.query(models.WidgetKey).filter(models.WidgetKey.id == wk_id).first()
+                if tenant is None or wk is None or not wk.enabled:
                     await websocket.close(code=1008)
                     return
 
+                set_llm_scope(tenant_id, None)
                 runtime_cfg = tenant_llm_config_service.get_tenant_llm_config(tenant_id)
                 strict_mode = bool(runtime_cfg.strict_privacy_mode) if runtime_cfg else False
-                provider = await _voice_router.open_session(
-                    tenant_id=tenant_id,
-                    strict_privacy_mode=strict_mode,
-                    system_prompt=_build_voice_system_prompt(tenant, cfg),
-                    tools=_voice_tools_schema(bool(wk and wk.allow_connector_tools)),
-                    voice_name=(cfg.voice_name if cfg else "en-US-AriaNeural"),
-                    runtime_config=runtime_cfg,
-                )
+                try:
+                    provider = await _voice_router.open_session(
+                        tenant_id=tenant_id,
+                        strict_privacy_mode=strict_mode,
+                        system_prompt=_build_voice_system_prompt(tenant, cfg),
+                        tools=_voice_tools_schema(bool(wk.allow_connector_tools)),
+                        voice_name=cfg.voice_name,
+                        runtime_config=runtime_cfg,
+                    )
+                except Exception:
+                    await websocket.close(code=1008, reason="Voice provider unavailable")
+                    return
+
                 orch = VoiceSessionOrchestrator(
                     db=db,
                     tenant_id=tenant_id,
@@ -447,7 +559,11 @@ async def twilio_media_ws(websocket: WebSocket):
                     external_call_sid=call_sid or None,
                     caller_phone=caller,
                 )
-                await orch.start()
+                try:
+                    await orch.start()
+                except usage_ledger_service.QuotaExceededError:
+                    await websocket.close(code=1008, reason="Quota exceeded")
+                    return
                 event_task = asyncio.create_task(orch.run_event_loop())
             elif ev == "media" and orch is not None:
                 payload_b64 = (msg.get("media") or {}).get("payload") or ""
@@ -458,10 +574,13 @@ async def twilio_media_ws(websocket: WebSocket):
     except WebSocketDisconnect:
         pass
     finally:
-        if event_task is not None:
-            await event_task
         if orch is not None:
             await orch.finish()
+        if event_task is not None and not event_task.done():
+            try:
+                await asyncio.wait_for(event_task, timeout=1.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError):
+                event_task.cancel()
         db.close()
 
 
@@ -658,16 +777,17 @@ def promote_turn_to_eval(
             tenant_id=tid,
             name="Voice Support Evals",
             description="Promoted voice support turns for regression evaluation",
-            created_by=current_user.id,
+            created_by_user_id=current_user.id,
         )
         db.add(ds)
         db.flush()
 
     case = models.EvaluationCase(
         dataset_id=ds.id,
-        query_text=turn.transcript_masked,
+        tenant_id=tid,
+        is_redacted=True,
+        redacted_query=turn.transcript_masked,
         expected_answer=turn.transcript_masked,
-        query_type="rag",
     )
     db.add(case)
     db.commit()

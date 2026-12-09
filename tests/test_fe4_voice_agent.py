@@ -854,13 +854,17 @@ def test_voice_twilio_signature_fail_closed_and_media_streams_and_dial(tmp_path,
             )
             assert res_ok.status_code == 200
             assert "<Connect" in res_ok.text and "<Stream" in res_ok.text
+            import re
+            m_tok = re.search(r'name="stream_token"\s+value="([^"]+)"', res_ok.text)
+            assert m_tok is not None
+            stream_token = m_tok.group(1)
 
-            # 4. WebSocket Twilio Media Streams 8k u-law
+            # 4. WebSocket Twilio Media Streams 8k u-law (authenticated by stream_token)
             with client.websocket_connect("/api/voice/twilio/ws") as ws:
                 ws.send_json({
                     "event": "start",
                     "streamSid": "MZ999",
-                    "start": {"callSid": "CA123", "customParameters": {"tenant_id": str(tenant.id), "widget_key_id": str(wk.id), "caller": "+15551112222"}},
+                    "start": {"callSid": "CA123", "customParameters": {"stream_token": stream_token}},
                 })
                 ws.send_json({
                     "event": "media",
@@ -954,6 +958,361 @@ def test_voice_escalation_cross_visitor_isolation_and_dashboard_inbox(tmp_path):
             # Send turn to Knowledge Gaps
             gap_res = client.post(f"/api/voice/turns/{turn.id}/send-to-gaps", headers={"Authorization": f"Bearer {admin_jwt}"})
             assert gap_res.status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+        engine.dispose()
+
+
+def test_review_twilio_ws_rejects_missing_or_invalid_stream_token_and_no_phantom_billing(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+    from database import get_db
+
+    engine, Session = _make_voice_test_db(tmp_path, name="review_twilio_auth.db")
+    monkeypatch.setattr("routers.voice.SessionLocal", Session, raising=False)
+
+    def override_get_db():
+        db = Session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    db = Session()
+    tenant = models.Tenant(name="TwSec", status="active")
+    db.add(tenant)
+    db.flush()
+    wk = models.WidgetKey(tenant_id=tenant.id, public_key="pk_live_twsec", name="Tw", allowed_origins=["https://tw.example.com"], enabled=True)
+    db.add(wk)
+    db.flush()
+    db.add(models.VoiceConfig(tenant_id=tenant.id, widget_key_id=wk.id, enabled=True, twilio_enabled=True, twilio_phone_number="+15550002222"))
+    db.commit()
+
+    try:
+        with TestClient(app) as client:
+            with client.websocket_connect("/api/voice/twilio/ws") as ws:
+                ws.send_json({
+                    "event": "start",
+                    "streamSid": "MZ_SPOOF",
+                    "start": {"callSid": "CA_SPOOF", "customParameters": {"tenant_id": str(tenant.id), "widget_key_id": str(wk.id), "caller": "+15551234567"}},
+                })
+                # Must close without creating a session or billing entry
+                try:
+                    ws.receive_text()
+                except Exception:
+                    pass
+
+            assert db.query(models.VoiceCallSession).filter(models.VoiceCallSession.tenant_id == tenant.id).count() == 0
+            assert db.query(models.UsageLedgerEntry).filter(models.UsageLedgerEntry.tenant_id == tenant.id).count() == 0
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+        engine.dispose()
+
+
+def test_review_ws_teardown_does_not_deadlock_on_blocking_provider(tmp_path, monkeypatch):
+    import asyncio
+    from fastapi.testclient import TestClient
+    from main import app
+    from database import get_db
+    from services.widget_session_service import create_widget_session_token
+    from services.voice.providers import VoiceEvent, VoiceProvider
+
+    engine, Session = _make_voice_test_db(tmp_path, name="review_teardown.db")
+    monkeypatch.setattr("routers.voice.SessionLocal", Session, raising=False)
+
+    def override_get_db():
+        db = Session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    db = Session()
+    tenant = models.Tenant(name="DeadlockCo", status="active")
+    db.add(tenant)
+    db.flush()
+    wk = models.WidgetKey(tenant_id=tenant.id, public_key="pk_live_deadlock", name="DL", allowed_origins=["https://dl.example.com"], enabled=True)
+    db.add(wk)
+    db.flush()
+    db.add(models.VoiceConfig(tenant_id=tenant.id, widget_key_id=wk.id, enabled=True, web_voice_enabled=True))
+    db.commit()
+
+    token = create_widget_session_token(tenant_id=tenant.id, public_key=wk.public_key, origin="https://dl.example.com", conversation_id=303, widget_key_id=wk.id, visitor_id="vis-dl")
+
+    class BlockingProvider(VoiceProvider):
+        engine_name = "cascaded_zero_cost"
+
+        def __init__(self):
+            self._closed_evt = asyncio.Event()
+
+        async def connect(self, **kwargs):
+            return None
+
+        async def send_audio(self, pcm16_16k: bytes):
+            return None
+
+        async def send_tool_result(self, call_id: str, result: dict):
+            return None
+
+        async def cancel_output(self):
+            return None
+
+        async def events(self):
+            await self._closed_evt.wait()
+            if False:
+                yield VoiceEvent(type="turn_complete")
+
+        async def close(self):
+            self._closed_evt.set()
+
+    async def fake_open(**kwargs):
+        return BlockingProvider()
+
+    monkeypatch.setattr("routers.voice._voice_router.open_session", fake_open)
+
+    try:
+        with TestClient(app) as client:
+            with client.websocket_connect(f"/api/voice/web/ws?token={token}") as ws:
+                ws.send_json({"type": "stop"})
+        from routers import voice as voice_router
+        assert voice_router._active_calls_by_key.get(wk.id, 0) == 0
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+        engine.dispose()
+
+
+def test_review_cascaded_uses_llmgateway_generate_and_tools_and_pcm(monkeypatch):
+    import asyncio
+    from services.voice.providers import CascadedZeroCostVoiceProvider
+
+    called = {}
+
+    async def fake_generate(self, prompt: str, **kwargs):
+        called["prompt"] = prompt
+        called["purpose"] = kwargs.get("purpose")
+        called["strict_privacy"] = kwargs.get("strict_privacy")
+        if "Tool result" not in prompt:
+            return '{"tool_call": {"name": "check_product_stock", "args": {"query": "Jacket"}}}'
+        return "Yes, the Jacket is in stock."
+
+    monkeypatch.setattr("services.llm_generation_service.LLMGateway.generate", fake_generate)
+
+    async def fake_stt(pcm: bytes) -> str:
+        return "Do you have the Jacket?"
+
+    async def fake_tts(text: str, voice_name: str):
+        yield b"\x01\x00" * 160
+
+    async def _run():
+        p = CascadedZeroCostVoiceProvider(stt_fn=fake_stt, tts_fn=fake_tts, strict_privacy=True, tenant_id=7)
+        await p.connect(
+            system_prompt="Support",
+            tools=[{"name": "check_product_stock", "description": "Check stock"}],
+            voice_name="en-US-AriaNeural",
+        )
+        await p.send_audio(b"\x00\x20" * 320)
+        turn_task = asyncio.create_task(p.flush_utterance())
+
+        events = []
+        async for evt in p.events():
+            events.append(evt)
+            if evt.type == "tool_call":
+                await p.send_tool_result(evt.call_id, {"ok": True, "message": "In stock (5 units)"})
+            if evt.type == "turn_complete":
+                break
+        await turn_task
+        await p.close()
+
+        assert called["purpose"] == "voice_call"
+        assert called["strict_privacy"] is True
+        assert any(e.type == "tool_call" and e.tool_name == "check_product_stock" for e in events)
+        assert any(e.type == "transcript_final" and e.role == "assistant" and "in stock" in e.text.lower() for e in events)
+
+    asyncio.run(_run())
+
+
+def test_review_orchestrator_shopify_lookup_order_and_guard(tmp_path, monkeypatch):
+    import asyncio
+    from services.voice.orchestrator import VoiceSessionOrchestrator
+    from services.voice.providers import VoiceEvent, VoiceProvider
+    from services.connectors.base import ToolResult
+
+    engine, Session = _make_voice_test_db(tmp_path, name="review_shopify.db")
+    db = Session()
+    tenant = models.Tenant(name="ShopCo", status="active")
+    db.add(tenant)
+    db.flush()
+    wk = models.WidgetKey(tenant_id=tenant.id, public_key="pk_live_shopv", name="S", allowed_origins=["https://s.example.com"], enabled=True, allow_connector_tools=True)
+    db.add(wk)
+    db.flush()
+    inst = models.ConnectorInstallation(tenant_id=tenant.id, provider="shopify", external_account_id="shop.myshopify.com", status="active")
+    db.add(inst)
+    db.commit()
+
+    calls = []
+
+    class FakeShopify:
+        def __init__(self, *, tenant_id=None, installation_id=None, **kw):
+            calls.append(("init", tenant_id, installation_id))
+
+        def get_agent_tools(self):
+            def lookup_order(order_number, verifier=None, verified_caller_phone=None):
+                calls.append(("lookup", order_number, verifier, verified_caller_phone))
+                return ToolResult(ok=False, data={}, message="Verification failed.")
+
+            return {"lookup_order": lookup_order, "check_product_stock": lambda query: ToolResult(ok=True, data={}, message="ok")}
+
+    monkeypatch.setattr("services.connectors.shopify_connector.ShopifyConnector", FakeShopify)
+
+    class DummyProv(VoiceProvider):
+        engine_name = "cascaded_zero_cost"
+        async def connect(self, **kw): pass
+        async def send_audio(self, b): pass
+        async def send_tool_result(self, c, r): pass
+        async def cancel_output(self): pass
+        async def events(self):
+            if False: yield VoiceEvent(type="turn_complete")
+        async def close(self): pass
+
+    async def _run():
+        orch = VoiceSessionOrchestrator(
+            db=db,
+            tenant_id=tenant.id,
+            widget_key_id=wk.id,
+            channel="twilio",
+            provider=DummyProv(),
+            send_outbound=lambda p: asyncio.sleep(0),
+            caller_phone="+15551234567",
+        )
+        await orch.start()
+        for _ in range(3):
+            res = await orch._execute_tool("lookup_order", {"order_number": "1001", "verifier": "0000"})
+            assert res["ok"] is False
+        # 4th attempt must be locked out by LookupGuard
+        locked = await orch._execute_tool("lookup_order", {"order_number": "1001", "verifier": "4567"})
+        assert locked["ok"] is False
+        assert "too many" in locked["message"].lower() or "locked" in locked["message"].lower() or "try again" in locked["message"].lower()
+        assert calls[0] == ("init", tenant.id, inst.id)
+        await orch.finish()
+
+    asyncio.run(_run())
+    db.close()
+    engine.dispose()
+
+
+def test_review_promote_eval_and_byok_org_only_and_gemini_transcript_and_origin_revocation(tmp_path, monkeypatch):
+    import asyncio
+    import json
+    from fastapi.testclient import TestClient
+    from main import app
+    from database import get_db
+    from auth import create_access_token
+    from services.widget_session_service import create_widget_session_token
+    from services.tenant_llm_config_service import TenantLLMRuntimeConfig, TenantBYOKProviderConfig
+    from services.voice.providers import GeminiLiveVoiceProvider, VoiceProviderRouter
+
+    # 1. BYOK org-only + system mode check
+    monkeypatch.setenv("GEMINI_API_KEY", "sys-gem-key")
+    router = VoiceProviderRouter()
+    rt_personal_only = TenantLLMRuntimeConfig(
+        tenant_id=1,
+        strict_privacy_mode=False,
+        byok_fallback_to_system=False,
+        providers=(
+            TenantBYOKProviderConfig(id=1, provider="gemini", label="pers", api_key="personal-secret", base_url=None, model=None, priority=1, is_enabled=True, user_id=99, status="active"),
+            TenantBYOKProviderConfig(id=2, provider="gemini", label="bad", api_key="invalid-secret", base_url=None, model=None, priority=2, is_enabled=True, user_id=None, status="invalid"),
+        ),
+        key_mode="own",
+    )
+    with pytest.raises(RuntimeError, match="BYOK"):
+        router._resolve_keys(rt_personal_only)
+
+    rt_system = TenantLLMRuntimeConfig(
+        tenant_id=1,
+        strict_privacy_mode=False,
+        byok_fallback_to_system=False,
+        providers=(
+            TenantBYOKProviderConfig(id=3, provider="gemini", label="org", api_key="org-byok", base_url=None, model=None, priority=1, is_enabled=True, user_id=None, status="active"),
+        ),
+        key_mode="system",
+    )
+    g_keys, _, _ = router._resolve_keys(rt_system)
+    assert g_keys == ["sys-gem-key"]
+
+    # 2. GeminiLiveVoiceProvider emits transcript_final & maps Edge-TTS voice_name
+    sent_setup = []
+
+    class FakeGeminiWS:
+        def __init__(self):
+            self._msgs = [
+                json.dumps({"serverContent": {"inputTranscription": {"text": "Hi there"}}}),
+                json.dumps({"serverContent": {"modelTurn": {"parts": [{"text": "Hello!"}]}, "turnComplete": True}}),
+            ]
+        async def send(self, s): sent_setup.append(json.loads(s))
+        async def recv(self):
+            if self._msgs: return self._msgs.pop(0)
+            raise StopAsyncIteration
+        async def close(self): return None
+
+    async def _run_gem():
+        gp = GeminiLiveVoiceProvider(api_keys=["k"], ws_connector=lambda u: FakeGeminiWS())
+        await gp.connect(system_prompt="hi", tools=[], voice_name="en-US-AriaNeural")
+        assert sent_setup[0]["setup"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"] == "Aoede"
+        evts = [e async for e in gp.events()]
+        assert any(e.type == "transcript_final" and e.role == "user" and e.text == "Hi there" for e in evts)
+        assert any(e.type == "transcript_final" and e.role == "assistant" and e.text == "Hello!" for e in evts)
+
+    asyncio.run(_run_gem())
+
+    # 3. promote-eval + revoked WidgetKey / disallowed origin
+    engine, Session = _make_voice_test_db(tmp_path, name="review_promote_origin.db")
+    def override_get_db():
+        db = Session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    db = Session()
+    t = models.Tenant(name="RevCo", status="active")
+    db.add(t)
+    db.flush()
+    adm = models.User(tenant_id=t.id, email="adm@rev.io", hashed_password="x", role="Admin", is_active=True, is_verified=True, token_version=0)
+    db.add(adm)
+    wk = models.WidgetKey(tenant_id=t.id, public_key="pk_live_rev", name="R", allowed_origins=["https://allowed.example.com"], enabled=True)
+    db.add(wk)
+    db.flush()
+    sess = models.VoiceCallSession(tenant_id=t.id, widget_key_id=wk.id, channel="web", provider_engine="cascaded_zero_cost", status="completed")
+    db.add(sess)
+    db.flush()
+    turn = models.VoiceCallTurn(session_id=sess.id, role="assistant", transcript_masked="Refund policy is 30 days.", grounding_status="supported")
+    db.add(turn)
+    db.commit()
+
+    adm_jwt = create_access_token({"sub": adm.email, "tenant_id": t.id, "role": "Admin", "tv": 0})
+    vis_tok = create_widget_session_token(tenant_id=t.id, public_key=wk.public_key, origin="https://allowed.example.com", conversation_id=501, widget_key_id=wk.id, visitor_id="vis-r")
+
+    try:
+        with TestClient(app) as client:
+            pe = client.post(f"/api/voice/turns/{turn.id}/promote-eval", headers={"Authorization": f"Bearer {adm_jwt}"})
+            assert pe.status_code == 200
+            assert pe.json()["ok"] is True
+
+            # Disallowed Origin header rejected
+            bad_org = client.get("/api/voice/widget/config", headers={"Authorization": f"Bearer {vis_tok}", "Origin": "https://evil.example.com"})
+            assert bad_org.status_code == 403
+
+            # Revoked widget key rejected
+            wk.enabled = False
+            db.commit()
+            revoked = client.get("/api/voice/widget/config", headers={"Authorization": f"Bearer {vis_tok}", "Origin": "https://allowed.example.com"})
+            assert revoked.status_code == 403
     finally:
         app.dependency_overrides.clear()
         db.close()
