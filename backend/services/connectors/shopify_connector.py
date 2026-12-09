@@ -6,13 +6,18 @@ import hmac
 import json
 import os
 import re
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 import httpx
+from sqlalchemy.orm import Session
 
+import models
 from services.connectors.base import BaseConnector, SyncResult, ToolResult
 from services.connectors.registry import default_registry
 from services.connectors.warehouse import ConnectorWarehouseManager
+from services.crypto_service import decrypt_secret
 
 
 SHOP_DOMAIN_RE = re.compile(r"^[a-z0-9-]+\.myshopify\.com$")
@@ -53,6 +58,170 @@ def verify_shopify_oauth_query_hmac(params: Dict[str, str], hmac_hex: Optional[s
     message = "&".join(f"{k}={v}" for k, v in pairs).encode("utf-8")
     expected = hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, hmac_hex.strip().lower())
+
+
+def load_northstar_fixture() -> Dict[str, Any]:
+    """Load the deterministic $0 NorthStar Shopify fixture JSON."""
+    repo_root = Path(__file__).resolve().parents[3]
+    fixture_path = repo_root / "tests" / "fixtures" / "shopify" / "northstar_store.json"
+    return json.loads(fixture_path.read_text(encoding="utf-8"))
+
+
+class NorthStarFixtureTransport:
+    """Offline GraphQL transport backed by tests/fixtures/shopify/northstar_store.json."""
+
+    def __init__(self, fixture: Optional[Dict[str, Any]] = None) -> None:
+        self.fixture = fixture if fixture is not None else load_northstar_fixture()
+
+    def __call__(self, shop_domain: str, query: str, variables: Dict[str, Any]) -> Dict[str, Any]:
+        if "shop {" in query:
+            return {"data": {"shop": self.fixture.get("shop", {"name": shop_domain, "myshopifyDomain": shop_domain})}}
+        return {"data": {"bundle": self.fixture}}
+
+
+def _build_live_graphql_sync_bundle(connector: "ShopifyConnector", since_iso: Optional[str]) -> tuple[Dict[str, list[Dict[str, Any]]], Dict[str, Any]]:
+    """Fetch paginated orders, products, and customers from Shopify Admin GraphQL API."""
+    query_filter = f"updated_at:>={since_iso}" if since_iso else None
+    gql = """
+    query SyncOrders($cursor: String, $q: String) {
+      orders(first: 50, after: $cursor, query: $q, sortKey: UPDATED_AT) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id
+          name
+          createdAt
+          updatedAt
+          displayFinancialStatus
+          displayFulfillmentStatus
+          totalPriceSet { shopMoney { amount currencyCode } }
+          customer { id email phone firstName lastName createdAt updatedAt defaultAddress { address1 city province } }
+          lineItems(first: 50) {
+            nodes {
+              id
+              title
+              quantity
+              originalUnitPriceSet { shopMoney { amount } }
+              product { id title productType status updatedAt }
+              variant { id sku title price inventoryItem { id } }
+            }
+          }
+          fulfillments(first: 5) {
+            trackingInfo(first: 1) { url }
+            estimatedDeliveryAt
+          }
+        }
+      }
+    }
+    """
+    bundle: Dict[str, list[Dict[str, Any]]] = {
+        "customers": [],
+        "products": [],
+        "product_variants": [],
+        "inventory_levels": [],
+        "orders": [],
+        "order_line_items": [],
+        "refunds": [],
+    }
+    cursor: Optional[str] = None
+    max_updated = since_iso
+    while True:
+        resp = connector._run_graphql(gql, {"cursor": cursor, "q": query_filter})
+        if "bundle" in (resp.get("data") or {}):
+            raw_bundle = resp["data"]["bundle"]
+            for k in bundle:
+                bundle[k] = list(raw_bundle.get(k, []))
+            return bundle, {"updated_at": datetime.now(timezone.utc).isoformat()}
+
+        orders_conn = ((resp.get("data") or {}).get("orders")) or {}
+        for node in orders_conn.get("nodes", []):
+            o_id = node["id"]
+            o_upd = node.get("updatedAt")
+            if o_upd and (not max_updated or o_upd > max_updated):
+                max_updated = o_upd
+            cust = node.get("customer")
+            if cust and cust.get("id"):
+                addr = cust.get("defaultAddress") or {}
+                addr_str = ", ".join(p for p in [addr.get("address1"), addr.get("city"), addr.get("province")] if p)
+                bundle["customers"].append(
+                    {
+                        "id": cust["id"],
+                        "email": cust.get("email"),
+                        "phone": cust.get("phone"),
+                        "shipping_address": addr_str or None,
+                        "first_name": cust.get("firstName"),
+                        "last_name": cust.get("lastName"),
+                        "created_at": cust.get("createdAt"),
+                        "updated_at": cust.get("updatedAt"),
+                    }
+                )
+            money = ((node.get("totalPriceSet") or {}).get("shopMoney")) or {}
+            fulfillments = node.get("fulfillments") or []
+            tracking_url = None
+            eta = None
+            if fulfillments:
+                tinfo = fulfillments[0].get("trackingInfo") or []
+                if tinfo:
+                    tracking_url = tinfo[0].get("url")
+                eta = fulfillments[0].get("estimatedDeliveryAt")
+            bundle["orders"].append(
+                {
+                    "id": o_id,
+                    "order_number": str(node.get("name") or o_id).lstrip("#"),
+                    "customer_id": cust.get("id") if cust else None,
+                    "total_amount": float(money.get("amount") or 0.0),
+                    "currency": money.get("currencyCode") or "USD",
+                    "order_status": (node.get("displayFinancialStatus") or "open").lower(),
+                    "fulfillment_status": (node.get("displayFulfillmentStatus") or "unfulfilled").lower(),
+                    "tracking_url": tracking_url,
+                    "estimated_delivery": eta,
+                    "order_date": node.get("createdAt"),
+                    "updated_at": o_upd,
+                }
+            )
+            for li in ((node.get("lineItems") or {}).get("nodes")) or []:
+                prod = li.get("product") or {}
+                var = li.get("variant") or {}
+                if prod.get("id"):
+                    bundle["products"].append(
+                        {
+                            "id": prod["id"],
+                            "title": prod.get("title") or li.get("title") or "Product",
+                            "category": prod.get("productType"),
+                            "status": prod.get("status") or "ACTIVE",
+                            "updated_at": prod.get("updatedAt"),
+                        }
+                    )
+                if var.get("id") and prod.get("id"):
+                    bundle["product_variants"].append(
+                        {
+                            "id": var["id"],
+                            "product_id": prod["id"],
+                            "sku": var.get("sku"),
+                            "title": var.get("title"),
+                            "price": float(var.get("price") or 0.0),
+                            "inventory_item_id": (var.get("inventoryItem") or {}).get("id"),
+                        }
+                    )
+                unit_p = float((((li.get("originalUnitPriceSet") or {}).get("shopMoney")) or {}).get("amount") or 0.0)
+                qty = int(li.get("quantity") or 1)
+                bundle["order_line_items"].append(
+                    {
+                        "id": li["id"],
+                        "order_id": o_id,
+                        "product_id": prod.get("id"),
+                        "variant_id": var.get("id"),
+                        "title": li.get("title"),
+                        "category": prod.get("productType"),
+                        "quantity": qty,
+                        "unit_price": unit_p,
+                        "line_total": round(unit_p * qty, 2),
+                    }
+                )
+        page_info = orders_conn.get("pageInfo") or {}
+        if not page_info.get("hasNextPage"):
+            break
+        cursor = page_info.get("endCursor")
+    return bundle, {"updated_at": max_updated or datetime.now(timezone.utc).isoformat()}
 
 
 class ShopifyConnector(BaseConnector):
@@ -112,11 +281,47 @@ class ShopifyConnector(BaseConnector):
             raise PermissionError("Unable to verify Shopify store credentials.")
         return {"shop_domain": shop, "shop_name": shop_info["name"]}
 
-    def sync_initial(self, **kwargs: Any) -> SyncResult:
-        return SyncResult(records_synced=0, cursor=None, detail="not_implemented")
+    def sync_initial(
+        self,
+        *,
+        override_bundle: Optional[Dict[str, list[Dict[str, Any]]]] = None,
+        **kwargs: Any,
+    ) -> SyncResult:
+        if self.tenant_id is None or self.installation_id is None:
+            raise ValueError("tenant_id and installation_id are required for sync.")
+        wh_path = self.warehouse_manager.ensure_local_warehouse(
+            self.tenant_id, self.installation_id, self.provider_name
+        )
+        if override_bundle is not None:
+            bundle = override_bundle
+            next_cursor = {"updated_at": datetime.now(timezone.utc).isoformat()}
+        else:
+            bundle, next_cursor = _build_live_graphql_sync_bundle(self, since_iso=None)
+        records = self.warehouse_manager.upsert_bundle(wh_path, bundle)
+        self.warehouse_manager.snapshot_warehouse(self.tenant_id, self.installation_id, self.provider_name)
+        return SyncResult(records_synced=records, cursor=next_cursor, detail="initial_sync_complete")
 
-    def sync_incremental(self, **kwargs: Any) -> SyncResult:
-        return SyncResult(records_synced=0, cursor=None, detail="not_implemented")
+    def sync_incremental(
+        self,
+        *,
+        cursor: Optional[Dict[str, Any]] = None,
+        override_bundle: Optional[Dict[str, list[Dict[str, Any]]]] = None,
+        **kwargs: Any,
+    ) -> SyncResult:
+        if self.tenant_id is None or self.installation_id is None:
+            raise ValueError("tenant_id and installation_id are required for sync.")
+        wh_path = self.warehouse_manager.ensure_local_warehouse(
+            self.tenant_id, self.installation_id, self.provider_name
+        )
+        if override_bundle is not None:
+            bundle = override_bundle
+            next_cursor = {"updated_at": datetime.now(timezone.utc).isoformat()}
+        else:
+            since_iso = (cursor or {}).get("updated_at")
+            bundle, next_cursor = _build_live_graphql_sync_bundle(self, since_iso=since_iso)
+        records = self.warehouse_manager.upsert_bundle(wh_path, bundle)
+        self.warehouse_manager.snapshot_warehouse(self.tenant_id, self.installation_id, self.provider_name)
+        return SyncResult(records_synced=records, cursor=next_cursor, detail="incremental_sync_complete")
 
     def handle_webhook(self, topic: str, payload: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
         return {"topic": topic, "handled": False}
@@ -129,3 +334,104 @@ class ShopifyConnector(BaseConnector):
 
 
 default_registry.register("shopify", ShopifyConnector)
+
+
+def sync_connector_installation(
+    db: Session,
+    installation_id: int,
+    *,
+    sync_type: str = "incremental",
+    override_bundle: Optional[Dict[str, list[Dict[str, Any]]]] = None,
+    graphql_transport: Optional[Callable[[str, str, Dict[str, Any]], Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Execute an initial or incremental connector sync and persist ConnectorSyncRun."""
+    inst = db.query(models.ConnectorInstallation).filter(models.ConnectorInstallation.id == installation_id).first()
+    if inst is None:
+        return {"status": "failed", "error": "Installation not found", "records_synced": 0}
+
+    tenant = db.query(models.Tenant).filter(models.Tenant.id == inst.tenant_id).first()
+    if tenant is not None and tenant.status == "suspended":
+        run = models.ConnectorSyncRun(
+            installation_id=inst.id,
+            tenant_id=inst.tenant_id,
+            sync_type=sync_type,
+            status="skipped",
+            records_synced=0,
+            error_detail="Tenant suspended",
+            finished_at=datetime.now(timezone.utc),
+        )
+        db.add(run)
+        db.commit()
+        return {"status": "skipped", "run_id": run.id, "records_synced": 0}
+
+    if not is_shopify_enabled() or inst.status != "active":
+        run = models.ConnectorSyncRun(
+            installation_id=inst.id,
+            tenant_id=inst.tenant_id,
+            sync_type=sync_type,
+            status="skipped",
+            records_synced=0,
+            error_detail="Connector disabled or inactive",
+            finished_at=datetime.now(timezone.utc),
+        )
+        db.add(run)
+        db.commit()
+        return {"status": "skipped", "run_id": run.id, "records_synced": 0}
+
+    run = models.ConnectorSyncRun(
+        installation_id=inst.id,
+        tenant_id=inst.tenant_id,
+        sync_type=sync_type,
+        status="running",
+        records_synced=0,
+    )
+    db.add(run)
+    db.commit()
+    db.refresh(run)
+
+    access_token = None
+    if inst.encrypted_credentials:
+        try:
+            access_token = json.loads(decrypt_secret(inst.encrypted_credentials)).get("access_token")
+        except Exception:
+            access_token = None
+
+    transport = graphql_transport
+    if transport is None and override_bundle is None and os.getenv("SHOPIFY_FIXTURE_MODE", "").strip().lower() in ("1", "true", "yes"):
+        transport = NorthStarFixtureTransport()
+
+    connector = ShopifyConnector(
+        shop_domain=inst.external_account_id,
+        access_token=access_token,
+        graphql_transport=transport,
+        tenant_id=inst.tenant_id,
+        installation_id=inst.id,
+    )
+
+    try:
+        if sync_type == "initial":
+            res = connector.sync_initial(override_bundle=override_bundle)
+        else:
+            res = connector.sync_incremental(cursor=inst.cursor_json, override_bundle=override_bundle)
+
+        now_ts = datetime.now(timezone.utc)
+        inst.cursor_json = res.cursor or inst.cursor_json
+        inst.last_sync_at = now_ts
+        run.status = "succeeded"
+        run.records_synced = res.records_synced
+        run.finished_at = now_ts
+        db.commit()
+
+        connector.warehouse_manager.register_database_connection(
+            db,
+            tenant_id=inst.tenant_id,
+            installation=inst,
+            shop_domain=inst.external_account_id,
+        )
+        return {"status": "succeeded", "run_id": run.id, "records_synced": res.records_synced}
+    except Exception as exc:
+        run.status = "failed"
+        run.error_detail = str(exc)[:500]
+        run.finished_at = datetime.now(timezone.utc)
+        db.commit()
+        return {"status": "failed", "run_id": run.id, "records_synced": 0, "error": run.error_detail}

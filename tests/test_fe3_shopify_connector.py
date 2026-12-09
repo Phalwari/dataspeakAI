@@ -456,3 +456,87 @@ def test_shopify_connect_route_reconnect_and_delete(isolated_app, isolated_db, t
         headers=h1,
     )
     assert r_off.status_code == 503
+
+
+def test_shopify_initial_and_incremental_sync_and_suspended_skip(isolated_app, isolated_db, tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+    from services import connection_factory as cf
+    from services.connectors.shopify_connector import sync_connector_installation
+    from services.connectors.warehouse import ConnectorWarehouseManager
+
+    sqlite_root = tmp_path / "sqlite_dbs"
+    sqlite_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cf, "DEFAULT_SQLITE_ROOT", sqlite_root)
+    monkeypatch.setenv("SHOPIFY_FIXTURE_MODE", "true")
+
+    tenant, _, h1 = _make_tenant_user(isolated_db, tenant_name="NS_Sync", email="sync@ns.test", role="Admin")
+    r = isolated_app.post(
+        "/api/connectors/shopify/connect",
+        json={"shop_domain": "northstar.myshopify.com", "access_token": "shpat_sync_1234", "use_fixture": True},
+        headers=h1,
+    )
+    assert r.status_code == 200
+    inst_id = r.json()["id"]
+    db_conn_id = r.json()["database_connection_id"]
+    v_before = isolated_db.query(models.DatabaseConnection).filter_by(id=db_conn_id).first().insights_cache_version
+
+    # Initial sync via fixture
+    res_init = sync_connector_installation(isolated_db, inst_id, sync_type="initial")
+    assert res_init["status"] == "succeeded"
+    assert res_init["records_synced"] == 37  # 6+4+6+6+6+8+1
+
+    wh_path = ConnectorWarehouseManager.warehouse_path(tenant.id, inst_id)
+    with closing(sqlite3.connect(wh_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 6
+        assert conn.execute("SELECT COUNT(*) FROM customers").fetchone()[0] == 6
+        assert conn.execute("SELECT COUNT(*) FROM order_line_items").fetchone()[0] == 8
+
+    v_after = isolated_db.query(models.DatabaseConnection).filter_by(id=db_conn_id).first().insights_cache_version
+    assert v_after > v_before
+
+    # Incremental sync with 1 updated order
+    inc_bundle = {
+        "orders": [
+            {
+                "id": "gid://shopify/Order/1",
+                "order_number": "1001",
+                "customer_id": "gid://shopify/Customer/1",
+                "total_amount": 175.0,
+                "currency": "USD",
+                "order_status": "delivered",
+                "fulfillment_status": "delivered",
+                "tracking_url": "https://track.northstar.example/NS1001",
+                "estimated_delivery": "2026-12-10",
+                "order_date": "2026-11-10T10:00:00Z",
+                "updated_at": "2026-12-09T12:00:00Z",
+            }
+        ]
+    }
+    res_inc = sync_connector_installation(isolated_db, inst_id, sync_type="incremental", override_bundle=inc_bundle)
+    assert res_inc["status"] == "succeeded"
+    assert res_inc["records_synced"] == 1
+    with closing(sqlite3.connect(wh_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM orders").fetchone()[0] == 6
+        assert conn.execute("SELECT order_status FROM orders WHERE order_number='1001'").fetchone()[0] == "delivered"
+
+    # Runs endpoint
+    r_runs = isolated_app.get(f"/api/connectors/{inst_id}/runs", headers=h1)
+    assert r_runs.status_code == 200
+    assert len(r_runs.json()) >= 2
+
+    # Suspended tenant skips sync cleanly
+    tenant.status = "suspended"
+    isolated_db.commit()
+    res_skip = sync_connector_installation(isolated_db, inst_id, sync_type="incremental")
+    assert res_skip["status"] == "skipped"
+
+    # Transient failure records failed run without disabling installation
+    tenant.status = "active"
+    isolated_db.commit()
+    def _boom(*args, **kwargs):
+        raise RuntimeError("GraphQL 502")
+    res_err = sync_connector_installation(isolated_db, inst_id, sync_type="incremental", graphql_transport=_boom)
+    assert res_err["status"] == "failed"
+    inst_row = isolated_db.query(models.ConnectorInstallation).filter_by(id=inst_id).first()
+    assert inst_row.status == "active"

@@ -22,6 +22,7 @@ from services.connectors.shopify_connector import (
     ShopifyConnector,
     is_shopify_enabled,
     normalize_shop_domain,
+    sync_connector_installation,
     validate_shop_domain,
     verify_shopify_oauth_query_hmac,
 )
@@ -310,3 +311,73 @@ def disconnect_connector(
     inst.encrypted_webhook_secret = None
     db.commit()
     return {"status": "disconnected", "id": inst.id}
+
+
+def _run_sync_in_fresh_session(installation_id: int, sync_type: str) -> None:
+    from database import SessionLocal
+    session = SessionLocal()
+    try:
+        sync_connector_installation(session, installation_id, sync_type=sync_type)
+    finally:
+        session.close()
+
+
+def _dispatch_sync(background_tasks: BackgroundTasks, installation_id: int, sync_type: str) -> None:
+    if os.getenv("CELERY_BROKER_URL", "").strip():
+        try:
+            from ingestion.task_queue import sync_connector_task
+            sync_connector_task.delay(installation_id, sync_type)
+            return
+        except Exception:
+            pass
+    background_tasks.add_task(_run_sync_in_fresh_session, installation_id, sync_type)
+
+
+@router.post("/{installation_id}/sync")
+def trigger_connector_sync(
+    installation_id: int,
+    background_tasks: BackgroundTasks,
+    sync_type: str = Query("incremental", pattern="^(initial|incremental)$"),
+    current_user: models.User = Depends(require_source_manager),
+    db: Session = Depends(get_db),
+):
+    _require_shopify_enabled()
+    inst = (
+        db.query(models.ConnectorInstallation)
+        .filter(
+            models.ConnectorInstallation.id == installation_id,
+            models.ConnectorInstallation.tenant_id == current_user.tenant_id,
+        )
+        .first()
+    )
+    if inst is None:
+        raise HTTPException(status_code=404, detail="Connector installation not found.")
+    if inst.status != "active":
+        raise HTTPException(status_code=400, detail="Connector installation is not active.")
+    _dispatch_sync(background_tasks, inst.id, sync_type)
+    return {"status": "queued", "installation_id": inst.id, "sync_type": sync_type}
+
+
+@router.get("/{installation_id}/runs", response_model=List[schemas.ConnectorSyncRunResponse])
+def list_connector_runs(
+    installation_id: int,
+    current_user: models.User = Depends(require_source_manager),
+    db: Session = Depends(get_db),
+):
+    inst = (
+        db.query(models.ConnectorInstallation)
+        .filter(
+            models.ConnectorInstallation.id == installation_id,
+            models.ConnectorInstallation.tenant_id == current_user.tenant_id,
+        )
+        .first()
+    )
+    if inst is None:
+        raise HTTPException(status_code=404, detail="Connector installation not found.")
+    return (
+        db.query(models.ConnectorSyncRun)
+        .filter(models.ConnectorSyncRun.installation_id == inst.id)
+        .order_by(models.ConnectorSyncRun.id.desc())
+        .limit(20)
+        .all()
+    )

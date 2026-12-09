@@ -1,0 +1,57 @@
+{
+  "shop": {
+    "name": "NorthStar Commerce",
+    "myshopifyDomain": "northstar.myshopify.com"
+  },
+  "customers": [
+    {"id": "gid://shopify/Customer/1", "email": "alice@northstar.example", "phone": "+15551234821", "shipping_address": "101 Alpine Way, Denver, CO", "first_name": "Alice", "last_name": "Walker", "created_at": "2026-10-01T08:00:00Z", "updated_at": "2026-11-01T08:00:00Z"},
+    {"id": "gid://shopify/Customer/2", "email": "bob@northstar.example", "phone": "+15559876543", "shipping_address": "202 Ridge Rd, Boulder, CO", "first_name": "Bob", "last_name": "Stone", "created_at": "2026-10-05T09:00:00Z", "updated_at": "2026-11-02T09:00:00Z"},
+    {"id": "gid://shopify/Customer/3", "email": "carol@northstar.example", "phone": "+15552223344", "shipping_address": "303 Summit Ave, Aspen, CO", "first_name": "Carol", "last_name": "Reed", "created_at": "2026-10-10T10:00:00Z", "updated_at": "2026-11-03T10:00:00Z"},
+    {"id": "gid://shopify/Customer/4", "email": "dan@northstar.example", "phone": "+15554445566", "shipping_address": "404 Valley Ln, Vail, CO", "first_name": "Dan", "last_name": "Brooks", "created_at": "2026-10-12T11:00:00Z", "updated_at": "2026-11-04T11:00:00Z"},
+    {"id": "gid://shopify/Customer/5", "email": "eva@northstar.example", "phone": "+15556667788", "shipping_address": "505 Peak St, Telluride, CO", "first_name": "Eva", "last_name": "Hayes", "created_at": "2026-10-15T12:00:00Z", "updated_at": "2026-11-05T12:00:00Z"},
+    {"id": "gid://shopify/Customer/6", "email": "frank@northstar.example", "phone": "+15558889900", "shipping_address": "606 Crest Dr, Breckenridge, CO", "first_name": "Frank", "last_name": "Cole", "created_at": "2026-10-20T13:00:00Z", "updated_at": "2026-11-06T13:00:00Z"}
+  ],
+  "products": [
+    {"id": "gid://shopify/Product/1", "title": "Trail Backpack", "category": "Gear", "status": "ACTIVE", "updated_at": "2026-11-01T00:00:00Z"},
+    {"id": "gid://shopify/Product/2", "title": "Alpine Shell Jacket", "category": "Apparel", "status": "ACTIVE", "updated_at": "2026-11-01T00:00:00Z"},
+    {"id": "gid://shopify/Product/3", "title": "Insulated Water Bottle", "category": "Accessories", "status": "ACTIVE", "updated_at": "2026-11-01T00:00:00Z"},
+    {"id": "gid://shopify/Product/4", "title": "Summit Sleeping Bag", "category": "Camping", "status": "ACTIVE", "updated_at": "2026-11-01T00:00:00Z"}
+  ],
+  "product_variants": [
+    {"id": "gid://shopify/ProductVariant/1", "product_id": "gid://shopify/Product/1", "sku": "TB-BLK", "title": "Obsidian Black 35L", "price": 140.0, "inventory_item_id": "gid://shopify/InventoryItem/1"},
+    {"id": "gid://shopify/ProductVariant/2", "product_id": "gid://shopify/Product/1", "sku": "TB-OLV", "title": "Alpine Olive 35L", "price": 140.0, "inventory_item_id": "gid://shopify/InventoryItem/2"},
+    {"id": "gid://shopify/ProductVariant/3", "product_id": "gid://shopify/Product/2", "sku": "ASJ-M", "title": "Medium Slate", "price": 220.0, "inventory_item_id": "gid://shopify/InventoryItem/3"},
+    {"id": "gid://shopify/ProductVariant/4", "product_id": "gid://shopify/Product/2", "sku": "ASJ-L", "title": "Large Slate", "price": 220.0, "inventory_item_id": "gid://shopify/InventoryItem/4"},
+    {"id": "gid://shopify/ProductVariant/5", "product_id": "gid://shopify/Product/3", "sku": "IWB-32", "title": "32oz Steel", "price": 35.0, "inventory_item_id": "gid://shopify/InventoryItem/5"},
+    {"id": "gid://shopify/ProductVariant/6", "product_id": "gid://shopify/Product/4", "sku": "SSB-0", "title": "0F Regular", "price": 290.0, "inventory_item_id": "gid://shopify/InventoryItem/6"}
+  ],
+  "inventory_levels": [
+    {"id": "gid://shopify/InventoryLevel/1", "variant_id": "gid://shopify/ProductVariant/1", "location_name": "Denver Hub", "available": 18, "updated_at": "2026-11-01T00:00:00Z"},
+    {"id": "gid://shopify/InventoryLevel/2", "variant_id": "gid://shopify/ProductVariant/2", "location_name": "Denver Hub", "available": 7, "updated_at": "2026-11-01T00:00:00Z"},
+    {"id": "gid://shopify/InventoryLevel/3", "variant_id": "gid://shopify/ProductVariant/3", "location_name": "Denver Hub", "available": 12, "updated_at": "2026-11-01T00:00:00Z"},
+    {"id": "gid://shopify/InventoryLevel/4", "variant_id": "gid://shopify/ProductVariant/4", "location_name": "Denver Hub", "available": 0, "updated_at": "2026-11-01T00:00:00Z"},
+    {"id": "gid://shopify/InventoryLevel/5", "variant_id": "gid://shopify/ProductVariant/5", "location_name": "Denver Hub", "available": 42, "updated_at": "2026-11-01T00:00:00Z"},
+    {"id": "gid://shopify/InventoryLevel/6", "variant_id": "gid://shopify/ProductVariant/6", "location_name": "Denver Hub", "available": 5, "updated_at": "2026-11-01T00:00:00Z"}
+  ],
+  "orders": [
+    {"id": "gid://shopify/Order/1", "order_number": "1001", "customer_id": "gid://shopify/Customer/1", "total_amount": 175.0, "currency": "USD", "order_status": "shipped", "fulfillment_status": "in_transit", "tracking_url": "https://track.northstar.example/NS1001", "estimated_delivery": "2026-12-12", "order_date": "2026-11-10T10:00:00Z", "updated_at": "2026-11-11T10:00:00Z"},
+    {"id": "gid://shopify/Order/2", "order_number": "1002", "customer_id": "gid://shopify/Customer/2", "total_amount": 220.0, "currency": "USD", "order_status": "completed", "fulfillment_status": "delivered", "tracking_url": "https://track.northstar.example/NS1002", "estimated_delivery": "2026-11-15", "order_date": "2026-11-11T11:00:00Z", "updated_at": "2026-11-12T11:00:00Z"},
+    {"id": "gid://shopify/Order/3", "order_number": "1003", "customer_id": "gid://shopify/Customer/3", "total_amount": 290.0, "currency": "USD", "order_status": "processing", "fulfillment_status": "unfulfilled", "tracking_url": null, "estimated_delivery": "2026-12-16", "order_date": "2026-11-12T12:00:00Z", "updated_at": "2026-11-13T12:00:00Z"},
+    {"id": "gid://shopify/Order/4", "order_number": "1004", "customer_id": "gid://shopify/Customer/4", "total_amount": 140.0, "currency": "USD", "order_status": "completed", "fulfillment_status": "delivered", "tracking_url": "https://track.northstar.example/NS1004", "estimated_delivery": "2026-11-18", "order_date": "2026-11-14T13:00:00Z", "updated_at": "2026-11-15T13:00:00Z"},
+    {"id": "gid://shopify/Order/5", "order_number": "1005", "customer_id": "gid://shopify/Customer/5", "total_amount": 255.0, "currency": "USD", "order_status": "shipped", "fulfillment_status": "in_transit", "tracking_url": "https://track.northstar.example/NS1005", "estimated_delivery": "2026-12-14", "order_date": "2026-11-16T14:00:00Z", "updated_at": "2026-11-17T14:00:00Z"},
+    {"id": "gid://shopify/Order/6", "order_number": "1006", "customer_id": "gid://shopify/Customer/6", "total_amount": 70.0, "currency": "USD", "order_status": "refunded", "fulfillment_status": "restocked", "tracking_url": null, "estimated_delivery": null, "order_date": "2026-11-18T15:00:00Z", "updated_at": "2026-11-19T15:00:00Z"}
+  ],
+  "order_line_items": [
+    {"id": "gid://shopify/LineItem/1", "order_id": "gid://shopify/Order/1", "product_id": "gid://shopify/Product/1", "variant_id": "gid://shopify/ProductVariant/1", "title": "Trail Backpack - Obsidian Black 35L", "category": "Gear", "quantity": 1, "unit_price": 140.0, "line_total": 140.0},
+    {"id": "gid://shopify/LineItem/2", "order_id": "gid://shopify/Order/1", "product_id": "gid://shopify/Product/3", "variant_id": "gid://shopify/ProductVariant/5", "title": "Insulated Water Bottle - 32oz Steel", "category": "Accessories", "quantity": 1, "unit_price": 35.0, "line_total": 35.0},
+    {"id": "gid://shopify/LineItem/3", "order_id": "gid://shopify/Order/2", "product_id": "gid://shopify/Product/2", "variant_id": "gid://shopify/ProductVariant/3", "title": "Alpine Shell Jacket - Medium Slate", "category": "Apparel", "quantity": 1, "unit_price": 220.0, "line_total": 220.0},
+    {"id": "gid://shopify/LineItem/4", "order_id": "gid://shopify/Order/3", "product_id": "gid://shopify/Product/4", "variant_id": "gid://shopify/ProductVariant/6", "title": "Summit Sleeping Bag - 0F Regular", "category": "Camping", "quantity": 1, "unit_price": 290.0, "line_total": 290.0},
+    {"id": "gid://shopify/LineItem/5", "order_id": "gid://shopify/Order/4", "product_id": "gid://shopify/Product/1", "variant_id": "gid://shopify/ProductVariant/2", "title": "Trail Backpack - Alpine Olive 35L", "category": "Gear", "quantity": 1, "unit_price": 140.0, "line_total": 140.0},
+    {"id": "gid://shopify/LineItem/6", "order_id": "gid://shopify/Order/5", "product_id": "gid://shopify/Product/2", "variant_id": "gid://shopify/ProductVariant/4", "title": "Alpine Shell Jacket - Large Slate", "category": "Apparel", "quantity": 1, "unit_price": 220.0, "line_total": 220.0},
+    {"id": "gid://shopify/LineItem/7", "order_id": "gid://shopify/Order/5", "product_id": "gid://shopify/Product/3", "variant_id": "gid://shopify/ProductVariant/5", "title": "Insulated Water Bottle - 32oz Steel", "category": "Accessories", "quantity": 1, "unit_price": 35.0, "line_total": 35.0},
+    {"id": "gid://shopify/LineItem/8", "order_id": "gid://shopify/Order/6", "product_id": "gid://shopify/Product/3", "variant_id": "gid://shopify/ProductVariant/5", "title": "Insulated Water Bottle - 32oz Steel", "category": "Accessories", "quantity": 2, "unit_price": 35.0, "line_total": 70.0}
+  ],
+  "refunds": [
+    {"id": "gid://shopify/Refund/1", "order_id": "gid://shopify/Order/6", "amount": 70.0, "reason": "Wrong size ordered", "created_at": "2026-11-19T15:00:00Z"}
+  ]
+}
