@@ -416,3 +416,143 @@ def test_warmup_cross_encoder_invokes_predict(monkeypatch):
     monkeypatch.setattr(hybrid, "get_cross_encoder", lambda: mock_model)
     hybrid.warmup_cross_encoder()
     mock_model.predict.assert_called_once()
+
+
+def test_citation_sql_fast_path_handles_comma_formatted_numbers():
+    from services.citation_service import CitationService
+
+    svc = CitationService()
+    res = svc.verify_grounding(
+        response_text="Total revenue was $12,450 across 3 regions.",
+        retrieved_chunks=[],
+        structured_evidence=[
+            {
+                "database_name": "cloudpulse_billing",
+                "sql": "SELECT SUM(revenue), COUNT(*) FROM regions",
+                "columns": ["revenue", "regions"],
+                "rows": [[12450, 3]],
+            }
+        ],
+    )
+    assert res["grounding_status"] == "supported"
+    assert res["has_contradiction"] is False
+
+
+def test_citation_rag_grounding_aborts_slow_embedder_at_deadline(monkeypatch):
+    from services.citation_service import CitationService
+
+    monkeypatch.setenv("GROUNDING_DEADLINE_SECONDS", "0.05")
+    svc = CitationService()
+
+    class HangingEmbedder:
+        def embed_documents(self, texts):
+            time.sleep(0.5)
+            return [[1.0, 0.0, 0.0] for _ in texts]
+
+    started = time.perf_counter()
+    res = svc.verify_grounding(
+        response_text="Our SLA guarantees 99.9% uptime.",
+        retrieved_chunks=[
+            {
+                "content": "Our SLA guarantees 99.9% uptime.",
+                "metadata": {"source": "SLA.md", "document_id": 1, "chunk_id": 1},
+                "score": 0.9,
+            }
+        ],
+        embedding_model=HangingEmbedder(),
+    )
+    elapsed = time.perf_counter() - started
+    assert elapsed < 0.35, f"Expected real timeout abort near 0.05s, took {elapsed:.2f}s"
+    assert res["grounding_status"] in ("supported", "partial", "unverified")
+
+
+def test_widget_sync_does_not_cache_faq_when_guardrail_blocks(monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    import models
+    from database import Base, get_db
+    from main import app
+    from services.llm_cache_service import llm_cache
+
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+
+    set_faq_calls = []
+    monkeypatch.setattr(llm_cache, "get_widget_faq", lambda *a, **kw: None)
+    monkeypatch.setattr(llm_cache, "set_widget_faq", lambda *a, **kw: set_faq_calls.append(a))
+    monkeypatch.setattr(
+        "routers.chat.retrieve_rag_chunks",
+        lambda *a, **kw: [
+            {
+                "content": "Policy says refunds take 5 business days.",
+                "metadata": {"source": "FAQ.md", "document_id": 1, "chunk_id": 1},
+                "score": 0.9,
+            }
+        ],
+    )
+    monkeypatch.setattr("routers.widget.call_gemini_api", lambda *a, **kw: "Refunds take 999 days.")
+    monkeypatch.setattr("routers.chat.get_embeddings", lambda: None)
+    monkeypatch.setattr(
+        "services.citation_service.citation_service.verify_grounding",
+        lambda **kw: {
+            "grounding_status": "unverified",
+            "grounding_confidence": 0.1,
+            "has_low_confidence": True,
+            "has_contradiction": True,
+            "claims": [],
+            "citations": [],
+        },
+    )
+    monkeypatch.setattr(
+        "services.guardrail_service.enforce_output_policy",
+        lambda ans, *a, **kw: {"blocked": True, "answer": "Blocked by policy.", "reason": "contradiction"},
+    )
+
+    try:
+        tenant = models.Tenant(name="Widget Sync Guardrail Corp")
+        db.add(tenant)
+        db.commit()
+        db.refresh(tenant)
+
+        wk = models.WidgetKey(
+            tenant_id=tenant.id,
+            name="Public Widget Sync",
+            public_key="pk_live_widget_sync_guard_test",
+            enabled=True,
+            allowed_origins=["https://example.com"],
+            allow_sql=False,
+        )
+        db.add(wk)
+        db.commit()
+        db.refresh(wk)
+
+        app.dependency_overrides[get_db] = lambda: db
+        client = TestClient(app)
+        sess_resp = client.post(
+            "/api/widget/session",
+            json={"public_key": wk.public_key},
+            headers={"Origin": "https://example.com"},
+        )
+        assert sess_resp.status_code == 200
+        token = sess_resp.json()["session_token"]
+
+        resp = client.post(
+            "/api/chat/widget",
+            json={"query": "What is your refund policy?", "session_token": token, "stream": False},
+            headers={"Authorization": f"Bearer {token}", "Origin": "https://example.com"},
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["answer"] == "Blocked by policy."
+        assert set_faq_calls == []
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        db.close()

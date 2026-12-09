@@ -140,7 +140,12 @@ def add_database(
             if db_conn.database:
                 DatabaseConnectionFactory.validate_sqlite_path(db_conn.database)
         elif target_host:
-            DatabaseConnectionFactory.validate_host_ssrf(target_host, db_conn.port)
+            DatabaseConnectionFactory.validate_host_ssrf(
+                target_host,
+                db_conn.port,
+                database=db_conn.database,
+                dialect=db_conn.db_type,
+            )
     except Exception as exc:
         logger.error("Database target validation failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=400, detail="Database target is invalid or unavailable") from None

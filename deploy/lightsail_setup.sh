@@ -32,6 +32,7 @@ fi
 
 # 3. Backup directory
 mkdir -p /var/backups/dataspeak
+chown "${SUDO_USER:-ubuntu}:${SUDO_USER:-ubuntu}" /var/backups/dataspeak
 chmod 750 /var/backups/dataspeak
 
 # 4. Render & reload host systemd Caddy (preserves existing Let's Encrypt cert)

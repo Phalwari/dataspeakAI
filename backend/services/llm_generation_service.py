@@ -610,13 +610,18 @@ async def _resolve_ai_credentials(tenant_id: Optional[int], user: Optional[Any],
 
 async def _record_ai_usage(
     *, tenant_id, user_id, key_source, provider, credential_id, request_id, purpose, model,
-    started, prompt_tokens, text_out, err,
+    started, prompt_tokens, text_out, err, output_tokens: Optional[int] = None,
 ) -> None:
     if tenant_id is None:
         return
     from services.byok_service import record_usage
 
     status_code = getattr(err, "status_code", None) if err is not None else None
+    resolved_output_tokens = (
+        int(output_tokens)
+        if output_tokens is not None
+        else (max(1, len(text_out) // 4) if text_out else 0)
+    )
     await asyncio.to_thread(
         record_usage,
         tenant_id=tenant_id,
@@ -631,7 +636,7 @@ async def _record_ai_usage(
         http_status=status_code,
         error_code=getattr(err, "category", None) if err is not None else None,
         input_tokens=prompt_tokens,
-        output_tokens=max(1, len(text_out) // 4) if text_out else 0,
+        output_tokens=resolved_output_tokens,
         latency_ms=int((time.time() - started) * 1000),
     )
 
@@ -641,7 +646,7 @@ _STATUS_IN_MESSAGE = re.compile(r"\(([1-5]\d\d)\)|returned ([1-5]\d\d)")
 
 async def _record_stream_usage(
     key_meta, cand_index, provider, tenant_id, user_id, purpose, model, started,
-    prompt_tokens, full_text, err,
+    prompt_tokens, full_text, err, output_tokens: Optional[int] = None,
 ) -> None:
     """Record one streamed candidate. ``err=None`` means it completed successfully."""
     if tenant_id is None:
@@ -662,6 +667,7 @@ async def _record_stream_usage(
         model=model, started=started, prompt_tokens=prompt_tokens,
         text_out=None if failure is not None else (full_text or ""),
         err=failure,
+        output_tokens=output_tokens,
     )
 
 
@@ -833,6 +839,7 @@ class LLMGateway:
         prompt_tokens_est: int,
         *,
         byok: bool = False,
+        usage_out: Optional[Dict[str, int]] = None,
     ) -> tuple[Optional[str], Optional[LLMFailure]]:
         last_err: Optional[LLMFailure] = None
         tier = _resolve_tier(purpose)
@@ -876,13 +883,30 @@ class LLMGateway:
                             _key_cooldowns.pop(key, None)
                             text_out = _provider_text(resp, "gemini")
 
-                            comp_tokens_est = max(1, len(text_out) // 4)
+                            try:
+                                resp_json = resp.json()
+                                usage_meta = resp_json.get("usageMetadata") if isinstance(resp_json, dict) else None
+                            except Exception:
+                                usage_meta = None
+                            real_prompt = (
+                                int(usage_meta.get("promptTokenCount") or prompt_tokens_est)
+                                if isinstance(usage_meta, dict)
+                                else prompt_tokens_est
+                            )
+                            comp_tokens_est = (
+                                int(usage_meta.get("candidatesTokenCount") or max(1, len(text_out) // 4))
+                                if isinstance(usage_meta, dict)
+                                else max(1, len(text_out) // 4)
+                            )
+                            if usage_out is not None:
+                                usage_out["prompt_tokens"] = real_prompt
+                                usage_out["completion_tokens"] = comp_tokens_est
                             llm_metrics.record_request(
                                 provider="gemini",
                                 model=m,
                                 tenant_id=tenant_id,
                                 purpose=purpose,
-                                prompt_tokens=prompt_tokens_est,
+                                prompt_tokens=real_prompt,
                                 completion_tokens=comp_tokens_est,
                                 latency_ms=latency_ms,
                                 status_code=200,
@@ -970,6 +994,7 @@ class LLMGateway:
         base_url_override: Optional[str] = None,
         metrics_provider: Optional[str] = None,
         follow_redirects: bool = True,
+        usage_out: Optional[Dict[str, int]] = None,
     ) -> tuple[Optional[str], Optional[LLMFailure]]:
         last_err: Optional[LLMFailure] = None
         tier = _resolve_tier(purpose)
@@ -1039,6 +1064,9 @@ class LLMGateway:
                                 usage_obj = None
                             real_prompt = int(usage_obj.get("prompt_tokens") or prompt_tokens_est) if isinstance(usage_obj, dict) else prompt_tokens_est
                             comp_tokens_est = int(usage_obj.get("completion_tokens") or max(1, len(text_out) // 4)) if isinstance(usage_obj, dict) else max(1, len(text_out) // 4)
+                            if usage_out is not None:
+                                usage_out["prompt_tokens"] = real_prompt
+                                usage_out["completion_tokens"] = comp_tokens_est
                             llm_metrics.record_request(
                                 provider=metric_prov,
                                 model=m,
@@ -1179,11 +1207,13 @@ class LLMGateway:
             if prov not in ("", "auto") and byok.provider != prov:
                 continue
             attempt_started = time.time()
+            byok_usage: Dict[str, int] = {}
             if byok.provider == "gemini":
                 text_out, err = await self._generate_gemini(
                     prompt, model or byok.model, temperature, byok.api_key, user,
                     tenant_id, purpose, deadline, start_time, prompt_tokens_est,
                     byok=True,
+                    usage_out=byok_usage,
                 )
             else:
                 text_out, err = await self._generate_openai_compat(
@@ -1192,12 +1222,16 @@ class LLMGateway:
                     base_url_override=byok.base_url,
                     metrics_provider=f"byok:{byok.provider}",
                     follow_redirects=(byok.provider != "custom"),
+                    usage_out=byok_usage,
                 )
             await _record_ai_usage(
                 tenant_id=tenant_id, user_id=scope_user_id, key_source=key_source,
                 provider=byok.provider, credential_id=byok.id, request_id=request_id,
                 purpose=purpose, model=model or byok.model, started=attempt_started,
-                prompt_tokens=prompt_tokens_est, text_out=text_out, err=err,
+                prompt_tokens=byok_usage.get("prompt_tokens", prompt_tokens_est),
+                text_out=text_out,
+                err=err,
+                output_tokens=byok_usage.get("completion_tokens"),
             )
             if text_out is not None:
                 return text_out
@@ -1216,15 +1250,18 @@ class LLMGateway:
 
         for current_provider in provider_order:
             effective_key = api_key if prov in (current_provider, "auto") else None
+            sys_usage: Dict[str, int] = {}
             if current_provider == "gemini":
                 text_out, err = await self._generate_gemini(
                     prompt, model, temperature, effective_key, user,
                     tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+                    usage_out=sys_usage,
                 )
             else:
                 text_out, err = await self._generate_openai_compat(
                     current_provider, prompt, model, temperature, effective_key, user,
                     tenant_id, purpose, deadline, start_time, prompt_tokens_est,
+                    usage_out=sys_usage,
                 )
             if text_out is not None:
                 if tenant_id is not None and api_key is None:
@@ -1232,7 +1269,10 @@ class LLMGateway:
                         tenant_id=tenant_id, user_id=scope_user_id, key_source="system",
                         provider=current_provider, credential_id=None, request_id=request_id,
                         purpose=purpose, model=model, started=start_time,
-                        prompt_tokens=prompt_tokens_est, text_out=text_out, err=None,
+                        prompt_tokens=sys_usage.get("prompt_tokens", prompt_tokens_est),
+                        text_out=text_out,
+                        err=None,
+                        output_tokens=sys_usage.get("completion_tokens"),
                     )
                 return text_out
             if err is not None:
@@ -1509,6 +1549,7 @@ class LLMGateway:
                                         "messages": [{"role": "user", "content": prompt}],
                                         "temperature": temperature,
                                         "stream": True,
+                                        "stream_options": {"include_usage": True},
                                     }
                                     if send_model:
                                         payload["model"] = m
@@ -1518,8 +1559,10 @@ class LLMGateway:
                                         "messages": [{"role": "user", "content": prompt}],
                                         "temperature": temperature,
                                         "stream": True,
+                                        "stream_options": {"include_usage": True},
                                     }
                                 try:
+                                    stream_usage: Dict[str, int] = {}
                                     async with client.stream(
                                         "POST", url, json=payload, headers=headers,
                                         timeout=min(self.request_timeout, max(1.0, remaining))
@@ -1535,6 +1578,12 @@ class LLMGateway:
 
                                                 try:
                                                     chunk_data = json.loads(raw_json)
+                                                    usage_chunk = chunk_data.get("usage")
+                                                    if isinstance(usage_chunk, dict):
+                                                        if usage_chunk.get("prompt_tokens") is not None:
+                                                            stream_usage["prompt_tokens"] = int(usage_chunk["prompt_tokens"])
+                                                        if usage_chunk.get("completion_tokens") is not None:
+                                                            stream_usage["completion_tokens"] = int(usage_chunk["completion_tokens"])
                                                     choices = chunk_data.get("choices", [])
                                                     if choices and "delta" in choices[0]:
                                                         token = choices[0]["delta"].get("content", "")
@@ -1560,20 +1609,23 @@ class LLMGateway:
                                             # Stream completed successfully
                                             total_latency = (time.time() - start_time) * 1000
                                             full_text = "".join(total_text_yielded)
+                                            real_stream_prompt = stream_usage.get("prompt_tokens", prompt_tokens_est)
+                                            real_stream_comp = stream_usage.get("completion_tokens", max(1, len(full_text) // 4))
                                             llm_metrics.record_request(
                                                 provider=current_provider,
                                                 model=m,
                                                 tenant_id=tenant_id,
                                                 purpose=purpose,
-                                                prompt_tokens=prompt_tokens_est,
-                                                completion_tokens=max(1, len(full_text) // 4),
+                                                prompt_tokens=real_stream_prompt,
+                                                completion_tokens=real_stream_comp,
                                                 latency_ms=total_latency,
                                                 status_code=200,
                                                 masked_key=masked
                                             )
                                             await _record_stream_usage(
                                                 stream_key_meta, cand_index, current_provider, tenant_id, scope_user_id,
-                                                purpose, active_model, start_time, prompt_tokens_est, "".join(total_text_yielded), None,
+                                                purpose, active_model, start_time, real_stream_prompt, full_text, None,
+                                                output_tokens=stream_usage.get("completion_tokens"),
                                             )
                                             return
 

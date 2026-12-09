@@ -157,7 +157,7 @@ class DatabaseConnectionService:
         if dialect == "sqlite":
             return DatabaseConnectionFactory.validate_sqlite_path(database or host or "")
         if dialect in {"postgresql", "mysql", "mariadb", "mongodb"}:
-            return DatabaseConnectionFactory.validate_host_ssrf(host, port)
+            return DatabaseConnectionFactory.validate_host_ssrf(host, port, dialect=dialect)
         raise ValueError("Unsupported database type.")
 
     @staticmethod
@@ -831,7 +831,7 @@ class DatabaseConnectionService:
             if connection_string:
                 validated_uri = DatabaseConnectionFactory.validate_connection_string(connection_string)
             else:
-                DatabaseConnectionFactory.validate_host_ssrf(host, port)
+                DatabaseConnectionFactory.validate_host_ssrf(host, port, dialect="mongodb")
                 raise ValueError("A validated MongoDB connection URI is required.")
 
             import json

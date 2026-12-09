@@ -302,3 +302,204 @@ def test_azure_byok_create_validate_and_ssrf_host_allowlist(monkeypatch):
             assert row.model == "gpt-4o-mini"
     finally:
         db.close()
+
+
+def test_azure_byok_http_routes_accept_azure_and_block_ssrf_before_outbound_call():
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    import models
+    from database import Base, get_db
+    from dependencies import get_current_user
+    from main import app
+
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    tenant = models.Tenant(name="Az HTTP Corp")
+    db.add(tenant)
+    db.commit()
+    db.refresh(tenant)
+    user = models.User(
+        tenant_id=tenant.id,
+        email="owner@az.test",
+        hashed_password="x",
+        role="admin",
+        is_verified=True,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+
+    def _override_db():
+        try:
+            yield db
+        finally:
+            pass
+
+    app.dependency_overrides[get_db] = _override_db
+    app.dependency_overrides[get_current_user] = lambda: user
+    try:
+        client = TestClient(app)
+
+        # 1. Non-Azure / SSRF host on /validate must fail closed BEFORE any outbound HTTP call
+        with patch(
+            "services.llm_generation_service.llm_gateway.generate_with_byok_provider",
+            new=AsyncMock(return_value="OK"),
+        ) as mock_probe:
+            bad_res = client.post(
+                "/api/ai-credentials/keys/validate",
+                json={
+                    "provider": "azure",
+                    "api_key": "az-byok-secret-1234",
+                    "base_url": "https://169.254.169.254/latest/meta-data",
+                    "model": "gpt-4o-mini",
+                },
+            )
+            assert bad_res.status_code in (400, 422), bad_res.text
+            mock_probe.assert_not_called()
+
+        # 2. Valid Azure host passes /validate and /keys
+        with patch(
+            "services.llm_generation_service.llm_gateway.generate_with_byok_provider",
+            new=AsyncMock(return_value="OK"),
+        ):
+            ok_val = client.post(
+                "/api/ai-credentials/keys/validate",
+                json={
+                    "provider": "azure",
+                    "api_key": "az-byok-secret-1234",
+                    "base_url": "https://my-res.openai.azure.com",
+                    "model": "gpt-4o-mini",
+                },
+            )
+            assert ok_val.status_code == 200, ok_val.text
+
+            ok_add = client.post(
+                "/api/ai-credentials/keys",
+                json={
+                    "scope": "org",
+                    "provider": "azure",
+                    "api_key": "az-byok-secret-1234",
+                    "base_url": "https://my-res.openai.azure.com",
+                    "model": "gpt-4o-mini",
+                },
+            )
+            assert ok_add.status_code == 201, ok_add.text
+            assert ok_add.json()["credential"]["provider"] == "azure"
+
+        # 3. /api/tenant/llm-config/providers accepts valid Azure and rejects SSRF/missing base_url
+        bad_tenant_prov = client.post(
+            "/api/tenant/llm-config/providers",
+            json={
+                "provider": "azure",
+                "api_key": "az-byok-secret-1234",
+                "base_url": "https://evil.example.com",
+                "model": "gpt-4o-mini",
+            },
+        )
+        assert bad_tenant_prov.status_code in (400, 422), bad_tenant_prov.text
+
+        ok_tenant_prov = client.post(
+            "/api/tenant/llm-config/providers",
+            json={
+                "provider": "azure",
+                "api_key": "az-byok-secret-1234",
+                "base_url": "https://my-res.openai.azure.com",
+                "model": "gpt-4o-mini",
+            },
+        )
+        assert ok_tenant_prov.status_code == 201, ok_tenant_prov.text
+        assert ok_tenant_prov.json()["provider"] == "azure"
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+
+
+def test_gateway_persists_real_usage_tokens_for_generate_and_stream(monkeypatch):
+    from services.llm_generation_service import LLMGateway
+
+    monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://test-res.openai.azure.com")
+    monkeypatch.setenv("AZURE_OPENAI_API_KEY", "az-secret")
+    monkeypatch.setenv("AZURE_OPENAI_DEPLOYMENT", "gpt-4o-mini")
+    monkeypatch.setenv("LLM_PRIMARY_PROVIDER", "azure")
+
+    recorded = []
+
+    def _capture_usage(**kwargs):
+        recorded.append(kwargs)
+
+    # 1. Non-streaming generate() should persist exact prompt/completion tokens from usage
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "choices": [{"message": {"content": "OK"}}],
+        "usage": {"prompt_tokens": 123, "completion_tokens": 45},
+    }
+    mock_client = MagicMock()
+    mock_client.post = AsyncMock(return_value=mock_resp)
+    mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+    mock_client.__aexit__ = AsyncMock(return_value=False)
+
+    async def _run_generate():
+        gw = LLMGateway()
+        with (
+            patch("httpx.AsyncClient", return_value=mock_client),
+            patch("services.byok_service.record_usage", side_effect=_capture_usage),
+        ):
+            out = await gw.generate("hi", provider="azure", tenant_id=7, purpose="chat")
+            assert out == "OK"
+
+    asyncio.run(_run_generate())
+    assert recorded and recorded[-1]["input_tokens"] == 123
+    assert recorded[-1]["output_tokens"] == 45
+
+    # 2. generate_stream() must pass stream_options={"include_usage": True} and persist stream usage
+    recorded.clear()
+    captured_stream_payloads = []
+
+    class _FakeStreamResp:
+        status_code = 200
+
+        async def aiter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"Hi"}}]}'
+            yield 'data: {"choices":[],"usage":{"prompt_tokens":77,"completion_tokens":19}}'
+            yield "data: [DONE]"
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    class _FakeStreamClient:
+        def stream(self, method, url, **kwargs):
+            captured_stream_payloads.append(kwargs.get("json", {}))
+            return _FakeStreamResp()
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+    async def _run_stream():
+        gw = LLMGateway()
+        with (
+            patch("httpx.AsyncClient", return_value=_FakeStreamClient()),
+            patch("services.byok_service.record_usage", side_effect=_capture_usage),
+        ):
+            chunks = [c async for c in gw.generate_stream("hi", provider="azure", tenant_id=7, purpose="chat")]
+            assert "".join(chunks) == "Hi"
+
+    asyncio.run(_run_stream())
+    assert captured_stream_payloads[0].get("stream_options") == {"include_usage": True}
+    assert recorded and recorded[-1]["input_tokens"] == 77
+    assert recorded[-1]["output_tokens"] == 19

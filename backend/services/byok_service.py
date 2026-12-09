@@ -113,12 +113,43 @@ def mask_credential(row: models.TenantLLMProvider) -> Dict[str, Any]:
     }
 
 
+def validate_provider_inputs(
+    provider: str,
+    base_url: Optional[str] = None,
+    model: Optional[str] = None,
+) -> Optional[str]:
+    """Validate and normalize provider-specific base_url/model requirements before any outbound call."""
+    provider = (provider or "").strip().lower()
+    validated_base_url = None
+    if provider in {"custom", "azure"} or (base_url and base_url.strip()):
+        try:
+            validated_base_url = validate_byok_base_url(base_url or "")
+        except ValueError as exc:
+            raise CredentialError(str(exc)) from exc
+    if provider == "azure":
+        from urllib.parse import urlparse
+        host = (urlparse(validated_base_url or "").hostname or "").lower()
+        if not (
+            host.endswith(".openai.azure.com")
+            or host.endswith(".cognitiveservices.azure.com")
+            or host.endswith(".services.ai.azure.com")
+        ):
+            raise CredentialError(
+                "Azure endpoint must be an *.openai.azure.com, *.cognitiveservices.azure.com, or *.services.ai.azure.com URL."
+            )
+        if not (model or "").strip():
+            raise CredentialError("Azure deployment name (model) is required.")
+    return validated_base_url
+
+
 def validate_provider_key(provider: str, secret: str, base_url: Optional[str] = None, model: Optional[str] = None) -> Dict[str, Any]:
     """Check a key against the provider. Raises httpx.HTTPStatusError on rejection."""
     provider = normalize_provider(provider)
     secret = (secret or "").strip()
     if not secret:
         raise CredentialError("API key is required.")
+    validated_base_url = validate_provider_inputs(provider, base_url=base_url, model=model)
+    base_url = validated_base_url if validated_base_url is not None else base_url
 
     if provider == "gemini":
         response = httpx.get(_GEMINI_MODELS_URL, headers={"x-goog-api-key": secret}, timeout=15.0)
@@ -205,25 +236,7 @@ def create_credential(
     if not clean:
         raise CredentialError("API key is required.")
 
-    validated_base_url = None
-    if provider in {"custom", "azure"} or (base_url and base_url.strip()):
-        try:
-            validated_base_url = validate_byok_base_url(base_url or "")
-        except ValueError as exc:
-            raise CredentialError(str(exc)) from exc
-    if provider == "azure":
-        from urllib.parse import urlparse
-        host = (urlparse(validated_base_url or "").hostname or "").lower()
-        if not (
-            host.endswith(".openai.azure.com")
-            or host.endswith(".cognitiveservices.azure.com")
-            or host.endswith(".services.ai.azure.com")
-        ):
-            raise CredentialError(
-                "Azure endpoint must be an *.openai.azure.com, *.cognitiveservices.azure.com, or *.services.ai.azure.com URL."
-            )
-        if not (model or "").strip():
-            raise CredentialError("Azure deployment name (model) is required.")
+    validated_base_url = validate_provider_inputs(provider, base_url=base_url, model=model)
 
     owned = _owner_filter(db.query(models.TenantLLMProvider), tenant_id, user_id).filter(
         models.TenantLLMProvider.provider == provider

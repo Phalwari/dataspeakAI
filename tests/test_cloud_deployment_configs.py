@@ -377,3 +377,16 @@ def test_docker_compose_prod_forwards_fe3_fe4_env_vars():
         "SHOPIFY_FIXTURE_MODE",
     ):
         assert var in worker_env, f"docker-compose.prod.yml services.worker.environment must forward {var}"
+
+
+def test_dockerfile_precreates_volume_mount_dirs_before_chown():
+    df_text = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "/app/storage_cache" in df_text
+    assert "/app/data/sqlite_dbs" in df_text
+    assert df_text.index("/app/storage_cache") < df_text.index("chown -R appuser:appuser")
+    assert df_text.index("/app/data/sqlite_dbs") < df_text.index("chown -R appuser:appuser")
+
+
+def test_lightsail_setup_chowns_backup_dir_for_deploy_user():
+    setup_sh = (REPO_ROOT / "deploy" / "lightsail_setup.sh").read_text(encoding="utf-8")
+    assert "chown" in setup_sh and "/var/backups/dataspeak" in setup_sh

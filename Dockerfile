@@ -36,7 +36,7 @@ COPY --from=builder /opt/venv /opt/venv
 COPY --chown=appuser:appuser backend/ /app/backend/
 COPY --from=widget-builder --chown=appuser:appuser /frontend/dist/widget.js /app/backend/static/widget.js
 
-RUN mkdir -p /home/appuser/.cache/huggingface \
+RUN mkdir -p /home/appuser/.cache/huggingface /app/storage_cache /app/data/sqlite_dbs \
     && chown -R appuser:appuser /home/appuser/.cache /app
 
 USER appuser

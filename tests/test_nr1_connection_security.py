@@ -320,6 +320,15 @@ def test_allowed_internal_db_targets_allows_only_exact_tuple_and_blocks_imds_red
             DatabaseConnectionFactory.validate_connection_string(
                 "postgresql://demo_readonly:secret@postgres:5432/cloudpulse_billing?host=169.254.169.254"
             )
+        for sneaky_uri in (
+            "postgresql://demo_readonly:secret@postgres:5432/cloudpulse_billing?dbname=dataspeak",
+            "postgresql://demo_readonly:secret@postgres:5432/cloudpulse_billing?database=dataspeak",
+            "postgresql://demo_readonly:secret@postgres:5432/cloudpulse_billing?port=6379",
+            "postgresql://demo_readonly:secret@postgres:5432/cloudpulse_billing?HOST=169.254.169.254",
+            "mysql://demo_readonly:secret@postgres/cloudpulse_billing",
+        ):
+            with pytest.raises(SSRFSecurityViolation):
+                DatabaseConnectionFactory.validate_connection_string(sneaky_uri)
 
     # AWS IMDS & loopback stay blocked even if listed or probed
     with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("169.254.169.254", 5432))]):

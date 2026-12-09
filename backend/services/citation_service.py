@@ -118,7 +118,8 @@ def has_negation(text: str) -> bool:
 
 def get_sentence_words(s: str) -> Set[str]:
     """Extracts non-stopword content tokens from a sentence for alignment scoring."""
-    return set(re.findall(r'\b\w+\b', s.lower())) - NEGATION_TOKENS - {
+    normalized = re.sub(r'(?<=\d),(?=\d{3}\b)', '', s.lower())
+    return set(re.findall(r'\b\w+\b', normalized)) - NEGATION_TOKENS - {
         "the", "a", "an", "is", "was", "are", "were", "to", "in", "on", "at",
         "for", "of", "and", "or", "it", "its", "by", "from", "as", "be", "with"
     }
@@ -476,16 +477,41 @@ class CitationService:
                     from routers.documents import _load_hf_embeddings
                     embedding_model = _load_hf_embeddings("all-MiniLM-L6-v2")
                 chunk_texts = [c.get("evidence_content") or c.get("content", "") for c in chunks]
-                combined_vecs = embedding_model.embed_documents(chunk_texts + claims)
-                if time.monotonic() > grounding_deadline:
-                    raise TimeoutError("Grounding embedding budget exceeded")
-                if len(combined_vecs) == len(chunk_texts) + len(claims):
-                    chunk_embeddings = combined_vecs[: len(chunk_texts)]
-                    claim_embeddings = combined_vecs[len(chunk_texts) :]
+                unique_chunks: List[str] = []
+                chunk_idx_to_unique: List[int] = []
+                seen_chunk_idx: Dict[str, int] = {}
+                for ct in chunk_texts:
+                    if ct not in seen_chunk_idx:
+                        seen_chunk_idx[ct] = len(unique_chunks)
+                        unique_chunks.append(ct)
+                    chunk_idx_to_unique.append(seen_chunk_idx[ct])
+
+                claims_to_embed = claims[:8]
+                if len(claims) > 8:
+                    claims = claims_to_embed
+
+                remaining_budget = max(0.01, grounding_deadline - time.monotonic())
+                from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+
+                executor = ThreadPoolExecutor(max_workers=1)
+                future = executor.submit(embedding_model.embed_documents, unique_chunks + claims_to_embed)
+                try:
+                    combined_vecs = future.result(timeout=remaining_budget)
+                except FuturesTimeoutError as timeout_exc:
+                    future.cancel()
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    raise TimeoutError("Grounding embedding budget exceeded") from timeout_exc
+                else:
+                    executor.shutdown(wait=False)
+
+                if len(combined_vecs) == len(unique_chunks) + len(claims_to_embed):
+                    unique_vecs = combined_vecs[: len(unique_chunks)]
+                    chunk_embeddings = [unique_vecs[u_idx] for u_idx in chunk_idx_to_unique]
+                    claim_embeddings = combined_vecs[len(unique_chunks) :]
                 else:
                     # Compatibility fallback for 2-call side_effect test mocks
-                    chunk_embeddings = combined_vecs
-                    claim_embeddings = embedding_model.embed_documents(claims)
+                    chunk_embeddings = [combined_vecs[u_idx] for u_idx in chunk_idx_to_unique] if len(combined_vecs) == len(unique_chunks) else combined_vecs
+                    claim_embeddings = embedding_model.embed_documents(claims_to_embed)
             except Exception as embed_err:
                 logger.warning(f"[CitationService] Embedding generation failure: {embed_err}")
                 unverified_msg = f"Grounding verification unavailable: {str(embed_err)}"

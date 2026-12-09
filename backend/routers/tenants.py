@@ -444,12 +444,14 @@ def create_tenant_llm_provider(
     if not cleaned_key:
         raise HTTPException(status_code=400, detail="API key cannot be empty")
 
-    validated_base_url = None
-    if payload.provider == "custom" or (payload.base_url and payload.base_url.strip()):
-        try:
-            validated_base_url = validate_byok_base_url(payload.base_url or "")
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    from services.byok_service import CredentialError, validate_provider_inputs
+
+    try:
+        validated_base_url = validate_provider_inputs(
+            payload.provider, base_url=payload.base_url, model=payload.model
+        )
+    except CredentialError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     row = models.TenantLLMProvider(
         tenant_id=current_user.tenant_id,
@@ -510,18 +512,15 @@ def update_tenant_llm_provider(
         row.label = payload.label.strip() or None
     if payload.api_key is not None and payload.api_key.strip():
         row.api_key_encrypted = encrypt_secret(payload.api_key.strip())
-    if payload.base_url is not None:
-        if payload.base_url.strip():
-            try:
-                row.base_url = validate_byok_base_url(payload.base_url)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-        else:
-            if row.provider == "custom":
-                raise HTTPException(status_code=400, detail="Custom provider requires a base_url")
-            row.base_url = None
-    elif row.provider == "custom" and not row.base_url:
-        raise HTTPException(status_code=400, detail="Custom provider requires a base_url")
+    from services.byok_service import CredentialError, validate_provider_inputs
+
+    if payload.base_url is not None or payload.model is not None or row.provider in {"custom", "azure"}:
+        eff_base = payload.base_url if payload.base_url is not None else row.base_url
+        eff_model = payload.model if payload.model is not None else row.model
+        try:
+            row.base_url = validate_provider_inputs(row.provider, base_url=eff_base, model=eff_model)
+        except CredentialError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     if payload.model is not None:
         row.model = payload.model.strip() or None
     if payload.priority is not None:

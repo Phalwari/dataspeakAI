@@ -1337,6 +1337,8 @@ def process_widget_chat(
 
         verified_citations = citations
         grounding_data = None
+        sync_guardrail_blocked = False
+        sync_grounding_failed = False
         if assistant_answer and ((route_type == "rag" and rag_hits) or (route_type == "sql" and structured_evidence)):
             try:
                 from services.citation_service import citation_service
@@ -1372,9 +1374,11 @@ def process_widget_chat(
                     retrieved_chunks=rag_hits,
                 )
                 if policy_res.get("blocked"):
+                    sync_guardrail_blocked = True
                     assistant_answer = policy_res["answer"]
                     trace_builder.add_guardrail(policy_res.get("reason") or "output_contradiction_blocked")
             except Exception as g_err:
+                sync_grounding_failed = True
                 print(f"Widget sync grounding error: {g_err}")
 
         if (
@@ -1382,6 +1386,9 @@ def process_widget_chat(
             and is_standalone_faq
             and citations
             and assistant_answer
+            and not sync_guardrail_blocked
+            and not sync_grounding_failed
+            and not (grounding_data and grounding_data.get("status") == "unverified")
             and "temporarily unavailable" not in assistant_answer.lower()
         ):
             try:

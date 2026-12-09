@@ -2546,6 +2546,7 @@ class BillingOverviewResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 ALLOWED_BYOK_PROVIDERS = Literal[
+    "azure",
     "gemini",
     "groq",
     "openai",
