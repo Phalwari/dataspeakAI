@@ -287,6 +287,7 @@ class WidgetKeyCreate(BaseModel):
     allowed_origins: List[str]
     monthly_message_cap: Optional[int] = 1000
     allow_sql: Optional[bool] = False
+    allow_connector_tools: Optional[bool] = False
     allowed_database_ids: Optional[List[int]] = []
     allowed_tables: Optional[List[str]] = []
 
@@ -303,6 +304,7 @@ class WidgetKeyUpdate(BaseModel):
     enabled: Optional[bool] = None
     monthly_message_cap: Optional[int] = None
     allow_sql: Optional[bool] = None
+    allow_connector_tools: Optional[bool] = None
     allowed_database_ids: Optional[List[int]] = None
     allowed_tables: Optional[List[str]] = None
 
@@ -324,6 +326,7 @@ class WidgetKeyResponse(BaseModel):
     enabled: bool
     monthly_message_cap: int
     allow_sql: bool
+    allow_connector_tools: bool = False
     allowed_database_ids: Optional[List[int]] = None
     allowed_tables: Optional[List[str]] = None
     previous_key: Optional[str] = None

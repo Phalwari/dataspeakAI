@@ -698,6 +698,115 @@ def process_widget_chat(
         assistant_answer = ""
         route_type = "rag"
         start_time = time.time()
+
+        # FE-3: Deterministic Shopify / connector support tools (order lookup & stock check)
+        from services.connectors.widget_tools import maybe_handle_widget_connector_tool
+        tool_outcome = maybe_handle_widget_connector_tool(
+            db,
+            tenant_id=tenant_id,
+            widget_key=widget_key,
+            conv=conv,
+            user_query=user_query,
+            client_ip=client_ip,
+            session_id=str(session_conv_id),
+        )
+        if tool_outcome and tool_outcome.handled:
+            from services.engine_trace import EngineTraceBuilder
+            tool_trace = EngineTraceBuilder()
+            tool_trace.set_route("connector_tool", fast_path=True, react_steps=0)
+            tool_meta = {
+                "source": "widget",
+                "connector_tool": tool_outcome.tool_name,
+                "connector_tool_ok": tool_outcome.ok,
+                "citations": [],
+                "suggestions": [],
+                "engine_trace": tool_trace.to_safe_dict(),
+            }
+            is_stream = req.stream or (request.headers.get("accept") == "text/event-stream")
+            if is_stream:
+                from services.chat_stream import stream_chat_response
+
+                def on_widget_tool_complete(full_answer: str) -> int:
+                    asst_msg = models.Message(
+                        conversation_id=conv_id,
+                        sender_role="assistant",
+                        content=full_answer,
+                        sanitized_content=full_answer,
+                        query_type="connector_tool",
+                        metadata_json=tool_meta,
+                    )
+                    db.add(asst_msg)
+                    db.add(
+                        models.QueryLog(
+                            tenant_id=tenant_id,
+                            widget_key_id=widget_key.id,
+                            source="widget",
+                            natural_query=user_query,
+                            status="success",
+                            execution_time_ms=int((time.time() - start_time) * 1000),
+                            tokens_used=0,
+                            rows_returned=1,
+                        )
+                    )
+                    conv.updated_at = datetime.now(timezone.utc)
+                    db.commit()
+                    db.refresh(asst_msg)
+                    _safe_settle(outcome="succeeded", billable_units=1)
+                    return int(asst_msg.id)
+
+                return StreamingResponse(
+                    stream_chat_response(
+                        request=request,
+                        conversation_id=conv_id,
+                        user_query=user_query,
+                        prompt="",
+                        tenant_id=tenant_id,
+                        public_key=public_key,
+                        citations=[],
+                        sql_data=None,
+                        query_type="connector_tool",
+                        on_complete=on_widget_tool_complete,
+                        static_fallback=tool_outcome.answer,
+                    ),
+                    media_type="text/event-stream",
+                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+                )
+
+            asst_msg = models.Message(
+                conversation_id=conv_id,
+                sender_role="assistant",
+                content=tool_outcome.answer,
+                sanitized_content=tool_outcome.answer,
+                query_type="connector_tool",
+                metadata_json=tool_meta,
+            )
+            db.add(asst_msg)
+            db.add(
+                models.QueryLog(
+                    tenant_id=tenant_id,
+                    widget_key_id=widget_key.id,
+                    source="widget",
+                    natural_query=user_query,
+                    status="success",
+                    execution_time_ms=int((time.time() - start_time) * 1000),
+                    tokens_used=0,
+                    rows_returned=1,
+                )
+            )
+            conv.updated_at = datetime.now(timezone.utc)
+            db.commit()
+            db.refresh(asst_msg)
+            _safe_settle(outcome="succeeded", billable_units=1)
+            return schemas.WidgetChatResponse(
+                conversation_id=conv_id,
+                message_id=int(asst_msg.id),
+                query=user_query,
+                answer=tool_outcome.answer,
+                query_type="connector_tool",
+                sources=[],
+                suggestions=[],
+                created_at=asst_msg.created_at,
+            )
         from services.engine_trace import EngineTraceBuilder
         trace_builder = EngineTraceBuilder()
         gemini_api_key = os.getenv("GEMINI_API_KEY")

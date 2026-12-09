@@ -43,6 +43,7 @@ interface WidgetKeyData {
   enabled: boolean;
   monthly_message_cap: number;
   allow_sql: boolean;
+  allow_connector_tools?: boolean;
   allowed_database_ids: number[];
   previous_key?: string | null;
   previous_key_expires_at?: string | null;
@@ -78,6 +79,7 @@ export function ChatbotWidgetPage() {
   const [originsList, setOriginsList] = useState<string[]>([]);
   const [newOriginInput, setNewOriginInput] = useState("");
   const [allowSql, setAllowSql] = useState(false);
+  const [allowConnectorTools, setAllowConnectorTools] = useState(false);
   const [allowedDbIds, setAllowedDbIds] = useState<number[]>([]);
   const [connectedDatabases, setConnectedDatabases] = useState<DatabaseConnection[]>([]);
 
@@ -156,6 +158,7 @@ export function ChatbotWidgetPage() {
           setWidgetKey(activeKey);
           setOriginsList(activeKey.allowed_origins || []);
           setAllowSql(activeKey.allow_sql || false);
+          setAllowConnectorTools(Boolean(activeKey.allow_connector_tools));
           setAllowedDbIds(activeKey.allowed_database_ids || []);
           await loadDocuments(activeKey.id, token);
         } else {
@@ -394,6 +397,7 @@ export function ChatbotWidgetPage() {
         body: JSON.stringify({
           allowed_origins: originsList,
           allow_sql: allowSql,
+          allow_connector_tools: allowConnectorTools,
           allowed_database_ids: allowedDbIds
         })
       });
@@ -407,6 +411,7 @@ export function ChatbotWidgetPage() {
       setWidgetKey(updated);
       setOriginsList(updated.allowed_origins || []);
       setAllowSql(updated.allow_sql || false);
+      setAllowConnectorTools(updated.allow_connector_tools || false);
       setAllowedDbIds(updated.allowed_database_ids || []);
       toast.success("Security & access rules saved successfully!");
       setPreviewReloadKey((k) => k + 1);
@@ -1096,6 +1101,17 @@ export function ChatbotWidgetPage() {
                       </p>
                     </div>
                     <Switch checked={allowSql} onCheckedChange={setAllowSql} disabled={!userCanManageKeys} />
+                  </div>
+
+                  {/* Allow Connector Support Tools Switch (FE-3) */}
+                  <div className="flex items-center justify-between p-4 bg-muted/40 border border-border rounded-xl">
+                    <div className="space-y-0.5 pr-4">
+                      <Label className="text-sm font-semibold text-foreground">Enable Store Support Tools (Shopify)</Label>
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        Allows visitors to check product stock and verify order status using their order number plus email or phone last-4 (3-strike lockout enforced).
+                      </p>
+                    </div>
+                    <Switch checked={allowConnectorTools} onCheckedChange={setAllowConnectorTools} disabled={!userCanManageKeys} />
                   </div>
 
                   {/* Warning / Guardrail Notice */}

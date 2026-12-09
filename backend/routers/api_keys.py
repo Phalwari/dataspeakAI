@@ -198,6 +198,7 @@ def create_widget_key(
         enabled=True,
         monthly_message_cap=key_data.monthly_message_cap or 1000,
         allow_sql=key_data.allow_sql or False,
+        allow_connector_tools=bool(key_data.allow_connector_tools),
         allowed_database_ids=key_data.allowed_database_ids or [],
         allowed_tables=key_data.allowed_tables or []
     )
@@ -241,6 +242,8 @@ def update_widget_key(
         widget_key.monthly_message_cap = key_data.monthly_message_cap
     if key_data.allow_sql is not None:
         widget_key.allow_sql = key_data.allow_sql
+    if key_data.allow_connector_tools is not None:
+        widget_key.allow_connector_tools = key_data.allow_connector_tools
     if key_data.allowed_database_ids is not None:
         if key_data.allowed_database_ids:
             valid_db_count = db.query(models.DatabaseConnection.id).filter(

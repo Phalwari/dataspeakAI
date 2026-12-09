@@ -19,6 +19,18 @@ import models
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
+@pytest.fixture(autouse=True)
+def _isolate_connector_storage(tmp_path, monkeypatch):
+    from services import storage as storage_mod
+    from services.connectors.lookup_guard import default_lookup_guard
+
+    isolated_store = storage_mod.LocalStorageAdapter(base_dir=str(tmp_path / "obj_storage"))
+    monkeypatch.setattr(storage_mod, "_storage_instance", isolated_store)
+    monkeypatch.setattr(storage_mod, "get_storage_service", lambda reset=False: isolated_store)
+    with default_lookup_guard._lock:
+        default_lookup_guard._counts.clear()
+
+
 def test_migration_026_roundtrip_and_models(tmp_path):
     db_file = tmp_path / "alembic_026.db"
     cfg = Config(str(REPO_ROOT / "backend" / "alembic.ini"))
@@ -803,3 +815,115 @@ def test_lookup_guard_three_strike_lockout_and_audit(isolated_db):
     assert "connector.lookup_locked" in actions
     for a in audits:
         assert "1001" not in str(a.details or "")
+
+
+def test_widget_connector_tools_two_turn_and_toggle(isolated_app, isolated_db, tmp_path, monkeypatch):
+    from services import connection_factory as cf
+    from services.connectors.shopify_connector import sync_connector_installation
+
+    sqlite_root = tmp_path / "sqlite_dbs"
+    sqlite_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cf, "DEFAULT_SQLITE_ROOT", sqlite_root)
+    monkeypatch.setenv("SHOPIFY_FIXTURE_MODE", "true")
+
+    tenant, _, admin_hdrs = _make_tenant_user(isolated_db, tenant_name="NS_Widget", email="w@ns.test", role="Admin")
+    r_conn = isolated_app.post(
+        "/api/connectors/shopify/connect",
+        json={"shop_domain": "northstar.myshopify.com", "access_token": "shpat_w_1", "use_fixture": True},
+        headers=admin_hdrs,
+    )
+    assert r_conn.status_code == 200
+    inst_id = r_conn.json()["id"]
+    assert sync_connector_installation(isolated_db, inst_id, sync_type="initial")["status"] == "succeeded"
+
+    # Create widget key with allow_connector_tools=False (default)
+    r_wk = isolated_app.post(
+        "/api/keys/widget",
+        json={"name": "Shop Widget", "allowed_origins": ["http://localhost:5173"]},
+        headers=admin_hdrs,
+    )
+    assert r_wk.status_code == 200
+    assert r_wk.json()["allow_connector_tools"] is False
+    wk_id = r_wk.json()["id"]
+    pub_key = r_wk.json()["public_key"]
+
+    # Enable allow_connector_tools via PUT
+    r_upd = isolated_app.put(
+        f"/api/keys/widget/{wk_id}",
+        json={"allow_connector_tools": True},
+        headers=admin_hdrs,
+    )
+    assert r_upd.status_code == 200
+    assert r_upd.json()["allow_connector_tools"] is True
+
+    origin_hdr = {"Origin": "http://localhost:5173"}
+    r_sess = isolated_app.post("/api/widget/session", json={"public_key": pub_key}, headers=origin_hdr)
+    assert r_sess.status_code == 200
+    sess_token = r_sess.json()["session_token"]
+
+    # 1-turn verified lookup
+    r_1turn = isolated_app.post(
+        "/api/widget/chat",
+        json={"session_token": sess_token, "query": "Where is order #1001 for alice@northstar.example?", "stream": False},
+        headers=origin_hdr,
+    )
+    assert r_1turn.status_code == 200, r_1turn.text
+    ans1 = r_1turn.json()["answer"]
+    assert "shipped" in ans1.lower() or "1001" in ans1
+    assert "alice@northstar.example" not in ans1.lower()
+
+    # 2-turn pending lookup: Turn 1 asks for verifier
+    r_t1 = isolated_app.post(
+        "/api/widget/chat",
+        json={"session_token": sess_token, "query": "Can you check order #1002?", "stream": False},
+        headers=origin_hdr,
+    )
+    assert r_t1.status_code == 200
+    assert "email" in r_t1.json()["answer"].lower() or "last 4" in r_t1.json()["answer"].lower()
+
+    # Turn 2: topic switch clears pending_order_lookup without counting a strike
+    r_switch = isolated_app.post(
+        "/api/widget/chat",
+        json={"session_token": sess_token, "query": "What is your return policy?", "stream": False},
+        headers=origin_hdr,
+    )
+    assert r_switch.status_code == 200
+    # Re-ask order #1002, then complete Turn 2 with phone last 4 ("6543")
+    r_t1b = isolated_app.post(
+        "/api/widget/chat",
+        json={"session_token": sess_token, "query": "Where is order #1002?", "stream": False},
+        headers=origin_hdr,
+    )
+    assert r_t1b.status_code == 200
+    r_t2 = isolated_app.post(
+        "/api/widget/chat",
+        json={"session_token": sess_token, "query": "6543", "stream": False},
+        headers=origin_hdr,
+    )
+    assert r_t2.status_code == 200
+    assert "completed" in r_t2.json()["answer"].lower() or "delivered" in r_t2.json()["answer"].lower()
+
+    # Stock check
+    r_stock = isolated_app.post(
+        "/api/widget/chat",
+        json={"session_token": sess_token, "query": "Is Trail Backpack in stock?", "stream": False},
+        headers=origin_hdr,
+    )
+    assert r_stock.status_code == 200
+    assert "in stock" in r_stock.json()["answer"].lower() or "trail backpack" in r_stock.json()["answer"].lower()
+
+    # 3-strike lockout on wrong verifiers
+    for _ in range(3):
+        r_bad = isolated_app.post(
+            "/api/widget/chat",
+            json={"session_token": sess_token, "query": "Track order #1003 for wrong@example.com", "stream": False},
+            headers=origin_hdr,
+        )
+        assert r_bad.status_code == 200
+    r_locked = isolated_app.post(
+        "/api/widget/chat",
+        json={"session_token": sess_token, "query": "Track order #1003 for carol@northstar.example", "stream": False},
+        headers=origin_hdr,
+    )
+    assert r_locked.status_code == 200
+    assert "too many" in r_locked.json()["answer"].lower() or "locked" in r_locked.json()["answer"].lower() or "later" in r_locked.json()["answer"].lower()
