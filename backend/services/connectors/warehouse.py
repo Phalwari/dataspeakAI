@@ -169,12 +169,12 @@ class ConnectorWarehouseManager:
                 INSERT INTO customers (id, email, phone, shipping_address, first_name, last_name, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
-                    email=excluded.email,
-                    phone=excluded.phone,
-                    shipping_address=excluded.shipping_address,
-                    first_name=excluded.first_name,
-                    last_name=excluded.last_name,
-                    updated_at=excluded.updated_at
+                    email=COALESCE(excluded.email, customers.email),
+                    phone=COALESCE(excluded.phone, customers.phone),
+                    shipping_address=COALESCE(excluded.shipping_address, customers.shipping_address),
+                    first_name=COALESCE(excluded.first_name, customers.first_name),
+                    last_name=COALESCE(excluded.last_name, customers.last_name),
+                    updated_at=COALESCE(excluded.updated_at, customers.updated_at)
                 """,
                 [
                     (
@@ -267,15 +267,15 @@ class ConnectorWarehouseManager:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     order_number=excluded.order_number,
-                    customer_id=excluded.customer_id,
+                    customer_id=COALESCE(excluded.customer_id, orders.customer_id),
                     total_amount=excluded.total_amount,
                     currency=excluded.currency,
-                    order_status=excluded.order_status,
-                    fulfillment_status=excluded.fulfillment_status,
-                    tracking_url=excluded.tracking_url,
-                    estimated_delivery=excluded.estimated_delivery,
-                    order_date=excluded.order_date,
-                    updated_at=excluded.updated_at
+                    order_status=COALESCE(excluded.order_status, orders.order_status),
+                    fulfillment_status=COALESCE(excluded.fulfillment_status, orders.fulfillment_status),
+                    tracking_url=COALESCE(excluded.tracking_url, orders.tracking_url),
+                    estimated_delivery=COALESCE(excluded.estimated_delivery, orders.estimated_delivery),
+                    order_date=COALESCE(excluded.order_date, orders.order_date),
+                    updated_at=COALESCE(excluded.updated_at, orders.updated_at)
                 """,
                 [
                     (

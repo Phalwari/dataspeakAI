@@ -254,19 +254,29 @@ class ShopifyConnector(BaseConnector):
             raise ValueError("Missing Shopify access token.")
         api_version = os.getenv("SHOPIFY_API_VERSION", "2025-01").strip() or "2025-01"
         url = f"https://{self.shop_domain}/admin/api/{api_version}/graphql.json"
+        import time as _time
         with httpx.Client(timeout=15.0) as client:
-            resp = client.post(
-                url,
-                headers={
-                    "X-Shopify-Access-Token": self.access_token,
-                    "Content-Type": "application/json",
-                },
-                json={"query": query, "variables": vars_dict},
-            )
-            if resp.status_code == 401:
-                raise PermissionError("Shopify rejected the access token (401).")
-            resp.raise_for_status()
-            return resp.json()
+            for attempt in range(3):
+                resp = client.post(
+                    url,
+                    headers={
+                        "X-Shopify-Access-Token": self.access_token,
+                        "Content-Type": "application/json",
+                    },
+                    json={"query": query, "variables": vars_dict},
+                )
+                if resp.status_code == 401:
+                    raise PermissionError("Shopify rejected the access token (401).")
+                if resp.status_code == 429 and attempt < 2:
+                    retry_after = float(resp.headers.get("Retry-After") or "1")
+                    _time.sleep(min(retry_after, 5.0))
+                    continue
+                resp.raise_for_status()
+                payload = resp.json()
+                if payload.get("errors"):
+                    raise RuntimeError(f"Shopify GraphQL errors: {payload['errors']}")
+                return payload
+        raise RuntimeError("Shopify GraphQL rate-limited after retries.")
 
     def authorize(self, *, use_fixture: bool = False, **kwargs: Any) -> Dict[str, Any]:
         shop = validate_shop_domain(self.shop_domain)
@@ -411,10 +421,20 @@ class ShopifyConnector(BaseConnector):
                         "SELECT id FROM product_variants WHERE inventory_item_id = ? OR inventory_item_id = ?",
                         (str(inv_item_id), f"gid://shopify/InventoryItem/{inv_item_id}"),
                     ).fetchone()
+                    existing_lvl = None
+                    if row:
+                        existing_lvl = conn.execute(
+                            "SELECT id FROM inventory_levels WHERE variant_id = ? LIMIT 1",
+                            (row[0],),
+                        ).fetchone()
                 if row:
+                    raw_inv_id = str(inv_item_id)
+                    lvl_id = existing_lvl[0] if existing_lvl else (
+                        raw_inv_id if raw_inv_id.startswith("gid://") else f"gid://shopify/InventoryLevel/{raw_inv_id}"
+                    )
                     bundle["inventory_levels"].append(
                         {
-                            "id": f"gid://shopify/InventoryLevel/{inv_item_id}",
+                            "id": lvl_id,
                             "variant_id": row[0],
                             "location_name": str(payload.get("location_id") or "Default"),
                             "available": avail,
@@ -482,8 +502,9 @@ class ShopifyConnector(BaseConnector):
                         verified = True
                 if not verified and verifier:
                     v_clean = verifier.strip()
-                    if "@" in v_clean and cust_email and v_clean.lower() == cust_email:
-                        verified = True
+                    if "@" in v_clean:
+                        if cust_email and v_clean.lower() == cust_email:
+                            verified = True
                     else:
                         v_digits = _digits_only(v_clean)
                         if len(v_digits) >= 4 and cust_last4 and v_digits[-4:] == cust_last4:

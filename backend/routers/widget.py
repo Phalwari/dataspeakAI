@@ -726,6 +726,23 @@ def process_widget_chat(
             if is_stream:
                 from services.chat_stream import stream_chat_response
 
+                try:
+                    lease_id = widget_limiter.acquire_stream_lease(public_key, tenant_id=tenant_id)
+                except EnforcementUnavailableError:
+                    _safe_settle(outcome="failed", billable_units=0)
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Streaming enforcement service temporarily unavailable",
+                        headers={"Retry-After": "5"},
+                    )
+                if not lease_id:
+                    _safe_settle(outcome="failed", billable_units=0)
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail="Too many concurrent streaming connections for this widget key",
+                        headers={"Retry-After": "10"},
+                    )
+
                 def on_widget_tool_complete(full_answer: str) -> int:
                     asst_msg = models.Message(
                         conversation_id=conv_id,
@@ -751,7 +768,7 @@ def process_widget_chat(
                     conv.updated_at = datetime.now(timezone.utc)
                     db.commit()
                     db.refresh(asst_msg)
-                    _safe_settle(outcome="succeeded", billable_units=1)
+                    _safe_settle(outcome="completed", billable_units=1)
                     return int(asst_msg.id)
 
                 return StreamingResponse(
@@ -762,10 +779,12 @@ def process_widget_chat(
                         prompt="",
                         tenant_id=tenant_id,
                         public_key=public_key,
+                        stream_lease_id=lease_id,
                         citations=[],
                         sql_data=None,
                         query_type="connector_tool",
                         on_complete=on_widget_tool_complete,
+                        on_abort=lambda: _safe_settle(outcome="cancelled", billable_units=0),
                         static_fallback=tool_outcome.answer,
                     ),
                     media_type="text/event-stream",
@@ -796,7 +815,7 @@ def process_widget_chat(
             conv.updated_at = datetime.now(timezone.utc)
             db.commit()
             db.refresh(asst_msg)
-            _safe_settle(outcome="succeeded", billable_units=1)
+            _safe_settle(outcome="completed", billable_units=1)
             return schemas.WidgetChatResponse(
                 conversation_id=conv_id,
                 message_id=int(asst_msg.id),

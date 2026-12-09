@@ -161,15 +161,13 @@ def _upsert_shopify_installation(
             status="active",
         )
         db.add(inst)
-        db.commit()
-        db.refresh(inst)
+        db.flush()
     else:
         inst.encrypted_credentials = enc_creds
         if enc_wh is not None:
             inst.encrypted_webhook_secret = enc_wh
         inst.status = "active"
-        db.commit()
-        db.refresh(inst)
+        db.flush()
 
     wh_mgr = ConnectorWarehouseManager()
     wh_mgr.register_database_connection(
@@ -178,6 +176,7 @@ def _upsert_shopify_installation(
         installation=inst,
         shop_domain=shop_domain,
     )
+    db.commit()
     db.refresh(inst)
     return inst
 
@@ -228,6 +227,7 @@ def shopify_oauth_start(
 @router.get("/shopify/oauth/callback")
 def shopify_oauth_callback(
     request: Request,
+    background_tasks: BackgroundTasks,
     shop: str = Query(...),
     code: str = Query(...),
     state: str = Query(...),
@@ -249,13 +249,14 @@ def shopify_oauth_callback(
     assert_tenant_active(db, tenant_id)
 
     access_token, _ = _exchange_shopify_oauth_code(norm_shop, code)
-    _upsert_shopify_installation(
+    inst = _upsert_shopify_installation(
         db,
         tenant_id=tenant_id,
         shop_domain=norm_shop,
         access_token=access_token,
         webhook_secret=api_secret or None,
     )
+    _dispatch_sync(background_tasks, inst.id, "initial")
     frontend_url = (os.getenv("FRONTEND_URL") or "http://localhost:5173").rstrip("/")
     return RedirectResponse(url=f"{frontend_url}/dashboard/databases?shopify=connected", status_code=302)
 
@@ -288,6 +289,8 @@ def connect_shopify_custom_token(
         access_token=req.access_token,
         webhook_secret=req.webhook_secret,
     )
+    if not req.use_fixture:
+        _dispatch_sync(background_tasks, inst.id, "initial")
     return _serialize_installation(db, inst)
 
 
@@ -406,6 +409,7 @@ async def shopify_webhooks(
         .filter(
             models.ConnectorInstallation.provider == "shopify",
             models.ConnectorInstallation.external_account_id == norm_shop,
+            models.ConnectorInstallation.status == "active",
         )
         .first()
     )

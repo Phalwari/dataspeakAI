@@ -927,3 +927,121 @@ def test_widget_connector_tools_two_turn_and_toggle(isolated_app, isolated_db, t
     )
     assert r_locked.status_code == 200
     assert "too many" in r_locked.json()["answer"].lower() or "locked" in r_locked.json()["answer"].lower() or "later" in r_locked.json()["answer"].lower()
+
+
+def test_fe3_review_fixes_critical_and_important(isolated_app, isolated_db, tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    from contextlib import closing
+    from services import connection_factory as cf
+    from services.connectors.shopify_connector import ShopifyConnector, load_northstar_fixture
+    from services.connectors.warehouse import ConnectorWarehouseManager
+    from services.connectors.widget_tools import maybe_handle_widget_connector_tool
+    from services.storage import LocalStorageAdapter
+
+    sqlite_root = tmp_path / "sqlite_dbs"
+    sqlite_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cf, "DEFAULT_SQLITE_ROOT", sqlite_root)
+    monkeypatch.setenv("SHOPIFY_FIXTURE_MODE", "true")
+
+    # 1. Email-with-digits must NEVER fall through to phone-last-4 when customer.email is empty
+    mgr = ConnectorWarehouseManager(storage=LocalStorageAdapter(base_dir=str(tmp_path / "s1")))
+    wh = mgr.ensure_local_warehouse(tenant_id=99, installation_id=1)
+    mgr.upsert_bundle(
+        wh,
+        {
+            "customers": [{"id": "c_no_email", "email": None, "phone": "+15551234821"}],
+            "orders": [{"id": "o_ne", "order_number": "777", "customer_id": "c_no_email", "total_amount": 10.0}],
+        },
+    )
+    conn_tool = ShopifyConnector(shop_domain="t.myshopify.com", warehouse_manager=mgr, tenant_id=99, installation_id=1)
+    res_bad_email = conn_tool.get_agent_tools()["lookup_order"]("777", "attacker4821@evil.com")
+    assert res_bad_email.ok is False
+
+    # 2. General shipping/payment FAQs must NOT be hijacked by ORDER_INTENT_RE / STOCK_INTENT_RE
+    tenant, _, admin_hdrs = _make_tenant_user(isolated_db, tenant_name="NS_Fix", email="fix@ns.test", role="Admin")
+    r_conn = isolated_app.post(
+        "/api/connectors/shopify/connect",
+        json={"shop_domain": "fixshop.myshopify.com", "access_token": "shpat_fix_1", "webhook_secret": "wh_fix", "use_fixture": True},
+        headers=admin_hdrs,
+    )
+    assert r_conn.status_code == 200
+    inst_id = r_conn.json()["id"]
+
+    wk = models.WidgetKey(
+        tenant_id=tenant.id,
+        public_key="pk_live_fix_test_123",
+        allowed_origins=["http://localhost:5173"],
+        allow_connector_tools=True,
+    )
+    isolated_db.add(wk)
+    conv = models.Conversation(tenant_id=tenant.id, title="W", platform="widget", context_state={"pending_order_lookup": {"order_number": "1001", "created_at": 9999999999.0}})
+    isolated_db.add(conv)
+    isolated_db.commit()
+
+    # Topic switch with a 4-digit year ("2025") must NOT count a strike or fail lookup
+    out_year = maybe_handle_widget_connector_tool(
+        isolated_db,
+        tenant_id=tenant.id,
+        widget_key=wk,
+        conv=conv,
+        user_query="What is your 2025 return policy?",
+        client_ip="1.2.3.4",
+        session_id="sess_fix",
+    )
+    assert out_year is None
+    assert "pending_order_lookup" not in (conv.context_state or {})
+
+    # General shipping/payment questions must return None (fall through to RAG)
+    assert maybe_handle_widget_connector_tool(isolated_db, tenant_id=tenant.id, widget_key=wk, conv=conv, user_query="What is your shipping policy?", client_ip="1.2.3.4", session_id="sess_fix") is None
+    assert maybe_handle_widget_connector_tool(isolated_db, tenant_id=tenant.id, widget_key=wk, conv=conv, user_query="What payment methods are available?", client_ip="1.2.3.4", session_id="sess_fix") is None
+
+    # 3. inventory_levels/update must update existing row (no double-counting) and orders/updated must preserve tracking_url
+    wh2 = mgr.ensure_local_warehouse(tenant_id=tenant.id, installation_id=inst_id)
+    mgr.upsert_bundle(wh2, load_northstar_fixture())
+    sc = ShopifyConnector(shop_domain="fixshop.myshopify.com", warehouse_manager=mgr, tenant_id=tenant.id, installation_id=inst_id)
+    sc.handle_webhook("inventory_levels/update", {"inventory_item_id": "gid://shopify/InventoryItem/1", "available": 3})
+    with closing(sqlite3.connect(wh2)) as c:
+        rows = c.execute("SELECT available FROM inventory_levels WHERE variant_id='gid://shopify/ProductVariant/1'").fetchall()
+        assert len(rows) == 1
+        assert rows[0][0] == 3
+
+    sc.handle_webhook("orders/updated", {"id": 1, "order_number": 1001, "total_price": "175.00", "financial_status": "paid", "fulfillment_status": "fulfilled"})
+    with closing(sqlite3.connect(wh2)) as c:
+        t_url = c.execute("SELECT tracking_url FROM orders WHERE order_number='1001'").fetchone()[0]
+        assert t_url == "https://track.northstar.example/NS1001"
+
+    # 4. Disconnected installation must reject webhooks with 401
+    isolated_app.delete(f"/api/connectors/{inst_id}", headers=admin_hdrs)
+    monkeypatch.setenv("SHOPIFY_API_SECRET", "wh_fix")
+    wh_body = json.dumps({"id": 1, "order_number": 1001}).encode("utf-8")
+    r_wh_disc = isolated_app.post(
+        "/api/connectors/shopify/webhooks",
+        content=wh_body,
+        headers={
+            "X-Shopify-Shop-Domain": "fixshop.myshopify.com",
+            "X-Shopify-Topic": "orders/updated",
+            "X-Shopify-Webhook-Id": "evt-disc-1",
+            "X-Shopify-Hmac-Sha256": _sign_webhook(wh_body, "wh_fix"),
+        },
+    )
+    assert r_wh_disc.status_code == 401
+
+    # 5. SSE stream + UsageReservation settled as 'settled' (not stuck in 'reserved')
+    r_conn2 = isolated_app.post(
+        "/api/connectors/shopify/connect",
+        json={"shop_domain": "fixshop.myshopify.com", "access_token": "shpat_fix_2", "use_fixture": True},
+        headers=admin_hdrs,
+    )
+    assert r_conn2.status_code == 200
+    r_sess = isolated_app.post("/api/widget/session", json={"public_key": wk.public_key}, headers={"Origin": "http://localhost:5173"})
+    assert r_sess.status_code == 200
+    r_sse = isolated_app.post(
+        "/api/widget/chat",
+        json={"session_token": r_sess.json()["session_token"], "query": "Where is order #1001 for alice@northstar.example?", "stream": True},
+        headers={"Origin": "http://localhost:5173"},
+    )
+    assert r_sse.status_code == 200
+    assert '"done": true' in r_sse.text
+    res_rows = isolated_db.query(models.UsageReservation).filter(models.UsageReservation.tenant_id == tenant.id).all()
+    assert all(r.status == "settled" for r in res_rows)
