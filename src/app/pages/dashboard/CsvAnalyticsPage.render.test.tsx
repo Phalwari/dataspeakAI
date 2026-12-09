@@ -86,8 +86,37 @@ describe("CsvAnalyticsPage", () => {
     renderPage();
 
     const item = await screen.findByRole("button", { name: "Open dataset covid.csv" });
-    expect(within(item).getByText(/2,500 rows · 3 columns · 515 KB/)).toBeInTheDocument();
+    expect(within(item).getByText("2,500")).toBeInTheDocument();
+    expect(within(item).getByText("3")).toBeInTheDocument();
+    expect(within(item).getByText("515 KB")).toBeInTheDocument();
+    expect(within(item).getByText(/2026/)).toBeInTheDocument();
     expect(screen.getByText("12,500")).toBeInTheDocument(); // rows analysed across datasets
+  });
+
+  it("shows a page-wide drop target for dragged files and rejects other file types", async () => {
+    const { toast } = await import("sonner");
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.endsWith("/files/datasets") ? json(DATASETS) : json({}))));
+    renderPage();
+
+    const card = await screen.findByRole("button", { name: "Open dataset covid.csv" });
+    const file = new File(["a,b"], "notes.txt", { type: "text/plain" });
+    const dataTransfer = { types: ["Files"], files: [file], dropEffect: "none" };
+
+    fireEvent.dragEnter(card, { dataTransfer });
+    expect(screen.getByText("Drop to upload and analyse")).toBeInTheDocument();
+
+    fireEvent.drop(card, { dataTransfer });
+    expect(screen.queryByText("Drop to upload and analyse")).not.toBeInTheDocument();
+    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/CSV or Excel/));
+  });
+
+  it("ignores drags that carry no files", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.endsWith("/files/datasets") ? json(DATASETS) : json({}))));
+    renderPage();
+
+    const card = await screen.findByRole("button", { name: "Open dataset covid.csv" });
+    fireEvent.dragEnter(card, { dataTransfer: { types: ["text/plain"], files: [] } });
+    expect(screen.queryByText("Drop to upload and analyse")).not.toBeInTheDocument();
   });
 
   it("shows a clear error, not an empty dashboard, when the file is gone", async () => {

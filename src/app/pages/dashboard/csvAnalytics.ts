@@ -1,16 +1,37 @@
 // Pure helpers for the CSV Analytics page and its dashboard. Kept free of React
 // so they can be unit-tested and reused by both views.
 
-/** Categorical chart hues in fixed order, validated for CVD and contrast on each theme surface. */
-export const CHART_SERIES_LIGHT = ['#3B5BDB', '#0D9488', '#D97706', '#7C3AED'];
-export const CHART_SERIES_DARK = ['#3B82F6', '#0D9488', '#D97706', '#8B5CF6'];
+/**
+ * Categorical chart hues in fixed order (indigo, teal, amber, pink, sky, violet).
+ * Validated with the dataviz palette checker: light on #FFFFFF passes every check;
+ * dark on #151B2B passes, with the last pair in the 6-8 CVD floor band, so every
+ * multi-colour chart also names its categories (legend or axis labels).
+ * Never cycled: past six categories the rest fold into "Other".
+ */
+export const CHART_SERIES_LIGHT = ['#4F46E5', '#0D9488', '#D97706', '#DB2777', '#0284C7', '#7C3AED'];
+export const CHART_SERIES_DARK = ['#6366F1', '#0D9488', '#D97706', '#DB2777', '#0284C7', '#8B5CF6'];
+export const MAX_CATEGORY_COLORS = CHART_SERIES_LIGHT.length;
 
 /** Correlation heatmap: two poles with a neutral midpoint (never a hue at 0). */
-export const DIVERGING_POSITIVE = { light: '#3B5BDB', dark: '#3B82F6' };
+export const DIVERGING_POSITIVE = { light: '#4F46E5', dark: '#6366F1' };
 export const DIVERGING_NEGATIVE = { light: '#D97706', dark: '#D97706' };
 
 export function chartSeries(darkMode: boolean): string[] {
   return darkMode ? CHART_SERIES_DARK : CHART_SERIES_LIGHT;
+}
+
+/** Colour for the i-th category; anything past the palette shares a neutral "Other" grey. */
+export function categoryColor(series: string[], index: number, name?: unknown): string {
+  if (String(name ?? '') === 'Other' || index >= series.length) return '#94A3B8';
+  return series[index];
+}
+
+/** A stable accent for a dataset card, picked from its name so it never changes between visits. */
+export function datasetAccent(name: unknown, series: string[] = CHART_SERIES_LIGHT): string {
+  const text = String(name ?? '');
+  let hash = 0;
+  for (let i = 0; i < text.length; i += 1) hash = (hash * 31 + text.charCodeAt(i)) >>> 0;
+  return series[hash % series.length];
 }
 
 const UPPER_TOKENS: Record<string, string> = {
@@ -214,7 +235,7 @@ export function insightItems(mlData: any): { text: string; tone: InsightTone }[]
 }
 
 /** Folds categories beyond `max` into one "Other" slice so hues are never cycled. */
-export function foldCategories<T extends { name: unknown; value: unknown }>(data: T[], max = 4): { name: string; value: number }[] {
+export function foldCategories<T extends { name: unknown; value: unknown }>(data: T[], max = 6): { name: string; value: number }[] {
   const rows = (data || [])
     .map((d) => ({ name: String(d.name ?? 'Unknown'), value: Number(d.value) || 0 }))
     .sort((a, b) => b.value - a.value);

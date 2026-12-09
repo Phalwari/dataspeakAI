@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   humanizeColumn, formatAxisTick, formatCompactNumber, datasetLoadErrorMessage, summarizeModel,
   columnProfileRows, insightItems, foldCategories, isNumericCell,
+  chartSeries, categoryColor, datasetAccent, MAX_CATEGORY_COLORS,
 } from './csvAnalytics';
 
 describe('humanizeColumn', () => {
@@ -132,5 +133,23 @@ describe('isNumericCell', () => {
     expect(isNumericCell(3)).toBe(true);
     expect(isNumericCell('3')).toBe(false);
     expect(isNumericCell(Number.NaN)).toBe(false);
+  });
+});
+
+describe('category colours', () => {
+  it('gives each of the first six categories its own hue and never cycles', () => {
+    const series = chartSeries(false);
+    expect(new Set(series.slice(0, MAX_CATEGORY_COLORS).map((_, i) => categoryColor(series, i))).size).toBe(MAX_CATEGORY_COLORS);
+    expect(categoryColor(series, MAX_CATEGORY_COLORS)).toBe('#94A3B8');
+    expect(categoryColor(series, 1, 'Other')).toBe('#94A3B8');
+  });
+
+  it('keeps light and dark palettes the same length so a category keeps its slot', () => {
+    expect(chartSeries(true)).toHaveLength(chartSeries(false).length);
+  });
+
+  it('picks a stable dataset accent from the palette', () => {
+    expect(datasetAccent('covid.csv')).toBe(datasetAccent('covid.csv'));
+    expect(chartSeries(false)).toContain(datasetAccent('anything.xlsx'));
   });
 });

@@ -12,7 +12,7 @@ import { ConfirmActionDialog } from '../../components/ConfirmActionDialog';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Skeleton } from '../../components/ui/skeleton';
-import { datasetLoadErrorMessage } from './csvAnalytics';
+import { CHART_SERIES_LIGHT, datasetAccent, datasetLoadErrorMessage } from './csvAnalytics';
 
 const API_URL = `${API_BASE_URL}/api`;
 const ACCEPTED_EXTENSIONS = ['csv', 'xlsx', 'xls'];
@@ -50,18 +50,6 @@ export function formatDatasetDate(value: string | null | undefined): string {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return String(value).split('T')[0];
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-}
-
-/** Rows · columns · size · date, skipping parts the server did not send. */
-export function datasetMetaLine(ds: any): string {
-  const parts: string[] = [];
-  if (Number(ds?.row_count) > 0) parts.push(`${Number(ds.row_count).toLocaleString()} rows`);
-  if (Array.isArray(ds?.columns) && ds.columns.length) parts.push(`${ds.columns.length} columns`);
-  const size = formatDatasetSize(ds?.file_size);
-  if (size !== 'Auto Size') parts.push(size);
-  const date = formatDatasetDate(ds?.created_at);
-  if (date) parts.push(date);
-  return parts.join(' · ');
 }
 
 function fileTypeOf(ds: any): string {
@@ -216,21 +204,37 @@ export function CsvAnalyticsPage() {
     resetAnalytics();
   };
 
-  // Drag & Drop / File Upload handlers
-  const handleDragOver = (e: React.DragEvent) => {
+  // Drop anywhere on the page: a counter keeps the overlay steady while the pointer
+  // crosses child elements, and only drags that carry files are taken.
+  const dragDepth = useRef(0);
+  const carriesFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types || []).includes('Files');
+
+  const handleDragEnter = (e: React.DragEvent) => {
+    if (!showingLanding || !carriesFiles(e)) return;
     e.preventDefault();
+    dragDepth.current += 1;
     setIsDragging(true);
   };
 
-  const handleDragLeave = () => {
-    setIsDragging(false);
+  const handleDragOver = (e: React.DragEvent) => {
+    if (!showingLanding || !carriesFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (!showingLanding || !carriesFiles(e)) return;
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setIsDragging(false);
   };
 
   const handleDrop = (e: React.DragEvent) => {
+    if (!showingLanding || !carriesFiles(e)) return;
     e.preventDefault();
+    dragDepth.current = 0;
     setIsDragging(false);
     const file = e.dataTransfer.files[0];
-    if (file) uploadFile(file);
+    if (file && !uploading) uploadFile(file);
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -345,22 +349,24 @@ export function CsvAnalyticsPage() {
   const deletingName = datasets.find((d) => d.id === datasetToDelete)?.name;
 
   let content: React.ReactNode;
+  const showingLanding = !loadError && !(selectedDatasetId && loading) && !(selectedDatasetId && mlData);
+  const openPicker = () => { if (!uploading) fileInputRef.current?.click(); };
 
   if (loadError) {
     content = (
       <motion.div variants={pageVariants} initial="initial" animate="animate" className="mx-auto flex min-h-[460px] max-w-lg items-center">
-        <div className="w-full rounded-2xl border border-border bg-card p-8 text-center shadow-sm">
-          <span className="mx-auto mb-4 inline-flex size-12 items-center justify-center rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400">
+        <div className="csv-card csv-accent-top w-full p-8 text-center" style={{ '--accent': '#D97706' } as React.CSSProperties}>
+          <span className="csv-icon-solid mx-auto mb-4 size-12">
             <AlertTriangle className="size-6" />
           </span>
           <h2 className="text-lg font-semibold text-foreground">Could not open {loadError.dataset.name}</h2>
           <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{loadError.message}</p>
           <div className="mt-6 flex flex-wrap justify-center gap-2">
-            <Button variant="outline" onClick={backToDatasets}>
+            <Button variant="outline" className="rounded-full" onClick={backToDatasets}>
               <ArrowLeft className="size-4" /> All datasets
             </Button>
             {loadError.status !== 404 && (
-              <Button onClick={() => handleSelectDataset(loadError.dataset, true)}>
+              <Button className="rounded-full" onClick={() => handleSelectDataset(loadError.dataset, true)}>
                 <RefreshCw className="size-4" /> Try again
               </Button>
             )}
@@ -371,9 +377,9 @@ export function CsvAnalyticsPage() {
   } else if (selectedDatasetId && loading) {
     content = (
       <motion.div variants={pageVariants} initial="initial" animate="animate" className="mx-auto flex min-h-[520px] max-w-xl items-center" role="status" aria-live="polite">
-        <div className="w-full rounded-2xl border border-border bg-card p-8 shadow-sm">
+        <div className="csv-card csv-accent-top w-full p-8">
           <div className="flex items-start gap-4">
-            <span className="inline-flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <span className="csv-icon-solid size-12">
               <Brain className="size-6" />
             </span>
             <div className="min-w-0">
@@ -386,14 +392,14 @@ export function CsvAnalyticsPage() {
           </div>
 
           <div className="mt-6 h-1.5 overflow-hidden rounded-full bg-muted">
-            <div className="csv-indeterminate h-full w-1/3 rounded-full bg-primary" />
+            <div className="csv-indeterminate h-full w-1/3 rounded-full" style={{ background: 'linear-gradient(90deg, #4F46E5, #7C3AED, #0D9488)' }} />
           </div>
 
           <p className="mt-6 text-xs font-semibold uppercase tracking-wide text-muted-foreground">What happens now</p>
           <ul className="mt-3 space-y-2.5">
-            {PIPELINE_STEPS.map(({ icon: Icon, label }) => (
+            {PIPELINE_STEPS.map(({ icon: Icon, label }, idx) => (
               <li key={label} className="flex items-center gap-3 text-sm text-foreground">
-                <span className="inline-flex size-7 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                <span className="csv-icon size-7 rounded-lg" style={{ '--accent': CHART_SERIES_LIGHT[idx % CHART_SERIES_LIGHT.length] } as React.CSSProperties}>
                   <Icon className="size-3.5" />
                 </span>
                 {label}
@@ -429,69 +435,114 @@ export function CsvAnalyticsPage() {
     );
   } else {
     content = (
-      <motion.div variants={pageVariants} initial="initial" animate="animate" className="mx-auto w-full max-w-[1440px] space-y-5">
-        <header className="premium-page-header">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-            <div>
-              <h1 className="text-2xl font-semibold tracking-tight text-foreground">CSV Analytics</h1>
-              <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
+      <motion.div variants={pageVariants} initial="initial" animate="animate" className="mx-auto w-full max-w-[1440px] space-y-7">
+        <header className="csv-hero">
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+            <div className="min-w-0 max-w-2xl">
+              <span className="csv-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-white">
+                <Sparkles className="size-3.5" /> AutoML · Charts · AI insights
+              </span>
+              <h1 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-[34px]">CSV Analytics</h1>
+              <p className="csv-hero-muted mt-2 text-sm leading-relaxed sm:text-[15px]">
                 Upload a spreadsheet and get key metrics, charts, a prediction model and AI insights in one dashboard.
               </p>
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                <button type="button" className="csv-solid-btn h-10 px-4 text-sm" onClick={openPicker} disabled={uploading}>
+                  {uploading ? <Loader2 className="size-4 animate-spin" /> : <UploadIcon className="size-4" />}
+                  {uploading ? `Uploading… ${uploadProgress}%` : 'Upload dataset'}
+                </button>
+                <span className="csv-hero-faint text-xs">or drop a CSV, XLSX or XLS file anywhere on this page · up to 25 MB</span>
+              </div>
+              {uploading && (
+                <div className="mt-4 h-1.5 max-w-sm overflow-hidden rounded-full bg-white/20">
+                  <div className="h-full rounded-full bg-white transition-[width] duration-150" style={{ width: `${uploadProgress}%` }} />
+                </div>
+              )}
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleFileChange}
+                className="hidden"
+                accept=".csv,.xlsx,.xls"
+                data-testid="csv-file-input"
+              />
             </div>
-            <dl className="grid grid-cols-3 gap-2 sm:gap-3">
+            <dl className="grid grid-cols-3 gap-2.5 sm:gap-3 lg:w-[420px]">
               {[
                 { icon: Database, label: 'Datasets', value: listLoading ? '—' : datasets.length.toLocaleString() },
                 { icon: Rows3, label: 'Rows analysed', value: listLoading ? '—' : totalRows.toLocaleString() },
                 { icon: Clock, label: 'Last upload', value: listLoading || !latest ? '—' : formatDatasetDate(latest) },
               ].map(({ icon: Icon, label, value }) => (
-                <div key={label} className="min-w-[110px] rounded-xl border border-border bg-card px-3.5 py-2.5">
-                  <dt className="flex items-center gap-1.5 text-[11px] text-muted-foreground"><Icon className="size-3.5" /> {label}</dt>
-                  <dd className="mt-0.5 text-base font-semibold tabular-nums text-foreground">{value}</dd>
+                <div key={label} className="csv-glass min-w-0 rounded-2xl px-3.5 py-3">
+                  <dt className="csv-hero-muted flex items-center gap-1.5 text-[11px]"><Icon className="size-3.5 shrink-0" /> <span className="truncate">{label}</span></dt>
+                  <dd className="mt-1 truncate text-lg font-semibold tabular-nums text-white">{value}</dd>
                 </div>
               ))}
             </dl>
           </div>
+          <ul className="mt-6 hidden gap-2.5 sm:grid sm:grid-cols-2 xl:grid-cols-4">
+            {OUTPUTS.map(({ icon: Icon, title, text }) => (
+              <li key={title} className="flex gap-2.5 csv-tile rounded-xl p-3">
+                <span className="inline-flex size-8 shrink-0 items-center justify-center csv-tile-icon rounded-lg text-white"><Icon className="size-4" /></span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold text-white">{title}</span>
+                  <span className="csv-hero-faint block text-[11px] leading-snug">{text}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
         </header>
 
-        <div className="csv-landing-grid">
-          {/* Dataset library */}
-          <section className="flex min-h-[420px] flex-col rounded-2xl border border-border bg-card p-5 shadow-sm">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="text-sm font-semibold text-foreground">Your datasets</h2>
-                <p className="text-xs text-muted-foreground">Open a file to see its dashboard</p>
-              </div>
-              {datasets.length > 0 && (
-                <div className="relative w-full sm:w-64">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                  <Input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search datasets"
-                    aria-label="Search datasets"
-                    className="h-9 pl-8"
-                  />
-                </div>
-              )}
+        <section>
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold tracking-tight text-foreground">
+                Your datasets
+                {!listLoading && datasets.length > 0 && (
+                  <span className="ml-2 rounded-full bg-primary/10 px-2 py-0.5 align-middle text-xs font-semibold text-primary">{datasets.length}</span>
+                )}
+              </h2>
+              <p className="text-sm text-muted-foreground">Open a file to see its dashboard</p>
             </div>
+            {datasets.length > 0 && (
+              <div className="relative w-full sm:w-72">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search datasets"
+                  aria-label="Search datasets"
+                  className="h-10 rounded-full bg-[var(--csv-card)] pl-9"
+                />
+              </div>
+            )}
+          </div>
 
-            {listLoading ? (
-              <div className="space-y-2.5">
-                {[0, 1, 2].map((i) => <Skeleton key={i} className="h-[68px] w-full rounded-xl" />)}
-              </div>
-            ) : datasets.length === 0 ? (
-              <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-border p-8 text-center">
-                <span className="mb-3 inline-flex size-11 items-center justify-center rounded-xl bg-muted text-muted-foreground">
-                  <FileSpreadsheet className="size-5" />
-                </span>
-                <p className="text-sm font-medium text-foreground">No datasets yet</p>
-                <p className="mt-1 max-w-xs text-xs text-muted-foreground">Upload a CSV or Excel file to create your first analytics dashboard.</p>
-              </div>
-            ) : filteredDatasets.length === 0 ? (
-              <p className="py-10 text-center text-sm text-muted-foreground">No datasets match “{query}”.</p>
-            ) : (
-              <ul className="-mr-1 max-h-[460px] space-y-2 overflow-y-auto pr-1">
-                {filteredDatasets.map((ds) => (
+          {listLoading ? (
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {[0, 1, 2].map((i) => <Skeleton key={i} className="h-[184px] w-full rounded-[1.125rem]" />)}
+            </div>
+          ) : datasets.length === 0 ? (
+            <div className="csv-card flex flex-col items-center justify-center border-dashed px-6 py-14 text-center">
+              <span className="csv-icon-solid mb-4 size-14">
+                <FileSpreadsheet className="size-7" />
+              </span>
+              <p className="text-base font-semibold text-foreground">No datasets yet</p>
+              <p className="mt-1 max-w-sm text-sm text-muted-foreground">Upload a CSV or Excel file to create your first analytics dashboard, or drop it anywhere on this page.</p>
+              <Button className="mt-5 rounded-full" onClick={openPicker} disabled={uploading}>
+                <UploadIcon className="size-4" /> Upload dataset
+              </Button>
+            </div>
+          ) : filteredDatasets.length === 0 ? (
+            <p className="csv-card py-10 text-center text-sm text-muted-foreground">No datasets match “{query}”.</p>
+          ) : (
+            <ul className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+              {filteredDatasets.map((ds) => {
+                const rows = Number(ds.row_count) > 0 ? Number(ds.row_count).toLocaleString() : '—';
+                const cols = Array.isArray(ds.columns) && ds.columns.length ? String(ds.columns.length) : '—';
+                const size = formatDatasetSize(ds.file_size);
+                const date = formatDatasetDate(ds.created_at);
+                return (
                   <li key={ds.id}>
                     <div
                       role="button"
@@ -504,121 +555,63 @@ export function CsvAnalyticsPage() {
                           handleSelectDataset(ds);
                         }
                       }}
-                      className="group flex cursor-pointer items-center gap-3 rounded-xl border border-border bg-card p-3.5 transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      style={{ '--accent': datasetAccent(ds.name) } as React.CSSProperties}
+                      className="csv-card csv-accent-top csv-hoverable group flex h-full cursor-pointer flex-col p-5 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
-                      <span className="relative inline-flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                        <FileSpreadsheet className="size-5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <p className="truncate text-sm font-medium text-foreground" title={ds.name}>{ds.name}</p>
-                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">{fileTypeOf(ds)}</span>
+                      <div className="flex items-start gap-3">
+                        <span className="csv-icon-solid size-11">
+                          <FileSpreadsheet className="size-5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-[15px] font-semibold text-foreground" title={ds.name}>{ds.name}</p>
+                          <span className="csv-icon mt-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide">{fileTypeOf(ds)}</span>
                         </div>
-                        <p className="truncate text-xs text-muted-foreground">{datasetMetaLine(ds)}</p>
+                        <button
+                          type="button"
+                          aria-label={`Delete dataset ${ds.name}`}
+                          title="Delete dataset"
+                          onClick={(e) => handleDeleteDataset(e, ds.id)}
+                          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground opacity-60 transition hover:bg-red-500/10 hover:text-red-600 group-hover:opacity-100 dark:hover:text-red-400"
+                        >
+                          <Trash2 className="size-4" />
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        aria-label={`Delete dataset ${ds.name}`}
-                        title="Delete dataset"
-                        onClick={(e) => handleDeleteDataset(e, ds.id)}
-                        className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground opacity-70 transition hover:bg-red-500/10 hover:text-red-600 group-hover:opacity-100 dark:hover:text-red-400"
-                      >
-                        <Trash2 className="size-4" />
-                      </button>
-                      <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+                      <dl className="mt-4 grid grid-cols-3 gap-2 rounded-xl bg-muted/50 p-3">
+                        {[['Rows', rows], ['Columns', cols], ['Size', size === 'Auto Size' ? '—' : size]].map(([label, value]) => (
+                          <div key={label} className="min-w-0">
+                            <dt className="text-[11px] text-muted-foreground">{label}</dt>
+                            <dd className="truncate text-sm font-semibold tabular-nums text-foreground">{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                      <div className="mt-4 flex items-center justify-between gap-2 text-xs">
+                        <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                          <Clock className="size-3.5" /> {date || 'Date unknown'}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--accent)' }}>
+                          Open dashboard <ChevronRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+                        </span>
+                      </div>
                     </div>
                   </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          {/* Upload */}
-          <section className="flex flex-col rounded-2xl border border-border bg-card p-5 shadow-sm">
-            <div className="mb-4">
-              <h2 className="text-sm font-semibold text-foreground">Upload a new dataset</h2>
-              <p className="text-xs text-muted-foreground">CSV, XLSX or XLS, up to 25 MB</p>
-            </div>
-            <div
-              role="button"
-              tabIndex={0}
-              aria-label="Upload a CSV or Excel file"
-              className={`flex min-h-[220px] flex-1 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-6 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                isDragging ? 'border-primary bg-primary/5' : 'border-border hover:border-primary/50 hover:bg-muted/40'
-              }`}
-              onDragOver={handleDragOver}
-              onDragLeave={handleDragLeave}
-              onDrop={handleDrop}
-              onClick={() => !uploading && fileInputRef.current?.click()}
-              onKeyDown={(e) => {
-                if ((e.key === 'Enter' || e.key === ' ') && !uploading) {
-                  e.preventDefault();
-                  fileInputRef.current?.click();
-                }
-              }}
-            >
-              <input
-                type="file"
-                ref={fileInputRef}
-                onChange={handleFileChange}
-                className="hidden"
-                accept=".csv,.xlsx,.xls"
-                data-testid="csv-file-input"
-              />
-              {uploading ? (
-                <div className="w-full max-w-xs">
-                  <Loader2 className="mx-auto mb-3 size-8 animate-spin text-primary" />
-                  <p className="text-sm font-medium text-foreground">Uploading… {uploadProgress}%</p>
-                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full bg-primary transition-[width] duration-150" style={{ width: `${uploadProgress}%` }} />
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <span className="mb-3 inline-flex size-12 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                    <UploadIcon className="size-6" />
-                  </span>
-                  <p className="text-sm font-medium text-foreground">
-                    {isDragging ? 'Drop the file to upload' : 'Drag and drop a file here'}
-                  </p>
-                  <p className="mt-1 text-xs text-muted-foreground">or</p>
-                  <span className="mt-3 inline-flex h-8 items-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground">
-                    Browse files
-                  </span>
-                </>
-              )}
-            </div>
-
-            <p className="mb-2.5 mt-5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">What you get</p>
-            <ul className="grid gap-2.5 sm:grid-cols-2">
-              {OUTPUTS.map(({ icon: Icon, title, text }) => (
-                <li key={title} className="flex gap-2.5 rounded-lg bg-muted/50 p-2.5">
-                  <Icon className="mt-0.5 size-4 shrink-0 text-primary" />
-                  <span>
-                    <span className="block text-xs font-medium text-foreground">{title}</span>
-                    <span className="block text-[11px] leading-snug text-muted-foreground">{text}</span>
-                  </span>
-                </li>
-              ))}
+                );
+              })}
             </ul>
-          </section>
-        </div>
+          )}
+        </section>
       </motion.div>
     );
   }
 
   return (
-    <div className="premium-page min-h-full flex-1 bg-background px-4 py-6 text-foreground sm:px-6 lg:px-8">
+    <div
+      className="premium-page csv-canvas relative min-h-full flex-1 px-4 py-6 text-foreground sm:px-6 lg:px-8"
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       <style dangerouslySetInnerHTML={{ __html: `
-        .csv-landing-grid {
-          display: grid;
-          grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-          gap: 1.25rem;
-          align-items: stretch;
-        }
-        @media (max-width: 1024px) {
-          .csv-landing-grid { grid-template-columns: minmax(0, 1fr); }
-        }
         @keyframes csv-indeterminate {
           0% { transform: translateX(-100%); }
           100% { transform: translateX(300%); }
@@ -630,6 +623,18 @@ export function CsvAnalyticsPage() {
       ` }} />
 
       {content}
+
+      {isDragging && showingLanding && (
+        <div className="csv-drop-overlay" role="presentation">
+          <div className="csv-drop-target pointer-events-none">
+            <span className="mx-auto mb-4 inline-flex size-14 items-center justify-center csv-tile-icon rounded-2xl">
+              <UploadIcon className="size-7" />
+            </span>
+            <p className="text-xl font-semibold">Drop to upload and analyse</p>
+            <p className="mt-1.5 text-sm text-white/75">CSV, XLSX or XLS, up to 25 MB</p>
+          </div>
+        </div>
+      )}
 
       <ConfirmActionDialog
         open={Boolean(datasetToDelete)}

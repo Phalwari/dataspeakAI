@@ -6,7 +6,7 @@ import {
   BarChart, Bar, LineChart, Line, AreaChart, Area,
   XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, PieChart, Pie, Cell,
-  ScatterChart, Scatter
+  ScatterChart, Scatter, LabelList
 } from 'recharts';
 
 import {
@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import {
-  chartSeries, DIVERGING_POSITIVE, DIVERGING_NEGATIVE, humanizeColumn, formatAxisTick,
+  chartSeries, categoryColor, MAX_CATEGORY_COLORS, DIVERGING_POSITIVE, DIVERGING_NEGATIVE, humanizeColumn, formatAxisTick,
   formatCompactNumber, summarizeModel, columnProfileRows, insightItems, foldCategories, isNumericCell
 } from '../../pages/dashboard/csvAnalytics';
 
@@ -28,19 +28,19 @@ const useTheme = () => {
 };
 
 // Used by the sample-data helpers at the bottom of this file.
-const CHART_COLORS = ['#3B5BDB', '#0D9488', '#D97706', '#7C3AED'];
+const CHART_COLORS = ['#4F46E5', '#0D9488', '#D97706', '#DB2777'];
 const VISIBLE_FILTERS = 4;
 const TONE_STYLE = {
-  critical: { icon: AlertTriangle, label: 'High impact', text: 'text-red-600 dark:text-red-400', bg: 'bg-red-500/10' },
-  warning: { icon: AlertCircle, label: 'Watch', text: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-500/10' },
-  info: { icon: Lightbulb, label: 'Finding', text: 'text-primary', bg: 'bg-primary/10' },
+  critical: { icon: AlertTriangle, label: 'High impact', text: 'text-red-600 dark:text-red-400', bg: 'bg-red-500/[0.07]', border: 'border-red-500' },
+  warning: { icon: AlertCircle, label: 'Watch', text: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-500/[0.07]', border: 'border-amber-500' },
+  info: { icon: Lightbulb, label: 'Finding', text: 'text-primary', bg: 'bg-primary/[0.06]', border: 'border-primary' },
 };
 
 function SectionTitle({ icon: Icon, title, meta = null, action = null }) {
   return (
     <div className="flex items-center justify-between gap-3 mb-4">
       <div className="flex items-center gap-2.5 min-w-0">
-        <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <span className="csv-icon size-9">
           <Icon className="size-4" />
         </span>
         <div className="min-w-0">
@@ -55,7 +55,7 @@ function SectionTitle({ icon: Icon, title, meta = null, action = null }) {
 
 function MetaChip({ icon: Icon, children, title = undefined }) {
   return (
-    <span title={title} className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs font-medium text-muted-foreground">
+    <span title={title} className="csv-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-white">
       <Icon className="size-3.5" />
       {children}
     </span>
@@ -349,7 +349,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
       const ctx = canvas.getContext('2d');
 
       // Background matches current theme
-      ctx.fillStyle = darkMode ? '#111622' : '#ffffff';
+      ctx.fillStyle = darkMode ? '#121A2B' : '#ffffff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       const img = new Image();
@@ -387,7 +387,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
 
       const { default: html2canvas } = await import('html2canvas');
       const canvas = await html2canvas(container, {
-        backgroundColor: darkMode ? '#090C12' : '#ffffff',
+        backgroundColor: darkMode ? '#090D17' : '#F2F4FB',
         scale: 2, // Crisp High-DPI export
         useCORS: true,
         logging: false,
@@ -415,34 +415,40 @@ export const DataSpeakDashboard: React.FC<any> = ({
   const visibleFilterCols = showAllFilters ? filterCols : filterCols.slice(0, VISIBLE_FILTERS);
   const hiddenFilterCount = Math.max(0, filterCols.length - VISIBLE_FILTERS);
 
+  // Accents for each section; chart cards take the colour of their own chart.
+  const accent = {
+    filters: series[0],
+    insights: series[5],
+    model: series[1],
+    preview: series[4],
+    profile: series[2],
+  };
+  const rawScore = Number(mlData?.automl_results?.best_model?.score);
+  const scoreRing = model && Number.isFinite(rawScore) && rawScore >= 0 && rawScore <= 1 ? rawScore : null;
+
   return (
-    <div id="full-dashboard-container" className="csv-dashboard premium-page text-foreground">
+    <div id="full-dashboard-container" className="csv-dashboard text-foreground">
       <style dangerouslySetInnerHTML={{ __html: `
-        .csv-dashboard .csv-card {
-          background: var(--card);
-          border: 1px solid var(--border);
-          border-radius: 1rem;
-          box-shadow: var(--shadow-card);
-        }
         .csv-dashboard .csv-chart-grid {
           display: grid;
           grid-template-columns: repeat(2, minmax(0, 1fr));
-          gap: 1rem;
+          gap: 1.25rem;
         }
         .csv-dashboard .csv-chart-grid > .span-full { grid-column: 1 / -1; }
         .csv-dashboard .csv-kpi-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-          gap: 1rem;
+          grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+          gap: 0.875rem;
         }
         .csv-dashboard .csv-split {
           display: grid;
           grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
-          gap: 1rem;
+          gap: 1.25rem;
         }
-        .csv-dashboard .csv-table th { position: sticky; top: 0; z-index: 1; background: var(--card); }
-        .csv-dashboard .csv-table tbody tr:hover { background: var(--hover-bg); }
-        .csv-dashboard .csv-heat { border-collapse: separate; border-spacing: 2px; }
+        .csv-dashboard .csv-table th { position: sticky; top: 0; z-index: 1; background: var(--csv-card); }
+        .csv-dashboard .csv-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--accent) 3%, transparent); }
+        .csv-dashboard .csv-table tbody tr:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+        .csv-dashboard .csv-heat { border-collapse: separate; border-spacing: 3px; }
         @media (max-width: 1100px) {
           .csv-dashboard .csv-split { grid-template-columns: minmax(0, 1fr); }
         }
@@ -457,34 +463,34 @@ export const DataSpeakDashboard: React.FC<any> = ({
         }
       ` }} />
 
-      <div className="mx-auto w-full max-w-[1440px] space-y-5">
+      <div className="mx-auto w-full max-w-[1440px] space-y-6">
 
-        {/* SECTION 1: HEADER */}
-        <header className="premium-page-header">
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div className="min-w-0 space-y-2">
+        {/* SECTION 1: GRADIENT HERO WITH KEY METRICS */}
+        <header className="csv-hero">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+            <div className="min-w-0 space-y-2.5">
               {onBack && (
                 <button
                   type="button"
                   data-export-hide
                   onClick={onBack}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-primary"
+                  className="csv-hero-muted inline-flex items-center gap-1.5 text-xs font-medium transition-colors hover:text-white"
                 >
                   <ArrowLeft className="size-3.5" />
                   {backText || (isDatabase ? 'Back to databases' : 'All datasets')}
                 </button>
               )}
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="truncate text-xl font-semibold tracking-tight text-foreground sm:text-2xl" title={templateName}>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="truncate text-2xl font-semibold tracking-tight text-white sm:text-[28px]" title={templateName}>
                   {templateName}
                 </h1>
                 {domain && (
-                  <span className="rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-medium capitalize text-primary">
+                  <span className="csv-glass rounded-full px-3 py-0.5 text-xs font-semibold capitalize text-white">
                     {String(domain).replace(/_/g, ' ')}
                   </span>
                 )}
               </div>
-              {context && <p className="max-w-3xl text-sm leading-relaxed text-muted-foreground">{context}</p>}
+              {context && <p className="csv-hero-muted max-w-3xl text-sm leading-relaxed">{context}</p>}
               <div className="flex flex-wrap gap-2 pt-1">
                 <MetaChip icon={Rows3}>
                   {totalRows.toLocaleString()} {isDatabase ? 'records analyzed' : 'rows'}
@@ -501,23 +507,60 @@ export const DataSpeakDashboard: React.FC<any> = ({
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2" data-export-hide>
               {onRefresh && (
-                <Button variant="outline" size="sm" onClick={onRefresh} title="Run the analysis again on the current file">
+                <button type="button" className="csv-glass-btn" onClick={onRefresh} title="Run the analysis again on the current file">
                   <RefreshCw className="size-3.5" /> Re-run analysis
-                </Button>
+                </button>
               )}
-              <Button size="sm" onClick={handleDownloadDashboardPNG} title="Download the whole dashboard as a PNG image">
+              <button type="button" className="csv-solid-btn" onClick={handleDownloadDashboardPNG} title="Download the whole dashboard as a PNG image">
                 <Download className="size-3.5" /> Download
-              </Button>
+              </button>
             </div>
           </div>
+
+          {kpis.length > 0 ? (
+            <div className="csv-kpi-grid mt-6">
+              {kpis.map((k, idx) => {
+                const isUp = k.trend === 'up' || k.trend === 'positive';
+                const isDown = k.trend === 'down' || k.trend === 'negative';
+                const KpiIcon = k.format === 'currency' ? DollarSign : k.format === 'percent' || /%$/.test(String(k.value)) ? Percent : Hash;
+                return (
+                  <div className="csv-glass rounded-2xl p-4" key={idx}>
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="csv-hero-muted text-xs font-medium leading-snug">{k.label}</span>
+                      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-white/20 text-white">
+                        <KpiIcon className="size-3.5" />
+                      </span>
+                    </div>
+                    <div className="mt-2 text-[26px] font-semibold leading-tight tracking-tight text-white tabular-nums">
+                      {k.value}
+                    </div>
+                    {k.trendText ? (
+                      <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-xs font-medium text-white">
+                        {isUp ? <TrendingUp className="size-3.5" /> : isDown ? <TrendingDown className="size-3.5" /> : <Minus className="size-3.5" />}
+                        {k.trendText}
+                      </div>
+                    ) : k.column ? (
+                      <div className="csv-hero-faint mt-1.5 truncate text-xs" title={k.column}>
+                        {humanizeColumn(k.column)}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="csv-glass csv-hero-muted mt-6 rounded-2xl p-4 text-center text-sm">
+              This file has no numeric columns to summarise as key metrics.
+            </p>
+          )}
         </header>
 
         {/* SECTION 2: FILTER BAR */}
         {filterCols.length > 0 && (
-          <div ref={filterBarRef} className="csv-card px-4 py-3" data-export-hide>
+          <div ref={filterBarRef} className="csv-card px-4 py-3" style={{ '--accent': accent.filters }} data-export-hide>
             <div className="flex flex-wrap items-center gap-2">
               <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                <Filter className="size-3.5" /> Filters
+                <span className="csv-icon size-6 rounded-md"><Filter className="size-3.5" /></span> Filters
                 {activeFilterCount > 0 && (
                   <span className="rounded-full bg-primary px-1.5 text-[10px] leading-4 text-primary-foreground">{activeFilterCount}</span>
                 )}
@@ -532,10 +575,10 @@ export const DataSpeakDashboard: React.FC<any> = ({
                       aria-expanded={isOpen}
                       aria-haspopup="listbox"
                       onClick={() => setActiveDropdownCol(isOpen ? null : col)}
-                      className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs transition-colors ${
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors ${
                         selectedVal
                           ? 'border-primary bg-primary/10 font-medium text-primary'
-                          : 'border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground'
+                          : 'border-border bg-background/60 text-muted-foreground hover:border-primary/40 hover:text-foreground'
                       }`}
                     >
                       <span className="max-w-[140px] truncate">{humanizeColumn(col)}</span>
@@ -578,7 +621,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
                 <button
                   type="button"
                   onClick={() => setShowAllFilters(v => !v)}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg px-2.5 text-xs font-medium text-primary hover:bg-primary/10"
+                  className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-primary hover:bg-primary/10"
                 >
                   {showAllFilters ? <>Fewer filters <ChevronUp className="size-3.5" /></> : <>+{hiddenFilterCount} more filters <ChevronDown className="size-3.5" /></>}
                 </button>
@@ -587,7 +630,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
                 <button
                   type="button"
                   onClick={handleResetFilters}
-                  className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
                 >
                   <X className="size-3.5" /> Clear filters
                 </button>
@@ -601,56 +644,18 @@ export const DataSpeakDashboard: React.FC<any> = ({
           </div>
         )}
 
-        {/* SECTION 3: KPI CARDS */}
-        {kpis.length > 0 ? (
-          <div className="csv-kpi-grid">
-            {kpis.map((k, idx) => {
-              const isUp = k.trend === 'up' || k.trend === 'positive';
-              const isDown = k.trend === 'down' || k.trend === 'negative';
-              const KpiIcon = k.format === 'currency' ? DollarSign : k.format === 'percent' || /%$/.test(String(k.value)) ? Percent : Hash;
-              return (
-                <div className="csv-card p-5" key={idx}>
-                  <div className="flex items-start justify-between gap-3">
-                    <span className="text-xs font-medium text-muted-foreground">{k.label}</span>
-                    <span className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                      <KpiIcon className="size-4" />
-                    </span>
-                  </div>
-                  <div className="mt-2 text-[28px] font-semibold leading-tight tracking-tight text-foreground tabular-nums">
-                    {k.value}
-                  </div>
-                  {k.trendText ? (
-                    <div className={`mt-2 inline-flex items-center gap-1 text-xs font-medium ${isUp ? 'text-emerald-600 dark:text-emerald-400' : isDown ? 'text-red-600 dark:text-red-400' : 'text-muted-foreground'}`}>
-                      {isUp ? <TrendingUp className="size-3.5" /> : isDown ? <TrendingDown className="size-3.5" /> : <Minus className="size-3.5" />}
-                      {k.trendText}
-                    </div>
-                  ) : k.column ? (
-                    <div className="mt-2 truncate text-xs text-muted-foreground" title={k.column}>
-                      {humanizeColumn(k.column)}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="csv-card p-5 text-center text-sm text-muted-foreground">
-            This file has no numeric columns to summarise as key metrics.
-          </div>
-        )}
-
-        {/* SECTION 4: AI INSIGHTS + MODEL */}
+        {/* SECTION 3: AI INSIGHTS + MODEL */}
         <div className={model ? 'csv-split' : ''}>
-          <section className="csv-card p-5">
+          <section className="csv-card csv-accent-top p-5 sm:p-6" style={{ '--accent': accent.insights }}>
             <SectionTitle icon={Sparkles} title="AI insights" meta={insights.length ? `${insights.length} findings from your data` : null} />
             {insights.length > 0 ? (
-              <ol className="space-y-3">
+              <ol className="space-y-2.5">
                 {insights.map((ins, idx) => {
                   const tone = TONE_STYLE[ins.tone] || TONE_STYLE.info;
                   const ToneIcon = tone.icon;
                   return (
-                    <li key={idx} className="flex gap-3 rounded-xl border border-border p-3.5">
-                      <span className={`inline-flex size-7 shrink-0 items-center justify-center rounded-lg ${tone.bg} ${tone.text}`}>
+                    <li key={idx} className={`flex gap-3 rounded-xl border-l-[3px] ${tone.border} ${tone.bg} p-3.5`}>
+                      <span className={`inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-background/70 ${tone.text}`}>
                         <ToneIcon className="size-3.5" />
                       </span>
                       <div className="min-w-0">
@@ -669,14 +674,30 @@ export const DataSpeakDashboard: React.FC<any> = ({
           </section>
 
           {model && (
-            <section className="csv-card p-5">
+            <section className="csv-card csv-accent-top p-5 sm:p-6" style={{ '--accent': accent.model }}>
               <SectionTitle
                 icon={Brain}
                 title="Predictive model"
                 meta={`${model.metricLabel}${model.holdout ? ' on held-out rows' : ' on validation rows'}`}
               />
-              <div className="flex items-end justify-between gap-3 rounded-xl bg-muted/60 p-4">
-                <div className="min-w-0">
+              <div className="flex items-center gap-4 rounded-2xl p-4" style={{ background: `linear-gradient(135deg, color-mix(in srgb, ${accent.model} 14%, transparent), color-mix(in srgb, ${series[0]} 10%, transparent))` }}>
+                {scoreRing != null && (
+                  <svg width="76" height="76" viewBox="0 0 76 76" role="img" aria-label={`Score ${model.scoreText}`} className="shrink-0">
+                    <defs>
+                      <linearGradient id="csv-score-ring" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stopColor={accent.model} />
+                        <stop offset="100%" stopColor={series[0]} />
+                      </linearGradient>
+                    </defs>
+                    <circle cx="38" cy="38" r="31" fill="none" stroke="var(--muted)" strokeWidth="8" />
+                    <circle cx="38" cy="38" r="31" fill="none" stroke="url(#csv-score-ring)" strokeWidth="8" strokeLinecap="round"
+                      strokeDasharray={2 * Math.PI * 31} strokeDashoffset={2 * Math.PI * 31 * (1 - scoreRing)} transform="rotate(-90 38 38)" />
+                    <text x="38" y="42" textAnchor="middle" fontSize="13" fontWeight="600" fill="var(--foreground)">
+                      {model.problemType === 'regression' || model.problemType === 'clustering' ? scoreRing.toFixed(2) : `${Math.round(scoreRing * 100)}%`}
+                    </text>
+                  </svg>
+                )}
+                <div className="min-w-0 flex-1">
                   <p className="text-xs text-muted-foreground">Best model</p>
                   <p className="truncate text-base font-semibold text-foreground">{model.name}</p>
                 </div>
@@ -718,12 +739,12 @@ export const DataSpeakDashboard: React.FC<any> = ({
               {model.features.length > 0 && (
                 <div className="mt-5">
                   <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Top drivers</p>
-                  <ul className="space-y-2">
+                  <ul className="space-y-2.5">
                     {model.features.map(f => (
                       <li key={f.name} className="grid grid-cols-[minmax(0,9rem)_1fr] items-center gap-3">
                         <span className="truncate text-xs text-foreground" title={f.name}>{f.name}</span>
-                        <span className="h-2 rounded-full bg-muted">
-                          <span className="block h-2 rounded-full" style={{ width: `${Math.max(4, f.share * 100)}%`, background: series[0] }} />
+                        <span className="h-2.5 rounded-full bg-muted">
+                          <span className="block h-2.5 rounded-full" style={{ width: `${Math.max(4, f.share * 100)}%`, background: `linear-gradient(90deg, ${series[0]}, ${accent.model})` }} />
                         </span>
                       </li>
                     ))}
@@ -735,9 +756,9 @@ export const DataSpeakDashboard: React.FC<any> = ({
               {model.compared.length > 1 && (
                 <div className="mt-5">
                   <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Models compared</p>
-                  <ul className="divide-y divide-border rounded-lg border border-border">
+                  <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border">
                     {model.compared.map(m => (
-                      <li key={m.name} className="flex items-center justify-between px-3 py-2 text-xs">
+                      <li key={m.name} className={`flex items-center justify-between px-3 py-2 text-xs ${m.best ? 'bg-primary/5' : ''}`}>
                         <span className={m.best ? 'font-semibold text-foreground' : 'text-muted-foreground'}>
                           {m.name}{m.best && <span className="ml-1.5 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">Selected</span>}
                         </span>
@@ -751,18 +772,20 @@ export const DataSpeakDashboard: React.FC<any> = ({
           )}
         </div>
 
-        {/* SECTION 5: CHARTS GRID */}
+        {/* SECTION 4: CHARTS GRID */}
         {charts.length > 0 ? (
           <div className="csv-chart-grid">
             {charts.map((c, i) => {
               const Icon = getChartIcon(c.type);
               const isFull = c.type === 'heatmap' || (halfWidthCharts.length % 2 === 1 && c === halfWidthCharts[halfWidthCharts.length - 1]);
               const narrative = c.subtitle && c.subtitle !== c.meta ? c.subtitle : null;
+              const multi = usesCategoryColors(c);
+              const chartColor = multi || c.type === 'heatmap' ? series[0] : series[i % series.length];
               return (
-                <section key={i} id={`chart-card-${i}`} className={`csv-card flex flex-col p-5 ${isFull ? 'span-full' : ''}`}>
+                <section key={i} id={`chart-card-${i}`} className={`csv-card csv-accent-top csv-hoverable flex flex-col p-5 sm:p-6 ${isFull ? 'span-full' : ''}`} style={{ '--accent': chartColor }}>
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <span className="mt-0.5 inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <span className="csv-icon-solid size-9">
                         <Icon className="size-4" />
                       </span>
                       <div className="min-w-0">
@@ -782,8 +805,8 @@ export const DataSpeakDashboard: React.FC<any> = ({
                     </button>
                   </div>
                   {narrative && <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{narrative}</p>}
-                  <div className="relative mt-4" style={{ height: c.type === 'heatmap' ? 'auto' : '280px' }}>
-                    {renderRecharts(c, { series, darkMode, filteredRows })}
+                  <div className="relative mt-4" style={{ height: c.type === 'heatmap' ? 'auto' : '290px' }}>
+                    {renderRecharts(c, { series, darkMode, filteredRows, color: chartColor, multi, uid: `c${i}` })}
                   </div>
                 </section>
               );
@@ -795,12 +818,12 @@ export const DataSpeakDashboard: React.FC<any> = ({
           </div>
         )}
 
-        {/* SECTION 6: DATA PREVIEW TABLE */}
+        {/* SECTION 5: DATA PREVIEW TABLE */}
         {showPreviewTable && (
-          <section className="csv-card overflow-hidden">
+          <section className="csv-card csv-accent-top overflow-hidden" style={{ '--accent': accent.preview }}>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4">
               <div className="flex items-center gap-2.5">
-                <span className="inline-flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary"><Table2 className="size-4" /></span>
+                <span className="csv-icon size-8"><Table2 className="size-4" /></span>
                 <div>
                   <h2 className="text-sm font-semibold text-foreground">Data preview</h2>
                   <p className="text-xs text-muted-foreground">
@@ -832,7 +855,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
                     </thead>
                     <tbody>
                       {filteredRows.slice(0, showRowsCount).map((row, idx) => (
-                        <tr key={idx} className="border-b border-border/70">
+                        <tr key={idx} className="border-b border-border/60">
                           {previewCols.map((col) => {
                             const v = row[col];
                             const empty = v === null || v === undefined || v === '' || v === 'null';
@@ -854,7 +877,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
                 </div>
                 {filteredRows.length > showRowsCount && (
                   <div className="flex justify-center border-t border-border p-3" data-export-hide>
-                    <Button variant="outline" size="sm" onClick={() => setShowRowsCount(prev => prev + 25)}>
+                    <Button variant="outline" size="sm" className="rounded-full" onClick={() => setShowRowsCount(prev => prev + 25)}>
                       Show 25 more rows
                     </Button>
                   </div>
@@ -866,9 +889,9 @@ export const DataSpeakDashboard: React.FC<any> = ({
           </section>
         )}
 
-        {/* SECTION 7: COLUMN PROFILE */}
+        {/* SECTION 6: COLUMN PROFILE */}
         {profileRows.length > 0 && (
-          <section className="csv-card">
+          <section className="csv-card" style={{ '--accent': accent.profile }}>
             <button
               type="button"
               onClick={() => setShowProfile(v => !v)}
@@ -876,7 +899,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
               className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left"
             >
               <span className="flex items-center gap-2.5">
-                <span className="inline-flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary"><Columns3 className="size-4" /></span>
+                <span className="csv-icon size-8"><Columns3 className="size-4" /></span>
                 <span>
                   <span className="block text-sm font-semibold text-foreground">Column profile</span>
                   <span className="block text-xs text-muted-foreground">
@@ -899,7 +922,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
                   </thead>
                   <tbody>
                     {profileRows.map(p => (
-                      <tr key={p.name} className="border-b border-border/70 last:border-0">
+                      <tr key={p.name} className="border-b border-border/60 last:border-0">
                         <td className="px-5 py-2.5">
                           <span className="font-medium text-foreground">{p.label}</span>
                           <span className="ml-2 font-mono text-[11px] text-muted-foreground">{p.name}</span>
@@ -910,7 +933,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
                         <td className="px-4 py-2.5">
                           <span className="flex items-center gap-2">
                             <span className="h-1.5 w-20 rounded-full bg-muted">
-                              <span className="block h-1.5 rounded-full" style={{ width: `${Math.min(100, p.missingPct)}%`, background: p.missingPct > 20 ? '#D97706' : series[0] }} />
+                              <span className="block h-1.5 rounded-full" style={{ width: `${Math.min(100, p.missingPct)}%`, background: p.missingPct > 20 ? '#D97706' : series[1] }} />
                             </span>
                             <span className="tabular-nums text-muted-foreground">{p.missingPct.toFixed(1)}%</span>
                           </span>
@@ -953,16 +976,32 @@ const getChartIcon = (type) => {
 };
 
 const AXIS_TICK = { fontSize: 11, fill: 'var(--muted-foreground)' };
+const TEMPORAL_COLUMN = /date|time|month|year|day|week|period|quarter/i;
 
-function ChartTooltip({ active, payload, label, xName, yName }) {
+/** Time axes keep one hue: colour per bar only makes sense for unordered categories. */
+const looksTemporal = (c) => {
+  if (TEMPORAL_COLUMN.test(String(c.x_column || c.x_field || ''))) return true;
+  const names = (c.data || []).map(d => String(d?.name ?? ''));
+  return names.length > 0 && names.every(n => /^\d{4}[-/]\d{1,2}/.test(n));
+};
+
+/** True when each category gets its own hue (few, unordered categories, or part-to-whole charts). */
+const usesCategoryColors = (c) => {
+  const n = (c.data || []).length;
+  if (c.type === 'donut' || c.type === 'pie' || c.type === 'treemap') return true;
+  if (c.type !== 'bar' && c.type !== 'horizontal_bar' && c.type !== undefined) return false;
+  return n >= 2 && n <= MAX_CATEGORY_COLORS && !looksTemporal(c);
+};
+
+function ChartTooltip({ active, payload, label, xName, yName, swatch = null }) {
   if (!active || !payload || !payload.length) return null;
   return (
-    <div className="min-w-[150px] rounded-lg border border-border bg-popover px-3 py-2 shadow-md">
+    <div className="min-w-[160px] rounded-xl border border-border bg-popover/95 px-3 py-2 shadow-lg backdrop-blur">
       <p className="text-[11px] text-muted-foreground">{xName}</p>
       <p className="text-xs font-semibold text-foreground">{formatAxisTick(label ?? payload[0]?.payload?.name, 40)}</p>
       {payload.map((p, idx) => (
         <p key={idx} className="mt-1 flex items-center gap-1.5 text-xs text-foreground">
-          <span className="inline-block size-2 rounded-sm" style={{ background: p.color || p.payload?.fill }} />
+          <span className="inline-block size-2.5 rounded-full" style={{ background: p.payload?.__color || swatch || p.color }} />
           <span className="text-muted-foreground">{yName}:</span>
           <span className="font-semibold tabular-nums">{typeof p.value === 'number' ? p.value.toLocaleString(undefined, { maximumFractionDigits: 2 }) : p.value}</span>
         </p>
@@ -971,11 +1010,20 @@ function ChartTooltip({ active, payload, label, xName, yName }) {
   );
 }
 
-const renderRecharts = (c, { series, darkMode, filteredRows = [] }) => {
-  const data = c.data || [];
-  const color = series[0];
+/** Top-to-bottom gradient for a bar (or left-to-right for horizontal bars). */
+function BarGradient({ id, color, horizontal = false }) {
+  return (
+    <linearGradient id={id} x1="0" y1={horizontal ? '0' : '0'} x2={horizontal ? '1' : '0'} y2={horizontal ? '0' : '1'}>
+      <stop offset="0%" stopColor={color} stopOpacity={horizontal ? 0.6 : 1} />
+      <stop offset="100%" stopColor={color} stopOpacity={horizontal ? 1 : 0.6} />
+    </linearGradient>
+  );
+}
 
-  if (data.length === 0) {
+const renderRecharts = (c, { series, darkMode, filteredRows = [], color = series[0], multi = false, uid = 'c' }) => {
+  const rawData = c.data || [];
+
+  if (rawData.length === 0) {
     return (
       <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
         No rows match the selected filters
@@ -985,79 +1033,110 @@ const renderRecharts = (c, { series, darkMode, filteredRows = [] }) => {
 
   const xName = humanizeColumn(c.x_column || c.x_field || (c.type === 'line' || c.type === 'area' ? 'Period' : 'Category'));
   const yName = humanizeColumn(c.y_column || c.y_field || c.metric_col || 'Value');
-  const tooltip = <Tooltip cursor={{ fill: 'var(--muted)', opacity: 0.5 }} content={<ChartTooltip xName={xName} yName={yName} />} />;
-  const grid = <CartesianGrid vertical={false} stroke="var(--border)" />;
-  const manyCategories = data.length > 6;
+  const grid = <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" strokeOpacity={0.8} />;
+  const gid = `csv-${uid}`;
 
   switch (c.type) {
     case 'line':
     case 'area': {
-      const gradId = `csv-grad-${String(c.id || c.title || 'x').replace(/[^a-zA-Z0-9]/g, '')}`;
-      const Chart = c.type === 'area' ? AreaChart : LineChart;
+      const data = rawData;
       return (
         <ResponsiveContainer width="100%" height="100%">
-          <Chart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
-            {c.type === 'area' && (
-              <defs>
-                <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor={color} stopOpacity={0.22} />
-                  <stop offset="100%" stopColor={color} stopOpacity={0} />
-                </linearGradient>
-              </defs>
-            )}
+          <AreaChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
+            <defs>
+              <linearGradient id={`${gid}-area`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={color} stopOpacity={darkMode ? 0.45 : 0.32} />
+                <stop offset="100%" stopColor={color} stopOpacity={0} />
+              </linearGradient>
+            </defs>
             {grid}
             <XAxis dataKey="name" tick={AXIS_TICK} tickFormatter={v => formatAxisTick(v, 12)} axisLine={{ stroke: 'var(--border)' }} tickLine={false} minTickGap={24} />
             <YAxis tickFormatter={v => formatCompactNumber(v)} width={56} tick={AXIS_TICK} axisLine={false} tickLine={false} />
-            <Tooltip cursor={{ stroke: 'var(--muted-foreground)', strokeDasharray: '3 3' }} content={<ChartTooltip xName={xName} yName={yName} />} />
-            {c.type === 'area'
-              ? <Area type="monotone" dataKey="value" stroke={color} strokeWidth={2} fill={`url(#${gradId})`} dot={false} activeDot={{ r: 4, stroke: 'var(--card)', strokeWidth: 2 }} />
-              : <Line type="monotone" dataKey="value" stroke={color} strokeWidth={2} dot={false} activeDot={{ r: 4, stroke: 'var(--card)', strokeWidth: 2 }} />}
-          </Chart>
+            <Tooltip cursor={{ stroke: color, strokeOpacity: 0.5, strokeDasharray: '3 3' }} content={<ChartTooltip xName={xName} yName={yName} swatch={color} />} />
+            <Area
+              type="monotone"
+              dataKey="value"
+              stroke={color}
+              strokeWidth={c.type === 'line' ? 2.5 : 2}
+              fill={`url(#${gid}-area)`}
+              dot={false}
+              activeDot={{ r: 5, fill: color, stroke: 'var(--csv-card, var(--card))', strokeWidth: 2 }}
+            />
+          </AreaChart>
         </ResponsiveContainer>
       );
     }
 
-    case 'horizontal_bar':
+    case 'horizontal_bar': {
+      const data = rawData.map((d, i) => ({ ...d, __color: multi ? categoryColor(series, i, d.name) : color }));
       return (
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} layout="vertical" margin={{ top: 4, right: 16, left: 4, bottom: 4 }} barCategoryGap={6}>
-            <CartesianGrid horizontal={false} stroke="var(--border)" />
+          <BarChart data={data} layout="vertical" margin={{ top: 4, right: 40, left: 4, bottom: 4 }} barCategoryGap="24%">
+            <defs>
+              {data.map((d, i) => <BarGradient key={i} id={`${gid}-h${i}`} color={d.__color} horizontal />)}
+            </defs>
+            <CartesianGrid horizontal={false} stroke="var(--border)" strokeDasharray="3 4" strokeOpacity={0.8} />
             <XAxis type="number" tickFormatter={v => formatCompactNumber(v)} tick={AXIS_TICK} axisLine={false} tickLine={false} />
             <YAxis dataKey="name" type="category" tick={AXIS_TICK} tickFormatter={v => formatAxisTick(v, 20)} axisLine={false} tickLine={false} width={140} interval={0} />
-            {tooltip}
-            <Bar dataKey="value" fill={color} radius={[0, 4, 4, 0]} maxBarSize={22} />
+            <Tooltip cursor={{ fill: 'var(--muted)', opacity: 0.5 }} content={<ChartTooltip xName={xName} yName={yName} />} />
+            <Bar dataKey="value" radius={[0, 8, 8, 0]} maxBarSize={24} background={{ fill: 'var(--muted)', fillOpacity: 0.45, radius: 8 }}>
+              {data.map((d, i) => <Cell key={i} fill={`url(#${gid}-h${i})`} />)}
+              {data.length <= 12 && (
+                <LabelList dataKey="value" position="right" formatter={v => formatCompactNumber(v)} style={{ fontSize: 11, fill: 'var(--muted-foreground)', fontWeight: 600 }} />
+              )}
+            </Bar>
           </BarChart>
         </ResponsiveContainer>
       );
+    }
 
     case 'donut':
     case 'pie': {
-      const slices = foldCategories(data, 4);
+      const slices = foldCategories(rawData, MAX_CATEGORY_COLORS).map((s, i) => ({ ...s, __color: categoryColor(series, i, s.name) }));
       const total = slices.reduce((sum, d) => sum + d.value, 0);
       return (
-        <div className="grid h-full grid-cols-1 items-center gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <div className="h-[220px]">
+        <div className="grid h-full grid-cols-1 items-center gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="relative h-[240px]">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
-                <Pie data={slices} cx="50%" cy="50%" innerRadius="62%" outerRadius="92%" paddingAngle={2} dataKey="value" stroke="var(--card)" strokeWidth={2}>
-                  {slices.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={series[index % series.length]} />
+                <defs>
+                  {slices.map((s, i) => (
+                    <linearGradient key={i} id={`${gid}-p${i}`} x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor={s.__color} stopOpacity={1} />
+                      <stop offset="100%" stopColor={s.__color} stopOpacity={0.72} />
+                    </linearGradient>
+                  ))}
+                </defs>
+                <Pie data={slices} cx="50%" cy="50%" innerRadius="56%" outerRadius="94%" paddingAngle={2} cornerRadius={6} dataKey="value" stroke="var(--csv-card, var(--card))" strokeWidth={2}>
+                  {slices.map((s, index) => (
+                    <Cell key={`cell-${index}`} fill={`url(#${gid}-p${index})`} />
                   ))}
                 </Pie>
                 <Tooltip content={<ChartTooltip xName={xName} yName={yName} />} />
               </PieChart>
             </ResponsiveContainer>
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+              <span className="text-xl font-semibold tabular-nums text-foreground">{formatCompactNumber(total)}</span>
+              <span className="text-[11px] text-muted-foreground">Total</span>
+            </div>
           </div>
-          <ul className="space-y-2">
-            {slices.map((entry, index) => {
+          <ul className="space-y-2.5">
+            {slices.map((entry) => {
               const pct = total > 0 ? (entry.value / total) * 100 : 0;
               return (
-                <li key={entry.name} className="flex items-center justify-between gap-3 text-xs">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="size-2.5 shrink-0 rounded-sm" style={{ background: series[index % series.length] }} />
-                    <span className="truncate text-foreground" title={entry.name}>{entry.name}</span>
+                <li key={entry.name} className="text-xs">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="size-2.5 shrink-0 rounded-full" style={{ background: entry.__color }} />
+                      <span className="truncate text-foreground" title={entry.name}>{entry.name}</span>
+                    </span>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">
+                      <span className="font-semibold text-foreground">{pct.toFixed(1)}%</span> · {formatCompactNumber(entry.value)}
+                    </span>
+                  </div>
+                  <span className="mt-1 block h-1 rounded-full bg-muted">
+                    <span className="block h-1 rounded-full" style={{ width: `${Math.max(2, pct)}%`, background: entry.__color }} />
                   </span>
-                  <span className="shrink-0 tabular-nums text-muted-foreground">{pct.toFixed(1)}%</span>
                 </li>
               );
             })}
@@ -1067,7 +1146,7 @@ const renderRecharts = (c, { series, darkMode, filteredRows = [] }) => {
     }
 
     case 'scatter': {
-      const points = data.map(d => ({
+      const points = rawData.map(d => ({
         x: d.x !== undefined ? d.x : (typeof d.name === 'number' ? d.name : parseFloat(d.name) || 0),
         y: d.y !== undefined ? d.y : (typeof d.value === 'number' ? d.value : parseFloat(d.value) || 0),
       }));
@@ -1077,7 +1156,7 @@ const renderRecharts = (c, { series, darkMode, filteredRows = [] }) => {
         if (!active || !payload || !payload.length) return null;
         const pt = payload[0].payload;
         return (
-          <div className="rounded-lg border border-border bg-popover px-3 py-2 text-xs shadow-md">
+          <div className="rounded-xl border border-border bg-popover/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
             <p className="text-muted-foreground">{scatterX}: <span className="font-semibold text-foreground tabular-nums">{Number(pt.x).toLocaleString()}</span></p>
             <p className="text-muted-foreground">{scatterY}: <span className="font-semibold text-foreground tabular-nums">{Number(pt.y).toLocaleString()}</span></p>
           </div>
@@ -1086,44 +1165,54 @@ const renderRecharts = (c, { series, darkMode, filteredRows = [] }) => {
       return (
         <ResponsiveContainer width="100%" height="100%">
           <ScatterChart margin={{ top: 8, right: 12, left: 0, bottom: 18 }}>
-            <CartesianGrid stroke="var(--border)" />
+            <CartesianGrid stroke="var(--border)" strokeDasharray="3 4" strokeOpacity={0.8} />
             <XAxis type="number" dataKey="x" name={scatterX} tick={AXIS_TICK} tickFormatter={v => formatCompactNumber(v)} axisLine={{ stroke: 'var(--border)' }} tickLine={false} domain={['auto', 'auto']}
               label={{ value: scatterX, position: 'insideBottom', offset: -12, fill: 'var(--muted-foreground)', fontSize: 11 }} />
             <YAxis type="number" dataKey="y" name={scatterY} tick={AXIS_TICK} tickFormatter={v => formatCompactNumber(v)} axisLine={false} tickLine={false} width={56} domain={['auto', 'auto']} />
             <Tooltip cursor={{ strokeDasharray: '3 3', stroke: 'var(--muted-foreground)' }} content={<ScatterTip />} />
-            <Scatter data={points} fill={color} fillOpacity={0.55} stroke="var(--card)" strokeWidth={1} />
+            <Scatter data={points} fill={color} fillOpacity={0.6} stroke="var(--csv-card, var(--card))" strokeWidth={1.5} />
           </ScatterChart>
         </ResponsiveContainer>
       );
     }
 
     case 'gauge': {
-      const val = Number(data[0]?.value) || 0;
+      const val = Number(rawData[0]?.value) || 0;
       const pct = Math.min(Math.max(val, 0), 100);
       return (
         <div className="flex h-full flex-col items-center justify-center">
-          <svg width="200" height="110" viewBox="0 0 180 100" role="img" aria-label={`${pct.toFixed(1)}%`}>
-            <path d="M 20 90 A 70 70 0 0 1 160 90" fill="none" stroke="var(--muted)" strokeWidth="12" strokeLinecap="round" />
-            <path d="M 20 90 A 70 70 0 0 1 160 90" fill="none" stroke={color} strokeWidth="12" strokeLinecap="round"
+          <svg width="220" height="122" viewBox="0 0 180 100" role="img" aria-label={`${pct.toFixed(1)}%`}>
+            <defs>
+              <linearGradient id={`${gid}-gauge`} x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor={series[1]} />
+                <stop offset="100%" stopColor={color} />
+              </linearGradient>
+            </defs>
+            <path d="M 20 90 A 70 70 0 0 1 160 90" fill="none" stroke="var(--muted)" strokeWidth="14" strokeLinecap="round" />
+            <path d="M 20 90 A 70 70 0 0 1 160 90" fill="none" stroke={`url(#${gid}-gauge)`} strokeWidth="14" strokeLinecap="round"
               strokeDasharray="220" strokeDashoffset={220 - (220 * pct) / 100} style={{ transition: 'stroke-dashoffset 0.6s ease' }} />
           </svg>
-          <div className="-mt-8 text-2xl font-semibold tabular-nums text-foreground">{val.toFixed(1)}%</div>
+          <div className="-mt-9 text-3xl font-semibold tabular-nums text-foreground">{val.toFixed(1)}%</div>
         </div>
       );
     }
 
     case 'treemap': {
-      const slices = foldCategories(data, 4);
+      const slices = foldCategories(rawData, MAX_CATEGORY_COLORS);
       const total = slices.reduce((sum, d) => sum + d.value, 0) || 1;
       return (
-        <div className="flex h-full gap-1">
-          {slices.map((item, idx) => (
-            <div key={item.name} className="flex min-w-[60px] flex-col justify-end overflow-hidden rounded-lg p-2.5"
-              style={{ background: series[idx % series.length], flexGrow: Math.max(item.value / total, 0.08) }}>
-              <span className="truncate text-[11px] font-medium text-white/90">{item.name}</span>
-              <span className="text-sm font-semibold text-white">{((item.value / total) * 100).toFixed(0)}%</span>
-            </div>
-          ))}
+        <div className="flex h-full gap-1.5">
+          {slices.map((item, idx) => {
+            const tile = categoryColor(series, idx, item.name);
+            return (
+              <div key={item.name} className="flex min-w-[60px] flex-col justify-end overflow-hidden rounded-xl p-3"
+                title={`${item.name}: ${item.value.toLocaleString()}`}
+                style={{ background: `linear-gradient(160deg, ${tile}, color-mix(in srgb, ${tile} 70%, #0F172A))`, flexGrow: Math.max(item.value / total, 0.08) }}>
+                <span className="truncate text-[11px] font-medium text-white/90">{item.name}</span>
+                <span className="text-base font-semibold text-white">{((item.value / total) * 100).toFixed(0)}%</span>
+              </div>
+            );
+          })}
         </div>
       );
     }
@@ -1182,7 +1271,7 @@ const renderRecharts = (c, { series, darkMode, filteredRows = [] }) => {
                   <th />
                   {columns.map(h => (
                     <th key={h} className="px-1 pb-1.5 text-center font-medium text-muted-foreground" title={humanizeColumn(h)}>
-                      <span className="block max-w-[110px] truncate mx-auto">{humanizeColumn(h)}</span>
+                      <span className="mx-auto block max-w-[110px] truncate">{humanizeColumn(h)}</span>
                     </th>
                   ))}
                 </tr>
@@ -1195,9 +1284,9 @@ const renderRecharts = (c, { series, darkMode, filteredRows = [] }) => {
                       const v = Number(valueMap[`${rowCol}|${colCol}`] ?? 0);
                       const strength = Math.min(1, Math.abs(v));
                       const hue = v >= 0 ? pos : neg;
-                      const bg = `color-mix(in srgb, ${hue} ${Math.round(strength * 85)}%, var(--muted))`;
+                      const bg = `color-mix(in srgb, ${hue} ${Math.round(strength * 88)}%, var(--muted))`;
                       return (
-                        <td key={vIdx} className="h-10 min-w-[64px] rounded-md text-center font-semibold tabular-nums"
+                        <td key={vIdx} className="h-11 min-w-[64px] rounded-lg text-center font-semibold tabular-nums"
                           style={{ background: bg, color: strength > 0.5 ? '#fff' : 'var(--foreground)' }}
                           title={`${humanizeColumn(rowCol)} × ${humanizeColumn(colCol)}: ${v.toFixed(2)}`}>
                           {v.toFixed(2)}
@@ -1220,10 +1309,17 @@ const renderRecharts = (c, { series, darkMode, filteredRows = [] }) => {
     }
 
     case 'bar':
-    default:
+    default: {
+      const data = rawData.map((d, i) => ({ ...d, __color: multi ? categoryColor(series, i, d.name) : color }));
+      const manyCategories = data.length > 6;
       return (
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: manyCategories ? 36 : 4 }} barCategoryGap="22%">
+          <BarChart data={data} margin={{ top: 22, right: 12, left: 0, bottom: manyCategories ? 36 : 4 }} barCategoryGap={manyCategories ? '18%' : '28%'}>
+            <defs>
+              {multi
+                ? data.map((d, i) => <BarGradient key={i} id={`${gid}-b${i}`} color={d.__color} />)
+                : <BarGradient id={`${gid}-b`} color={color} />}
+            </defs>
             {grid}
             <XAxis
               dataKey="name"
@@ -1231,17 +1327,23 @@ const renderRecharts = (c, { series, darkMode, filteredRows = [] }) => {
               tickFormatter={v => formatAxisTick(v, manyCategories ? 12 : 16)}
               axisLine={{ stroke: 'var(--border)' }}
               tickLine={false}
-              interval={0}
+              interval={manyCategories && data.length > 14 ? 'preserveStartEnd' : 0}
               angle={manyCategories ? -30 : 0}
               textAnchor={manyCategories ? 'end' : 'middle'}
               height={manyCategories ? 56 : 30}
             />
             <YAxis tickFormatter={v => formatCompactNumber(v)} width={56} tick={AXIS_TICK} axisLine={false} tickLine={false} />
-            {tooltip}
-            <Bar dataKey="value" fill={color} radius={[4, 4, 0, 0]} maxBarSize={48} />
+            <Tooltip cursor={{ fill: 'var(--muted)', opacity: 0.5 }} content={<ChartTooltip xName={xName} yName={yName} />} />
+            <Bar dataKey="value" radius={[8, 8, 2, 2]} maxBarSize={52} fill={`url(#${gid}-b)`}>
+              {multi && data.map((d, i) => <Cell key={i} fill={`url(#${gid}-b${i})`} />)}
+              {!manyCategories && (
+                <LabelList dataKey="value" position="top" formatter={v => formatCompactNumber(v)} style={{ fontSize: 11, fill: 'var(--muted-foreground)', fontWeight: 600 }} />
+              )}
+            </Bar>
           </BarChart>
         </ResponsiveContainer>
       );
+    }
   }
 };
 
