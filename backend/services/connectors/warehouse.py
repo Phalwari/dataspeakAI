@@ -346,3 +346,82 @@ class ConnectorWarehouseManager:
             )
             conn.commit()
         return count
+
+    def register_database_connection(
+        self,
+        db: Session,
+        *,
+        tenant_id: int,
+        installation: models.ConnectorInstallation,
+        shop_domain: str,
+    ) -> models.DatabaseConnection:
+        """Register or refresh the isolated SQLite warehouse as a DatabaseConnection with ERD, joins, and PII."""
+        wh_path = self.ensure_local_warehouse(
+            tenant_id=tenant_id,
+            installation_id=installation.id,
+            provider=installation.provider or "shopify",
+        )
+        db_conn = None
+        if installation.database_connection_id:
+            db_conn = (
+                db.query(models.DatabaseConnection)
+                .filter(
+                    models.DatabaseConnection.id == installation.database_connection_id,
+                    models.DatabaseConnection.tenant_id == tenant_id,
+                )
+                .first()
+            )
+        if db_conn is None:
+            assert_database_capacity(db, tenant_id)
+            db_conn = models.DatabaseConnection(
+                tenant_id=tenant_id,
+                name=f"Shopify ({shop_domain})",
+                db_type="sqlite",
+                database=str(wh_path),
+            )
+            db.add(db_conn)
+            db.commit()
+            db.refresh(db_conn)
+            installation.database_connection_id = db_conn.id
+            db.commit()
+        else:
+            db_conn.database = str(wh_path)
+            db_conn.insights_cache_version = int(db_conn.insights_cache_version or 0) + 1
+            db.commit()
+
+        from services.erd_service import (
+            build_erd_connection_url,
+            create_erd_engine,
+            reflect_schema,
+            sync_schema_catalog,
+        )
+        from services.join_service import sync_joins_from_catalog
+        from services.schema_profiler import profile_database_schema
+
+        erd_url = build_erd_connection_url(db_conn)
+        erd_engine = create_erd_engine(erd_url, "sqlite")
+        try:
+            reflected = reflect_schema(erd_engine, schema=None)
+        finally:
+            erd_engine.dispose()
+
+        db_schema = sync_schema_catalog(db, db_conn, None, reflected)
+        profile_database_schema(db_conn, db)
+        sync_joins_from_catalog(db, connection_id=db_conn.id, tenant_id=tenant_id)
+
+        # Force PII flags on sensitive customer columns
+        pii_targets = {"email", "phone", "shipping_address"}
+        cols = (
+            db.query(models.ColumnMetadata)
+            .join(models.TableMetadata, models.ColumnMetadata.table_id == models.TableMetadata.id)
+            .filter(
+                models.TableMetadata.schema_id == db_schema.id,
+                models.TableMetadata.table_name == "customers",
+                models.ColumnMetadata.column_name.in_(pii_targets),
+            )
+            .all()
+        )
+        for col in cols:
+            col.is_pii = True
+        db.commit()
+        return db_conn

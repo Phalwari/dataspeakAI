@@ -217,3 +217,97 @@ def test_warehouse_rejects_path_traversal():
     mgr = ConnectorWarehouseManager()
     with pytest.raises((InvalidDatabasePathError, ValueError)):
         mgr.validate_filename("../escape.db")
+
+
+def test_warehouse_registration_erd_pii_joins_and_kpi_parity(isolated_db, tmp_path, monkeypatch):
+    from services.connectors.warehouse import ConnectorWarehouseManager
+    from services import connection_factory as cf
+    from services.storage import LocalStorageAdapter
+    from services.domain_templates import ECOMMERCE_TEMPLATE
+    from services.sql_engine import execute_safe_sql
+
+    sqlite_root = tmp_path / "sqlite_dbs"
+    sqlite_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cf, "DEFAULT_SQLITE_ROOT", sqlite_root)
+
+    tenant = models.Tenant(name="NorthStar Commerce")
+    isolated_db.add(tenant)
+    isolated_db.commit()
+    isolated_db.refresh(tenant)
+
+    inst = models.ConnectorInstallation(
+        tenant_id=tenant.id,
+        provider="shopify",
+        external_account_id="northstar.myshopify.com",
+        status="active",
+    )
+    isolated_db.add(inst)
+    isolated_db.commit()
+    isolated_db.refresh(inst)
+
+    mgr = ConnectorWarehouseManager(storage=LocalStorageAdapter(base_dir=str(tmp_path / "storage")))
+    wh_path = mgr.ensure_local_warehouse(tenant_id=tenant.id, installation_id=inst.id)
+    mgr.upsert_bundle(
+        wh_path,
+        {
+            "customers": [
+                {"id": "c1", "email": "a@example.com", "phone": "+15550001111", "shipping_address": "1 Main", "first_name": "A", "last_name": "B"},
+                {"id": "c2", "email": "b@example.com", "phone": "+15550002222", "shipping_address": "2 Main", "first_name": "C", "last_name": "D"},
+            ],
+            "products": [
+                {"id": "p1", "title": "Jacket", "category": "Apparel", "status": "ACTIVE"},
+            ],
+            "product_variants": [
+                {"id": "v1", "product_id": "p1", "sku": "JK-1", "title": "M", "price": 100.0, "inventory_item_id": "i1"},
+            ],
+            "inventory_levels": [
+                {"id": "il1", "variant_id": "v1", "location_name": "HQ", "available": 5},
+            ],
+            "orders": [
+                {"id": "o1", "order_number": "1001", "customer_id": "c1", "total_amount": 100.0, "order_status": "completed", "order_date": "2026-11-01T00:00:00Z"},
+                {"id": "o2", "order_number": "1002", "customer_id": "c2", "total_amount": 200.0, "order_status": "completed", "order_date": "2026-11-02T00:00:00Z"},
+                {"id": "o3", "order_number": "1003", "customer_id": "c1", "total_amount": 300.0, "order_status": "completed", "order_date": "2026-11-03T00:00:00Z"},
+            ],
+            "order_line_items": [
+                {"id": "li1", "order_id": "o1", "product_id": "p1", "variant_id": "v1", "title": "Jacket", "category": "Apparel", "quantity": 1, "unit_price": 100.0, "line_total": 100.0},
+            ],
+            "refunds": [],
+        },
+    )
+
+    db_conn = mgr.register_database_connection(
+        isolated_db,
+        tenant_id=tenant.id,
+        installation=inst,
+        shop_domain="northstar.myshopify.com",
+    )
+    assert db_conn.id is not None
+    assert inst.database_connection_id == db_conn.id
+
+    pii_cols = (
+        isolated_db.query(models.ColumnMetadata)
+        .join(models.TableMetadata, models.ColumnMetadata.table_id == models.TableMetadata.id)
+        .join(models.DatabaseSchema, models.TableMetadata.schema_id == models.DatabaseSchema.id)
+        .filter(models.DatabaseSchema.connection_id == db_conn.id, models.ColumnMetadata.is_pii.is_(True))
+        .all()
+    )
+    pii_names = {c.column_name for c in pii_cols}
+    assert {"email", "phone", "shipping_address"}.issubset(pii_names)
+
+    joins = isolated_db.query(models.ApprovedJoin).filter(models.ApprovedJoin.connection_id == db_conn.id).all()
+    join_pairs = {(j.source_table, j.target_table, j.source_kind, j.status) for j in joins}
+    assert ("order_line_items", "orders", "foreign_key", "approved") in join_pairs or ("orders", "order_line_items", "foreign_key", "approved") in join_pairs
+    assert ("orders", "customers", "foreign_key", "approved") in join_pairs
+    assert ("product_variants", "products", "foreign_key", "approved") in join_pairs or ("products", "product_variants", "foreign_key", "approved") in join_pairs
+
+    # Verify ECOMMERCE_TEMPLATE KPI parity directly on the registered warehouse
+    assert {k.id for k in ECOMMERCE_TEMPLATE.kpis} == {"total_revenue", "total_orders", "aov", "unique_customers"}
+    res = execute_safe_sql(
+        db_conn,
+        "SELECT SUM(total_amount) AS total_revenue, COUNT(DISTINCT order_number) AS total_orders, AVG(total_amount) AS aov, COUNT(DISTINCT customer_id) AS unique_customers FROM orders",
+    )
+    row = res["rows"][0]
+    assert row["total_revenue"] == pytest.approx(600.0)
+    assert row["total_orders"] == 3
+    assert row["aov"] == pytest.approx(200.0)
+    assert row["unique_customers"] == 2
