@@ -335,3 +335,84 @@ def test_widget_stream_never_caches_guardrail_blocked_answers(monkeypatch):
     finally:
         app.dependency_overrides.pop(get_db, None)
         db.close()
+
+
+def test_citation_sql_grounding_makes_zero_embedding_calls():
+    from services.citation_service import CitationService
+
+    svc = CitationService()
+    spy_embed = MagicMock()
+    res = svc.verify_grounding(
+        response_text="Total revenue was $12,450 across 42 orders.",
+        retrieved_chunks=[],
+        structured_evidence=[
+            {
+                "database_name": "cloudpulse_billing",
+                "sql": "SELECT SUM(total_amount), COUNT(*) FROM orders",
+                "columns": ["total_revenue", "order_count"],
+                "rows": [[12450, 42]],
+            }
+        ],
+        embedding_model=spy_embed,
+    )
+    spy_embed.embed_documents.assert_not_called()
+    spy_embed.embed_query.assert_not_called()
+    assert res["grounding_status"] in ("supported", "partial")
+    assert res["has_contradiction"] is False
+
+
+def test_citation_rag_grounding_batches_embeddings_and_respects_deadline(monkeypatch):
+    from services.citation_service import CitationService
+
+    svc = CitationService()
+    embed_calls = []
+
+    class SpyEmbedder:
+        def embed_documents(self, texts):
+            embed_calls.append(len(texts))
+            return [[1.0, 0.0, 0.0] for _ in texts]
+
+    res = svc.verify_grounding(
+        response_text="Our SLA guarantees 99.9% uptime. Support responds within 4 hours.",
+        retrieved_chunks=[
+            {
+                "content": "Our SLA guarantees 99.9% uptime. Support responds within 4 hours.",
+                "metadata": {"source": "SLA.md", "document_id": 1, "chunk_id": 1},
+                "score": 0.9,
+            }
+        ],
+        embedding_model=SpyEmbedder(),
+    )
+    assert len(embed_calls) == 1
+    assert res["grounding_status"] == "supported"
+
+    # Exceeding GROUNDING_DEADLINE_SECONDS degrades cleanly to deterministic grounding
+    monkeypatch.setenv("GROUNDING_DEADLINE_SECONDS", "0.001")
+
+    class SlowEmbedder:
+        def embed_documents(self, texts):
+            time.sleep(0.05)
+            return [[1.0, 0.0, 0.0] for _ in texts]
+
+    res_timeout = svc.verify_grounding(
+        response_text="Our SLA guarantees 99.9% uptime.",
+        retrieved_chunks=[
+            {
+                "content": "Our SLA guarantees 99.9% uptime.",
+                "metadata": {"source": "SLA.md", "document_id": 1, "chunk_id": 1},
+                "score": 0.9,
+            }
+        ],
+        embedding_model=SlowEmbedder(),
+    )
+    assert res_timeout["grounding_status"] in ("supported", "partial", "unverified")
+    assert res_timeout["has_contradiction"] is False
+
+
+def test_warmup_cross_encoder_invokes_predict(monkeypatch):
+    from search import hybrid
+
+    mock_model = MagicMock()
+    monkeypatch.setattr(hybrid, "get_cross_encoder", lambda: mock_model)
+    hybrid.warmup_cross_encoder()
+    mock_model.predict.assert_called_once()

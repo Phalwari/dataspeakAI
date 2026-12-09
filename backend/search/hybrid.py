@@ -61,6 +61,12 @@ def get_cross_encoder():
         _cached_cross_encoder = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
     return _cached_cross_encoder
 
+
+def warmup_cross_encoder() -> None:
+    """Warm up the Cross-Encoder reranker at startup to avoid first-query latency spikes."""
+    model = get_cross_encoder()
+    model.predict([("warmup query", "warmup passage")])
+
 def get_rag_rerank_min_score() -> float:
     raw = (os.getenv("RAG_RERANK_MIN_SCORE", "-4.0") or "-4.0").strip()
     try:
