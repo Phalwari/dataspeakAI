@@ -3,7 +3,7 @@ title: "AI Credentials: extend tenant_llm_providers, default to system keys, sco
 author: Waliurehman
 date: 2026-12-09
 branch: feat/ai-credentials
-cost: { minutes: 46, tokens: 229340 }
+cost: { minutes: 48, tokens: 241278 }
 id: l-9672e62a
 scope: repo
 status: active
@@ -46,3 +46,7 @@ In the code: backend/services/llm_generation_service.py (_byok_gemini_models, _b
 - Gemini answers a wrong or revoked key with HTTP 400 and reason API_KEY_INVALID ("API key not valid"), not 401/403 like Groq and OpenRouter. Code that maps only 401/403 to "key rejected" shows users a raw "HTTP 400" for a bad Gemini key, so the error body has to be checked too. Found while adding a fake Gemini key in a real browser run.
 
 In the code: backend/routers/ai_credentials.py (_provider_error), test tests/test_ai_credentials.py::test_api_gemini_invalid_key_400_reads_as_rejected.
+- The Frontend CI job runs `npm run typecheck` (`tsc --noEmit`) before tests and build. `npm run build` (Vite) strips types without checking them, so a file can build locally and still fail CI. Run `npm run typecheck` locally before pushing frontend changes.
+- Mapping over `as const` tuple arrays with a destructured callback (`rows.map(([label, value]) => ...)`) fails tsc ("readonly ... cannot be assigned to the mutable type"). Index the row instead (`row[0]`, `row[1]`).
+
+In the code: .github/workflows/ci-cd.yml (Frontend CI steps), package.json "typecheck", src/app/components/landing/ProductScenes.tsx.
