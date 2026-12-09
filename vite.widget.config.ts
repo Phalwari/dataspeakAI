@@ -27,6 +27,6 @@ export default defineConfig({
       },
     },
     cssCodeSplit: false,
-    minify: 'esbuild',
+    minify: true,
   },
 });
