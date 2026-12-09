@@ -2939,3 +2939,104 @@ class ConnectorInstallationResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+
+# ── Phase FE-4: Dual-Channel AI Voice Support & Escalations ──────────────────
+
+class VoiceConfigUpsert(BaseModel):
+    widget_key_id: int
+    enabled: bool = False
+    web_voice_enabled: bool = True
+    twilio_enabled: bool = False
+    twilio_phone_number: Optional[str] = Field(default=None, max_length=32)
+    forwarding_phone_number: Optional[str] = Field(default=None, max_length=32)
+    greeting_text: Optional[str] = None
+    voice_name: str = Field(default="en-US-AriaNeural", max_length=64)
+
+
+class VoiceConfigResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    widget_key_id: int
+    enabled: bool
+    web_voice_enabled: bool
+    twilio_enabled: bool
+    twilio_phone_number: Optional[str] = None
+    forwarding_phone_number: Optional[str] = None
+    greeting_text: Optional[str] = None
+    voice_name: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class WidgetVoiceConfigResponse(BaseModel):
+    voice_enabled: bool
+    web_voice_enabled: bool
+    greeting_text: Optional[str] = None
+    voice_name: str = "en-US-AriaNeural"
+
+
+class VoiceCallTurnResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    session_id: int
+    role: str
+    transcript_masked: str
+    citations_json: Optional[List[Dict[str, Any]]] = None
+    tool_calls_json: Optional[List[Dict[str, Any]]] = None
+    grounding_status: Optional[str] = None
+    created_at: datetime
+
+
+class VoiceCallSessionResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    widget_key_id: Optional[int] = None
+    channel: str
+    provider_engine: str
+    external_call_sid: Optional[str] = None
+    caller_identifier_masked: Optional[str] = None
+    status: str
+    duration_seconds: int
+    summary_text: Optional[str] = None
+    started_at: datetime
+    ended_at: Optional[datetime] = None
+    turns: Optional[List[VoiceCallTurnResponse]] = None
+
+
+class SupportEscalationMessageCreate(BaseModel):
+    content: str = Field(..., min_length=1, max_length=4000)
+
+
+class SupportEscalationMessageResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    escalation_id: int
+    tenant_id: int
+    sender_role: str
+    sender_user_id: Optional[int] = None
+    content_masked: str
+    created_at: datetime
+
+
+class SupportEscalationResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    voice_session_id: Optional[int] = None
+    widget_session_id: Optional[str] = None
+    channel: str
+    status: str
+    summary_text: str
+    assigned_user_id: Optional[int] = None
+    created_at: datetime
+    resolved_at: Optional[datetime] = None
+    messages: Optional[List[SupportEscalationMessageResponse]] = None

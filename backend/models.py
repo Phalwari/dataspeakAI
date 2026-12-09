@@ -1598,3 +1598,100 @@ class ConnectorWebhookEvent(Base):
     processed_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     installation = relationship("ConnectorInstallation")
+
+
+class VoiceConfig(Base):
+    """Per-widget-key configuration for Web & Twilio AI voice support (FE-4)."""
+    __tablename__ = "voice_configs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    widget_key_id = Column(Integer, ForeignKey("widget_keys.id", ondelete="CASCADE"), nullable=False, unique=True, index=True)
+    enabled = Column(Boolean, default=False, nullable=False)
+    web_voice_enabled = Column(Boolean, default=True, nullable=False)
+    twilio_enabled = Column(Boolean, default=False, nullable=False)
+    twilio_phone_number = Column(String(32), nullable=True, index=True)
+    forwarding_phone_number = Column(String(32), nullable=True)
+    greeting_text = Column(Text, nullable=True)
+    voice_name = Column(String(64), default="en-US-AriaNeural", nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+    tenant = relationship("Tenant")
+    widget_key = relationship("WidgetKey")
+
+
+class VoiceCallSession(Base):
+    """Tenant-scoped AI voice call session across Web and Twilio channels (FE-4)."""
+    __tablename__ = "voice_call_sessions"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    widget_key_id = Column(Integer, ForeignKey("widget_keys.id", ondelete="SET NULL"), nullable=True, index=True)
+    channel = Column(String(16), nullable=False)  # web | twilio
+    provider_engine = Column(String(32), nullable=False)  # gemini_live | cascaded_zero_cost
+    external_call_sid = Column(String(128), nullable=True, index=True)
+    caller_identifier_masked = Column(String(128), nullable=True)
+    status = Column(String(32), default="active", nullable=False)  # active | completed | escalated | failed
+    duration_seconds = Column(Integer, default=0, nullable=False)
+    summary_text = Column(Text, nullable=True)
+    started_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    ended_at = Column(DateTime(timezone=True), nullable=True)
+
+    tenant = relationship("Tenant")
+    widget_key = relationship("WidgetKey")
+    turns = relationship("VoiceCallTurn", back_populates="session", cascade="all, delete-orphan")
+
+
+class VoiceCallTurn(Base):
+    """PII-masked turn transcript and grounding/tool metadata for a voice session (FE-4)."""
+    __tablename__ = "voice_call_turns"
+
+    id = Column(Integer, primary_key=True, index=True)
+    session_id = Column(Integer, ForeignKey("voice_call_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    role = Column(String(16), nullable=False)  # user | assistant | tool
+    transcript_masked = Column(Text, nullable=False)
+    citations_json = Column(JSON, nullable=True)
+    tool_calls_json = Column(JSON, nullable=True)
+    grounding_status = Column(String(32), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    session = relationship("VoiceCallSession", back_populates="turns")
+
+
+class SupportEscalation(Base):
+    """Human handoff escalation ticket from voice or widget support (FE-4)."""
+    __tablename__ = "support_escalations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    voice_session_id = Column(Integer, ForeignKey("voice_call_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
+    widget_session_id = Column(String(128), nullable=True, index=True)
+    channel = Column(String(16), nullable=False)  # web | twilio
+    status = Column(String(32), default="open", nullable=False)  # open | in_progress | resolved
+    summary_text = Column(Text, nullable=False)
+    assigned_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+    resolved_at = Column(DateTime(timezone=True), nullable=True)
+
+    tenant = relationship("Tenant")
+    voice_session = relationship("VoiceCallSession")
+    assigned_user = relationship("User")
+    messages = relationship("SupportEscalationMessage", back_populates="escalation", cascade="all, delete-orphan")
+
+
+class SupportEscalationMessage(Base):
+    """DB-backed takeover chat message for short-poll widget & dashboard inbox (FE-4)."""
+    __tablename__ = "support_escalation_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    escalation_id = Column(Integer, ForeignKey("support_escalations.id", ondelete="CASCADE"), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    sender_role = Column(String(16), nullable=False)  # agent | visitor | system
+    sender_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    content_masked = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+    escalation = relationship("SupportEscalation", back_populates="messages")
+    tenant = relationship("Tenant")
+    sender_user = relationship("User")

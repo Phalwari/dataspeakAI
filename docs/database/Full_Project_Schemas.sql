@@ -398,3 +398,72 @@ CREATE TABLE connector_webhook_events (
     processed_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
     UNIQUE (provider, external_event_id)
 );
+
+
+-- ==========================================
+-- 11. DUAL-CHANNEL AI VOICE SUPPORT & ESCALATIONS (FE-4)
+-- ==========================================
+
+CREATE TABLE voice_configs (
+    id SERIAL PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    widget_key_id INTEGER NOT NULL UNIQUE REFERENCES widget_keys(id) ON DELETE CASCADE,
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    web_voice_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    twilio_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    twilio_phone_number VARCHAR(32),
+    forwarding_phone_number VARCHAR(32),
+    greeting_text TEXT,
+    voice_name VARCHAR(64) NOT NULL DEFAULT 'en-US-AriaNeural',
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE voice_call_sessions (
+    id SERIAL PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    widget_key_id INTEGER REFERENCES widget_keys(id) ON DELETE SET NULL,
+    channel VARCHAR(16) NOT NULL,
+    provider_engine VARCHAR(32) NOT NULL,
+    external_call_sid VARCHAR(128),
+    caller_identifier_masked VARCHAR(128),
+    status VARCHAR(32) NOT NULL DEFAULT 'active',
+    duration_seconds INTEGER NOT NULL DEFAULT 0,
+    summary_text TEXT,
+    started_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ended_at TIMESTAMP WITH TIME ZONE
+);
+
+CREATE TABLE voice_call_turns (
+    id SERIAL PRIMARY KEY,
+    session_id INTEGER NOT NULL REFERENCES voice_call_sessions.id ON DELETE CASCADE,
+    role VARCHAR(16) NOT NULL,
+    transcript_masked TEXT NOT NULL,
+    citations_json JSONB,
+    tool_calls_json JSONB,
+    grounding_status VARCHAR(32),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE support_escalations (
+    id SERIAL PRIMARY KEY,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    voice_session_id INTEGER REFERENCES voice_call_sessions(id) ON DELETE SET NULL,
+    widget_session_id VARCHAR(128),
+    channel VARCHAR(16) NOT NULL,
+    status VARCHAR(32) NOT NULL DEFAULT 'open',
+    summary_text TEXT NOT NULL,
+    assigned_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    resolved_at TIMESTAMP WITH TIME ZONE
+);
+
+CREATE TABLE support_escalation_messages (
+    id SERIAL PRIMARY KEY,
+    escalation_id INTEGER NOT NULL REFERENCES support_escalations(id) ON DELETE CASCADE,
+    tenant_id INTEGER NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+    sender_role VARCHAR(16) NOT NULL,
+    sender_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    content_masked TEXT NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
