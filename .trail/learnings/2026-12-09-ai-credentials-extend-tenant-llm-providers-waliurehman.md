@@ -3,7 +3,7 @@ title: "AI Credentials: extend tenant_llm_providers, default to system keys, sco
 author: Waliurehman
 date: 2026-12-09
 branch: feat/ai-credentials
-cost: { minutes: 33, tokens: 159263 }
+cost: { minutes: 46, tokens: 229340 }
 id: l-9672e62a
 scope: repo
 status: active
@@ -43,3 +43,6 @@ In the code: backend/services/byok_service.py (SUPPORTED_PROVIDERS), backend/sch
 - In the stream path, moving to the next model is allowed only before the first token is sent; otherwise text would be repeated.
 
 In the code: backend/services/llm_generation_service.py (_byok_gemini_models, _byok_model_budget, _generate_gemini byok=True, generate_stream is_byok branch); env LLM_BYOK_MODEL_BUDGET_SECONDS (default 25); tests in tests/test_ai_credentials.py (-k "byok_gemini or system_gemini").
+- Gemini answers a wrong or revoked key with HTTP 400 and reason API_KEY_INVALID ("API key not valid"), not 401/403 like Groq and OpenRouter. Code that maps only 401/403 to "key rejected" shows users a raw "HTTP 400" for a bad Gemini key, so the error body has to be checked too. Found while adding a fake Gemini key in a real browser run.
+
+In the code: backend/routers/ai_credentials.py (_provider_error), test tests/test_ai_credentials.py::test_api_gemini_invalid_key_400_reads_as_rejected.
