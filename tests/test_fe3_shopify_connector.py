@@ -773,3 +773,33 @@ def test_shopify_lookup_order_and_product_stock(isolated_db, tmp_path, monkeypat
 
     r_oos = tools["check_product_stock"]("Nonexistent Item XYZ")
     assert r_oos.ok is False
+
+
+def test_lookup_guard_three_strike_lockout_and_audit(isolated_db):
+    from services.connectors.lookup_guard import LookupGuard
+
+    tenant = models.Tenant(name="GuardTenant")
+    isolated_db.add(tenant)
+    isolated_db.commit()
+    isolated_db.refresh(tenant)
+
+    guard = LookupGuard(max_attempts=3, lockout_seconds=900)
+    assert guard.is_locked(tenant_id=tenant.id, widget_key_id=1, client_ip="1.2.3.4", session_id="s1", order_number="#1001") is False
+
+    # Strike 1 & 2
+    assert guard.record_failure(isolated_db, tenant_id=tenant.id, widget_key_id=1, client_ip="1.2.3.4", session_id="s1", order_number="#1001") is False
+    assert guard.record_failure(isolated_db, tenant_id=tenant.id, widget_key_id=1, client_ip="1.2.3.4", session_id="s1", order_number="#1001") is False
+    # Strike 3 triggers lockout
+    assert guard.record_failure(isolated_db, tenant_id=tenant.id, widget_key_id=1, client_ip="1.2.3.4", session_id="s1", order_number="#1001") is True
+
+    # Fresh session from same IP is still locked
+    assert guard.is_locked(tenant_id=tenant.id, widget_key_id=1, client_ip="1.2.3.4", session_id="s2_fresh", order_number="#2002") is True
+    # Different IP targeting same order is still locked
+    assert guard.is_locked(tenant_id=tenant.id, widget_key_id=1, client_ip="9.9.9.9", session_id="s3", order_number="1001") is True
+
+    audits = isolated_db.query(models.AuditLog).filter(models.AuditLog.tenant_id == tenant.id).all()
+    actions = [a.action for a in audits]
+    assert "connector.lookup_failed" in actions
+    assert "connector.lookup_locked" in actions
+    for a in audits:
+        assert "1001" not in str(a.details or "")
