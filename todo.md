@@ -94,12 +94,12 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | Release FE3 — `$0` AI Voice Agent, 3-Tenant Showcase & Sign-Off / Phase FE-5 — 3-Tenant Live Demo Wiring, Expansion Eval Engine & RC Sign-Off (docs/feature_expansion_pathway.md §9); previous: Phase FE-4 (completed 12/12), Phase FE-3 (completed 11/11), Phase FE-2 (completed 7/7), Phase FE-1 (completed 8/8), Phase FE-0 (completed 5/5) |
-| Planning status | **Ready for mapping** — Phase FE-4 completed & verified (12/12) onto Alembic head `027_voice_sessions_and_escalations`. Ready to map Phase FE-5. |
+| Planning status | **Ready for implementation** — Phase FE-5 mapped (6 tasks: Sprint FE-5.1-A 0/3, Sprint FE-5.1-B 0/3) onto Alembic head `027_voice_sessions_and_escalations`. Phase FE-4 completed & verified (12/12). |
 | Baseline revision / working directory | `catch_up_main_trail` (FE-4 completed; Alembic head `027_voice_sessions_and_escalations`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | Map Phase FE-5 (`FE-5.1-A-T01..T03`, `FE-5.1-B-T01..T03`) |
-| Last update | 2026-12-09 — Phase FE-4 completed (12/12) onto Alembic head `027_voice_sessions_and_escalations`. |
+| First ready task | `FE-5.1-A-T01` — Extend 3-tenant rich seeder with Shopify, `VoiceConfig` & sample expansion rows |
+| Last update | 2026-12-09 — Phase FE-4 completed (12/12) and Phase FE-5 mapped (6 tasks) onto Alembic head `027_voice_sessions_and_escalations`. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
@@ -164,6 +164,57 @@ Insert the selected phase's actual milestone, sprint, and task blocks here, befo
 - Progress summary: `Milestone FE-4.1`: `8/8` (`Sprint FE-4.1-A`: `4/4`; `Sprint FE-4.1-B`: `4/4`); `Milestone FE-4.2`: `4/4` (`Sprint FE-4.2-A`: `4/4`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
 - Exit criteria (MET): single Alembic head `027_voice_sessions_and_escalations` (`upgrade -> downgrade -1 -> upgrade` clean on SQLite); Python 3.14-safe `numpy` G.711 μ-law ↔ PCM16 codec & resampling; `GeminiLiveVoiceProvider` + `CascadedZeroCostVoiceProvider` with 429 failover, BYOK fail-closed, and `strict_privacy_mode=True` blocking free-tier Gemini Live; `VoiceSessionOrchestrator` `<= 250ms` barge-in cancellation, `WidgetKeyDocument` allowlist, Shopify tools, `mask_pii_text`, `KnowledgeGap(source_channel="voice")`, and `TenantQuotaOverride.monthly_voice_minutes_limit` + `UsageLedgerEntry(feature="voice_call")`; unified Web/Twilio router (`X-Twilio-Signature` fail-closed + `<Connect action>` `<Dial>`); DB-backed short-poll takeover in `VoiceCallModal.tsx` & `VoiceSupportPage.tsx`; `tests/test_fe4_voice_agent.py` `17/17`; `npm run typecheck`, `npm test` (`119/119`), `npm run build`, `npm run build:widget` pass.
 <!-- phase-fe4-plan:end -->
+
+<!-- phase-fe5-plan:start -->
+### Phase FE-5 — 3-Tenant Live Demo Wiring, Expansion Eval Engine & RC Sign-Off (READY FOR IMPLEMENTATION — 0/6)
+- Release: `FE3` — `$0` AI Voice Agent, 3-Tenant Showcase & Sign-Off
+- Source: [Feature Expansion Pathway — Section 9](docs/feature_expansion_pathway.md#9-release-fe3--phase-fe-5--3-tenant-live-demo-wiring-expansion-eval-engine--rc-sign-off) (`FE-5.1-A`, `FE-5.1-B`); gaps `FE-I14`.
+- Outcome: All 3 enterprise demo websites (`CloudPulse`, `NorthStar`, `MedVista`) and `seed_enterprise_tenants.py` showcase the new capabilities end-to-end, and a blocking `$0` expansion eval suite (`run_expansion_evals.py`) verifies every Section 10 gate for formal Release Candidate sign-off.
+- Baseline: `catch_up_main_trail` (FE-4 completed; Alembic head `027_voice_sessions_and_escalations`).
+- Progress summary: `Milestone FE-5.1`: `0/6` (`Sprint FE-5.1-A`: `0/3`; `Sprint FE-5.1-B`: `0/3`).
+- First ready task: `FE-5.1-A-T01`.
+
+#### Milestone FE-5.1 — Demo Showcase Integration & Automated Expansion Sign-Off
+
+##### Sprint FE-5.1-A — 3-Tenant Rich Seeder & `demo-sites/` Wiring (Owner: Backend/Data & Frontend; Depends on: `FE-1.1-B`, `FE-2.1-B`, `FE-3.1-C`, `FE-4.2-A` — all archived)
+
+- [ ] **FE-5.1-A-T01 — Extend `seed_enterprise_tenants.py` (`--profile rich` & `--mode local`)** · `P1` / `Ready`
+  - Owner: unclaimed. Depends on: `FE-1.1-B`, `FE-2.1-B`, `FE-3.1-C`, `FE-4.2-A` (all archived). Blocks: `FE-5.1-A-T02`, `FE-5.1-A-T03`, `FE-5.1-B`.
+  - Target files: `backend/scripts/seed_enterprise_tenants.py`, `backend/scripts/ce_demo_data/` (as needed).
+  - Steps: Provision `NorthStar` deterministic Shopify SQLite warehouse (`allow_connector_tools=True`), configure `VoiceConfig` on all 3 widgets, and seed sample `KnowledgeGap`, `VoiceCallSession`, `SupportEscalation`, and `PlatformAuditLog` rows.
+  - Acceptance: `python backend/scripts/seed_enterprise_tenants.py --mode local --profile rich --reset` seeds all 3 tenants cleanly and idempotently.
+  - Verification: `python backend/scripts/seed_enterprise_tenants.py --mode local --profile rich --reset`.
+
+- [ ] **FE-5.1-A-T02 — Update `demo-sites/` UI & `DemoGuideDrawer.tsx` (`Alt+D`)** · `P1` / `Blocked` (on `FE-5.1-A-T01`)
+  - Target files: `demo-sites/cloudpulse/src/App.tsx`, `demo-sites/northstar/src/App.tsx`, `demo-sites/medvista/src/App.tsx`, `demo-sites/{cloudpulse,northstar,medvista}/src/components/DemoGuideDrawer.tsx`.
+  - Steps: Add `"Call Support"` voice test scripts, `NorthStar` live order-lookup prompts, and `MedVista` strict-privacy voice notes to each demo site and its `Alt+D` guide drawer.
+  - Acceptance: all 3 `demo-sites/` build with `0` errors.
+  - Verification: `npm --prefix demo-sites/cloudpulse run build`, `npm --prefix demo-sites/northstar run build`, `npm --prefix demo-sites/medvista run build`.
+
+- [ ] **FE-5.1-A-T03 — Update demo & zero-cost seeding runbooks** · `P2` / `Blocked` (on `FE-5.1-A-T01`)
+  - Target files: `docs/setup/DEMO_TENANT_WEBSITES.md`, `docs/setup/PROD_DEMO_SEEDING_ZERO_COST.md`.
+  - Steps: Document Twilio `dev-phone`, Shopify Partner Dev Store, and Superadmin Console demo runbooks.
+  - Acceptance: runbooks reflect `FE-1`–`FE-4` env vars, seed commands, and verification steps accurately.
+
+##### Sprint FE-5.1-B — `$0` Expansion Eval Gate & Multi-Tenant RC Sign-Off (Owner: QA & Release Integrator; Depends on: `FE-5.1-A`)
+
+- [ ] **FE-5.1-B-T01 — Author `fe_benchmark_v1.json` & `run_expansion_evals.py --tier ci-offline`** · `P0` / `Blocked` (on `FE-5.1-A-T01`)
+  - Target files: `tests/fixtures/fe_benchmark_v1.json` (new), `backend/scripts/run_expansion_evals.py` (new).
+  - Steps: Author 40+ golden expansion cases covering Superadmin RBAC/kill-switch, Knowledge Gap closed-loop, Shopify GraphQL/webhook/3-strike order lookup, and Web/Twilio `μ-law` barge-in + `strict_privacy_mode` voice routing, and implement deterministic `$0` runner verifying every Section 10 gate.
+  - Acceptance: `python backend/scripts/run_expansion_evals.py --tier ci-offline` passes with `gate_failures: []`.
+  - Verification: `python backend/scripts/run_expansion_evals.py --tier ci-offline`.
+
+- [ ] **FE-5.1-B-T02 — Wire `run_expansion_evals.py` into CI & add 3-tenant concurrency stress tests** · `P1` / `Blocked` (on `FE-5.1-B-T01`)
+  - Target files: `.github/workflows/ci-cd.yml`, `tests/test_fe5_expansion_e2e.py` (new).
+  - Steps: Wire `run_expansion_evals.py --tier ci-offline` into `.github/workflows/ci-cd.yml` alongside `run_core_evals.py --tier ci-offline`, and implement concurrent 3-tenant isolation stress tests across Superadmin, Knowledge Gaps, Shopify, and Voice.
+  - Acceptance: CI workflow updated and `python -m pytest tests/test_fe5_expansion_e2e.py -q` passes with `0` cross-tenant bleed.
+  - Verification: `python -m pytest tests/test_fe5_expansion_e2e.py -q`.
+
+- [ ] **FE-5.1-B-T03 — Execute full repo verification & publish `docs/reports/fe_expansion_signoff.md`** · `P0` / `Blocked` (on `FE-5.1-A-T02`, `FE-5.1-A-T03`, `FE-5.1-B-T02`)
+  - Target files: `docs/reports/fe_expansion_signoff.md` (new), `AGENTS.md`, `CHANGELOG.md`, `todo.md`.
+  - Steps: Run `alembic heads`, `run_core_evals.py --tier ci-offline`, `run_expansion_evals.py --tier ci-offline`, `pytest tests/test_fe*.py -q`, `npm run typecheck`, `npm test`, `npm run build`, `npm run build:widget`, and `trail.cmd check`; publish `docs/reports/fe_expansion_signoff.md`.
+  - Acceptance: every Section 10 gate is met (`gate_failures: []`) and all builds/tests pass.
+<!-- phase-fe5-plan:end -->
 
 <!-- hotfix-v112-plan:start -->
 ### Hotfix v1.1.2 — Frontend RBAC `currentUser` Hydration (COMPLETED & VERIFIED — 1/1)
