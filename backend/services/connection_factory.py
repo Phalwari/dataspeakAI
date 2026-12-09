@@ -44,7 +44,53 @@ class DatabaseConnectionFactory:
         return os.getenv("ALLOW_PRIVATE_DB_HOSTS", "").strip().lower() in ("true", "1", "yes")
 
     @classmethod
-    def validate_host_ssrf(cls, host: str, port: Optional[int] = None) -> str:
+    def is_allowed_internal_db_target(
+        cls,
+        host: Optional[str],
+        port: Optional[int],
+        database: Optional[str],
+    ) -> bool:
+        """Return True iff (host, port, database) exactly matches ALLOWED_INTERNAL_DB_TARGETS."""
+        raw = os.getenv("ALLOWED_INTERNAL_DB_TARGETS", "").strip()
+        if not raw or not host or not database:
+            return False
+        host_norm = host.strip().lower()
+        # Never allow raw IP literals (prevents accidental IMDS 169.254.169.254 or 127.0.0.1 allowlisting)
+        try:
+            ipaddress.ip_address(host_norm.strip("[]"))
+            return False
+        except ValueError:
+            pass
+        port_norm = int(port or 5432)
+        db_norm = database.strip()
+        for entry in raw.split(","):
+            item = entry.strip()
+            if not item or "/" not in item:
+                continue
+            host_port, target_db = item.split("/", 1)
+            if ":" in host_port:
+                target_host, port_str = host_port.rsplit(":", 1)
+                try:
+                    target_port = int(port_str.strip())
+                except ValueError:
+                    continue
+            else:
+                target_host, target_port = host_port, 5432
+            if (
+                host_norm == target_host.strip().lower()
+                and port_norm == target_port
+                and db_norm == target_db.strip()
+            ):
+                return True
+        return False
+
+    @classmethod
+    def validate_host_ssrf(
+        cls,
+        host: str,
+        port: Optional[int] = None,
+        database: Optional[str] = None,
+    ) -> str:
         """Resolves target host and asserts it does not route to private/loopback/link-local addresses.
         
         Raises SSRFSecurityViolation if resolution hits blocked IP ranges.
@@ -85,16 +131,17 @@ class DatabaseConnectionFactory:
             resolved_ips.add(ip_str)
         
         allow_private = cls.allow_private_networks()
+        allowed_internal = cls.is_allowed_internal_db_target(host_clean, port_num, database)
         for ip_str in resolved_ips:
             ip = ipaddress.ip_address(ip_str)
             if not allow_private:
                 if (
                     ip.is_loopback
-                    or ip.is_private
                     or ip.is_link_local
                     or ip.is_multicast
                     or ip.is_reserved
                     or ip.is_unspecified
+                    or (ip.is_private and not allowed_internal)
                 ):
                     logger.warning("SSRF violation blocked for a database host")
                     raise SSRFSecurityViolation(
@@ -174,16 +221,18 @@ class DatabaseConnectionFactory:
             if any(key.lower() in {"unix_socket", "socket", "socket_path"} for key in query):
                 raise SSRFSecurityViolation("Unix socket database connections are not permitted.")
 
-            hosts = []
             if url_obj.host:
-                hosts.append(url_obj.host)
+                if str(url_obj.host).startswith(("/", "\\\\")):
+                    raise SSRFSecurityViolation("Unix socket database connections are not permitted.")
+                cls.validate_host_ssrf(str(url_obj.host), url_obj.port, database=url_obj.database)
+            override_hosts = []
             for key in ("host", "hostaddr"):
                 query_host = query.get(key)
                 if query_host:
-                    hosts.extend(query_host if isinstance(query_host, (tuple, list)) else [query_host])
-            if not hosts:
+                    override_hosts.extend(query_host if isinstance(query_host, (tuple, list)) else [query_host])
+            if not url_obj.host and not override_hosts:
                 raise ValueError("A network database host is required.")
-            for target_host in hosts:
+            for target_host in override_hosts:
                 if str(target_host).startswith(("/", "\\\\")):
                     raise SSRFSecurityViolation("Unix socket database connections are not permitted.")
                 cls.validate_host_ssrf(str(target_host), url_obj.port)
@@ -266,7 +315,7 @@ class DatabaseConnectionFactory:
             )
         
         # Network dialects: validate host SSRF
-        validated_host = cls.validate_host_ssrf(host, port)
+        validated_host = cls.validate_host_ssrf(host, port, database=database)
         
         driver_map = {
             "postgresql": "postgresql+psycopg2",
