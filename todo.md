@@ -93,13 +93,13 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release FE1 — Platform Governance & Self-Improving Support / Phase FE-2 — Knowledge Gap & Self-Improving Support Loop (docs/feature_expansion_pathway.md §6); Phase FE-3 — Pluggable BaseConnector & Shopify Integration (docs/feature_expansion_pathway.md §7) mapped; Phase FE-2 completed 7/7; previous: Phase FE-1 (completed 8/8), Phase FE-0 (completed 5/5) |
+| Selected release / phase | Release FE2 — Pluggable Connector Engine & Shopify BI + Support / Phase FE-3 — Pluggable BaseConnector & Shopify Integration (docs/feature_expansion_pathway.md §7); previous: Phase FE-2 (completed 7/7), Phase FE-1 (completed 8/8), Phase FE-0 (completed 5/5), AI Credentials BYOK port (completed 4/4, PR #78) |
 | Planning status | **Ready for implementation** — Phase FE-3 mapped (11 tasks: Sprint FE-3.1-A 0/4, Sprint FE-3.1-B 0/4, Sprint FE-3.1-C 0/3) and checked against current code. Phase FE-2 completed & verified (7/7). Phase FE-1 completed & verified (8/8). |
-| Baseline revision / working directory | `main` @ `37cb8bc` (FE-0 merged via PR #71); FE-1 on branch `feat/fe1` (Alembic head `024_platform_governance_and_knowledge_gaps`, unchanged) |
+| Baseline revision / working directory | `main` @ `8ee7388` (FE-0..FE-2 + PR #78 AI Credentials + PR #77 npm deps merged; Alembic head `025_llm_key_modes_and_usage`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `FE-3.1-A-T01` — Migration `025` + ORM models |
-| Last update | 2026-12-09 — Phase `FE-2` implemented and verified (7/7, archived); Phase `FE-3` mapped. |
+| First ready task | `FE-3.1-A-T01` — Migration `026` + ORM models |
+| Last update | 2026-12-09 — Synced with main @ 8ee7388 and aligned FE-3/FE-4 migration numbers onto Alembic head 025_llm_key_modes_and_usage. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
@@ -152,26 +152,26 @@ Insert the selected phase's actual milestone, sprint, and task blocks here, befo
 - Release: `FE2` — Pluggable Connector Engine & Shopify BI + Support
 - Source: [Feature Expansion Pathway — Section 7](docs/feature_expansion_pathway.md#7-release-fe2--phase-fe-3--pluggable-baseconnector--shopify-integration-bi-sync--live-support-tools) (`FE-3.1-A`, `FE-3.1-B`, `FE-3.1-C`); gaps `FE-I07`, `FE-I08`, `FE-I09`; scorecard rows "Shopify `ECOMMERCE_TEMPLATE` Parity", "Webhook Security & Replay Protection", "Order Lookup Anti-Enumeration" (pathway §10).
 - Outcome: a reusable `BaseConnector` adapter powers a Shopify connector (OAuth 2.0 or `shpat_...` custom-app token, plus a deterministic offline NorthStar fixture) that syncs customers, orders, products, variants, inventory and refunds into a physically isolated per-tenant SQLite warehouse registered as a normal `DatabaseConnection` (ERD, NL-to-SQL, `ECOMMERCE_TEMPLATE` KPIs), kept fresh by replay-safe HMAC webhooks, and exposes dual-factor `lookup_order` + `check_product_stock` support tools to the text widget.
-- Baseline: branch from `main` after FE-1 and FE-2 merge. Alembic head `024_platform_governance_and_knowledge_gaps`; this phase adds `025_pluggable_connectors_and_shopify` (keep the full revision id — see learnings on Alembic `version_num` width).
+- Baseline: branch from `main` @ `8ee7388` (after FE-1, FE-2, and PR #78 AI Credentials merged). Alembic head `025_llm_key_modes_and_usage`; this phase adds `026_pluggable_connectors_and_shopify` (keep the full revision id — see learnings on Alembic `version_num` width).
 - Phase gate (release `FE2`): **100%** bad-HMAC webhooks rejected (`401`) and **100%** duplicate `X-Shopify-Webhook-Id` deliveries idempotent; **0%** order data returned without a matching verifier, and lockout after 3 failed attempts; **100%** `ECOMMERCE_TEMPLATE` KPI parity (`Total Revenue`, `Total Orders`, `AOV`, `Active Customers`) on the NorthStar fixture warehouse.
 - Feature flag: `CONNECTORS_SHOPIFY_ENABLED` (default `true`; does not exist yet — add to `backend/.env.example` in `FE-3.1-B-T01`). Off = no new installs, syncs or webhook processing; existing warehouses stay readable as SQLite connections.
 - Verified facts and corrections to the pathway text (2026-12-09 code check):
   - **The LLM gateway has no tool/function-calling support** (`backend/services/llm_generation_service.py` exposes text `generate_sync`/`generate_stream` only) and the widget has no tool branch. `FE-3.1-C-T03` therefore uses a **deterministic** order/stock intent detector + regex parameter extraction (order number, email, phone-last-4) that calls the tools directly, then lets the LLM phrase only the masked tool result. Native tool calling is out of scope for FE-3.
   - Widget sessions are stateless HMAC tokens and a visitor can mint a new one with `POST /api/widget/session`, so a per-session 3-strike lock alone is bypassable. The lockout must also count failures per `(widget_key_id, client IP)` and per `order_number`, in Redis when `REDIS_URL` is set with an in-memory fallback (same pattern as `backend/services/widget_rate_limiter.py`).
   - Existing pieces to reuse: `ECOMMERCE_TEMPLATE` (`backend/services/domain_templates.py:71`, KPIs at :138 / :156 / :165); `encrypt_secret` / `decrypt_secret` (`backend/services/crypto_service.py:61` / :76); `DatabaseConnectionFactory.validate_sqlite_path()` with root `data/sqlite_dbs` (`backend/services/connection_factory.py:25`, :107); storage `put_bytes` / `get_bytes` on both local and S3 adapters (`backend/services/storage.py`); `sync_schema_catalog()` (`backend/services/erd_service.py:623`); `profile_database_schema()` and `is_pii_column_name()` (`backend/services/schema_profiler.py:137`, :413); `ApprovedJoin` (`backend/models.py:1194`, list-valued `source_columns`/`target_columns`); `ColumnMetadata.is_pii` (`backend/models.py:226`); `assert_tenant_active()` (`backend/dependencies.py:32`); `assert_database_capacity()` (FE-1) must guard warehouse registration.
-  - `WidgetKey` has no `allow_connector_tools` column yet (added by migration `025`). No Shopify code exists in `backend/` today.
+  - `WidgetKey` has no `allow_connector_tools` column yet (added by migration `026`). No Shopify code exists in `backend/` today.
   - Shopify webhook HMAC is signed with the app's client secret (OAuth apps) or the custom app's webhook signing secret: store the per-installation verification secret encrypted on `connector_installations`, never in plaintext env per tenant.
 - Progress summary: `Milestone FE-3.1`: `0/11` (`Sprint FE-3.1-A`: `0/4`; `Sprint FE-3.1-B`: `0/4`; `Sprint FE-3.1-C`: `0/3`).
 - First ready task: `FE-3.1-A-T01`.
 
 #### Milestone FE-3.1 — Connector Adapter Engine & Shopify Warehouse
 
-##### Sprint FE-3.1-A — `BaseConnector` Contract, Migration `025` & Sandboxed SQLite Warehouse (Owner: Backend/Data; Depends on: `FE-0.1-A` — archived)
+##### Sprint FE-3.1-A — `BaseConnector` Contract, Migration `026` & Sandboxed SQLite Warehouse (Owner: Backend/Data; Depends on: `FE-0.1-A` — archived)
 
-- [ ] **FE-3.1-A-T01 — Migration `025` + ORM models** · `P1` / `Ready`
+- [ ] **FE-3.1-A-T01 — Migration `026` + ORM models** · `P1` / `Ready`
   - Owner: unclaimed. Depends on: `FE-0.1-A` (archived). Blocks: every other FE-3 task.
-  - Target files: `backend/migrations/versions/025_pluggable_connectors_and_shopify.py` (new), `backend/models.py`, `docs/database/Full_Project_Schemas.sql`.
-  - Steps: (1) `revision="025_pluggable_connectors_and_shopify"`, `down_revision="024_platform_governance_and_knowledge_gaps"`; (2) guard every create/add with `sa.inspect(bind)` (`has_table` / column check); (3) create `connector_installations` (`tenant_id` FK cascade, `provider`, `external_account_id`, `encrypted_credentials`, `encrypted_webhook_secret`, `status`, `database_connection_id` FK set-null, `cursor_json`, `last_sync_at`, `created_at`; unique `(tenant_id, provider, external_account_id)`), `connector_sync_runs`, `connector_webhook_events` (unique `(provider, external_event_id)`); (4) add `widget_keys.allow_connector_tools` (`Boolean`, `server_default=false`); (5) matching ORM models.
+  - Target files: `backend/migrations/versions/026_pluggable_connectors_and_shopify.py` (new), `backend/models.py`, `docs/database/Full_Project_Schemas.sql`.
+  - Steps: (1) `revision="026_pluggable_connectors_and_shopify"`, `down_revision="025_llm_key_modes_and_usage"`; (2) guard every create/add with `sa.inspect(bind)` (`has_table` / column check); (3) create `connector_installations` (`tenant_id` FK cascade, `provider`, `external_account_id`, `encrypted_credentials`, `encrypted_webhook_secret`, `status`, `database_connection_id` FK set-null, `cursor_json`, `last_sync_at`, `created_at`; unique `(tenant_id, provider, external_account_id)`), `connector_sync_runs`, `connector_webhook_events` (unique `(provider, external_event_id)`); (4) add `widget_keys.allow_connector_tools` (`Boolean`, `server_default=false`); (5) matching ORM models.
   - Acceptance: single head; `upgrade → downgrade -1 → upgrade` clean on SQLite; ORM and migration columns match.
   - Verification: `python -m alembic -c backend/alembic.ini heads`; `python -m pytest tests/test_fe3_shopify_connector.py -k migration -q`.
 
@@ -229,7 +229,7 @@ Insert the selected phase's actual milestone, sprint, and task blocks here, befo
   - Steps: when `WidgetKey.allow_connector_tools` is true and the tenant has an active Shopify installation, a deterministic intent detector routes order-status / stock questions to the tools before RAG (extracting order number, email, phone-last-4 by regex; asking for the missing verifier otherwise); the LLM only rephrases the masked tool result; tool turns are recorded in the engine trace; default `False`; toggle + explanation in `ChatbotWidgetPage.tsx`.
   - Acceptance: tools off → behaviour unchanged; tools on → verified lookup answers with status/ETA/tracking only; unverified attempts never reveal whether an order exists; 3 failures lock.
 
-- Exit criteria: all 11 tasks archived; single Alembic head `025_pluggable_connectors_and_shopify`; `tests/test_fe3_shopify_connector.py` green with no network access; phase gate rows met; `npm test` + `npm run build` pass; AGENTS.md gains an FE-3 contract section; `trail check` clean or explained.
+- Exit criteria: all 11 tasks archived; single Alembic head `026_pluggable_connectors_and_shopify`; `tests/test_fe3_shopify_connector.py` green with no network access; phase gate rows met; `npm test` + `npm run build` pass; AGENTS.md gains an FE-3 contract section; `trail check` clean or explained.
 <!-- phase-fe3-plan:end -->
 
 <!-- hotfix-v112-plan:start -->
