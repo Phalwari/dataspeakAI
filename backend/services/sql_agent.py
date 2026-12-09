@@ -10,6 +10,7 @@ Iterative agentic execution loop (MAX_CORRECTION_ATTEMPTS = 3):
 """
 
 import re
+import time
 import logging
 from typing import Dict, Any, List, Set, Tuple, Optional
 from sqlalchemy.orm import Session
@@ -483,7 +484,18 @@ class SQLAgent:
                 sorted_tables = sorted(list(known_tables))
                 return False, f"Table '{raw_name}' does not exist in the database schema. Available tables: {sorted_tables}"
 
-        # 2. Validate qualified column identifiers (e.g., users.email)
+        select_aliases: Set[str] = {
+            a.alias.lower().strip() for a in parsed.find_all(exp.Alias) if a.alias
+        }
+        physical_tables: List[str] = [
+            t.name.lower().strip().split(".")[-1]
+            for t in parsed.find_all(exp.Table)
+            if t.name
+            and t.name.lower().strip() not in ctes
+            and not t.name.lower().strip().startswith("safe_limit_wrapper")
+        ]
+
+        # 2. Validate qualified column identifiers (e.g., users.email) and single-table unqualified columns
         for col in parsed.find_all(exp.Column):
             col_name = col.name.lower().strip()
             tbl_qualifier = col.table.lower().strip() if col.table else None
@@ -502,6 +514,12 @@ class SQLAgent:
                     if valid_cols and col_name not in valid_cols:
                         sorted_cols = sorted(list(valid_cols))
                         return False, f"Column '{col_name}' does not exist on table '{resolved_table}'. Available columns: {sorted_cols}"
+            elif not ctes and len(physical_tables) == 1 and col_name not in select_aliases:
+                only_table = physical_tables[0]
+                valid_cols = known_schema.get(only_table)
+                if valid_cols and col_name not in valid_cols:
+                    sorted_cols = sorted(list(valid_cols))
+                    return False, f"Column '{col_name}' does not exist on table '{only_table}'. Available columns: {sorted_cols}"
 
         return True, None
 
@@ -611,6 +629,7 @@ class SQLAgent:
         allowed_tables: Optional[List[str]] = None,
         conversation_history: Optional[str] = None,
         structured_context_text: Optional[str] = None,
+        deadline_ts: Optional[float] = None,
     ) -> Dict[str, Any]:
         """
         Runs the self-correcting agent execution loop.
@@ -693,8 +712,14 @@ class SQLAgent:
         last_explanation = ""
         last_error = None
         any_lint_rewritten = False
+        effective_deadline = deadline_ts if deadline_ts is not None else (time.monotonic() + 18.0)
+        attempts_run = 0
 
         for attempt in range(1, self.max_attempts + 1):
+            if attempt > 1 and (effective_deadline - time.monotonic()) < 1.5:
+                last_error = last_error or "SQL generation deadline budget exhausted."
+                break
+            attempts_run = attempt
             if feedback_history:
                 correction_prompt = (
                     f"{base_prompt}\n\n"
@@ -710,7 +735,8 @@ class SQLAgent:
                     prompt=correction_prompt,
                     tenant_id=t_id,
                     purpose="nl_to_sql",
-                    temperature=0.1 if attempt == 1 else 0.2
+                    temperature=0.1 if attempt == 1 else 0.2,
+                    deadline=effective_deadline,
                 )
             except Exception as llm_err:
                 logger.error(f"[SQLAgent] LLM generation error on attempt {attempt}: {llm_err}")
@@ -797,15 +823,16 @@ class SQLAgent:
                 candidate_sql = linted_sql
                 any_lint_rewritten = True
 
-            # 3. SAVEPOINT Rollback Dry-Run
-            dry_run_ok, dry_err = self.execute_dry_run_rollback(db_conn, candidate_sql, allowed_tables=allowed_tables)
-            if not dry_run_ok:
-                logger.info(f"[SQLAgent] SAVEPOINT dry-run failed on attempt {attempt}: {dry_err}")
-                last_error = dry_err
-                feedback_history.append(
-                    f"[Attempt {attempt} Engine Error]: {dry_err}\nAttempted SQL was: {candidate_sql}"
-                )
-                continue
+            # 3. SAVEPOINT Rollback Dry-Run (skip on attempt 1 when clean AST SELECT/WITH passed)
+            if attempt > 1:
+                dry_run_ok, dry_err = self.execute_dry_run_rollback(db_conn, candidate_sql, allowed_tables=allowed_tables)
+                if not dry_run_ok:
+                    logger.info(f"[SQLAgent] SAVEPOINT dry-run failed on attempt {attempt}: {dry_err}")
+                    last_error = dry_err
+                    feedback_history.append(
+                        f"[Attempt {attempt} Engine Error]: {dry_err}\nAttempted SQL was: {candidate_sql}"
+                    )
+                    continue
 
             # If all checks pass, return success!
             logger.info(f"[SQLAgent] Succeeded on attempt {attempt} (corrections: {attempt > 1})")
@@ -820,12 +847,13 @@ class SQLAgent:
             }
 
         # If all attempts exhausted, return honest abstention (never execute SELECT * LIMIT 10)
-        logger.warning(f"[SQLAgent] Failed after {self.max_attempts} attempts. Last error: {last_error}")
+        used_attempts = attempts_run or self.max_attempts
+        logger.warning(f"[SQLAgent] Failed after {used_attempts} attempts. Last error: {last_error}")
 
         tables = re.findall(r'Table:\s*(\w+)', schema_ctx)
         table_hint = f" Available tables include: {', '.join(tables[:6])}." if tables else ""
         abstention_msg = (
-            f"I could not generate a verified SQL query after {self.max_attempts} attempts "
+            f"I could not generate a verified SQL query after {used_attempts} attempts "
             f"({last_error or 'query validation failed'}).{table_hint} "
             "Please clarify the metric, table, or filter values you want to query."
         )
@@ -834,8 +862,8 @@ class SQLAgent:
             "sql": "",
             "explanation": abstention_msg,
             "schema_context": schema_ctx,
-            "attempts": self.max_attempts,
-            "corrections_made": self.max_attempts > 1,
+            "attempts": used_attempts,
+            "corrections_made": used_attempts > 1,
             "status": "failed",
             "error": last_error or "Max correction attempts exceeded."
         }

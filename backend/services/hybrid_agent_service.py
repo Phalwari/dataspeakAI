@@ -396,6 +396,7 @@ class HybridAgentOrchestrator:
         sql_results: List[Dict[str, Any]],
         structured_evidence_chunks: List[Dict[str, Any]],
         authorized_db_ids: Optional[set] = None,
+        deadline_ts: Optional[float] = None,
     ) -> Tuple[str, str, Optional[str], Optional[int], Optional[Dict[str, Any]]]:
         from services.sql_engine import generate_sql_from_nl, execute_sql_with_zero_row_repair
         from services.mongo_query import execute_mongo_query
@@ -420,6 +421,7 @@ class HybridAgentOrchestrator:
             allowed_tables=allowed_tables,
             conversation_history=history_text,
             structured_context_text=structured_context_text,
+            deadline_ts=deadline_ts,
         )
         gen_sql = (nl_res or {}).get("sql") or ""
         if not gen_sql:
@@ -427,9 +429,12 @@ class HybridAgentOrchestrator:
             msg = f"Could not generate query for {db_conn.name}: {err_msg}"
             return msg, msg, None, 0, None
 
+        remaining_timeout = 10.0
+        if deadline_ts is not None:
+            remaining_timeout = max(1.5, min(12.0, deadline_ts - time.monotonic()))
         is_mongo = str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb"
         if is_mongo:
-            exec_res = execute_mongo_query(db_conn, gen_sql, max_rows=100, timeout_ceiling=10.0)
+            exec_res = execute_mongo_query(db_conn, gen_sql, max_rows=100, timeout_ceiling=min(10.0, remaining_timeout))
         else:
             exec_res, nl_res = execute_sql_with_zero_row_repair(
                 db_conn,
@@ -438,7 +443,7 @@ class HybridAgentOrchestrator:
                 db_session=db,
                 allowed_tables=allowed_tables,
                 max_rows=100,
-                timeout_ceiling=12.0,
+                timeout_ceiling=remaining_timeout,
             )
             gen_sql = (nl_res or {}).get("sql") or gen_sql
 
@@ -650,11 +655,12 @@ class HybridAgentOrchestrator:
         on_step: Optional[Callable[[Dict[str, Any]], None]] = None,
         budget_guard: Optional[Callable[[], bool]] = None,
         cancel_event: Optional[threading.Event] = None,
+        deadline_ts: Optional[float] = None,
     ) -> HybridAgentResult:
         from services.llm_generation_service import llm_gateway
         from routers.chat import build_grounded_rag_context
 
-        deadline_ts = time.monotonic() + self.deadline_seconds
+        deadline_ts = deadline_ts if deadline_ts is not None else (time.monotonic() + self.deadline_seconds)
         steps: List[HybridAgentStep] = []
         retrieved_chunks: List[Dict[str, Any]] = []
         seen_chunk_keys: set = set()
@@ -858,6 +864,7 @@ class HybridAgentOrchestrator:
                         sql_results,
                         structured_evidence_chunks,
                         authorized_db_ids=authorized_db_ids,
+                        deadline_ts=deadline_ts,
                     )
                     if sql_entry is not None:
                         last_sql_response = sql_entry

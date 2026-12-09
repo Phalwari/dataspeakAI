@@ -530,6 +530,7 @@ def generate_sql_from_nl(
     allowed_tables: Optional[List[str]] = None,
     conversation_history: Optional[str] = None,
     structured_context_text: Optional[str] = None,
+    deadline_ts: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Uses SQLAgent (with AST schema validation, SAVEPOINT rollback dry-runs,
@@ -557,6 +558,7 @@ def generate_sql_from_nl(
             allowed_tables=allowed_tables,
             conversation_history=conversation_history,
             structured_context_text=structured_context_text,
+            deadline_ts=deadline_ts,
         )
     except Exception as agent_err:
         logger.error("SQLAgent failed; returning honest abstention (%s)", type(agent_err).__name__)
