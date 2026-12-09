@@ -98,3 +98,17 @@ Press `Alt+D` (or click the bottom-left **Demo Guide** pill) on any site to copy
 3. **MedVista Clinical Group (`pk_live_medvista`):**
    - Ask about Boston Central & Cambridge clinic hours (`Mon–Fri, 8:00 AM–6:00 PM`) and 24-hour fee-free rescheduling → shows safe public RAG responses.
    - Ask for total patients/denied claims or patient SSNs/DOBs → demonstrates `allow_sql=False` and strict HIPAA PHI isolation on public web widgets.
+
+---
+
+## 6. Expansion Showcase (`FE-1`–`FE-4`: Superadmin, Shopify, Knowledge Gaps & `$0` Voice)
+
+1. **Superadmin Console (`admin@dataspeak.ai` → `/admin`):**
+   - Inspect live `/api/admin/llm-telemetry`, per-tenant `UsageLedgerEntry` costs, `PlatformAuditLog`, and suspend/reactivate kill-switches (`403 TENANT_SUSPENDED`).
+2. **NorthStar Shopify Tools (`pk_live_northstar`):**
+   - `seed_enterprise_tenants.py --profile rich` provisions NorthStar's isolated Shopify SQLite warehouse (`./data/sqlite_dbs/shopify_t{id}_{conn}.db`) and sets `allow_connector_tools=True`.
+   - Test in chat or `"Call Support"`: `"Check order #1001 for alice@northstar.example"` (dual-factor `lookup_order`, 3-strike lockout) and `"Is Trail Backpack in stock?"`.
+3. **Browser `"Call Support"` & Dual Handoff (`CloudPulse` & `MedVista`):**
+   - Click `"Call Support"` in the widget header: `CloudPulse` uses `GeminiLive` (`16 kHz` PCM + barge-in) and escalates to `/dashboard/voice-support` with live text takeover; `MedVista` enforces `strict_privacy_mode=True` (`CascadedZeroCostVoiceProvider`, never free-tier Gemini Live) and PII-scrubbed `KnowledgeGap` capture.
+4. **Optional `$0` Twilio PSTN Testing (`twilio dev-phone`):**
+   - Set `TWILIO_VOICE_ENABLED=true` and `TWILIO_AUTH_TOKEN` in `.env`, configure your Twilio number webhook (`POST https://<api>/api/voice/twilio/incoming`), and test `8 kHz μ-law` Media Streams + `<Dial>` forwarding via Twilio CLI `twilio phone-numbers:update` / `dev-phone`.
