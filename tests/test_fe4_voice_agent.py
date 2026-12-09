@@ -633,3 +633,328 @@ def test_escalate_to_human_creates_ticket_emails_admins_and_emits_takeover(tmp_p
         engine.dispose()
 
     asyncio.run(_run())
+
+
+def _compute_twilio_sig(auth_token: str, url: str, params: dict) -> str:
+    import base64
+    import hashlib
+    import hmac
+
+    s = url + "".join(f"{k}{params[k]}" for k in sorted(params.keys()))
+    digest = hmac.new(auth_token.encode("utf-8"), s.encode("utf-8"), hashlib.sha1).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def test_voice_widget_config_and_web_ws_roundtrip(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+    from database import get_db
+    from services.widget_session_service import create_widget_session_token
+    from services.voice.providers import VoiceEvent, VoiceProvider
+
+    engine, Session = _make_voice_test_db(tmp_path, name="router_web.db")
+    monkeypatch.setattr("routers.voice.SessionLocal", Session, raising=False)
+
+    def override_get_db():
+        db = Session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    db = Session()
+    tenant = models.Tenant(name="WebCo", status="active")
+    db.add(tenant)
+    db.flush()
+    wk = models.WidgetKey(
+        tenant_id=tenant.id,
+        public_key="pk_live_voice_web",
+        name="Web Voice",
+        allowed_origins=["https://shop.example.com"],
+        enabled=True,
+    )
+    db.add(wk)
+    db.flush()
+    vc = models.VoiceConfig(
+        tenant_id=tenant.id,
+        widget_key_id=wk.id,
+        enabled=True,
+        web_voice_enabled=True,
+        greeting_text="Hello from WebCo!",
+        voice_name="en-US-AriaNeural",
+    )
+    db.add(vc)
+    db.commit()
+
+    token = create_widget_session_token(
+        tenant_id=tenant.id,
+        public_key=wk.public_key,
+        origin="https://shop.example.com",
+        conversation_id=101,
+        widget_key_id=wk.id,
+        visitor_id="vis-12345678",
+    )
+
+    class EchoVoiceProvider(VoiceProvider):
+        engine_name = "cascaded_zero_cost"
+
+        async def connect(self, **kwargs):
+            return None
+
+        async def send_audio(self, pcm16_16k: bytes):
+            return None
+
+        async def send_tool_result(self, call_id: str, result: dict):
+            return None
+
+        async def cancel_output(self):
+            return None
+
+        async def events(self):
+            yield VoiceEvent(type="transcript_final", role="assistant", text="Hello! How can I help?")
+            yield VoiceEvent(type="audio_chunk", audio=b"\x02\x00" * 160, sample_rate=16000)
+            yield VoiceEvent(type="turn_complete")
+
+        async def close(self):
+            return None
+
+    async def fake_open_session(**kwargs):
+        p = EchoVoiceProvider()
+        await p.connect()
+        return p
+
+    monkeypatch.setattr("routers.voice._voice_router.open_session", fake_open_session)
+
+    try:
+        with TestClient(app) as client:
+            cfg_res = client.get("/api/voice/widget/config", headers={"Authorization": f"Bearer {token}"})
+            assert cfg_res.status_code == 200
+            assert cfg_res.json()["voice_enabled"] is True
+            assert cfg_res.json()["greeting_text"] == "Hello from WebCo!"
+
+            with client.websocket_connect(f"/api/voice/web/ws?token={token}") as ws:
+                ws.send_bytes(b"\x00\x10" * 160)
+                ws.send_json({"type": "stop"})
+                received_types = []
+                for _ in range(5):
+                    msg = ws.receive()
+                    if "text" in msg:
+                        import json
+                        received_types.append(json.loads(msg["text"]).get("type"))
+                    elif "bytes" in msg:
+                        received_types.append("audio_bytes")
+                    if "turn_complete" in received_types:
+                        break
+                assert "audio_bytes" in received_types
+                assert "transcript_final" in received_types
+
+            # Suspended tenant is rejected
+            tenant.status = "suspended"
+            db.commit()
+            susp_res = client.get("/api/voice/widget/config", headers={"Authorization": f"Bearer {token}"})
+            assert susp_res.status_code == 403
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+        engine.dispose()
+
+
+def test_voice_twilio_signature_fail_closed_and_media_streams_and_dial(tmp_path, monkeypatch):
+    import base64
+    import json
+    from fastapi.testclient import TestClient
+    from main import app
+    from database import get_db
+    from services.voice.providers import VoiceEvent, VoiceProvider
+
+    engine, Session = _make_voice_test_db(tmp_path, name="router_twilio.db")
+    monkeypatch.setattr("routers.voice.SessionLocal", Session, raising=False)
+
+    def override_get_db():
+        db = Session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    db = Session()
+    tenant = models.Tenant(name="TwilioCo", status="active")
+    db.add(tenant)
+    db.flush()
+    wk = models.WidgetKey(tenant_id=tenant.id, public_key="pk_live_twilio", name="Tw", allowed_origins=["https://tw.example.com"], enabled=True)
+    db.add(wk)
+    db.flush()
+    vc = models.VoiceConfig(
+        tenant_id=tenant.id,
+        widget_key_id=wk.id,
+        enabled=True,
+        twilio_enabled=True,
+        twilio_phone_number="+15550001111",
+        forwarding_phone_number="+15559998888",
+    )
+    db.add(vc)
+    db.commit()
+
+    class TwilioProvider(VoiceProvider):
+        engine_name = "cascaded_zero_cost"
+
+        async def connect(self, **kwargs):
+            return None
+
+        async def send_audio(self, pcm16_16k: bytes):
+            return None
+
+        async def send_tool_result(self, call_id: str, result: dict):
+            return None
+
+        async def cancel_output(self):
+            return None
+
+        async def events(self):
+            yield VoiceEvent(type="audio_chunk", audio=b"\x05\x00" * 160, sample_rate=16000)
+            yield VoiceEvent(type="turn_complete")
+
+        async def close(self):
+            return None
+
+    async def fake_open_session(**kwargs):
+        p = TwilioProvider()
+        await p.connect()
+        return p
+
+    monkeypatch.setattr("routers.voice._voice_router.open_session", fake_open_session)
+
+    try:
+        with TestClient(app) as client:
+            # 1. Fail-closed when TWILIO_AUTH_TOKEN unset
+            monkeypatch.delenv("TWILIO_AUTH_TOKEN", raising=False)
+            res_no_secret = client.post("/api/voice/twilio/incoming", data={"To": "+15550001111", "From": "+15551112222", "CallSid": "CA123"})
+            assert res_no_secret.status_code == 403
+
+            # 2. Fail-closed on bad X-Twilio-Signature
+            monkeypatch.setenv("TWILIO_AUTH_TOKEN", "twilio_test_secret")
+            res_bad_sig = client.post(
+                "/api/voice/twilio/incoming",
+                data={"To": "+15550001111", "From": "+15551112222", "CallSid": "CA123"},
+                headers={"X-Twilio-Signature": "invalid"},
+            )
+            assert res_bad_sig.status_code == 403
+
+            # 3. Valid X-Twilio-Signature returns <Connect action=...><Stream>
+            params = {"To": "+15550001111", "From": "+15551112222", "CallSid": "CA123"}
+            sig = _compute_twilio_sig("twilio_test_secret", "http://testserver/api/voice/twilio/incoming", params)
+            res_ok = client.post(
+                "/api/voice/twilio/incoming",
+                data=params,
+                headers={"X-Twilio-Signature": sig},
+            )
+            assert res_ok.status_code == 200
+            assert "<Connect" in res_ok.text and "<Stream" in res_ok.text
+
+            # 4. WebSocket Twilio Media Streams 8k u-law
+            with client.websocket_connect("/api/voice/twilio/ws") as ws:
+                ws.send_json({
+                    "event": "start",
+                    "streamSid": "MZ999",
+                    "start": {"callSid": "CA123", "customParameters": {"tenant_id": str(tenant.id), "widget_key_id": str(wk.id), "caller": "+15551112222"}},
+                })
+                ws.send_json({
+                    "event": "media",
+                    "streamSid": "MZ999",
+                    "media": {"payload": base64.b64encode(b"\xff" * 160).decode("ascii")},
+                })
+                msg = ws.receive_json()
+                assert msg["event"] == "media"
+                assert msg["streamSid"] == "MZ999"
+                ws.send_json({"event": "stop", "streamSid": "MZ999"})
+
+            # 5. connect-action returns <Dial> when session escalated
+            sess = db.query(models.VoiceCallSession).filter(models.VoiceCallSession.external_call_sid == "CA123").first()
+            sess.status = "escalated"
+            db.commit()
+            ca_params = {"CallSid": "CA123", "To": "+15550001111"}
+            ca_sig = _compute_twilio_sig("twilio_test_secret", "http://testserver/api/voice/twilio/connect-action", ca_params)
+            res_dial = client.post(
+                "/api/voice/twilio/connect-action",
+                data=ca_params,
+                headers={"X-Twilio-Signature": ca_sig},
+            )
+            assert res_dial.status_code == 200
+            assert "<Dial>+15559998888</Dial>" in res_dial.text
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+        engine.dispose()
+
+
+def test_voice_escalation_cross_visitor_isolation_and_dashboard_inbox(tmp_path):
+    from fastapi.testclient import TestClient
+    from main import app
+    from database import get_db
+    from auth import create_access_token
+    from services.widget_session_service import create_widget_session_token
+
+    engine, Session = _make_voice_test_db(tmp_path, name="router_inbox.db")
+
+    def override_get_db():
+        db = Session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+
+    db = Session()
+    t1 = models.Tenant(name="T1", status="active")
+    db.add(t1)
+    db.flush()
+    admin = models.User(tenant_id=t1.id, email="admin@t1.io", hashed_password="x", role="Admin", is_active=True, is_verified=True, token_version=0)
+    db.add(admin)
+    wk = models.WidgetKey(tenant_id=t1.id, public_key="pk_live_t1", name="T1", allowed_origins=["https://t1.example.com"], enabled=True)
+    db.add(wk)
+    db.flush()
+
+    sess = models.VoiceCallSession(tenant_id=t1.id, widget_key_id=wk.id, channel="web", provider_engine="cascaded_zero_cost", status="escalated")
+    db.add(sess)
+    db.flush()
+    turn = models.VoiceCallTurn(session_id=sess.id, role="assistant", transcript_masked="Masked answer", grounding_status="abstained")
+    db.add(turn)
+    esc = models.SupportEscalation(tenant_id=t1.id, voice_session_id=sess.id, widget_session_id="201", channel="web", status="open", summary_text="Need help")
+    db.add(esc)
+    db.commit()
+
+    admin_jwt = create_access_token({"sub": admin.email, "tenant_id": t1.id, "role": "Admin", "tv": 0})
+    vis_ok = create_widget_session_token(tenant_id=t1.id, public_key=wk.public_key, origin="https://t1.example.com", conversation_id=201, widget_key_id=wk.id, visitor_id="vis-a")
+    vis_other = create_widget_session_token(tenant_id=t1.id, public_key=wk.public_key, origin="https://t1.example.com", conversation_id=999, widget_key_id=wk.id, visitor_id="vis-b")
+
+    try:
+        with TestClient(app) as client:
+            # Cross-visitor polling must be rejected
+            bad_poll = client.get(f"/api/voice/widget/escalations/{esc.id}/messages", headers={"Authorization": f"Bearer {vis_other}"})
+            assert bad_poll.status_code in (403, 404)
+
+            # Admin replies via dashboard inbox
+            rep = client.post(
+                f"/api/voice/escalations/{esc.id}/reply",
+                json={"content": "Hi, I am taking over now!"},
+                headers={"Authorization": f"Bearer {admin_jwt}"},
+            )
+            assert rep.status_code == 200
+
+            # Matching visitor receives agent reply via short-poll
+            ok_poll = client.get(f"/api/voice/widget/escalations/{esc.id}/messages", headers={"Authorization": f"Bearer {vis_ok}"})
+            assert ok_poll.status_code == 200
+            assert any("taking over now" in m["content_masked"] for m in ok_poll.json())
+
+            # Send turn to Knowledge Gaps
+            gap_res = client.post(f"/api/voice/turns/{turn.id}/send-to-gaps", headers={"Authorization": f"Bearer {admin_jwt}"})
+            assert gap_res.status_code == 200
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+        engine.dispose()

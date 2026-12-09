@@ -208,6 +208,8 @@ class VoiceSessionOrchestrator:
                 result = await self._execute_tool(evt.tool_name, evt.tool_args)
                 await self.provider.send_tool_result(evt.call_id, result)
             elif evt.type == "turn_complete":
+                while not self._audio_queue.empty() and not self._finished:
+                    await asyncio.sleep(0.005)
                 if self.channel == "web":
                     await self.send_outbound({"type": "turn_complete"})
             elif evt.type == "error":
