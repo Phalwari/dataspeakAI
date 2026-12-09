@@ -29,7 +29,7 @@
 8. [Release `FE3` / Phase `FE-4` — `` `$0` `` Dual-Channel AI Voice Calling Customer Support Agent](#8-release-fe3--phase-fe-4--0-dual-channel-ai-voice-calling-customer-support-agent)
 9. [Release `FE3` / Phase `FE-5` — 3-Tenant Live Demo Wiring, Expansion Eval Engine & RC Sign-Off](#9-release-fe3--phase-fe-5--3-tenant-live-demo-wiring-expansion-eval-engine--rc-sign-off)
 10. [Quantitative Production Release Gates (Scorecard)](#10-quantitative-production-release-gates-scorecard)
-11. [Public Interfaces, API Contracts & Additive Migration Register (`024`–`026`)](#11-public-interfaces-api-contracts--additive-migration-register-024026)
+11. [Public Interfaces, API Contracts & Additive Migration Register (`024`–`027`)](#11-public-interfaces-api-contracts--additive-migration-register-024027)
 12. [Verification Commands, Rollout Flags & Rollback Playbook](#12-verification-commands-rollout-flags--rollback-playbook)
 13. [`todo.md` & `CHANGELOG.md` Execution Protocol & Recommended Execution Order](#13-todomd--changelogmd-execution-protocol--recommended-execution-order)
 14. [Task Dispatch & Completion Templates](#14-task-dispatch--completion-templates)
@@ -106,11 +106,11 @@ flowchart TD
 | **FE-I04 / P1** | `backend/routers/` | No `admin.py` write router exists for tenant suspend/reactivate, quota overrides, key revocation, or per-tenant FAISS/BM25 index rebuilds | Superadmin console is read-only without operational kill-switches | [FE-1.1-A](#sprint-fe-11-a--superadmin-telemetry--governance-write-apis) |
 | **FE-I05 / P1** | `backend/routers/chat.py`, `widget.py`, `feedback.py` | Abstained, `unsupported`, `unverified`, and escalated queries are logged in `Message` metadata only; no PII-scrubbed capture or clustering queue exists | Repeated customer support failures never surface as actionable KB gaps | [FE-2.1-A](#sprint-fe-21-a--pii-safe-knowledge-gap-auto-capture--clustering) |
 | **FE-I06 / P1** | `FeedbackWorkspacePage.tsx`, `documents.py` | No 1-click `"Add to Knowledge Base"` flow appends curated answers to `Verified_Support_FAQ.md`, respects public-vs-internal scope, or bumps Redis `doc_epoch` | Admins must manually edit and re-upload files to fix answered support gaps | [FE-2.1-B](#sprint-fe-21-b--source-aware-add-to-knowledge-base--workspace-ui) |
-| **FE-I07 / P1** | `backend/services/` | No `BaseConnector` adapter interface, `ConnectorInstallation`, or `ConnectorSyncRun` tracking exists | Each SaaS integration would couple directly to core BI and voice logic | [FE-3.1-A](#sprint-fe-31-a--baseconnector-contract-migration-025--sqlite-warehouse) |
-| **FE-I08 / P1** | `backend/services/domain_templates.py` (`L71`), `DatabasesPage.tsx` | `ECOMMERCE_TEMPLATE` exists, but no Shopify OAuth 2.0 / `shpat_...` GraphQL sync populates an isolated SQLite warehouse (`DatabaseConnection` + `ApprovedJoin` + `is_pii`) | E-commerce tenants must manually export CSVs or expose live production DB credentials | [FE-3.1-A](#sprint-fe-31-a--baseconnector-contract-migration-025--sqlite-warehouse), [FE-3.1-B](#sprint-fe-31-b--shopify-auth-graphql-sync--replay-safe-webhooks) |
+| **FE-I07 / P1** | `backend/services/` | No `BaseConnector` adapter interface, `ConnectorInstallation`, or `ConnectorSyncRun` tracking exists | Each SaaS integration would couple directly to core BI and voice logic | [FE-3.1-A](#sprint-fe-31-a--baseconnector-contract-migration-026--sqlite-warehouse) |
+| **FE-I08 / P1** | `backend/services/domain_templates.py` (`L71`), `DatabasesPage.tsx` | `ECOMMERCE_TEMPLATE` exists, but no Shopify OAuth 2.0 / `shpat_...` GraphQL sync populates an isolated SQLite warehouse (`DatabaseConnection` + `ApprovedJoin` + `is_pii`) | E-commerce tenants must manually export CSVs or expose live production DB credentials | [FE-3.1-A](#sprint-fe-31-a--baseconnector-contract-migration-026--sqlite-warehouse), [FE-3.1-B](#sprint-fe-31-b--shopify-auth-graphql-sync--replay-safe-webhooks) |
 | **FE-I09 / P0** | `backend/routers/widget.py` | No Shopify HMAC-SHA256 / `X-Shopify-Webhook-Id` deduplication, and no dual-factor `lookup_order` (3-strike lock) or `check_product_stock` connector tool exists | Public order lookups risk sequential enumeration; duplicate webhooks risk corrupted sync state | [FE-3.1-B](#sprint-fe-31-b--shopify-auth-graphql-sync--replay-safe-webhooks), [FE-3.1-C](#sprint-fe-31-c--dual-factor-connector-support-tools-for-voice--widget) |
-| **FE-I10 / P1** | `backend/routers/` | No FastAPI WebSocket audio bridge (`/api/voice/web/ws` `16 kHz` PCM or `/api/voice/twilio/ws` `8 kHz μ-law` + `X-Twilio-Signature`) or barge-in cancellation exists | Real-time voice calling is unavailable on web or phone channels | [FE-4.1-A](#sprint-fe-41-a--migration-026--0-dual-engine-voiceprovider-runtime), [FE-4.1-B](#sprint-fe-41-b--dual-channel-websocket-bridge-barge-in--tool-sandbox) |
-| **FE-I11 / P1** | `backend/services/` | No `` `$0` `` `VoiceProvider` pairs Gemini Live Native Audio with Cascaded `Groq/Cloudflare whisper-large-v3-turbo` + `LLMGateway` + `edge-tts` or enforces `strict_privacy_mode` | Voice calls would fail on Gemini 429s or violate non-training privacy policies (`MedVista`) | [FE-4.1-A](#sprint-fe-41-a--migration-026--0-dual-engine-voiceprovider-runtime) |
+| **FE-I10 / P1** | `backend/routers/` | No FastAPI WebSocket audio bridge (`/api/voice/web/ws` `16 kHz` PCM or `/api/voice/twilio/ws` `8 kHz μ-law` + `X-Twilio-Signature`) or barge-in cancellation exists | Real-time voice calling is unavailable on web or phone channels | [FE-4.1-A](#sprint-fe-41-a--migration-027--0-dual-engine-voiceprovider-runtime), [FE-4.1-B](#sprint-fe-41-b--dual-channel-websocket-bridge-barge-in--tool-sandbox) |
+| **FE-I11 / P1** | `backend/services/` | No `` `$0` `` `VoiceProvider` pairs Gemini Live Native Audio with Cascaded `Groq/Cloudflare whisper-large-v3-turbo` + `LLMGateway` + `edge-tts` or enforces `strict_privacy_mode` | Voice calls would fail on Gemini 429s or violate non-training privacy policies (`MedVista`) | [FE-4.1-A](#sprint-fe-41-a--migration-027--0-dual-engine-voiceprovider-runtime) |
 | **FE-I12 / P1** | `src/widget/ui/WidgetApp.tsx` (`L29–L494`), `EvidenceInspector.tsx` | `WidgetApp.tsx` has text chat only; no `"Call Support"` Web Audio UI, TwiML `<Dial>` + Dashboard Escalation Inbox, or live widget text takeover exists | Callers cannot initiate voice calls or seamlessly escalate to human agents | [FE-4.2-A](#sprint-fe-42-a--pragmatic-dual-handoff-widget-call-support--voice-inbox) |
 | **FE-I13 / P2** | `backend/celery_app.py` (`L1–L17`), `backend/routers/alerts.py` (`L90–L138`) | `celery_app.py` defines no Beat periodic schedule for due `AnalysisSchedule`/`AlertRule` runs; `alerts.py` does not call `email_service.send_email()` on triggered alerts | Scheduled reports and KPI alerts require manual triggers instead of automated digests | [FE-0.1-B](#sprint-fe-01-b--thin-celery-beat--alert-email-hooks) |
 | **FE-I14 / P1** | `backend/scripts/seed_enterprise_tenants.py`, `demo-sites/`, `.github/workflows/ci-cd.yml` | 3 demo sites and CI eval gates cover `CE-0`–`CE-5` only; no Shopify warehouse fixture, Voice call workflows, or Expansion eval gate exist | Regressions in Voice, Shopify, Knowledge Gaps, or Superadmin kill-switches go untested in CI | [FE-5.1-A](#sprint-fe-51-a--3-tenant-rich-seeder--demo-site-wiring), [FE-5.1-B](#sprint-fe-51-b--0-expansion-eval-gate--multi-tenant-rc-sign-off) |
@@ -129,7 +129,7 @@ Every `FE-*` release is validated across our **three isolated enterprise tenants
 | **4. `MedVista Clinical Group`** (`pk_live_medvista`, `demo-sites/medvista`, `strict_privacy_mode=True`) | • **Privacy-Strict Cascaded Voice (`#2`):** Forces `Groq/Cloudflare whisper-large-v3-turbo` → non-training `LLMGateway` → `edge-tts` (never Gemini Live free-tier)<br>• **PII-Scrubbed Knowledge Gaps (`#4`):** Caller query containing SSN/email is masked before saving to `knowledge_gaps` | • `0%` voice audio or transcript egress to training-enabled providers<br>• `0` raw SSN/phone/email persisted in `knowledge_gaps` or `voice_call_turns` |
 
 > **Operational Rules Preserved from Trail Learnings:**
-> - **Alembic Migrations (`024`–`026`):** Guard every table/column with `sa.inspect(bind)` (`has_table` / `has_column`), preserve `disable_existing_loggers=False` in `backend/migrations/env.py`, and maintain a single linear Alembic head.
+> - **Alembic Migrations (`024`–`027`):** Guard every table/column with `sa.inspect(bind)` (`has_table` / `has_column`), preserve `disable_existing_loggers=False` in `backend/migrations/env.py`, and maintain a single linear Alembic head.
 > - **UI Design System:** All new/upgraded pages (`AdminPanel.tsx`, `FeedbackWorkspacePage.tsx`, `VoiceSupportPage.tsx`) must strictly use **Direction B · Dual-Theme Adaptive** semantic tokens (`src/styles/theme.css`), never hardcoded `bg-gray-50`/`bg-white`.
 > - **Widget Focus Rule:** `WidgetApp.tsx` must only restore focus to `launcherRef` when transitioning `isOpen` from `true -> false` (never on initial mount).
 > - **SQLite Sandbox & Fernet:** Connector SQLite warehouses must reside strictly inside `./data/sqlite_dbs/` (`NR-1.2-A`), and standalone scripts must call `load_dotenv("backend/.env")` before importing `crypto_service`.
@@ -264,17 +264,17 @@ Every `FE-*` release is validated across our **three isolated enterprise tenants
 
 ### Milestone `FE-3.1` — Connector Adapter Engine & Shopify Warehouse
 
-<a id="sprint-fe-31-a--baseconnector-contract-migration-025--sqlite-warehouse"></a>
-#### Sprint `FE-3.1-A` — `BaseConnector` Contract, Migration `025` & Sandboxed SQLite Warehouse
+<a id="sprint-fe-31-a--baseconnector-contract-migration-026--sqlite-warehouse"></a>
+#### Sprint `FE-3.1-A` — `BaseConnector` Contract, Migration `026` & Sandboxed SQLite Warehouse
 
 **Owner:** Backend/Data.  
 **Dependencies:** `FE-0.1-A`.  
 **Issues:** `FE-I07`, `FE-I08`.  
-**Targets:** `backend/migrations/versions/025_pluggable_connectors_and_shopify.py`, `backend/models.py`, `backend/services/connectors/base.py`, `backend/services/connectors/registry.py`, `backend/services/connectors/warehouse.py`.
+**Targets:** `backend/migrations/versions/026_pluggable_connectors_and_shopify.py`, `backend/models.py`, `backend/services/connectors/base.py`, `backend/services/connectors/registry.py`, `backend/services/connectors/warehouse.py`.
 
 | Task | Ordered Implementation Step | Required Output |
 |---|---|---|
-| `FE-3.1-A-T01` | Author additive migration `025_pluggable_connectors_and_shopify` (chained onto `024`, guarded by `sa.inspect(bind)`): create `connector_installations` (`tenant_id`, `provider`, `external_account_id`, `encrypted_credentials`, `status`, `database_connection_id`, `last_sync_at`, `cursor_json`), `connector_sync_runs`, `connector_webhook_events` (unique `(provider, external_event_id)`), and add `allow_connector_tools` (`False` default) to `widget_keys` | Single-head migration `025` + ORM models |
+| `FE-3.1-A-T01` | Author additive migration `026_pluggable_connectors_and_shopify` (chained onto `025_llm_key_modes_and_usage`, guarded by `sa.inspect(bind)`): create `connector_installations` (`tenant_id`, `provider`, `external_account_id`, `encrypted_credentials`, `status`, `database_connection_id`, `last_sync_at`, `cursor_json`), `connector_sync_runs`, `connector_webhook_events` (unique `(provider, external_event_id)`), and add `allow_connector_tools` (`False` default) to `widget_keys` | Single-head migration `026` + ORM models |
 | `FE-3.1-A-T02` | Define `BaseConnector` ABC (`backend/services/connectors/base.py`) with `authorize()`, `sync_initial()`, `sync_incremental()`, `handle_webhook()`, `get_agent_tools()`, and `health_check()`, plus `ConnectorRegistry` (`registry.py`) | Reusable Adapter Pattern for Shopify & future SaaS connectors |
 | `FE-3.1-A-T03` | Implement `ConnectorWarehouseManager` (`warehouse.py`): provision `./data/sqlite_dbs/shopify_t{tenant_id}_{conn_id}.db` inside the `NR-1.2-A` approved SQLite root, restore/upload snapshots to `S3StorageAdapter` for ephemeral-container durability, and enforce normalized schema (`customers`, `orders`, `order_line_items`, `products`, `product_variants`, `inventory_levels`, `refunds`) | Physically isolated, durable per-tenant BI warehouse |
 | `FE-3.1-A-T04` | Auto-register the warehouse as a `DatabaseConnection` (`dialect="sqlite"`), run `schema_profiler` + `erd_service` reflection, seed `ApprovedJoin` policies (`orders ↔ order_line_items`, `orders ↔ customers`, `products ↔ product_variants`), tag `customers.email`/`phone`/`shipping_address` as `ColumnMetadata.is_pii=True`, and verify `ECOMMERCE_TEMPLATE` KPIs (`Total Revenue`, `Total Orders`, `AOV`, `Active Customers`) | Instant BI Dashboards, ERD & NL-to-SQL on synced data |
@@ -322,17 +322,17 @@ Every `FE-*` release is validated across our **three isolated enterprise tenants
 
 ### Milestone `FE-4.1` — Voice Persistence, `` `$0` `` Dual-Engine Runtime & WebSocket Bridge
 
-<a id="sprint-fe-41-a--migration-026--0-dual-engine-voiceprovider-runtime"></a>
-#### Sprint `FE-4.1-A` — Migration `026` & `` `$0` `` Dual-Engine `VoiceProvider` Runtime
+<a id="sprint-fe-41-a--migration-027--0-dual-engine-voiceprovider-runtime"></a>
+#### Sprint `FE-4.1-A` — Migration `027` & `` `$0` `` Dual-Engine `VoiceProvider` Runtime
 
 **Owner:** AI/Backend.  
 **Dependencies:** `FE-0.1-A`, `FE-3.1-C`.  
 **Issues:** `FE-I10`, `FE-I11`.  
-**Targets:** `backend/migrations/versions/026_voice_sessions_and_escalations.py`, `backend/models.py`, `backend/services/voice/audio_codec.py`, `backend/services/voice/providers.py`.
+**Targets:** `backend/migrations/versions/027_voice_sessions_and_escalations.py`, `backend/models.py`, `backend/services/voice/audio_codec.py`, `backend/services/voice/providers.py`.
 
 | Task | Ordered Implementation Step | Required Output |
 |---|---|---|
-| `FE-4.1-A-T01` | Author additive migration `026_voice_sessions_and_escalations` (chained onto `025`, guarded by `sa.inspect(bind)`): create `voice_configs` (`tenant_id`, `widget_key_id`, `enabled`, `web_voice_enabled`, `twilio_enabled`, `twilio_phone_number`, `forwarding_phone_number`, `greeting_text`, `voice_name`), `voice_call_sessions`, `voice_call_turns` (PII-masked transcript + `citations_json` + `tool_calls_json`), and `support_escalations` | Single-head migration `026` + ORM models |
+| `FE-4.1-A-T01` | Author additive migration `027_voice_sessions_and_escalations` (chained onto `026_pluggable_connectors_and_shopify`, guarded by `sa.inspect(bind)`): create `voice_configs` (`tenant_id`, `widget_key_id`, `enabled`, `web_voice_enabled`, `twilio_enabled`, `twilio_phone_number`, `forwarding_phone_number`, `greeting_text`, `voice_name`), `voice_call_sessions`, `voice_call_turns` (PII-masked transcript + `citations_json` + `tool_calls_json`), and `support_escalations` | Single-head migration `027` + ORM models |
 | `FE-4.1-A-T02` | Implement `audio_codec.py` (Python stdlib/numpy `8 kHz μ-law ↔ 16/24 kHz PCM` transcoding + resampling, avoiding removed Python 3.13 `audioop` assumptions) and `VoiceProvider` base interface (`providers.py`) | Zero-external-daemon audio codec bridge |
 | `FE-4.1-A-T03` | Implement `GeminiLiveVoiceProvider` (`bidiGenerateContent` WebSocket with Google AI Studio key rotation, native barge-in, and tool calling) and `CascadedZeroCostVoiceProvider` (`Groq/Cloudflare whisper-large-v3-turbo` STT → `LLMGateway` tool loop → keyless `edge-tts` streaming audio) | Dual `` `$0` `` voice engines |
 | `FE-4.1-A-T04` | Wire automatic failover (`GeminiLive` 429/timeout → `CascadedZeroCost`) and mandatory `strict_privacy_mode=True` routing (`MedVista` always selects `CascadedZeroCost` with non-training LLM providers, never free-tier Gemini Live) | Privacy-compliant `` `$0` `` voice resilience |
@@ -436,7 +436,7 @@ An `FE` release is **not** complete until every applicable metric below is measu
 
 ---
 
-## 11. Public Interfaces, API Contracts & Additive Migration Register (`024`–`026`)
+## 11. Public Interfaces, API Contracts & Additive Migration Register (`024`–`027`)
 
 All schema changes chain linearly onto `023_tenant_llm_byok_and_privacy` (maintaining a **single Alembic head**) and guard existing tables/columns with `sa.inspect(bind)`:
 
@@ -445,12 +445,16 @@ All schema changes chain linearly onto `023_tenant_llm_byok_and_privacy` (mainta
    - `tenant_quota_overrides`: `id`, `tenant_id` (unique FK), `monthly_query_limit`, `monthly_voice_minutes_limit`, `max_databases`, `reason`, `updated_by_user_id`, `updated_at`.
    - `platform_audit_logs`: `id`, `actor_user_id`, `actor_email`, `action`, `target_tenant_id`, `target_resource`, `reason`, `metadata_json`, `created_at`.
    - `knowledge_gaps`: `id`, `tenant_id`, `normalized_hash`, `scrubbed_question`, `source_channel`, `capture_reason`, `visibility`, `occurrence_count`, `status`, `curated_answer`, `resolved_document_id`, `resolved_by_user_id`, `last_seen_at`, `resolved_at`.
-2. **Migration `025_pluggable_connectors_and_shopify` (`FE-3.1-A`):**
+2. **Migration `025_llm_key_modes_and_usage` (merged via PR #78 — AI Credentials BYOK):**
+   - `tenants` / `users`: add `llm_key_mode` (`system` / `follow_org` defaults).
+   - `tenant_llm_providers`: add `user_id` (personal keys), `label`, `is_default`, `status`, `last_error`, `cooldown_until`.
+   - `llm_request_usage`: per-request AI key source, provider, token, and latency telemetry.
+3. **Migration `026_pluggable_connectors_and_shopify` (`FE-3.1-A`):**
    - `connector_installations`: `id`, `tenant_id`, `provider`, `external_account_id`, `encrypted_credentials`, `status`, `database_connection_id`, `cursor_json`, `last_sync_at`, `created_at`.
    - `connector_sync_runs`: `id`, `installation_id`, `tenant_id`, `sync_type`, `status`, `records_synced`, `error_detail`, `started_at`, `finished_at`.
    - `connector_webhook_events`: `id`, `provider`, `external_event_id`, `topic`, `installation_id`, `status`, `processed_at` (`UniqueConstraint("provider", "external_event_id")`).
    - `widget_keys`: add `allow_connector_tools` (`Boolean`, default `False`).
-3. **Migration `026_voice_sessions_and_escalations` (`FE-4.1-A`):**
+4. **Migration `027_voice_sessions_and_escalations` (`FE-4.1-A`):**
    - `voice_configs`: `id`, `tenant_id`, `widget_key_id`, `enabled`, `web_voice_enabled`, `twilio_enabled`, `twilio_phone_number`, `forwarding_phone_number`, `greeting_text`, `voice_name`.
    - `voice_call_sessions`: `id`, `tenant_id`, `widget_key_id`, `channel` (`web` | `twilio`), `provider_engine` (`gemini_live` | `cascaded_zero_cost`), `external_call_sid`, `caller_identifier_masked`, `status`, `duration_seconds`, `summary_text`, `started_at`, `ended_at`.
    - `voice_call_turns`: `id`, `session_id`, `role`, `transcript_masked`, `citations_json`, `tool_calls_json`, `grounding_status`, `created_at`.
