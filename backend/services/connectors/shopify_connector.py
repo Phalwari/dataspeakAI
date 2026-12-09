@@ -428,7 +428,166 @@ class ShopifyConnector(BaseConnector):
         return {"topic": t, "handled": False, "records_synced": 0}
 
     def get_agent_tools(self) -> Dict[str, Callable[..., ToolResult]]:
-        return {}
+        UNIFORM_LOOKUP_FAILURE = (
+            "I couldn't verify an order with that order number and email or phone number. "
+            "Please double-check your details and try again."
+        )
+
+        def _digits_only(val: Optional[str]) -> str:
+            return re.sub(r"\D", "", val or "")
+
+        def lookup_order(
+            order_number: str,
+            verifier: Optional[str] = None,
+            verified_caller_phone: Optional[str] = None,
+        ) -> ToolResult:
+            if self.tenant_id is None or self.installation_id is None:
+                return ToolResult(ok=False, message=UNIFORM_LOOKUP_FAILURE, error_code="verification_failed")
+
+            norm_order = str(order_number or "").strip().lstrip("#")
+            if not norm_order:
+                return ToolResult(ok=False, message=UNIFORM_LOOKUP_FAILURE, error_code="verification_failed")
+
+            wh_path = self.warehouse_manager.ensure_local_warehouse(
+                self.tenant_id, self.installation_id, self.provider_name
+            )
+            import sqlite3
+            from contextlib import closing
+
+            with closing(sqlite3.connect(wh_path)) as conn:
+                conn.row_factory = sqlite3.Row
+                order_row = conn.execute(
+                    """
+                    SELECT o.id, o.order_number, o.order_status, o.fulfillment_status,
+                           o.tracking_url, o.estimated_delivery,
+                           c.email AS customer_email, c.phone AS customer_phone
+                    FROM orders o
+                    LEFT JOIN customers c ON o.customer_id = c.id
+                    WHERE o.order_number = ?
+                    LIMIT 1
+                    """,
+                    (norm_order,),
+                ).fetchone()
+                if not order_row:
+                    return ToolResult(ok=False, message=UNIFORM_LOOKUP_FAILURE, error_code="verification_failed")
+
+                cust_email = (order_row["customer_email"] or "").strip().lower()
+                cust_phone_digits = _digits_only(order_row["customer_phone"])
+                cust_last4 = cust_phone_digits[-4:] if len(cust_phone_digits) >= 4 else ""
+
+                verified = False
+                if verified_caller_phone:
+                    caller_digits = _digits_only(verified_caller_phone)
+                    if cust_phone_digits and caller_digits and caller_digits.endswith(cust_last4) and len(cust_last4) == 4:
+                        verified = True
+                if not verified and verifier:
+                    v_clean = verifier.strip()
+                    if "@" in v_clean and cust_email and v_clean.lower() == cust_email:
+                        verified = True
+                    else:
+                        v_digits = _digits_only(v_clean)
+                        if len(v_digits) >= 4 and cust_last4 and v_digits[-4:] == cust_last4:
+                            verified = True
+
+                if not verified:
+                    return ToolResult(ok=False, message=UNIFORM_LOOKUP_FAILURE, error_code="verification_failed")
+
+                items_rows = conn.execute(
+                    "SELECT title, quantity FROM order_line_items WHERE order_id = ?",
+                    (order_row["id"],),
+                ).fetchall()
+
+            items = [{"title": r["title"], "quantity": int(r["quantity"] or 1)} for r in items_rows]
+            eta = order_row["estimated_delivery"]
+            tracking = order_row["tracking_url"]
+            status_str = order_row["order_status"] or "unknown"
+            fulfillment_str = order_row["fulfillment_status"] or "unfulfilled"
+
+            parts = [f"Order #{order_row['order_number']} is currently {status_str} ({fulfillment_str})."]
+            if items:
+                item_list = ", ".join(f"{it['quantity']}x {it['title']}" for it in items)
+                parts.append(f"Items: {item_list}.")
+            if eta:
+                parts.append(f"Estimated delivery: {eta}.")
+            if tracking:
+                parts.append(f"Tracking: {tracking}")
+
+            return ToolResult(
+                ok=True,
+                data={
+                    "order_number": order_row["order_number"],
+                    "order_status": status_str,
+                    "fulfillment_status": fulfillment_str,
+                    "estimated_delivery": eta,
+                    "tracking_url": tracking,
+                    "items": items,
+                },
+                message=" ".join(parts),
+            )
+
+        def check_product_stock(query: str) -> ToolResult:
+            if self.tenant_id is None or self.installation_id is None:
+                return ToolResult(ok=False, message="No product catalog is connected.", error_code="no_catalog")
+            q_clean = (query or "").strip()
+            if not q_clean:
+                return ToolResult(ok=False, message="Please specify a product name to check stock.", error_code="empty_query")
+
+            wh_path = self.warehouse_manager.ensure_local_warehouse(
+                self.tenant_id, self.installation_id, self.provider_name
+            )
+            import sqlite3
+            from contextlib import closing
+
+            terms = [t for t in re.findall(r"[a-zA-Z0-9]+", q_clean.lower()) if len(t) >= 2]
+            if not terms:
+                terms = [q_clean.lower()]
+
+            with closing(sqlite3.connect(wh_path)) as conn:
+                conn.row_factory = sqlite3.Row
+                rows = conn.execute(
+                    """
+                    SELECT p.title AS product_title,
+                           pv.title AS variant_title,
+                           pv.sku AS sku,
+                           COALESCE(SUM(il.available), 0) AS available
+                    FROM products p
+                    JOIN product_variants pv ON pv.product_id = p.id
+                    LEFT JOIN inventory_levels il ON il.variant_id = pv.id
+                    GROUP BY p.id, pv.id
+                    """
+                ).fetchall()
+
+            matches = []
+            for r in rows:
+                haystack = f"{r['product_title']} {r['variant_title'] or ''} {r['sku'] or ''}".lower()
+                if all(t in haystack for t in terms) or q_clean.lower() in haystack:
+                    avail = int(r["available"] or 0)
+                    matches.append(
+                        {
+                            "product_title": r["product_title"],
+                            "variant_title": r["variant_title"],
+                            "sku": r["sku"],
+                            "available": avail,
+                            "in_stock": avail > 0,
+                        }
+                    )
+
+            if not matches:
+                return ToolResult(
+                    ok=False,
+                    data={"matches": []},
+                    message=f"I couldn't find any products matching '{q_clean}'.",
+                    error_code="not_found",
+                )
+
+            summary = "; ".join(
+                f"{m['product_title']} ({m['variant_title'] or 'Default'}): "
+                f"{'In stock (' + str(m['available']) + ' available)' if m['in_stock'] else 'Out of stock'}"
+                for m in matches[:5]
+            )
+            return ToolResult(ok=True, data={"matches": matches}, message=summary)
+
+        return {"lookup_order": lookup_order, "check_product_stock": check_product_stock}
 
     def health_check(self) -> Dict[str, Any]:
         return {"provider": self.provider_name, "shop_domain": self.shop_domain, "configured": bool(self.access_token)}

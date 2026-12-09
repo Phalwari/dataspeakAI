@@ -714,3 +714,62 @@ def test_shopify_webhooks_hmac_replay_suspended_and_uninstall(isolated_app, isol
     assert inst_row.status == "uninstalled"
     assert inst_row.encrypted_credentials is None
     assert isolated_db.query(models.DatabaseConnection).filter_by(id=db_conn_id).first() is not None
+
+
+def test_shopify_lookup_order_and_product_stock(isolated_db, tmp_path, monkeypatch):
+    from services import connection_factory as cf
+    from services.connectors.shopify_connector import ShopifyConnector, load_northstar_fixture
+    from services.connectors.warehouse import ConnectorWarehouseManager
+    from services.storage import LocalStorageAdapter
+
+    sqlite_root = tmp_path / "sqlite_dbs"
+    sqlite_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cf, "DEFAULT_SQLITE_ROOT", sqlite_root)
+
+    mgr = ConnectorWarehouseManager(storage=LocalStorageAdapter(base_dir=str(tmp_path / "storage")))
+    wh_path = mgr.ensure_local_warehouse(tenant_id=1, installation_id=42)
+    mgr.upsert_bundle(wh_path, load_northstar_fixture())
+
+    connector = ShopifyConnector(
+        shop_domain="northstar.myshopify.com",
+        warehouse_manager=mgr,
+        tenant_id=1,
+        installation_id=42,
+    )
+    tools = connector.get_agent_tools()
+    assert "lookup_order" in tools
+    assert "check_product_stock" in tools
+
+    # Valid email (case-insensitive)
+    r_email = tools["lookup_order"]("#1001", "ALICE@northstar.example")
+    assert r_email.ok is True
+    assert r_email.data["order_status"] == "shipped"
+    assert r_email.data["tracking_url"] == "https://track.northstar.example/NS1001"
+    assert "alice@northstar.example" not in r_email.message.lower()
+    assert "101 alpine" not in r_email.message.lower()
+    assert "walker" not in r_email.message.lower()
+
+    # Valid phone last-4
+    r_phone = tools["lookup_order"]("1001", "4821")
+    assert r_phone.ok is True
+
+    # Valid verified_caller_phone (for FE-4 Voice)
+    r_caller = tools["lookup_order"]("1001", verified_caller_phone="+15551234821")
+    assert r_caller.ok is True
+
+    # Uniform failure message for wrong verifier vs unknown order
+    r_wrong = tools["lookup_order"]("1001", "wrong@example.com")
+    r_missing = tools["lookup_order"]("99999", "wrong@example.com")
+    assert r_wrong.ok is False
+    assert r_missing.ok is False
+    assert r_wrong.message == r_missing.message
+    assert r_wrong.error_code == r_missing.error_code
+
+    # Product stock check
+    r_stock = tools["check_product_stock"]("Trail Backpack")
+    assert r_stock.ok is True
+    assert len(r_stock.data["matches"]) >= 1
+    assert any(m["in_stock"] for m in r_stock.data["matches"])
+
+    r_oos = tools["check_product_stock"]("Nonexistent Item XYZ")
+    assert r_oos.ok is False
