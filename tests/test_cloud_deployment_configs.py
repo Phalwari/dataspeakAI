@@ -272,3 +272,29 @@ def test_dockerfile_builds_and_copies_widget_bundle():
     assert "vite.widget.config.ts" in df_text
     assert "/app/backend/static/widget.js" in df_text
     assert "FROM python:3.11-slim AS runtime" in df_text
+
+
+def test_docker_compose_prod_forwards_fe1_governance_and_beat_config():
+    compose_path = REPO_ROOT / "docker-compose.prod.yml"
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    env_example = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
+
+    api_env = _parse_env(compose["services"]["api"].get("environment"))
+    for var in ("SUPERADMIN_WRITE_ACTIONS_ENABLED", "KNOWLEDGE_GAP_AUTOCAPTURE_ENABLED"):
+        assert var in api_env, f"docker-compose.prod.yml services.api.environment must forward {var}"
+        assert f"{var}=" in env_example, f".env.example must document {var}"
+
+    worker = compose["services"]["worker"]
+    worker_cmd = worker.get("command") or ""
+    assert "-B" in worker_cmd or "--beat" in worker_cmd, "worker must enable Celery Beat (-B/--beat)"
+    assert "--schedule=/tmp/celerybeat-schedule" in worker_cmd
+
+    worker_env = _parse_env(worker.get("environment"))
+    for var in (
+        "EMAIL_USER",
+        "EMAIL_PASS",
+        "RESEND_API_KEY",
+        "BEAT_ANALYSIS_POLL_SECONDS",
+        "BEAT_ALERT_POLL_SECONDS",
+    ):
+        assert var in worker_env, f"docker-compose.prod.yml services.worker.environment must forward {var}"

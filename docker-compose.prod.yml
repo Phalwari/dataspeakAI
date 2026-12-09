@@ -68,6 +68,8 @@ services:
       RAG_RERANK_MIN_SCORE: ${RAG_RERANK_MIN_SCORE:--4.0}
       GUARDRAIL_OUTPUT_MODE: ${GUARDRAIL_OUTPUT_MODE:-enforce}
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local_minilm}
+      SUPERADMIN_WRITE_ACTIONS_ENABLED: ${SUPERADMIN_WRITE_ACTIONS_ENABLED:-true}
+      KNOWLEDGE_GAP_AUTOCAPTURE_ENABLED: ${KNOWLEDGE_GAP_AUTOCAPTURE_ENABLED:-true}
     volumes:
       - hf_cache:/home/appuser/.cache/huggingface
     healthcheck:
@@ -79,7 +81,7 @@ services:
 
   worker:
     build: .
-    command: celery -A celery_app worker --loglevel=info --concurrency=${CELERY_CONCURRENCY:-2}
+    command: celery -A celery_app worker -B --schedule=/tmp/celerybeat-schedule --loglevel=info --concurrency=${CELERY_CONCURRENCY:-2}
     restart: unless-stopped
     depends_on:
       api:
@@ -135,6 +137,11 @@ services:
       RAG_INDEX_CACHE_MAX_TENANTS: ${RAG_INDEX_CACHE_MAX_TENANTS:-16}
       RAG_RERANK_MIN_SCORE: ${RAG_RERANK_MIN_SCORE:--4.0}
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-local_minilm}
+      EMAIL_USER: ${EMAIL_USER:-}
+      EMAIL_PASS: ${EMAIL_PASS:-}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      BEAT_ANALYSIS_POLL_SECONDS: ${BEAT_ANALYSIS_POLL_SECONDS:-60}
+      BEAT_ALERT_POLL_SECONDS: ${BEAT_ALERT_POLL_SECONDS:-300}
     volumes:
       - hf_cache:/home/appuser/.cache/huggingface
 
