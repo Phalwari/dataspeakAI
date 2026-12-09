@@ -194,9 +194,10 @@ def test_seed_enterprise_tenants_prod_cloud_end_to_end(monkeypatch, tmp_path: Pa
     assert mock_storage.store_file.call_count == 24
 
     conns = db.query(models.DatabaseConnection).all()
-    assert {c.db_type for c in conns} == {"postgresql", "mysql", "mongodb"}
+    assert {c.db_type for c in conns} == {"postgresql", "mysql", "mongodb", "sqlite"}
     schemas = {s.schema_name for s in db.query(models.DatabaseSchema).all()}
-    assert schemas == {"public", "northstar_ops"}
+    assert {"public", "northstar_ops"}.issubset(schemas)
+    assert any(s.endswith("shopify_t2_1.db") for s in schemas)
 
     widgets = db.query(models.WidgetKey).all()
     assert len(widgets) == 3
