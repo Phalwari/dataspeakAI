@@ -39,9 +39,10 @@ def test_migration_026_roundtrip_and_models(tmp_path):
 
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["026_pluggable_connectors_and_shopify"]
+    assert len(heads) == 1
+    assert script.get_revision("026_pluggable_connectors_and_shopify") is not None
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "026_pluggable_connectors_and_shopify")
 
     engine = sa.create_engine(f"sqlite:///{db_file}")
     insp = sa.inspect(engine)

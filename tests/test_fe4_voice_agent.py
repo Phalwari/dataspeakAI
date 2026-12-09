@@ -27,9 +27,10 @@ def test_migration_027_upgrade_downgrade_upgrade_sqlite(tmp_path):
 
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["027_voice_sessions_and_escalations"]
+    assert len(heads) == 1
+    assert script.get_revision("027_voice_sessions_and_escalations") is not None
 
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, "027_voice_sessions_and_escalations")
 
     engine = sa.create_engine(f"sqlite:///{db_file}")
     insp = sa.inspect(engine)
