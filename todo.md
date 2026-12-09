@@ -93,13 +93,13 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release FE3 — `$0` AI Voice Agent, 3-Tenant Showcase & Sign-Off / Phase FE-4 — `$0` Dual-Channel AI Voice Calling Customer Support Agent (docs/feature_expansion_pathway.md §8); previous: Phase FE-3 (completed 11/11), Phase FE-2 (completed 7/7), Phase FE-1 (completed 8/8), Phase FE-0 (completed 5/5) |
-| Planning status | **Ready for implementation** — Phase FE-4 mapped (12 tasks: Sprint FE-4.1-A 0/4, Sprint FE-4.1-B 0/4, Sprint FE-4.2-A 0/4) onto Alembic head `026_pluggable_connectors_and_shopify`. Phase FE-3 completed & verified (11/11). |
-| Baseline revision / working directory | `pull_main_into_trail_branch_v2` (FE-3 completed; Alembic head `026_pluggable_connectors_and_shopify`) |
+| Selected release / phase | Release FE3 — `$0` AI Voice Agent, 3-Tenant Showcase & Sign-Off / Phase FE-5 — 3-Tenant Live Demo Wiring, Expansion Eval Engine & RC Sign-Off (docs/feature_expansion_pathway.md §9); previous: Phase FE-4 (completed 12/12), Phase FE-3 (completed 11/11), Phase FE-2 (completed 7/7), Phase FE-1 (completed 8/8), Phase FE-0 (completed 5/5) |
+| Planning status | **Ready for mapping** — Phase FE-4 completed & verified (12/12) onto Alembic head `027_voice_sessions_and_escalations`. Ready to map Phase FE-5. |
+| Baseline revision / working directory | `catch_up_main_trail` (FE-4 completed; Alembic head `027_voice_sessions_and_escalations`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `FE-4.1-A-T01` — Migration `027` + ORM models |
-| Last update | 2026-12-09 — Phase FE-3 completed (11/11) and Phase FE-4 mapped (12 tasks) onto Alembic head `026_pluggable_connectors_and_shopify`. |
+| First ready task | Map Phase FE-5 (`FE-5.1-A-T01..T03`, `FE-5.1-B-T01..T03`) |
+| Last update | 2026-12-09 — Phase FE-4 completed (12/12) onto Alembic head `027_voice_sessions_and_escalations`. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
@@ -157,89 +157,12 @@ Insert the selected phase's actual milestone, sprint, and task blocks here, befo
 <!-- phase-fe3-plan:end -->
 
 <!-- phase-fe4-plan:start -->
-### Phase FE-4 — `$0` Dual-Channel AI Voice Calling Customer Support Agent (READY FOR IMPLEMENTATION — 0/12)
+### Phase FE-4 — `$0` Dual-Channel AI Voice Calling Customer Support Agent (COMPLETED & VERIFIED — 12/12)
 - Release: `FE3` — `$0` AI Voice Agent, 3-Tenant Showcase & Sign-Off
 - Source: [Feature Expansion Pathway — Section 8](docs/feature_expansion_pathway.md#8-release-fe3--phase-fe-4--0-dual-channel-ai-voice-calling-customer-support-agent) (`FE-4.1-A`, `FE-4.1-B`, `FE-4.2-A`); gaps `FE-I10`, `FE-I11`, `FE-I12`.
-- Outcome: Customers can click `"Call Support"` inside any tenant's embedded widget (`16 kHz` PCM WebSocket) or dial a tenant's Twilio number (`8 kHz μ-law` Media Streams) to speak with an interruptible AI agent powered by **Gemini Live Native Audio** with `$0` **Groq/Cloudflare Whisper + `LLMGateway` + `edge-tts`** failover and `strict_privacy_mode` enforcement, backed by public RAG, Shopify live tools, and Pragmatic Dual Handoff.
-- Baseline: `pull_main_into_trail_branch_v2` (FE-3 completed; Alembic head `026_pluggable_connectors_and_shopify`). This phase adds `027_voice_sessions_and_escalations` (keep full revision ID).
-- Phase gate (release `FE3`): `100%` active-stream barge-in cancellation on `speech_started` (`<= 250ms` in harness); `0%` training-provider routing when `strict_privacy_mode=True` (`MedVista`); `0%` unpublished-doc or cross-tenant bleed; `100%` `SupportEscalation` + email alert + TwiML/Widget takeover payload on `escalate_to_human`.
-- Feature flags: `VOICE_AGENT_ENABLED=true`, `VOICE_PRIMARY_ENGINE=gemini_live` (rollback `cascaded`), `TWILIO_VOICE_ENABLED=true`.
-- Progress summary: `Milestone FE-4.1`: `0/8` (`Sprint FE-4.1-A`: `0/4`; `Sprint FE-4.1-B`: `0/4`); `Milestone FE-4.2`: `0/4` (`Sprint FE-4.2-A`: `0/4`).
-- First ready task: `FE-4.1-A-T01`.
-
-#### Milestone FE-4.1 — Voice Persistence, `$0` Dual-Engine Runtime & WebSocket Bridge
-
-##### Sprint FE-4.1-A — Migration `027` & `$0` Dual-Engine `VoiceProvider` Runtime (Owner: AI/Backend; Depends on: `FE-0.1-A`, `FE-3.1-C` — archived)
-
-- [ ] **FE-4.1-A-T01 — Migration `027` + Voice & Escalation ORM models** · `P1` / `Ready`
-  - Owner: unclaimed. Depends on: `FE-0.1-A`, `FE-3.1-C` (archived). Blocks: `FE-4.1-A-T02..T04`, `FE-4.1-B`, `FE-4.2-A`.
-  - Target files: `backend/migrations/versions/027_voice_sessions_and_escalations.py` (new), `backend/models.py`, `docs/database/Full_Project_Schemas.sql`.
-  - Steps: Author additive migration chained onto `026_pluggable_connectors_and_shopify` (guarded by `sa.inspect(bind)`): create `voice_configs` (`tenant_id`, `widget_key_id`, `enabled`, `web_voice_enabled`, `twilio_enabled`, `twilio_phone_number`, `forwarding_phone_number`, `greeting_text`, `voice_name`), `voice_call_sessions`, `voice_call_turns` (PII-masked transcript + `citations_json` + `tool_calls_json`), and `support_escalations`; add matching ORM models.
-  - Acceptance: single Alembic head `027_voice_sessions_and_escalations`; `upgrade → downgrade -1 → upgrade` clean on SQLite.
-  - Verification: `Push-Location backend; python -m alembic -c alembic.ini heads; Pop-Location`; `python -m pytest tests/test_fe4_voice_agent.py -k migration -q`.
-
-- [ ] **FE-4.1-A-T02 — Audio codec bridge & `VoiceProvider` base interface** · `P1` / `Blocked` (on `FE-4.1-A-T01`)
-  - Target files: `backend/services/voice/__init__.py`, `backend/services/voice/audio_codec.py`, `backend/services/voice/providers.py` (new).
-  - Steps: Implement Python stdlib/numpy `8 kHz μ-law ↔ 16/24 kHz PCM` transcoding + resampling (avoiding removed Python 3.13+ `audioop` module) and `VoiceProvider` ABC.
-  - Acceptance: unit tests verify `μ-law ↔ PCM` round-trip and resampling accuracy.
-
-- [ ] **FE-4.1-A-T03 — `GeminiLiveVoiceProvider` & `CascadedZeroCostVoiceProvider`** · `P1` / `Blocked` (on `FE-4.1-A-T02`)
-  - Target files: `backend/services/voice/providers.py`.
-  - Steps: Implement `GeminiLiveVoiceProvider` (`bidiGenerateContent` WebSocket with Google AI Studio key rotation, native barge-in, tool calling) and `CascadedZeroCostVoiceProvider` (`Groq/Cloudflare whisper-large-v3-turbo` STT → `LLMGateway` tool loop → keyless `edge-tts` streaming audio).
-  - Acceptance: both providers stream audio and handle tool calls cleanly in offline mocked tests.
-
-- [ ] **FE-4.1-A-T04 — Automatic 429 failover & `strict_privacy_mode` routing** · `P0` / `Blocked` (on `FE-4.1-A-T03`)
-  - Target files: `backend/services/voice/providers.py`.
-  - Steps: Wire automatic failover (`GeminiLive` 429/timeout → `CascadedZeroCost`) and mandatory `strict_privacy_mode=True` routing (`MedVista` always selects `CascadedZeroCost` with non-training LLM providers, never free-tier Gemini Live).
-  - Acceptance: unit tests verify `GeminiLive` 429 failover and `strict_privacy_mode=True` blocking free-tier Gemini Live.
-
-##### Sprint FE-4.1-B — Dual-Channel WebSocket Bridge, Barge-In & Tool Sandbox (Owner: AI/Backend & Security; Depends on: `FE-4.1-A`, `FE-2.1-A`)
-
-- [ ] **FE-4.1-B-T01 — `VoiceSessionOrchestrator` with barge-in & usage metering** · `P1` / `Blocked` (on `FE-4.1-A-T04`)
-  - Target files: `backend/services/voice/orchestrator.py` (new).
-  - Steps: Manage full-duplex turn state, instant barge-in (`speech_started` / RMS VAD cancels active TTS/Live output stream and emits Twilio `clear`), and `UsageReservation`/`UsageLedgerEntry` (`feature="voice_call"`) accounting.
-  - Acceptance: simulated `speech_started` cancels active output within `<= 250ms` in test harness.
-
-- [ ] **FE-4.1-B-T02 — Sandboxed voice tools, PII masking & `KnowledgeGap` capture** · `P0` / `Blocked` (on `FE-4.1-B-T01`)
-  - Target files: `backend/services/voice/orchestrator.py`.
-  - Steps: Restrict voice tool execution strictly to: (1) `search_public_kb` (filtered by `WidgetKeyDocument` allowlist + `sanitize_evidence_text`), (2) `BaseConnector.get_agent_tools()` when `allow_connector_tools=True`, and (3) `escalate_to_human`; enforce `guardrail_service` + `pii_service.mask_for_display()` on persisted `VoiceCallTurn` rows and auto-capture abstained/escalated turns into `KnowledgeGap`.
-  - Acceptance: zero raw NL-to-SQL or unpublished-doc exposure; zero raw PII in `voice_call_turns`.
-
-- [ ] **FE-4.1-B-T03 — Unified Web & Twilio voice router endpoints** · `P1` / `Blocked` (on `FE-4.1-B-T02`)
-  - Target files: `backend/routers/voice.py` (new), `backend/main.py`.
-  - Steps: Implement WebSocket `/api/voice/web/ws` (validating Widget HMAC session token, `assert_tenant_active`, per-key concurrent call cap), `POST /api/voice/twilio/incoming` (`X-Twilio-Signature` validation returning TwiML `<Connect><Stream>`), and WebSocket `/api/voice/twilio/ws`; register router in `backend/main.py`.
-  - Acceptance: suspended tenants rejected; invalid Twilio signatures or widget tokens rejected.
-
-- [ ] **FE-4.1-B-T04 — Offline Web `PCM` & Twilio `μ-law` CI voice suite** · `P1` / `Blocked` (on `FE-4.1-B-T03`)
-  - Target files: `tests/test_fe4_voice_agent.py` (new).
-  - Steps: Add deterministic `$0` WebSocket tests for barge-in cancellation, `WidgetKeyDocument` filtering, Shopify `lookup_order`, `strict_privacy_mode`, and `KnowledgeGap` capture.
-  - Acceptance: `python -m pytest tests/test_fe4_voice_agent.py -q` passes 100% offline.
-
-#### Milestone FE-4.2 — Pragmatic Dual Handoff, Widget `"Call Support"` & Voice Inbox
-
-##### Sprint FE-4.2-A — Pragmatic Dual Handoff, Widget `"Call Support"` UI & Dashboard Voice Inbox (Owner: Frontend & Backend; Depends on: `FE-4.1-B`)
-
-- [ ] **FE-4.2-A-T01 — Pragmatic Dual Handoff (`escalate_to_human`)** · `P1` / `Blocked` (on `FE-4.1-B-T03`)
-  - Target files: `backend/routers/voice.py`, `backend/services/voice/orchestrator.py`.
-  - Steps: Create `SupportEscalation` row with AI call summary + transcript, send `email_service.send_email()` alert to tenant admins, return TwiML `<Dial>{forwarding_phone_number}</Dial>` on Twilio calls when configured, and publish an escalation state event to `WidgetApp.tsx` for live human text-chat takeover.
-  - Acceptance: escalation creates ticket, sends email, and emits takeover/TwiML payload.
-
-- [ ] **FE-4.2-A-T02 — Embedded `"Call Support"` button & `VoiceCallModal.tsx`** · `P1` / `Blocked` (on `FE-4.2-A-T01`)
-  - Target files: `src/widget/ui/WidgetApp.tsx`, `src/widget/ui/VoiceCallModal.tsx` (new).
-  - Steps: Add `"Call Support"` button and `VoiceCallModal.tsx` using Web Audio (`AudioContext` + `16 kHz` PCM downsampler + client VAD barge-in), live caption stream, mute/hangup controls, and human text-takeover banner (preserving `WidgetApp.tsx` `isOpen` `true -> false` focus-restore rule).
-  - Acceptance: widget builds cleanly and preserves focus-restore invariant.
-
-- [ ] **FE-4.2-A-T03 — `VoiceSupportPage.tsx` & `ChatbotWidgetPage.tsx` voice settings** · `P1` / `Blocked` (on `FE-4.2-A-T01`)
-  - Target files: `src/app/pages/dashboard/VoiceSupportPage.tsx` (new), `src/app/pages/dashboard/ChatbotWidgetPage.tsx`, `src/app/components/EvidenceInspector.tsx`, `src/app/routes.ts`.
-  - Steps: Create `VoiceSupportPage.tsx` (`/dashboard/voice-support`, Direction B Dual-Theme) showing call sessions, transcripts, grounding/citation badges (`EvidenceInspector` drawer), escalation inbox with live human text-reply box, 1-click `"Promote to Eval"` / `"Send to Knowledge Gaps"`, and `VoiceConfig` settings in `ChatbotWidgetPage.tsx`.
-  - Acceptance: Direction B dual-theme compliant; routes and controls wired.
-
-- [ ] **FE-4.2-A-T04 — Widget & frontend build verification** · `P1` / `Blocked` (on `FE-4.2-A-T02`, `FE-4.2-A-T03`)
-  - Target files: `tests/test_fe4_voice_agent.py`.
-  - Steps: Run `npm run build:widget`, `npm run typecheck`, `npm test`, `npm run build`, and `trail.cmd check`.
-  - Acceptance: all builds and tests pass with 0 errors.
-
-- Exit criteria: all 12 tasks archived; single Alembic head `027_voice_sessions_and_escalations`; `tests/test_fe4_voice_agent.py` green `$0` offline; `npm run build` + `npm run build:widget` pass; `AGENTS.md` updated; `trail.cmd check` clean or explained.
+- Branch / baseline: `catch_up_main_trail` from `3858896`; Alembic head `027_voice_sessions_and_escalations`.
+- Progress summary: `Milestone FE-4.1`: `8/8` (`Sprint FE-4.1-A`: `4/4`; `Sprint FE-4.1-B`: `4/4`); `Milestone FE-4.2`: `4/4` (`Sprint FE-4.2-A`: `4/4`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- Exit criteria (MET): single Alembic head `027_voice_sessions_and_escalations` (`upgrade -> downgrade -1 -> upgrade` clean on SQLite); Python 3.14-safe `numpy` G.711 μ-law ↔ PCM16 codec & resampling; `GeminiLiveVoiceProvider` + `CascadedZeroCostVoiceProvider` with 429 failover, BYOK fail-closed, and `strict_privacy_mode=True` blocking free-tier Gemini Live; `VoiceSessionOrchestrator` `<= 250ms` barge-in cancellation, `WidgetKeyDocument` allowlist, Shopify tools, `mask_pii_text`, `KnowledgeGap(source_channel="voice")`, and `TenantQuotaOverride.monthly_voice_minutes_limit` + `UsageLedgerEntry(feature="voice_call")`; unified Web/Twilio router (`X-Twilio-Signature` fail-closed + `<Connect action>` `<Dial>`); DB-backed short-poll takeover in `VoiceCallModal.tsx` & `VoiceSupportPage.tsx`; `tests/test_fe4_voice_agent.py` `12/12`; `npm run typecheck`, `npm test` (`119/119`), `npm run build`, `npm run build:widget` pass.
 <!-- phase-fe4-plan:end -->
 
 <!-- hotfix-v112-plan:start -->
@@ -2346,3 +2269,15 @@ Historical completion claims are retained. The [current verification record](doc
 - [x] **CE-5.1-B-T02 — Verify all 15 user personas and 3 `pk_live_...` widgets enforce `UserDatabaseAccess`, PII masking, private chat boundaries, and unpublished doc exclusion** [Completed: 2026-12-06 | Antigravity AI Engineer | `tests/test_ce5_multitenant_e2e.py` 2/2 passed]
 - [x] **CE-5.1-B-T03 — Publish final Core Engine Sign-Off Report (`docs/reports/ce_core_engine_signoff.md`)** [Completed: 2026-12-06 | Antigravity AI Engineer | `CE-0` vs `CE-5` scorecard verified against Section 10 gates]
 - [x] **HOTFIX-1.1.2-T01 — Hydrate `currentUser` via `DashboardLayout` `<Outlet context>` + `localStorage` sync to fix `v1.1.1` Admin/Viewer UI gating regression** [Completed: 2026-12-07 | Antigravity AI Engineer | `npx.cmd vitest run src/app/utils/permissions.test.ts` + `npm.cmd run build` + `trail.cmd check` passed]
+- [x] **FE-4.1-A-T01 — Migration `027_voice_sessions_and_escalations` + Voice & Escalation ORM models & schemas** [Completed: 2026-12-09 | Antigravity AI Engineer | `alembic heads` == `027_voice_sessions_and_escalations`, `pytest tests/test_fe4_voice_agent.py -k migration -q` 1/1 passed]
+- [x] **FE-4.1-A-T02 — Python 3.14-safe `audio_codec.py` (`8 kHz μ-law ↔ 16/24 kHz PCM`, resampling, RMS VAD) & `VoiceProvider` ABC** [Completed: 2026-12-09 | Antigravity AI Engineer | `pytest tests/test_fe4_voice_agent.py -k codec -q` 1/1 passed]
+- [x] **FE-4.1-A-T03 — `GeminiLiveVoiceProvider` & `CascadedZeroCostVoiceProvider` (lazy `edge-tts`)** [Completed: 2026-12-09 | Antigravity AI Engineer | `pytest tests/test_fe4_voice_agent.py -k provider -q` passed]
+- [x] **FE-4.1-A-T04 — Automatic 429 failover, BYOK fail-closed & `strict_privacy_mode` routing** [Completed: 2026-12-09 | Antigravity AI Engineer | `pytest tests/test_fe4_voice_agent.py -k "failover or strict_privacy or byok" -q` passed]
+- [x] **FE-4.1-B-T01 — `VoiceSessionOrchestrator` with `<= 250ms` barge-in, Twilio `clear` & `UsageReservation`/`monthly_voice_minutes_limit` metering** [Completed: 2026-12-09 | Antigravity AI Engineer | `pytest tests/test_fe4_voice_agent.py -k "barge_in or quota" -q` passed]
+- [x] **FE-4.1-B-T02 — Sandboxed voice tools (`WidgetKeyDocument`, Shopify tools), `mask_pii_text` & `KnowledgeGap(source_channel="voice")`** [Completed: 2026-12-09 | Antigravity AI Engineer | `pytest tests/test_fe4_voice_agent.py -k sandbox -q` passed]
+- [x] **FE-4.1-B-T03 — Unified Web & Twilio voice router (`backend/routers/voice.py` + `backend/main.py` CORS)** [Completed: 2026-12-09 | Antigravity AI Engineer | `pytest tests/test_fe4_voice_agent.py -k "widget_config or twilio_signature or cross_visitor" -q` passed]
+- [x] **FE-4.1-B-T04 — Offline Web `PCM` & Twilio `μ-law` CI voice suite (`tests/test_fe4_voice_agent.py`)** [Completed: 2026-12-09 | Antigravity AI Engineer | `pytest tests/test_fe4_voice_agent.py -q` 12/12 passed]
+- [x] **FE-4.2-A-T01 — Pragmatic Dual Handoff (`escalate_to_human`, email alert, `<Connect action>` `<Dial>`, Web takeover event)** [Completed: 2026-12-09 | Antigravity AI Engineer | `pytest tests/test_fe4_voice_agent.py -k escalate -q` 1/1 passed]
+- [x] **FE-4.2-A-T02 — Embedded `"Call Support"` button & `VoiceCallModal.tsx` (16 kHz PCM, client VAD, 2s short-poll, focus-restore preserved)** [Completed: 2026-12-09 | Antigravity AI Engineer | `npm run build:widget` & `npm run typecheck` 0 errors]
+- [x] **FE-4.2-A-T03 — `VoiceSupportPage.tsx`, `voiceSupport.ts`, `ChatbotWidgetPage.tsx` VoiceConfig & `/dashboard/voice-support` nav/route** [Completed: 2026-12-09 | Antigravity AI Engineer | `VoiceSupportPage.test.tsx` 1/1 passed]
+- [x] **FE-4.2-A-T04 — Full widget, frontend, backend & Trail verification** [Completed: 2026-12-09 | Antigravity AI Engineer | `npm test` 119/119, `npm run build` 0 errors, `npm run build:widget` 0 errors, `pytest tests/test_fe4_voice_agent.py -q` 12/12]
