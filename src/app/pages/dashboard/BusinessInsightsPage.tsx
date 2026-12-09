@@ -76,6 +76,12 @@ function useCount(value: any) {
 }
 const AnimatedCount = ({ value }: { value: any }) => <>{useCount(value)}</>;
 
+export function isScalarKpi(kpi: any): boolean {
+  if (!kpi) return false;
+  if (kpi.kind === 'trend' || kpi.kind === 'breakdown') return false;
+  return !(kpi.value !== null && typeof kpi.value === 'object') && !(kpi.raw_value !== null && typeof kpi.raw_value === 'object');
+}
+
 const CustomChartTooltip = ({ active, payload, label }: any) => {
   if (active && payload && payload.length) {
     return (
@@ -460,7 +466,11 @@ export function BusinessInsightsPage() {
   const activeConnName = selectedConnObj ? selectedConnObj.db_name : (activeTable || 'Database Analytics');
 
   // Raw base data from pipeline
-  const baseKpis = pipelineData?.key_metrics || pipelineData?.business_summary?.key_metrics || [];
+  // Trend and breakdown metrics are series, shown in the charts below; a KPI card prints one value.
+  const baseKpis = useMemo(
+    () => (pipelineData?.key_metrics || pipelineData?.business_summary?.key_metrics || []).filter(isScalarKpi),
+    [pipelineData]
+  );
   const rawCharts = pipelineData?.charts || pipelineData?.auto_charts || [];
   const insights = pipelineData?.insights || [];
   const anomalies = pipelineData?.anomalies || [];
