@@ -540,3 +540,177 @@ def test_shopify_initial_and_incremental_sync_and_suspended_skip(isolated_app, i
     assert res_err["status"] == "failed"
     inst_row = isolated_db.query(models.ConnectorInstallation).filter_by(id=inst_id).first()
     assert inst_row.status == "active"
+
+
+def _sign_webhook(raw_body: bytes, secret: str) -> str:
+    import base64
+    import hashlib
+    import hmac
+
+    return base64.b64encode(hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).digest()).decode("ascii")
+
+
+def test_shopify_webhooks_hmac_replay_suspended_and_uninstall(isolated_app, isolated_db, tmp_path, monkeypatch):
+    import json
+    import sqlite3
+    from contextlib import closing
+    from services import connection_factory as cf
+    from services.connectors.warehouse import ConnectorWarehouseManager
+
+    sqlite_root = tmp_path / "sqlite_dbs"
+    sqlite_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cf, "DEFAULT_SQLITE_ROOT", sqlite_root)
+    monkeypatch.setenv("SHOPIFY_FIXTURE_MODE", "true")
+    monkeypatch.delenv("SHOPIFY_API_SECRET", raising=False)
+
+    tenant, _, h1 = _make_tenant_user(isolated_db, tenant_name="NS_WH", email="wh@ns.test", role="Admin")
+    # Connect without webhook_secret first -> missing secret must fail closed with 401
+    r_no_sec = isolated_app.post(
+        "/api/connectors/shopify/connect",
+        json={"shop_domain": "whshop.myshopify.com", "access_token": "shpat_wh_1", "use_fixture": True},
+        headers=h1,
+    )
+    assert r_no_sec.status_code == 200
+    payload_bytes = json.dumps({"id": 9001, "order_number": 9001, "total_price": "50.00"}).encode("utf-8")
+    r_401_no_sec = isolated_app.post(
+        "/api/connectors/shopify/webhooks",
+        content=payload_bytes,
+        headers={
+            "X-Shopify-Shop-Domain": "whshop.myshopify.com",
+            "X-Shopify-Topic": "orders/create",
+            "X-Shopify-Webhook-Id": "evt-no-sec",
+            "X-Shopify-Hmac-Sha256": _sign_webhook(payload_bytes, "any"),
+        },
+    )
+    assert r_401_no_sec.status_code == 401
+
+    # Reconnect with webhook_secret
+    r_sec = isolated_app.post(
+        "/api/connectors/shopify/connect",
+        json={
+            "shop_domain": "whshop.myshopify.com",
+            "access_token": "shpat_wh_1",
+            "webhook_secret": "wh_secret_123",
+            "use_fixture": True,
+        },
+        headers=h1,
+    )
+    assert r_sec.status_code == 200
+    inst_id = r_sec.json()["id"]
+    db_conn_id = r_sec.json()["database_connection_id"]
+
+    # Unknown shop -> 401
+    assert (
+        isolated_app.post(
+            "/api/connectors/shopify/webhooks",
+            content=payload_bytes,
+            headers={
+                "X-Shopify-Shop-Domain": "unknown.myshopify.com",
+                "X-Shopify-Topic": "orders/create",
+                "X-Shopify-Webhook-Id": "evt-unk",
+                "X-Shopify-Hmac-Sha256": _sign_webhook(payload_bytes, "wh_secret_123"),
+            },
+        ).status_code
+        == 401
+    )
+
+    # Bad HMAC -> 401
+    assert (
+        isolated_app.post(
+            "/api/connectors/shopify/webhooks",
+            content=payload_bytes,
+            headers={
+                "X-Shopify-Shop-Domain": "whshop.myshopify.com",
+                "X-Shopify-Topic": "orders/create",
+                "X-Shopify-Webhook-Id": "evt-bad",
+                "X-Shopify-Hmac-Sha256": "invalid_sig",
+            },
+        ).status_code
+        == 401
+    )
+
+    # Valid orders/create
+    order_payload = json.dumps(
+        {
+            "id": 9001,
+            "order_number": 9001,
+            "total_price": "88.50",
+            "currency": "USD",
+            "financial_status": "paid",
+            "fulfillment_status": "unfulfilled",
+            "created_at": "2026-12-09T10:00:00Z",
+            "updated_at": "2026-12-09T10:00:00Z",
+            "customer": {"id": 501, "email": "buyer@wh.test", "phone": "+15551112222", "first_name": "Buyer", "last_name": "One"},
+        }
+    ).encode("utf-8")
+    sig = _sign_webhook(order_payload, "wh_secret_123")
+    r_ok = isolated_app.post(
+        "/api/connectors/shopify/webhooks",
+        content=order_payload,
+        headers={
+            "X-Shopify-Shop-Domain": "whshop.myshopify.com",
+            "X-Shopify-Topic": "orders/create",
+            "X-Shopify-Webhook-Id": "evt-9001",
+            "X-Shopify-Hmac-Sha256": sig,
+        },
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["status"] == "processed"
+
+    wh_path = ConnectorWarehouseManager.warehouse_path(tenant.id, inst_id)
+    with closing(sqlite3.connect(wh_path)) as conn:
+        assert conn.execute("SELECT total_amount FROM orders WHERE order_number='9001'").fetchone()[0] == pytest.approx(88.50)
+
+    # Replay same X-Shopify-Webhook-Id -> 200 duplicate_ignored (does not overwrite manual change)
+    with closing(sqlite3.connect(wh_path)) as conn:
+        conn.execute("UPDATE orders SET total_amount = 99.0 WHERE order_number='9001'")
+        conn.commit()
+    r_replay = isolated_app.post(
+        "/api/connectors/shopify/webhooks",
+        content=order_payload,
+        headers={
+            "X-Shopify-Shop-Domain": "whshop.myshopify.com",
+            "X-Shopify-Topic": "orders/create",
+            "X-Shopify-Webhook-Id": "evt-9001",
+            "X-Shopify-Hmac-Sha256": sig,
+        },
+    )
+    assert r_replay.status_code == 200
+    assert r_replay.json()["status"] == "duplicate_ignored"
+    with closing(sqlite3.connect(wh_path)) as conn:
+        assert conn.execute("SELECT total_amount FROM orders WHERE order_number='9001'").fetchone()[0] == pytest.approx(99.0)
+
+    # Suspended tenant -> 403 TENANT_SUSPENDED
+    tenant.status = "suspended"
+    isolated_db.commit()
+    r_susp = isolated_app.post(
+        "/api/connectors/shopify/webhooks",
+        content=order_payload,
+        headers={
+            "X-Shopify-Shop-Domain": "whshop.myshopify.com",
+            "X-Shopify-Topic": "orders/updated",
+            "X-Shopify-Webhook-Id": "evt-9002",
+            "X-Shopify-Hmac-Sha256": sig,
+        },
+    )
+    assert r_susp.status_code == 403
+
+    # Reactivate tenant and send app/uninstalled
+    tenant.status = "active"
+    isolated_db.commit()
+    uninst_bytes = json.dumps({"id": 1}).encode("utf-8")
+    r_uninst = isolated_app.post(
+        "/api/connectors/shopify/webhooks",
+        content=uninst_bytes,
+        headers={
+            "X-Shopify-Shop-Domain": "whshop.myshopify.com",
+            "X-Shopify-Topic": "app/uninstalled",
+            "X-Shopify-Webhook-Id": "evt-uninst",
+            "X-Shopify-Hmac-Sha256": _sign_webhook(uninst_bytes, "wh_secret_123"),
+        },
+    )
+    assert r_uninst.status_code == 200
+    inst_row = isolated_db.query(models.ConnectorInstallation).filter_by(id=inst_id).first()
+    assert inst_row.status == "uninstalled"
+    assert inst_row.encrypted_credentials is None
+    assert isolated_db.query(models.DatabaseConnection).filter_by(id=db_conn_id).first() is not None

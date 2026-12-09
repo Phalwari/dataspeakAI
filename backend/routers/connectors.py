@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import models
@@ -24,6 +25,7 @@ from services.connectors.shopify_connector import (
     normalize_shop_domain,
     sync_connector_installation,
     validate_shop_domain,
+    verify_shopify_hmac,
     verify_shopify_oauth_query_hmac,
 )
 from services.connectors.warehouse import ConnectorWarehouseManager
@@ -381,3 +383,84 @@ def list_connector_runs(
         .limit(20)
         .all()
     )
+
+
+@router.post("/shopify/webhooks")
+async def shopify_webhooks(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    _require_shopify_enabled()
+    raw_body = await request.body()
+    shop_header = request.headers.get("X-Shopify-Shop-Domain") or ""
+    topic = (request.headers.get("X-Shopify-Topic") or "").strip().lower()
+    webhook_id = (request.headers.get("X-Shopify-Webhook-Id") or "").strip()
+    hmac_header = request.headers.get("X-Shopify-Hmac-Sha256")
+
+    norm_shop = normalize_shop_domain(shop_header)
+    if not norm_shop or not webhook_id or not topic:
+        raise HTTPException(status_code=401, detail="Missing required Shopify webhook headers.")
+
+    inst = (
+        db.query(models.ConnectorInstallation)
+        .filter(
+            models.ConnectorInstallation.provider == "shopify",
+            models.ConnectorInstallation.external_account_id == norm_shop,
+        )
+        .first()
+    )
+    if inst is None:
+        raise HTTPException(status_code=401, detail="Unknown Shopify installation.")
+
+    secret = None
+    if inst.encrypted_webhook_secret:
+        try:
+            secret = decrypt_secret(inst.encrypted_webhook_secret)
+        except Exception:
+            secret = None
+    if not secret:
+        secret = os.getenv("SHOPIFY_API_SECRET", "").strip() or None
+
+    if not verify_shopify_hmac(raw_body, hmac_header, secret):
+        raise HTTPException(status_code=401, detail="Invalid Shopify webhook HMAC.")
+
+    assert_tenant_active(db, inst.tenant_id)
+
+    evt = models.ConnectorWebhookEvent(
+        provider="shopify",
+        external_event_id=webhook_id,
+        topic=topic,
+        installation_id=inst.id,
+        status="processed",
+    )
+    db.add(evt)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return {"status": "duplicate_ignored", "webhook_id": webhook_id}
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8") or "{}")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON webhook payload.") from exc
+
+    if topic == "app/uninstalled":
+        inst.status = "uninstalled"
+        inst.encrypted_credentials = None
+        inst.encrypted_webhook_secret = None
+        db.commit()
+        return {"status": "uninstalled", "installation_id": inst.id}
+
+    connector = ShopifyConnector(
+        shop_domain=inst.external_account_id,
+        tenant_id=inst.tenant_id,
+        installation_id=inst.id,
+    )
+    result = connector.handle_webhook(topic, payload)
+    if inst.database_connection_id:
+        db_conn = db.query(models.DatabaseConnection).filter_by(id=inst.database_connection_id).first()
+        if db_conn:
+            db_conn.insights_cache_version = int(db_conn.insights_cache_version or 0) + 1
+            db.commit()
+    return {"status": "processed", **result}

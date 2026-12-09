@@ -324,7 +324,108 @@ class ShopifyConnector(BaseConnector):
         return SyncResult(records_synced=records, cursor=next_cursor, detail="incremental_sync_complete")
 
     def handle_webhook(self, topic: str, payload: Dict[str, Any], **kwargs: Any) -> Dict[str, Any]:
-        return {"topic": topic, "handled": False}
+        if self.tenant_id is None or self.installation_id is None:
+            raise ValueError("tenant_id and installation_id are required for webhook handling.")
+        wh_path = self.warehouse_manager.ensure_local_warehouse(
+            self.tenant_id, self.installation_id, self.provider_name
+        )
+        t = (topic or "").strip().lower()
+        bundle: Dict[str, list[Dict[str, Any]]] = {
+            "customers": [],
+            "products": [],
+            "product_variants": [],
+            "inventory_levels": [],
+            "orders": [],
+            "order_line_items": [],
+            "refunds": [],
+        }
+
+        if t in ("orders/create", "orders/updated"):
+            o_gid = f"gid://shopify/Order/{payload.get('id')}"
+            cust = payload.get("customer") or {}
+            cust_gid = f"gid://shopify/Customer/{cust['id']}" if cust.get("id") else None
+            if cust_gid:
+                bundle["customers"].append(
+                    {
+                        "id": cust_gid,
+                        "email": cust.get("email"),
+                        "phone": cust.get("phone"),
+                        "first_name": cust.get("first_name"),
+                        "last_name": cust.get("last_name"),
+                        "created_at": cust.get("created_at"),
+                        "updated_at": cust.get("updated_at"),
+                    }
+                )
+            bundle["orders"].append(
+                {
+                    "id": o_gid,
+                    "order_number": str(payload.get("order_number") or payload.get("name") or payload.get("id")).lstrip("#"),
+                    "customer_id": cust_gid,
+                    "total_amount": float(payload.get("total_price") or 0.0),
+                    "currency": payload.get("currency") or "USD",
+                    "order_status": (payload.get("financial_status") or "open").lower(),
+                    "fulfillment_status": (payload.get("fulfillment_status") or "unfulfilled").lower(),
+                    "order_date": payload.get("created_at"),
+                    "updated_at": payload.get("updated_at"),
+                }
+            )
+            records = self.warehouse_manager.upsert_bundle(wh_path, bundle)
+            self.warehouse_manager.snapshot_warehouse(self.tenant_id, self.installation_id, self.provider_name)
+            return {"topic": t, "handled": True, "records_synced": records}
+
+        if t in ("products/create", "products/update"):
+            p_gid = f"gid://shopify/Product/{payload.get('id')}"
+            bundle["products"].append(
+                {
+                    "id": p_gid,
+                    "title": payload.get("title") or "Product",
+                    "category": payload.get("product_type"),
+                    "status": (payload.get("status") or "active").upper(),
+                    "updated_at": payload.get("updated_at"),
+                }
+            )
+            for v in payload.get("variants") or []:
+                bundle["product_variants"].append(
+                    {
+                        "id": f"gid://shopify/ProductVariant/{v.get('id')}",
+                        "product_id": p_gid,
+                        "sku": v.get("sku"),
+                        "title": v.get("title"),
+                        "price": float(v.get("price") or 0.0),
+                        "inventory_item_id": f"gid://shopify/InventoryItem/{v.get('inventory_item_id')}" if v.get("inventory_item_id") else None,
+                    }
+                )
+            records = self.warehouse_manager.upsert_bundle(wh_path, bundle)
+            self.warehouse_manager.snapshot_warehouse(self.tenant_id, self.installation_id, self.provider_name)
+            return {"topic": t, "handled": True, "records_synced": records}
+
+        if t == "inventory_levels/update":
+            inv_item_id = payload.get("inventory_item_id")
+            avail = int(payload.get("available") or 0)
+            updated_at = payload.get("updated_at")
+            if inv_item_id:
+                import sqlite3
+                from contextlib import closing
+                with closing(sqlite3.connect(wh_path)) as conn:
+                    row = conn.execute(
+                        "SELECT id FROM product_variants WHERE inventory_item_id = ? OR inventory_item_id = ?",
+                        (str(inv_item_id), f"gid://shopify/InventoryItem/{inv_item_id}"),
+                    ).fetchone()
+                if row:
+                    bundle["inventory_levels"].append(
+                        {
+                            "id": f"gid://shopify/InventoryLevel/{inv_item_id}",
+                            "variant_id": row[0],
+                            "location_name": str(payload.get("location_id") or "Default"),
+                            "available": avail,
+                            "updated_at": updated_at,
+                        }
+                    )
+            records = self.warehouse_manager.upsert_bundle(wh_path, bundle)
+            self.warehouse_manager.snapshot_warehouse(self.tenant_id, self.installation_id, self.provider_name)
+            return {"topic": t, "handled": True, "records_synced": records}
+
+        return {"topic": t, "handled": False, "records_synced": 0}
 
     def get_agent_tools(self) -> Dict[str, Callable[..., ToolResult]]:
         return {}
