@@ -542,3 +542,94 @@ def test_orchestrator_voice_quota_override_and_usage_settlement(tmp_path):
         engine.dispose()
 
     asyncio.run(_run())
+
+
+def test_escalate_to_human_creates_ticket_emails_admins_and_emits_takeover(tmp_path, monkeypatch):
+    import asyncio
+    from services.voice.orchestrator import VoiceSessionOrchestrator
+    from services.voice.providers import VoiceEvent, VoiceProvider
+
+    class EscalatingProvider(VoiceProvider):
+        engine_name = "cascaded_zero_cost"
+
+        def __init__(self):
+            self.tool_results = []
+
+        async def connect(self, **kwargs):
+            return None
+
+        async def send_audio(self, pcm16_16k: bytes):
+            return None
+
+        async def send_tool_result(self, call_id: str, result: dict):
+            self.tool_results.append((call_id, result))
+
+        async def cancel_output(self):
+            return None
+
+        async def events(self):
+            yield VoiceEvent(type="transcript_final", role="user", text="Please connect me to a human, my email is bob@example.com")
+            yield VoiceEvent(type="tool_call", call_id="esc-1", tool_name="escalate_to_human", tool_args={"reason": "Billing dispute"})
+            yield VoiceEvent(type="turn_complete")
+
+        async def close(self):
+            return None
+
+    async def _run():
+        engine, Session = _make_voice_test_db(tmp_path, name="escalate.db")
+        db = Session()
+        tenant = models.Tenant(name="CloudPulse")
+        db.add(tenant)
+        db.flush()
+        admin = models.User(
+            tenant_id=tenant.id,
+            email="lead@cloudpulse.io",
+            hashed_password="x",
+            role="Admin",
+            is_active=True,
+            is_verified=True,
+        )
+        db.add(admin)
+        db.commit()
+
+        sent_emails = []
+        monkeypatch.setattr("services.email_service.send_email", lambda **kw: sent_emails.append(kw) or True)
+
+        outbound = []
+
+        async def send_out(payload):
+            outbound.append(payload)
+
+        provider = EscalatingProvider()
+        orch = VoiceSessionOrchestrator(
+            db=db,
+            tenant_id=tenant.id,
+            widget_key_id=None,
+            channel="web",
+            provider=provider,
+            send_outbound=send_out,
+            widget_session_id="conv-42",
+        )
+        await orch.start()
+        await orch.run_event_loop()
+        await orch.finish()
+
+        escs = db.query(models.SupportEscalation).filter(models.SupportEscalation.tenant_id == tenant.id).all()
+        assert len(escs) == 1
+        assert escs[0].status == "open"
+        assert escs[0].widget_session_id == "conv-42"
+        assert "bob@example.com" not in escs[0].summary_text
+
+        msgs = db.query(models.SupportEscalationMessage).filter(models.SupportEscalationMessage.escalation_id == escs[0].id).all()
+        assert len(msgs) == 1
+        assert msgs[0].sender_role == "system"
+
+        assert len(sent_emails) == 1
+        assert sent_emails[0]["to"] == "lead@cloudpulse.io"
+        assert any(isinstance(p, dict) and p.get("type") == "escalation_started" and p.get("escalation_id") == escs[0].id for p in outbound)
+        assert orch.session.status == "escalated"
+
+        db.close()
+        engine.dispose()
+
+    asyncio.run(_run())
