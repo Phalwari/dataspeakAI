@@ -17,6 +17,18 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Changed — CSV Analytics redesign (2026-12-10)
+- **CSV Analytics page and dashboard (`CsvAnalyticsPage.tsx`, `components/templates/ECommerceTemplate.tsx`, new `pages/dashboard/csvAnalytics.ts`)**: Rebuilt on the app's theme tokens (it used its own purple/teal palette). New landing with dataset search, rows/columns/size per file and an upload panel that explains the output; an honest analysis screen with elapsed time and Cancel (it used to show only a spinner for up to three minutes). Dashboard now shows the dataset context, compact filters (+N more, clear), KPI cards with units, AI insights by severity, a predictive-model card (score, holdout, MAE, top drivers, models compared, a warning when a near-perfect score suggests target leakage), two-column charts with download buttons, humanised axes and validated light/dark palettes, a diverging correlation heatmap, a cleaner data preview and a column profile.
+
+### Fixed — CSV Analytics (2026-12-10)
+- Opening a dataset whose file is missing or whose analysis fails now shows a clear error instead of an empty dashboard with "0 rows loaded".
+- The dashboard no longer shows made-up "Month"/"Status" filters when the pipeline sends no column list.
+- KPIs recalculated under a filter keep their `$`/`%` (the pipeline sends `format`, not a prefix).
+- Switching datasets no longer shows the previous dataset's analysis while the new one loads.
+- The data preview no longer adds a "Total" row that summed IDs and dates, and shows empty cells as "—" instead of "null".
+- The gauge chart no longer prints an invented "Target: 80% · Industry avg: 68%" caption.
+- Tests: `csvAnalytics.test.ts`, `CsvAnalyticsPage.render.test.tsx`.
+
 ### Added — Production Migration & Zero-Cost Optimization (Lightsail 4 GB + Azure AI Foundry) (2026-12-09)
 - **Azure AI Foundry Tier-1 & Gateway Hardening (`backend/services/llm_generation_service.py`, `byok_service.py`, `AICredentialsPage.tsx`)**: Added first-class `azure` provider (`trains_on_free_tier=False`) supporting both classic Azure OpenAI and Azure AI Foundry unified endpoints, multimodal Vision `image_url`, `usage` token capture, and Tenant BYOK UI/validation; removed dead `gemini-3.5-flash`/`gemini-3.6-flash` IDs, defaulted `GEMINI_SHARED_PROJECT_KEYS=true`, prioritized non-reasoning `llama-3.3-70b-versatile`, enforced `15s` default `LLMGateway.generate()` deadline, and gated Ollama behind `OLLAMA_ENABLED=true`.
 - **Pipeline, Streaming Cache & Grounding Latency Fixes (`sql_agent.py`, `hybrid_agent_service.py`, `chat_stream.py`, `widget.py`, `citation_service.py`, `search/hybrid.py`, `BusinessInsightsPage.tsx`)**: Propagated `deadline_ts` end-to-end across SQL/Hybrid loops, skipped redundant attempt-1 `SAVEPOINT` dry-runs on clean AST-validated `SELECT`/`WITH` (with single-table unqualified column validation), added `set_widget_faq()` in streaming `on_stream_complete` + standalone turn-2+ caching + `purpose="widget_chat"`, emitted `query_type` in SSE `final_payload`, bypassed embeddings for SQL grounding (`<5 ms`), batched RAG claim/chunk embeddings (`1.5s` deadline fallback), warmed Cross-Encoder at startup, and cleared the 3.65s `BusinessInsightsPage.tsx` animation timer immediately on data arrival.
