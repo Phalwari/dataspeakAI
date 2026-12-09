@@ -2894,3 +2894,45 @@ class KnowledgeGapResolveResponse(BaseModel):
     gap: KnowledgeGapResponse
     document_id: int
     index_status: str
+
+
+# ==========================================
+# FE-3: Pluggable Connectors & Shopify
+# ==========================================
+
+
+class ShopifyConnectRequest(BaseModel):
+    shop_domain: str
+    access_token: str
+    webhook_secret: Optional[str] = None
+    use_fixture: bool = False
+
+
+class ConnectorSyncRunResponse(BaseModel):
+    id: int
+    installation_id: int
+    sync_type: str
+    status: str
+    records_synced: int
+    error_detail: Optional[str] = None
+    started_at: datetime
+    finished_at: Optional[datetime] = None
+
+    class Config:
+        from_attributes = True
+
+
+class ConnectorInstallationResponse(BaseModel):
+    id: int
+    tenant_id: int
+    provider: str
+    external_account_id: str
+    status: str
+    database_connection_id: Optional[int] = None
+    token_suffix: Optional[str] = None
+    last_sync_at: Optional[datetime] = None
+    created_at: datetime
+    last_run: Optional[ConnectorSyncRunResponse] = None
+
+    class Config:
+        from_attributes = True

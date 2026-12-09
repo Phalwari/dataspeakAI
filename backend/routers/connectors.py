@@ -1,0 +1,312 @@
+"""Pluggable connector API router (Shopify OAuth, connect, sync, webhooks) (FE-3)."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import time
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlencode
+
+import httpx
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from fastapi.responses import RedirectResponse
+from sqlalchemy.orm import Session
+
+import models
+import schemas
+from database import get_db
+from dependencies import assert_tenant_active, require_source_manager
+from services.connectors.shopify_connector import (
+    ShopifyConnector,
+    is_shopify_enabled,
+    normalize_shop_domain,
+    validate_shop_domain,
+    verify_shopify_oauth_query_hmac,
+)
+from services.connectors.warehouse import ConnectorWarehouseManager
+from services.crypto_service import decrypt_secret, encrypt_secret
+
+router = APIRouter(prefix="/api/connectors", tags=["Connectors"])
+
+SHOPIFY_SCOPES = "read_orders,read_customers,read_products,read_inventory"
+
+
+def _require_shopify_enabled() -> None:
+    if not is_shopify_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Shopify connector is currently disabled.",
+        )
+
+
+def _state_secret() -> str:
+    return (
+        os.getenv("SHOPIFY_API_SECRET")
+        or os.getenv("SECRET_KEY")
+        or "dev-shopify-state-secret"
+    )
+
+
+def _sign_oauth_state(tenant_id: int, user_id: int, shop: str) -> str:
+    payload = f"{tenant_id}:{user_id}:{shop}:{int(time.time())}"
+    sig = hmac.new(_state_secret().encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    import base64
+    raw = f"{payload}:{sig}".encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii")
+
+
+def _verify_oauth_state(state: str, expected_shop: str, max_age_seconds: int = 900) -> tuple[int, int]:
+    import base64
+    try:
+        decoded = base64.urlsafe_b64decode(state.encode("ascii")).decode("utf-8")
+        tenant_s, user_s, shop, ts_s, sig = decoded.rsplit(":", 4)
+        payload = f"{tenant_s}:{user_s}:{shop}:{ts_s}"
+        expected_sig = hmac.new(_state_secret().encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(expected_sig, sig):
+            raise ValueError("Invalid state signature")
+        if shop != normalize_shop_domain(expected_shop):
+            raise ValueError("Shop mismatch")
+        if time.time() - int(ts_s) > max_age_seconds:
+            raise ValueError("State expired")
+        return int(tenant_s), int(user_s)
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid OAuth state") from exc
+
+
+def _exchange_shopify_oauth_code(shop: str, code: str) -> tuple[str, str]:
+    api_key = os.getenv("SHOPIFY_API_KEY", "").strip()
+    api_secret = os.getenv("SHOPIFY_API_SECRET", "").strip()
+    if not api_key or not api_secret:
+        raise HTTPException(status_code=500, detail="Shopify OAuth credentials are not configured.")
+    with httpx.Client(timeout=15.0) as client:
+        resp = client.post(
+            f"https://{shop}/admin/oauth/access_token",
+            json={"client_id": api_key, "client_secret": api_secret, "code": code},
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        token = data.get("access_token")
+        if not token:
+            raise HTTPException(status_code=401, detail="Shopify did not return an access token.")
+        return str(token), shop
+
+
+def _token_suffix(encrypted_credentials: Optional[str]) -> Optional[str]:
+    if not encrypted_credentials:
+        return None
+    try:
+        raw = decrypt_secret(encrypted_credentials)
+        data = json.loads(raw)
+        tok = str(data.get("access_token") or "")
+        return tok[-4:] if len(tok) >= 4 else tok
+    except Exception:
+        return None
+
+
+def _serialize_installation(
+    db: Session, inst: models.ConnectorInstallation
+) -> schemas.ConnectorInstallationResponse:
+    last_run = (
+        db.query(models.ConnectorSyncRun)
+        .filter(models.ConnectorSyncRun.installation_id == inst.id)
+        .order_by(models.ConnectorSyncRun.id.desc())
+        .first()
+    )
+    return schemas.ConnectorInstallationResponse(
+        id=inst.id,
+        tenant_id=inst.tenant_id,
+        provider=inst.provider,
+        external_account_id=inst.external_account_id,
+        status=inst.status,
+        database_connection_id=inst.database_connection_id,
+        token_suffix=_token_suffix(inst.encrypted_credentials),
+        last_sync_at=inst.last_sync_at,
+        created_at=inst.created_at,
+        last_run=schemas.ConnectorSyncRunResponse.model_validate(last_run) if last_run else None,
+    )
+
+
+def _upsert_shopify_installation(
+    db: Session,
+    *,
+    tenant_id: int,
+    shop_domain: str,
+    access_token: str,
+    webhook_secret: Optional[str] = None,
+) -> models.ConnectorInstallation:
+    inst = (
+        db.query(models.ConnectorInstallation)
+        .filter(
+            models.ConnectorInstallation.tenant_id == tenant_id,
+            models.ConnectorInstallation.provider == "shopify",
+            models.ConnectorInstallation.external_account_id == shop_domain,
+        )
+        .first()
+    )
+    enc_creds = encrypt_secret(json.dumps({"access_token": access_token}))
+    enc_wh = encrypt_secret(webhook_secret.strip()) if webhook_secret and webhook_secret.strip() else None
+
+    if inst is None:
+        inst = models.ConnectorInstallation(
+            tenant_id=tenant_id,
+            provider="shopify",
+            external_account_id=shop_domain,
+            encrypted_credentials=enc_creds,
+            encrypted_webhook_secret=enc_wh,
+            status="active",
+        )
+        db.add(inst)
+        db.commit()
+        db.refresh(inst)
+    else:
+        inst.encrypted_credentials = enc_creds
+        if enc_wh is not None:
+            inst.encrypted_webhook_secret = enc_wh
+        inst.status = "active"
+        db.commit()
+        db.refresh(inst)
+
+    wh_mgr = ConnectorWarehouseManager()
+    wh_mgr.register_database_connection(
+        db,
+        tenant_id=tenant_id,
+        installation=inst,
+        shop_domain=shop_domain,
+    )
+    db.refresh(inst)
+    return inst
+
+
+@router.get("", response_model=List[schemas.ConnectorInstallationResponse])
+def list_connectors(
+    current_user: models.User = Depends(require_source_manager),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(models.ConnectorInstallation)
+        .filter(models.ConnectorInstallation.tenant_id == current_user.tenant_id)
+        .order_by(models.ConnectorInstallation.id.desc())
+        .all()
+    )
+    return [_serialize_installation(db, r) for r in rows]
+
+
+@router.get("/shopify/oauth/start")
+def shopify_oauth_start(
+    shop: str = Query(..., min_length=3),
+    current_user: models.User = Depends(require_source_manager),
+):
+    _require_shopify_enabled()
+    try:
+        norm_shop = validate_shop_domain(shop)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    api_key = os.getenv("SHOPIFY_API_KEY", "").strip()
+    if not api_key:
+        raise HTTPException(status_code=503, detail="SHOPIFY_API_KEY is not configured.")
+
+    backend_url = (os.getenv("BACKEND_PUBLIC_URL") or "http://localhost:8000").rstrip("/")
+    redirect_uri = f"{backend_url}/api/connectors/shopify/oauth/callback"
+    state = _sign_oauth_state(current_user.tenant_id, current_user.id, norm_shop)
+    query = urlencode(
+        {
+            "client_id": api_key,
+            "scope": SHOPIFY_SCOPES,
+            "redirect_uri": redirect_uri,
+            "state": state,
+        }
+    )
+    return {"authorize_url": f"https://{norm_shop}/admin/oauth/authorize?{query}", "shop_domain": norm_shop}
+
+
+@router.get("/shopify/oauth/callback")
+def shopify_oauth_callback(
+    request: Request,
+    shop: str = Query(...),
+    code: str = Query(...),
+    state: str = Query(...),
+    hmac_param: str = Query(..., alias="hmac"),
+    db: Session = Depends(get_db),
+):
+    _require_shopify_enabled()
+    try:
+        norm_shop = validate_shop_domain(shop)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    api_secret = os.getenv("SHOPIFY_API_SECRET", "").strip()
+    query_dict = {k: v for k, v in request.query_params.items()}
+    if not verify_shopify_oauth_query_hmac(query_dict, hmac_param, api_secret):
+        raise HTTPException(status_code=401, detail="Invalid Shopify OAuth HMAC.")
+
+    tenant_id, _ = _verify_oauth_state(state, norm_shop)
+    assert_tenant_active(db, tenant_id)
+
+    access_token, _ = _exchange_shopify_oauth_code(norm_shop, code)
+    _upsert_shopify_installation(
+        db,
+        tenant_id=tenant_id,
+        shop_domain=norm_shop,
+        access_token=access_token,
+        webhook_secret=api_secret or None,
+    )
+    frontend_url = (os.getenv("FRONTEND_URL") or "http://localhost:5173").rstrip("/")
+    return RedirectResponse(url=f"{frontend_url}/dashboard/databases?shopify=connected", status_code=302)
+
+
+@router.post("/shopify/connect", response_model=schemas.ConnectorInstallationResponse)
+def connect_shopify_custom_token(
+    req: schemas.ShopifyConnectRequest,
+    background_tasks: BackgroundTasks,
+    current_user: models.User = Depends(require_source_manager),
+    db: Session = Depends(get_db),
+):
+    _require_shopify_enabled()
+    try:
+        norm_shop = validate_shop_domain(req.shop_domain)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    connector = ShopifyConnector(shop_domain=norm_shop, access_token=req.access_token)
+    try:
+        connector.authorize(use_fixture=bool(req.use_fixture))
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Failed to verify Shopify credentials: {exc}") from exc
+
+    inst = _upsert_shopify_installation(
+        db,
+        tenant_id=current_user.tenant_id,
+        shop_domain=norm_shop,
+        access_token=req.access_token,
+        webhook_secret=req.webhook_secret,
+    )
+    return _serialize_installation(db, inst)
+
+
+@router.delete("/{installation_id}")
+def disconnect_connector(
+    installation_id: int,
+    current_user: models.User = Depends(require_source_manager),
+    db: Session = Depends(get_db),
+):
+    inst = (
+        db.query(models.ConnectorInstallation)
+        .filter(
+            models.ConnectorInstallation.id == installation_id,
+            models.ConnectorInstallation.tenant_id == current_user.tenant_id,
+        )
+        .first()
+    )
+    if inst is None:
+        raise HTTPException(status_code=404, detail="Connector installation not found.")
+
+    inst.status = "disconnected"
+    inst.encrypted_credentials = None
+    inst.encrypted_webhook_secret = None
+    db.commit()
+    return {"status": "disconnected", "id": inst.id}

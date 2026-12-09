@@ -311,3 +311,148 @@ def test_warehouse_registration_erd_pii_joins_and_kpi_parity(isolated_db, tmp_pa
     assert row["total_orders"] == 3
     assert row["aov"] == pytest.approx(200.0)
     assert row["unique_customers"] == 2
+
+
+def _make_tenant_user(db, *, tenant_name: str, email: str, role: str = "Admin"):
+    from auth import create_access_token, get_password_hash
+
+    tenant = models.Tenant(name=tenant_name)
+    db.add(tenant)
+    db.commit()
+    db.refresh(tenant)
+
+    user = models.User(
+        tenant_id=tenant.id,
+        email=email,
+        hashed_password=get_password_hash("TestPass123!"),
+        role=role,
+        is_verified=True,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    token = create_access_token({"sub": user.email, "tenant_id": tenant.id, "role": role})
+    return tenant, user, {"Authorization": f"Bearer {token}"}
+
+
+def test_shopify_oauth_start_and_callback(isolated_app, isolated_db, tmp_path, monkeypatch):
+    import hashlib
+    import hmac
+    from urllib.parse import parse_qs, urlparse
+    from services import connection_factory as cf
+
+    sqlite_root = tmp_path / "sqlite_dbs"
+    sqlite_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cf, "DEFAULT_SQLITE_ROOT", sqlite_root)
+    monkeypatch.setenv("SHOPIFY_API_KEY", "test_api_key")
+    monkeypatch.setenv("SHOPIFY_API_SECRET", "test_api_secret")
+    monkeypatch.setenv("FRONTEND_URL", "http://localhost:5173")
+
+    tenant, _, admin_hdrs = _make_tenant_user(isolated_db, tenant_name="NorthStar", email="admin@ns.test", role="Admin")
+    _, _, viewer_hdrs = _make_tenant_user(isolated_db, tenant_name="ViewerTenant", email="viewer@ns.test", role="Viewer")
+
+    # Viewer blocked
+    r_view = isolated_app.get("/api/connectors/shopify/oauth/start?shop=northstar.myshopify.com", headers=viewer_hdrs)
+    assert r_view.status_code == 403
+
+    # Invalid shop domain rejected
+    r_bad = isolated_app.get("/api/connectors/shopify/oauth/start?shop=evil.com", headers=admin_hdrs)
+    assert r_bad.status_code == 400
+
+    # Valid start returns authorize URL with signed state
+    r_ok = isolated_app.get("/api/connectors/shopify/oauth/start?shop=northstar.myshopify.com", headers=admin_hdrs)
+    assert r_ok.status_code == 200
+    auth_url = r_ok.json()["authorize_url"]
+    parsed = urlparse(auth_url)
+    qs = parse_qs(parsed.query)
+    state = qs["state"][0]
+    assert "read_orders" in qs["scope"][0]
+
+    # Forged HMAC rejected
+    r_hmac = isolated_app.get(
+        f"/api/connectors/shopify/oauth/callback?shop=northstar.myshopify.com&code=abc&state={state}&hmac=deadbeef",
+        follow_redirects=False,
+    )
+    assert r_hmac.status_code == 401
+
+    # Valid callback exchanges token (mocked transport) and 302-redirects
+    from routers import connectors as connectors_router
+    monkeypatch.setattr(
+        connectors_router,
+        "_exchange_shopify_oauth_code",
+        lambda shop, code: ("shpat_oauth_secret_1234", "NorthStar Shop"),
+    )
+    params = {"code": "code123", "shop": "northstar.myshopify.com", "state": state}
+    msg = "&".join(f"{k}={v}" for k, v in sorted(params.items())).encode("utf-8")
+    sig = hmac.new(b"test_api_secret", msg, hashlib.sha256).hexdigest()
+    r_cb = isolated_app.get(
+        f"/api/connectors/shopify/oauth/callback?code=code123&shop=northstar.myshopify.com&state={state}&hmac={sig}",
+        follow_redirects=False,
+    )
+    assert r_cb.status_code == 302
+    assert r_cb.headers["location"].startswith("http://localhost:5173/dashboard/databases?shopify=connected")
+
+
+def test_shopify_connect_route_reconnect_and_delete(isolated_app, isolated_db, tmp_path, monkeypatch):
+    from services import connection_factory as cf
+
+    sqlite_root = tmp_path / "sqlite_dbs"
+    sqlite_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(cf, "DEFAULT_SQLITE_ROOT", sqlite_root)
+    monkeypatch.setenv("SHOPIFY_FIXTURE_MODE", "true")
+
+    t1, _, h1 = _make_tenant_user(isolated_db, tenant_name="NS1", email="a@ns1.test", role="Admin")
+    t2, _, h2 = _make_tenant_user(isolated_db, tenant_name="NS2", email="a@ns2.test", role="Admin")
+
+    r1 = isolated_app.post(
+        "/api/connectors/shopify/connect",
+        json={
+            "shop_domain": "northstar.myshopify.com",
+            "access_token": "shpat_1234567890abcdef",
+            "webhook_secret": "whsec_abcdef",
+            "use_fixture": True,
+        },
+        headers=h1,
+    )
+    assert r1.status_code == 200, r1.text
+    body = r1.json()
+    assert "shpat_1234567890abcdef" not in str(body)
+    assert body["token_suffix"] == "cdef"
+    inst_id = body["id"]
+    db_conn_id = body["database_connection_id"]
+    assert db_conn_id is not None
+
+    # Cross-tenant access returns 404
+    assert isolated_app.delete(f"/api/connectors/{inst_id}", headers=h2).status_code == 404
+
+    # Delete wipes secrets, preserves DatabaseConnection
+    r_del = isolated_app.delete(f"/api/connectors/{inst_id}", headers=h1)
+    assert r_del.status_code == 200
+    inst_row = isolated_db.query(models.ConnectorInstallation).filter_by(id=inst_id).first()
+    assert inst_row.status == "disconnected"
+    assert inst_row.encrypted_credentials is None
+    assert isolated_db.query(models.DatabaseConnection).filter_by(id=db_conn_id).first() is not None
+
+    # Reconnect reactivates same installation row & reuses database_connection_id
+    r2 = isolated_app.post(
+        "/api/connectors/shopify/connect",
+        json={
+            "shop_domain": "northstar.myshopify.com",
+            "access_token": "shpat_newtoken_9999",
+            "use_fixture": True,
+        },
+        headers=h1,
+    )
+    assert r2.status_code == 200
+    assert r2.json()["id"] == inst_id
+    assert r2.json()["database_connection_id"] == db_conn_id
+    assert r2.json()["status"] == "active"
+
+    # Feature flag off blocks new installs
+    monkeypatch.setenv("CONNECTORS_SHOPIFY_ENABLED", "false")
+    r_off = isolated_app.post(
+        "/api/connectors/shopify/connect",
+        json={"shop_domain": "other.myshopify.com", "access_token": "shpat_xxx", "use_fixture": True},
+        headers=h1,
+    )
+    assert r_off.status_code == 503
