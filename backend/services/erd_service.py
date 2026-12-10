@@ -14,7 +14,7 @@ from typing import Dict, List, Optional, Tuple, Set, Any
 from datetime import datetime, timezone
 
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, URL
 from sqlalchemy.pool import NullPool
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import SQLAlchemyError
@@ -110,14 +110,47 @@ def validate_sqlite_path_security(path: Optional[str]) -> None:
         raise ValueError(f"SQLite database file not found at path")
 
 
+# Explicit SQLAlchemy driver per dialect. SQLAlchemy 2.1 maps a bare
+# ``postgresql://`` URL to psycopg 3, which is not installed, so ERD must
+# always name the driver (same mapping as DatabaseConnectionFactory).
+ERD_DRIVERNAMES = {
+    "postgresql": "postgresql+psycopg2",
+    "mysql": "mysql+pymysql",
+    "mariadb": "mysql+pymysql",
+}
+
+_MANAGED_SSL_HOST_SUFFIXES = (".neon.tech", ".supabase.co", ".rds.amazonaws.com")
+
+
+def default_schema_for(db_conn: Any) -> str:
+    """Return the catalog schema name a connection's default namespace is stored under.
+
+    PostgreSQL -> ``public``; MySQL/MariaDB -> the database name; SQLite -> ``main``.
+    Shared by the ERD catalog and ``sql_engine.sync_database_catalog`` so both
+    read and write the same ``DatabaseSchema`` row.
+    """
+    db_type = (getattr(db_conn, "db_type", None) or "").lower()
+    if db_type in ("postgresql", "postgres"):
+        return "public"
+    if db_type in ("mysql", "mariadb"):
+        return (getattr(db_conn, "database", None) or "").strip() or "public"
+    if db_type == "sqlite":
+        return "main"
+    return (getattr(db_conn, "database", None) or "").strip() or "public"
+
+
 def build_erd_connection_url(db_conn: models.DatabaseConnection) -> str:
     """
-    Constructs dialect-specific connection URL with decrypted password.
-    Performs host / path security validation beforehand, and preserves
-    encrypted connection_string / SSL parameters (e.g., Neon sslmode=require).
+    Constructs a dialect-specific connection URL with decrypted password.
+
+    ERD host / path security validation runs first (clear 400 messages). Network
+    URLs are always pinned to the same explicit drivers DatabaseConnectionFactory
+    uses (``postgresql+psycopg2``, ``mysql+pymysql``); SSL parameters (e.g. Neon
+    ``sslmode=require``) are kept. Raises ValueError (mapped to HTTP 400) when no
+    valid URL can be built.
     """
-    from urllib.parse import quote_plus
     from sqlalchemy.engine.url import make_url
+    from services.connection_factory import DatabaseConnectionFactory
 
     db_type = (db_conn.db_type or "").lower()
     allow_private = ALLOW_PRIVATE_DB_HOSTS or os.getenv("ALLOW_PRIVATE_DB_HOSTS", "false").lower() in ("true", "1", "yes")
@@ -126,7 +159,10 @@ def build_erd_connection_url(db_conn: models.DatabaseConnection) -> str:
         raise ValueError(f"ERD is supported only for relational databases (got: {db_type})")
 
     raw_conn_str = getattr(db_conn, "connection_string", None)
-    if raw_conn_str and str(raw_conn_str).strip():
+    has_conn_str = bool(raw_conn_str and str(raw_conn_str).strip())
+    query: Dict[str, Any] = {}
+
+    if has_conn_str:
         decrypted_str = (decrypt_password(str(raw_conn_str)) or str(raw_conn_str)).strip().strip('"\'')
         try:
             url_obj = make_url(decrypted_str)
@@ -141,6 +177,10 @@ def build_erd_connection_url(db_conn: models.DatabaseConnection) -> str:
 
         if backend == "sqlite":
             raise ValueError(f"Dialect mismatch: expected {db_type} connection string, got sqlite")
+        if db_type == "postgresql" and backend not in ("postgresql", "postgres"):
+            raise ValueError(f"Dialect mismatch: expected postgresql connection string, got {backend}")
+        if db_type in ("mysql", "mariadb") and backend not in ("mysql", "mariadb"):
+            raise ValueError(f"Dialect mismatch: expected {db_type} connection string, got {backend}")
 
         if not url_obj.host or not str(url_obj.host).strip():
             raise ValueError("Database connection string must include a valid host")
@@ -150,73 +190,58 @@ def build_erd_connection_url(db_conn: models.DatabaseConnection) -> str:
         if any(str(k).lower() in forbidden_query_keys for k in query):
             raise ValueError("Query parameter host/socket overrides are not permitted for ERD")
 
-        from services.connection_factory import DatabaseConnectionFactory
         if not DatabaseConnectionFactory.is_allowed_internal_db_target(url_obj.host, url_obj.port, url_obj.database, dialect=backend):
             validate_db_host_security(url_obj.host, allow_private=allow_private)
         if db_conn.host and db_conn.host.strip() and db_conn.host.strip() != (url_obj.host or "").strip():
             if not DatabaseConnectionFactory.is_allowed_internal_db_target(db_conn.host, db_conn.port, db_conn.database, dialect=db_type):
                 validate_db_host_security(db_conn.host, allow_private=allow_private)
+    else:
+        if db_type == "sqlite":
+            db_path = (db_conn.database if db_conn.database else db_conn.host) or ""
+            validate_sqlite_path_security(db_path)
+            cleaned = db_path.strip('"\'').replace("\\", "/")
+            return f"sqlite:///{cleaned}"
+        if not DatabaseConnectionFactory.is_allowed_internal_db_target(db_conn.host, db_conn.port, db_conn.database, dialect=db_type):
+            validate_db_host_security(db_conn.host, allow_private=allow_private)
 
-        host_lower = (url_obj.host or "").lower()
-        is_local = host_lower in ("localhost", "127.0.0.1", "::1")
-        is_internal_target = DatabaseConnectionFactory.is_allowed_internal_db_target(
-            url_obj.host, url_obj.port, url_obj.database, dialect=backend
+    if not has_conn_str:
+        # Assemble from discrete fields with URL.create (handles escaping of
+        # special characters in user/password without string formatting).
+        raw_password = decrypt_password(db_conn.password) if db_conn.password else None
+        host_str = (db_conn.host or "").strip().strip("[]")
+        url_obj = URL.create(
+            drivername=ERD_DRIVERNAMES[db_type],
+            username=db_conn.username or None,
+            password=raw_password or None,
+            host=host_str or None,
+            port=db_conn.port or None,
+            database=db_conn.database or None,
         )
+        query = {}
 
-        if db_type == "postgresql":
-            if backend not in ("postgresql", "postgres"):
-                raise ValueError(f"Dialect mismatch: expected postgresql connection string, got {backend}")
-            url_obj = url_obj.set(drivername="postgresql")
-            if not is_local and not is_internal_target and "sslmode" not in {k.lower() for k in query}:
-                query["sslmode"] = "require"
-            url_obj = url_obj.set(query=query)
-            return url_obj.render_as_string(hide_password=False)
-
-        if db_type in ("mysql", "mariadb"):
-            if backend not in ("mysql", "mariadb"):
-                raise ValueError(f"Dialect mismatch: expected {db_type} connection string, got {backend}")
-            url_obj = url_obj.set(drivername="mysql+pymysql")
-            filtered_query = {
-                k: v for k, v in query.items() if k.lower() not in {"ssl-mode", "ssl_mode", "sslmode", "ssl"}
-            }
-            url_obj = url_obj.set(query=filtered_query)
-            return url_obj.render_as_string(hide_password=False)
-
-    if db_type == "sqlite":
-        db_path = (db_conn.database if db_conn.database else db_conn.host) or ""
-        validate_sqlite_path_security(db_path)
-        cleaned = db_path.strip('"\'').replace("\\", "/")
-        return f"sqlite:///{cleaned}"
-
-    # For network DBs, validate host
-    from services.connection_factory import DatabaseConnectionFactory
-    if not DatabaseConnectionFactory.is_allowed_internal_db_target(db_conn.host, db_conn.port, db_conn.database, dialect=db_type):
-        validate_db_host_security(db_conn.host, allow_private=allow_private)
-
-    raw_password = decrypt_password(db_conn.password) if db_conn.password else ""
-    safe_user = quote_plus(db_conn.username) if db_conn.username else ""
-    safe_pwd = quote_plus(raw_password) if raw_password else ""
-
-    user_pwd_part = f"{safe_user}:{safe_pwd}@" if (safe_user or safe_pwd) else ""
-    port_str = f":{db_conn.port}" if db_conn.port else ""
-
-    host_str = (db_conn.host or "").strip()
-    if ":" in host_str and not host_str.startswith("["):
-        host_str = f"[{host_str}]"
-
-    db_name = db_conn.database or ""
+    # Always pin the driver: a bare ``postgresql://`` resolves to psycopg 3 on
+    # SQLAlchemy 2.1, which is not installed (ERD 502 regression).
+    url_obj = url_obj.set(drivername=ERD_DRIVERNAMES[db_type])
+    host_lower = (url_obj.host or "").lower()
 
     if db_type == "postgresql":
-        ssl_suffix = (
-            "?sslmode=require"
-            if any(h in host_str.lower() for h in (".neon.tech", ".supabase.co", ".rds.amazonaws.com"))
-            else ""
+        is_local = host_lower in ("localhost", "127.0.0.1", "::1")
+        is_internal_target = DatabaseConnectionFactory.is_allowed_internal_db_target(
+            url_obj.host, url_obj.port, url_obj.database, dialect="postgresql"
         )
-        return f"postgresql://{user_pwd_part}{host_str}{port_str}/{db_name}{ssl_suffix}"
-    elif db_type in ("mysql", "mariadb"):
-        return f"mysql+pymysql://{user_pwd_part}{host_str}{port_str}/{db_name}"
+        has_sslmode = "sslmode" in {str(k).lower() for k in query}
+        if has_conn_str:
+            needs_ssl = not is_local and not is_internal_target
+        else:
+            needs_ssl = any(h in host_lower for h in _MANAGED_SSL_HOST_SUFFIXES)
+        if needs_ssl and not has_sslmode:
+            query["sslmode"] = "require"
+        url_obj = url_obj.set(query=query)
     else:
-        raise ValueError(f"ERD is supported only for relational databases (got: {db_type})")
+        url_obj = url_obj.set(query={
+            k: v for k, v in query.items() if str(k).lower() not in {"ssl-mode", "ssl_mode", "sslmode", "ssl"}
+        })
+    return url_obj.render_as_string(hide_password=False)
 
 
 def create_erd_engine(connection_url: str, db_type: str) -> Engine:
@@ -645,7 +670,7 @@ def sync_schema_catalog(
     Atomically syncs the reflected graph into database_schemas, table_metadata,
     column_metadata, and table_relationships models within a single database transaction.
     """
-    target_schema_name = schema_name or db_conn.database or "public"
+    target_schema_name = schema_name or default_schema_for(db_conn)
 
     # 1. Load or initialize DatabaseSchema record
     db_schema = db.query(models.DatabaseSchema).filter(
@@ -747,7 +772,7 @@ def load_erd_from_catalog(
     Loads ERD data directly from cached catalog tables (DatabaseSchema, TableMetadata,
     ColumnMetadata, TableRelationship). Returns None if not cached.
     """
-    target_schema_name = schema_name or db_conn.database or "public"
+    target_schema_name = schema_name or default_schema_for(db_conn)
 
     db_schema = db.query(models.DatabaseSchema).filter(
         models.DatabaseSchema.connection_id == db_conn.id,
@@ -770,7 +795,11 @@ def load_erd_from_catalog(
                 "is_unique": bool(c.is_unique)
             })
 
-        table_id = f"{db_schema.schema_name}.{tbl.table_name}" if db_schema.schema_name and db_schema.schema_name != "public" else tbl.table_name
+        table_id = (
+            f"{db_schema.schema_name}.{tbl.table_name}"
+            if db_schema.schema_name and db_schema.schema_name not in ("public", default_schema_for(db_conn))
+            else tbl.table_name
+        )
         tables_out.append({
             "id": table_id,
             "name": tbl.table_name,
@@ -805,3 +834,55 @@ def load_erd_from_catalog(
         "relationships": relationships_out,
         "warnings": []
     }
+
+
+def sync_catalog_for_connection_best_effort(connection_id: int, bind: Any = None) -> bool:
+    """Reflect a relational connection and persist it into the metadata catalog.
+
+    Intended to run as a background task right after a connection is added so
+    ERD / schema lookups hit a warm catalog row under ``default_schema_for``.
+    Best-effort: never raises, logs only exception class names, and always
+    disposes the temporary NullPool engine. Returns True on success.
+    """
+    from sqlalchemy.orm import sessionmaker
+
+    try:
+        if bind is None:
+            from database import SessionLocal
+            session = SessionLocal()
+        else:
+            session = sessionmaker(bind=bind, autoflush=False, autocommit=False)()
+    except Exception as exc:
+        logger.warning("Background catalog sync could not open a session (%s)", type(exc).__name__)
+        return False
+
+    engine = None
+    try:
+        db_conn = session.get(models.DatabaseConnection, connection_id)
+        if db_conn is None:
+            return False
+        db_type = (db_conn.db_type or "").lower()
+        if db_type not in ("sqlite", "postgresql", "mysql", "mariadb"):
+            return False
+        conn_url = build_erd_connection_url(db_conn)
+        engine = create_erd_engine(conn_url, db_type)
+        reflected = reflect_schema(engine, schema=None)
+        sync_schema_catalog(session, db_conn, None, reflected)
+        return True
+    except Exception as exc:
+        logger.warning("Background catalog sync failed for a connection (%s)", type(exc).__name__)
+        try:
+            session.rollback()
+        except Exception:
+            pass
+        return False
+    finally:
+        if engine is not None:
+            try:
+                engine.dispose()
+            except Exception:
+                pass
+        try:
+            session.close()
+        except Exception:
+            pass

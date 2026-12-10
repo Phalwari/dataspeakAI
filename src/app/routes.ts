@@ -7,6 +7,7 @@ import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { EmailVerificationPage } from "./pages/EmailVerificationPage";
 import { DashboardLayout } from "./components/DashboardLayout";
 import { PlatformLayout } from "./components/PlatformLayout";
+import { NotFoundPage, RouteErrorBoundary, RouteHydrateFallback } from "./pages/NotFoundPage";
 
 function AdminToPlatformRedirect() {
   return createElement(Navigate, { to: "/platform", replace: true });
@@ -16,6 +17,7 @@ export const router = createBrowserRouter([
   {
     path: "/",
     Component: LandingPage,
+    ErrorBoundary: RouteErrorBoundary,
   },
   {
     path: "/login",
@@ -36,6 +38,8 @@ export const router = createBrowserRouter([
   {
     path: "/dashboard",
     Component: DashboardLayout,
+    ErrorBoundary: RouteErrorBoundary,
+    HydrateFallback: RouteHydrateFallback,
     children: [
       {
         index: true,
@@ -226,11 +230,17 @@ export const router = createBrowserRouter([
           return { Component: mod.BillingPage };
         },
       },
+      {
+        path: "*",
+        Component: NotFoundPage,
+      },
     ],
   },
   {
     path: "/platform",
     Component: PlatformLayout,
+    ErrorBoundary: RouteErrorBoundary,
+    HydrateFallback: RouteHydrateFallback,
     children: [
       {
         index: true,
@@ -274,10 +284,19 @@ export const router = createBrowserRouter([
           return { Component: mod.PlatformAccountPage };
         },
       },
+      {
+        path: "*",
+        Component: NotFoundPage,
+      },
     ],
   },
   {
     path: "/admin",
     Component: AdminToPlatformRedirect,
+  },
+  {
+    path: "*",
+    Component: NotFoundPage,
+    ErrorBoundary: RouteErrorBoundary,
   },
 ]);

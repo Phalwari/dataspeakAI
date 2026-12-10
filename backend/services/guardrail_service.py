@@ -256,6 +256,66 @@ def _format_verified_structured_rows(
     return lines
 
 
+_STRUCTURED_TABLE_MAX_ROWS = 50
+_STRUCTURED_TABLE_MAX_COLS = 8
+
+
+def _is_table_row_claim(claim: str) -> bool:
+    """True for a claim rebuilt from a markdown table row ("org is Alps, total is $52,831.15.")."""
+    parts = re.split(r",\s+(?!\d)", claim.strip().rstrip("."))
+    return len(parts) >= 2 and all(" is " in p and len(p) <= 160 for p in parts)
+
+
+def _format_table_cell(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, int):
+        return f"{value:,}" if abs(value) >= 10000 else str(value)
+    if isinstance(value, float):
+        if value != value or value in (float("inf"), float("-inf")):
+            return str(value)
+        if value.is_integer():
+            return f"{int(value):,}" if abs(value) >= 10000 else str(int(value))
+        return f"{value:,.2f}"
+    text = str(value).replace("\n", " ").replace("|", "\|").strip()
+    return text[:120]
+
+
+def _format_verified_structured_table(
+    structured_evidence: Optional[List[Dict[str, Any]]],
+    max_rows: int = _STRUCTURED_TABLE_MAX_ROWS,
+) -> str:
+    """Render every verified structured-evidence row set as a markdown table."""
+    if not structured_evidence:
+        return ""
+    blocks: List[str] = []
+    for item in structured_evidence:
+        if not isinstance(item, dict):
+            continue
+        rows = [r for r in (item.get("rows") or []) if isinstance(r, dict) and r]
+        if not rows:
+            continue
+        columns = [str(c) for c in (item.get("columns") or []) if c is not None]
+        if not columns:
+            columns = list(rows[0].keys())
+        columns = columns[:_STRUCTURED_TABLE_MAX_COLS]
+        header = "| " + " | ".join(_format_table_cell(c) for c in columns) + " |"
+        sep = "| " + " | ".join("---" for _ in columns) + " |"
+        lines = [header, sep]
+        for row in rows[:max_rows]:
+            lines.append("| " + " | ".join(_format_table_cell(row.get(c)) for c in columns) + " |")
+        total = item.get("row_count")
+        if isinstance(total, int) and total > min(len(rows), max_rows):
+            lines.append("")
+            lines.append(f"_Showing {min(len(rows), max_rows)} of {total} rows._")
+        source = str(item.get("source") or item.get("database_name") or "").strip()
+        prefix = f"**{source}**\n\n" if source and len(structured_evidence) > 1 else ""
+        blocks.append(prefix + "\n".join(lines))
+    return "\n\n".join(blocks)
+
+
 def enforce_output_policy(
     answer_text: str,
     grounding_result: Dict[str, Any],
@@ -268,6 +328,9 @@ def enforce_output_policy(
     Under ``enforce`` mode (default), any response flagged with ``has_contradiction=True``
     (including offline deterministic contradiction checks when embeddings are unavailable)
     is replaced with a deterministic verified summary or honest abstention notice.
+    When structured query rows exist, the replacement carries every verified row as a
+    table, so a withheld sentence never hides correct data. Lead-in claims ending in
+    ``:`` are dropped because the list they introduced was withheld.
     Non-contradicted responses (including ``partially_supported``) and ``advisory`` mode
     preserve ``answer_text`` unmodified.
     """
@@ -284,10 +347,22 @@ def enforce_output_policy(
     for claim_obj in grounding_result.get("claims") or []:
         if isinstance(claim_obj, dict) and claim_obj.get("is_grounded"):
             claim_text = str(claim_obj.get("claim") or "").strip()
-            if claim_text:
+            if claim_text and not claim_text.rstrip("*_ ").endswith(":"):
                 verified_claims.append(claim_text)
 
-    if verified_claims:
+    rows_table = _format_verified_structured_table(structured_evidence)
+    if rows_table:
+        # Table rows are shown in full below; keep only the prose findings.
+        prose_claims = [c for c in verified_claims if not _is_table_row_claim(c)]
+        parts = [
+            "Some generated statements did not match the query results and were withheld. "
+            "Verified query results:"
+        ]
+        if prose_claims:
+            parts.append("\n".join(f"- {c}" for c in prose_claims[:5]))
+        parts.append(rows_table)
+        safe_answer = "\n\n".join(parts)
+    elif verified_claims:
         bullets = "\n".join(f"- {c}" for c in verified_claims[:5])
         safe_answer = (
             "Some generated statements contradicted the retrieved evidence and were withheld. "

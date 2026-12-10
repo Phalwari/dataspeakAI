@@ -222,9 +222,11 @@ def test_malformed_provider_json_is_invalid_response_without_retry(monkeypatch):
 
 
 def test_malformed_insight_shape_uses_invalid_response_fallback(orders_case, monkeypatch):
+    # Bare-string insights are coerced into {title, finding} (QA M1); items that are
+    # neither strings nor objects are still a malformed response.
     monkeypatch.setattr(llm, "generate", lambda *_args, **_kwargs: json.dumps({
         "business_domain": "Unknown", "executive_summary": "Malformed insight",
-        "strategic_insights": ["not an object"], "tactical_recommendations": [],
+        "strategic_insights": [42], "tactical_recommendations": [],
     }))
     result = _run(orders_case)
     assert result["executive_summary"]["source"] == "deterministic_fallback"

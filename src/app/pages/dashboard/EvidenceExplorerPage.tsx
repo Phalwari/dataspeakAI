@@ -7,6 +7,24 @@ import {
   getGroundingBadgeStyle,
 } from "../../components/EvidenceInspector";
 import { toast } from "sonner";
+import { SafeMarkdown } from "../../components/SafeMarkdown";
+
+/** Plain-text preview of a Markdown answer for the list (no `**`, `- `, `#` or table pipes). */
+export function stripMarkdownPreview(text: string): string {
+  if (!text) return "";
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/gm, " ")
+    .replace(/\|/g, " ")
+    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
+    .replace(/^\s*(?:[-*+•]|\d+[.)])\s+/gm, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/(\*\*|__)(.*?)\1/g, "$2")
+    .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, "$1$2")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 interface EvidenceSummaryItem {
   message_id: number;
@@ -140,6 +158,7 @@ export function EvidenceExplorerPage() {
           <option value="unsupported">Unsupported</option>
           <option value="unverified">Unverified</option>
           <option value="no_claims">No Claims</option>
+          <option value="not_checked">Not Checked</option>
         </select>
         <select
           value={typeFilter}
@@ -200,7 +219,7 @@ export function EvidenceExplorerPage() {
                       </span>
                     </div>
                     <p className="text-xs text-muted-foreground line-clamp-2">
-                      {item.answer_preview}
+                      {stripMarkdownPreview(item.answer_preview)}
                     </p>
                     <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
                       <span className="inline-flex items-center gap-1 uppercase">
@@ -246,7 +265,7 @@ export function EvidenceExplorerPage() {
                   <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-1">
                     Answer
                   </div>
-                  <div className="text-sm text-foreground whitespace-pre-wrap">{detail.answer}</div>
+                  <SafeMarkdown content={detail.answer} className="text-sm text-foreground" />
                 </div>
               )}
               {(detail.sql_data?.sql || detail.sql_data?.sql_query || detail.grounding_data && (detail.grounding_data as any).sql_query) && (

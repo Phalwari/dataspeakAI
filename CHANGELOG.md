@@ -17,6 +17,79 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Fixed — Production QA pass (2026-12-10, `report.md` H1–H7, M1–M10, L1–L16)
+- **CSV Analytics showed wrong churn figures (H1, L9, L10)** (`services/automl_service.py`, `components/templates/ECommerceTemplate.tsx`):
+  - Chart plans asking for `avg` fell back to `sum`, so churn counts appeared as rates. `avg` now means `mean`, and 0/1 targets always use the mean.
+  - Percent KPIs computed from 0–1 fractions are multiplied by 100 (14.25%, not 0.1%).
+  - The AI summary receives pandas-computed `verified_facts` per segment (rate, churned count, sums over churned rows) and pre-formatted numbers.
+- **Chat withheld correct SQL rows (H2, L3)** (`services/citation_service.py`, `services/guardrail_service.py`, `services/sql_engine.py`, `routers/chat.py`, `ChatPage.tsx`):
+  - Numbers are matched by value, so "52,831.15" matches 52831.149999999994.
+  - SQL floats are cleaned at serialization.
+  - Hybrid answers verify SQL rows as structured evidence.
+  - A verified answer keeps its full rows table and no longer leaves a dangling "…are:" line.
+  - The low-confidence notice names its source.
+- **Grounding "unverified" and false Knowledge Gaps (H3)**:
+  - The grounding deadline is now 4 s (was 1.5 s), and a timeout falls back to deterministic lexical grounding.
+  - Only original passages are embedded.
+  - Infrastructure-caused `unverified` answers are no longer captured as Knowledge Gaps (`services/knowledge_gap_service.py`).
+- **ERD 502 on PostgreSQL (H4)** (`services/erd_service.py`, `routers/erd.py`, `routers/databases.py`):
+  - ERD URLs name the driver (`postgresql+psycopg2`, `mysql+pymysql`); SQLAlchemy 2.1 defaults bare `postgresql://` to the uninstalled psycopg 3.
+  - The catalog uses `default_schema_for()` (`public`/db name/`main`).
+  - New connections get a best-effort background catalog sync.
+- **"Ask AI Analyst" opened a 404 (H5)**: it now opens `/dashboard/chat?database_id=…&source=database`, and ChatPage preselects that database.
+- **Alert evaluation returned a bare `source_unhealthy` (H6, M10)** (`services/alert_service.py`, `AlertsPage.tsx`):
+  - Each evaluation stores a reason code: `fragment_sql`, `guardrail`, `query_error`, `timeout`, `non_numeric` or `no_rows`.
+  - The value is read from the first numeric column.
+  - The toast shows the reason.
+  - "Preview only" is on by default.
+  - Seeded Postgres SQL uses `ROUND(CAST(x AS NUMERIC), n)`.
+- **AI Insights false claims (H7)** (`services/insights_engine.py`):
+  - Tables are counted from the catalog with fallbacks, and documents by `Completed` status.
+  - Internal ids ("Tenant #21") are removed from the prompt and scrubbed from output.
+  - Categories are validated; system health is filed under Performance.
+  - MongoDB/Firebase connections without catalogued collections report no table count, instead of "0 introspected tables", and are no longer flagged as unprofiled.
+- **DB Insights (M1–M3)** (`services/db_pipeline_service.py`, `services/insights/*`, `BusinessInsightsPage.tsx`, `insightsDashboard.ts`):
+  - The summary prompt states the exact JSON shape, and the parser coerces common variants. The failure reason appears next to "AI unavailable".
+  - Several filters can be active at once, with an "Applying filters…" overlay. KPI labels reflect the filters, and drill-downs carry them.
+  - Only the current calendar period counts as partial.
+  - Mongo labels name the collection, and every non-empty collection gets a count.
+  - `INSIGHTS_CACHE_VERSION` is 8.
+- **Usage counts disagreed (M4)** (`services/usage_ledger_service.py`, `routers/analytics.py`, `routers/usage.py`, `services/billing_service.py`):
+  - Every dashboard chat writes one `QueryLog` and one settled ledger entry, with tokens measured from `LlmRequestUsage`.
+  - The 90-day timeline counts `QueryLog` with the same scope as the total.
+  - Logs label the source and show no row count for RAG answers.
+  - Billing's legacy tokens are limited to the billing period.
+- **Frontend (M5, M6, L13, L14, L16)**:
+  - Knowledge Base polls only while a document is processing.
+  - New 404 page, error boundaries and hydrate fallbacks (`routes.ts`, `pages/NotFoundPage.tsx`).
+  - The tab title follows the current page.
+  - Settings hides Remove on your own row and on the last Admin.
+  - Analyst is an assignable role (`schemas.TENANT_ASSIGNABLE_ROLES`).
+- **Saved analysis runs were empty (M8)** (`services/analysis_scheduler.py`, `routers/analyses.py`, `SavedAnalysesPage.tsx`):
+  - `build_analysis_snapshot()` runs the stored SQL or metric recipe and stores `results`/`metrics`.
+  - Seeded analyses store definitions, not results.
+  - The snapshot view renders metrics and tables.
+- **Seed, citations and polish (M7, L1, L2, L4–L7, L11, L12, L15)**:
+  - Monitoring dependencies come from each definition's SQL (sqlglot), not by position.
+  - `[[TABLE_REF_n]]` placeholders become "(see Table N, p.X)" and are stripped from snippets.
+  - Ties in KB search are broken by title.
+  - Follow-ups are no longer repeated in the answer text and are based on the tables queried.
+  - Citations are de-duplicated by document and page.
+  - Evidence Explorer renders Markdown and adds a "Not Checked" status.
+  - "EU SLA Breach Count" rename; Overview source-share labels; widget size and API-key quota copy.
+  - The LLM referer comes from `FRONTEND_URL` only.
+- **Data remediation**: new `backend/scripts/remediate_qa_2026_12_10.py` updates existing rows to match these fixes. It covers:
+  - glossary SQL and the rename
+  - saved-analysis definitions
+  - dependencies
+  - catalog sync
+  - CSV result caches
+  - insight id scrub
+  - optional Knowledge Gap dismissal
+
+  It is idempotent and runs as a dry run unless `--apply` is passed.
+- **Widget preview sandbox (M9)**: `ChatbotWidgetPage.tsx` drops `allow-same-origin` from the live-preview iframe, so the frame no longer escapes its sandbox. The frame now has an opaque origin, so the dashboard mints a 30-minute preview session through the new authenticated `POST /api/keys/widget/{id}/preview-session` (key managers of the owning tenant only) and passes it to `widget.js` as `data-preview-session`. Tokens carry `preview: true` and are bound to the `null` origin. `is_session_origin_allowed()` (`widget_session_service.py`) accepts them only from that origin, in widget chat, widget config and voice. The public `/api/widget/session` handshake still rejects `Origin: null`, and visitor tokens never get the exemption. Covered by `tests/test_qa_2026_12_10_widget_preview.py`.
+
 ### Fixed — DB Insights works on remote online databases (Postgres, MySQL, MongoDB Atlas) (2026-12-10)
 - **Read-only remote roles (`backend/services/insights/catalog.py`)**: Postgres column reflection joins `pg_collation`, which public read-only roles (EBI RNAcentral) cannot read, and the failure aborted the transaction, so every table was skipped. Discovery now reads columns, keys and row estimates in bulk (one query each) inside a savepoint, and falls back to `information_schema.columns`. When the table limit is reached, base tables are kept over views, and large tables over small ones.
 - **No per-table reflection (`profiling.py`, `relationships.py`)**: Sampling and join checks build lightweight `table()`/`column()` constructs from the catalog instead of reflecting each table again. This makes them faster on remote servers and avoids the same permission failure.

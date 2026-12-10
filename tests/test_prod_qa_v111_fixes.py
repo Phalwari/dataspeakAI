@@ -626,7 +626,12 @@ def test_viewer_rbac_allows_rag_and_kb_search_while_blocking_db_execution_and_ch
 
         ov_admin = client.get("/api/overview", headers={"Authorization": f"Bearer {admin_token}"}).json()
         assert ov_admin["connected_databases"] == 2
-        assert len(ov_admin["recent_queries"]) == 2
+        # The 2 seeded SQL queries plus the compliance viewer's RAG chat above:
+        # every dashboard chat now writes one QueryLog (QA 2026-12-10, M4),
+        # labelled by its source instead of a fake "Database".
+        assert len(ov_admin["recent_queries"]) == 3
+        rag_rows = [q for q in ov_admin["recent_queries"] if q["question"] == "How many invoices were paid under the SLA policy?"]
+        assert rag_rows and rag_rows[0]["database"] == "Knowledge Base"
     finally:
         app.dependency_overrides.pop(get_db, None)
 

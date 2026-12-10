@@ -28,6 +28,53 @@ def format_contextual_header(
     return f"[Document: {clean_doc} | Section: {clean_section}]"
 
 
+_REF_ID_RE = re.compile(r"(TABLE|FIGURE)_REF_(\d+)")
+_REF_PLACEHOLDER_RE = re.compile(r"\[\[\s*(TABLE|FIGURE)_REF_(\d+)\s*\]\]")
+
+
+def ref_placeholder_label(ref_id: Optional[str], page_number: Optional[int] = None) -> str:
+    """Readable label for an extractor reference id: ``TABLE_REF_014`` -> ``Table 14, p.3``."""
+    match = _REF_ID_RE.fullmatch((ref_id or "").strip())
+    if not match:
+        return ref_id or ""
+    kind = "Table" if match.group(1) == "TABLE" else "Figure"
+    label = f"{kind} {int(match.group(2))}"
+    return f"{label}, p.{page_number}" if page_number is not None else label
+
+
+def replace_ref_placeholders(text: str, pages: Optional[Dict[str, Optional[int]]] = None) -> str:
+    """Replace ``[[TABLE_REF_nnn]]`` / ``[[FIGURE_REF_nnn]]`` anchors with ``(see Table N, p.X)``.
+
+    ``pages`` maps a reference id to its page number (from the extracted table and
+    visual blocks); the page is omitted when unknown.
+    """
+    if not text:
+        return text or ""
+    pages = pages or {}
+
+    def _sub(match: "re.Match[str]") -> str:
+        ref_id = f"{match.group(1)}_REF_{match.group(2)}"
+        return f"(see {ref_placeholder_label(ref_id, pages.get(ref_id))})"
+
+    return _REF_PLACEHOLDER_RE.sub(_sub, text)
+
+
+def strip_ref_placeholders(text: str) -> str:
+    """Remove any leftover ``[[TABLE_REF_nnn]]`` / ``[[FIGURE_REF_nnn]]`` anchors from display text.
+
+    Used for KB search results and chat citation snippets of chunks indexed
+    before placeholders were replaced at chunking time (no re-index needed).
+    """
+    if not text:
+        return text or ""
+    cleaned = _REF_PLACEHOLDER_RE.sub("", text)
+    if cleaned == text:
+        return text
+    cleaned = re.sub(r"[ \t]+\n", "\n", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
 def strip_contextual_header(text: str) -> str:
     """Remove a leading contextual breadcrumb header when hydrating clean display snippets."""
     if not text:
@@ -145,10 +192,20 @@ class SemanticHierarchicalChunker:
         parents: List[SemanticChunkSpec] = []
         children: List[SemanticChunkSpec] = []
 
+        # Page numbers of extracted tables/figures, used to turn their text anchors
+        # ([[TABLE_REF_014]]) into readable references before splitting.
+        ref_pages: Dict[str, Optional[int]] = {}
+        for ref_block in list(getattr(extracted_content, "table_chunks", []) or []) + list(
+            getattr(extracted_content, "visual_chunks", []) or []
+        ):
+            ref = getattr(ref_block, "reference_id", None)
+            if ref:
+                ref_pages[ref] = getattr(ref_block, "page_number", None)
+
         # 1. Process Narrative Blocks
         narrative_blocks = getattr(extracted_content, "narrative_chunks", [])
         for block in narrative_blocks:
-            block_text = getattr(block, "text", "")
+            block_text = replace_ref_placeholders(getattr(block, "text", ""), ref_pages)
             page_num = getattr(block, "page_number", None)
             base_heading = getattr(block, "section_heading", None)
 
@@ -210,7 +267,7 @@ class SemanticHierarchicalChunker:
             child_tbl_source = tbl_md or tbl_html
             p_num = getattr(tbl, "page_number", None)
             ref_id = getattr(tbl, "reference_id", None)
-            tbl_heading = f"Table {ref_id}" if ref_id else "Extracted Table"
+            tbl_heading = ref_placeholder_label(ref_id) if ref_id else "Extracted Table"
 
             p_idx = len(parents)
             parent_table = SemanticChunkSpec(
@@ -280,7 +337,7 @@ class SemanticHierarchicalChunker:
             )
             parents.append(parent_vis)
 
-            vis_heading = f"Visual {ref_id}" if ref_id else "Visual Figure"
+            vis_heading = ref_placeholder_label(ref_id) if ref_id else "Visual Figure"
             vis_header = format_contextual_header(document_name, vis_heading, p_num)
             child_vis = SemanticChunkSpec(
                 content=desc,

@@ -260,6 +260,69 @@ def update_widget_key(
     db.refresh(widget_key)
     return widget_key
 
+@router.post("/widget/{key_id}/preview-session", response_model=schemas.WidgetSessionResponse)
+def create_widget_preview_session(
+    key_id: int,
+    current_user: models.User = Depends(require_key_manager),
+    db: Session = Depends(get_db)
+):
+    """Mint a short-lived widget session for the dashboard's sandboxed live preview.
+
+    The preview runs in a srcdoc iframe without allow-same-origin, so it has an opaque
+    origin and cannot pass the public /api/widget/session origin check. Instead the
+    authenticated dashboard mints a token bound to the "null" origin and marked as a
+    preview; widget routes accept it only from that origin (is_session_origin_allowed).
+    """
+    from dependencies import assert_tenant_active
+    from services.widget_session_service import (
+        PREVIEW_ORIGIN,
+        PREVIEW_SESSION_MINUTES,
+        create_widget_session_token,
+    )
+
+    if not current_user.tenant_id:
+        raise HTTPException(status_code=404, detail="User has no associated tenant")
+    widget_key = db.query(models.WidgetKey).filter(
+        models.WidgetKey.id == key_id,
+        models.WidgetKey.tenant_id == current_user.tenant_id
+    ).first()
+    if not widget_key:
+        raise HTTPException(status_code=404, detail="Widget key not found")
+    if not widget_key.enabled:
+        raise HTTPException(status_code=403, detail="Widget key is disabled or revoked")
+    assert_tenant_active(db, widget_key.tenant_id)
+
+    conv = models.Conversation(
+        tenant_id=widget_key.tenant_id,
+        title="Widget Preview",
+        platform="widget"
+    )
+    db.add(conv)
+    db.commit()
+    db.refresh(conv)
+
+    visitor_id = f"preview-{secrets.token_hex(12)}"
+    token = create_widget_session_token(
+        tenant_id=widget_key.tenant_id,
+        public_key=widget_key.public_key,
+        origin=PREVIEW_ORIGIN,
+        conversation_id=int(conv.id),
+        widget_key_id=widget_key.id,
+        visitor_id=visitor_id,
+        allow_sql=bool(widget_key.allow_sql),
+        expires_minutes=PREVIEW_SESSION_MINUTES,
+        preview=True,
+    )
+    return schemas.WidgetSessionResponse(
+        session_token=token,
+        token=token,
+        expires_in=PREVIEW_SESSION_MINUTES * 60,
+        tenant_id=widget_key.tenant_id,
+        conversation_id=int(conv.id),
+        visitor_id=visitor_id,
+        continuity_token=None,
+    )
+
 @router.post("/widget/{key_id}/rotate", response_model=schemas.WidgetKeyRotateResponse)
 def rotate_widget_key(
     key_id: int,

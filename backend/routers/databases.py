@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 import logging
 from sqlalchemy.orm import Session
 from typing import List
@@ -118,6 +118,7 @@ def _serialize_mongo_val(v):
 @router.post("", response_model=schemas.DatabaseConnectionResponse)
 def add_database(
     db_conn: schemas.DatabaseConnectionCreate,
+    background_tasks: BackgroundTasks = None,  # injected by FastAPI; None when called directly
     current_user: models.User = Depends(require_source_manager), 
     db: Session = Depends(get_db)
 ):
@@ -166,6 +167,16 @@ def add_database(
     db.add(new_db)
     db.commit()
     db.refresh(new_db)
+
+    # Warm the metadata catalog (ERD reflection) off the request path so the
+    # ERD and schema lookups find a row under default_schema_for(). Best-effort.
+    if background_tasks is not None and (new_db.db_type or "").lower() in ("postgresql", "mysql", "mariadb", "sqlite"):
+        from services.erd_service import sync_catalog_for_connection_best_effort
+        try:
+            bind = db.get_bind()
+        except Exception:
+            bind = None
+        background_tasks.add_task(sync_catalog_for_connection_best_effort, new_db.id, bind)
     return new_db
 
 

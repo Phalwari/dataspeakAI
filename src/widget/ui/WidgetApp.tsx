@@ -22,6 +22,20 @@ export interface MessageItem {
   isStreaming?: boolean;
 }
 
+/** One chip per document (name, case-insensitive) and page, keeping the first occurrence. */
+export function dedupeCitations(sources: SourceCitation[] | undefined | null): SourceCitation[] {
+  const seen = new Set<string>();
+  const unique: SourceCitation[] = [];
+  for (const src of sources || []) {
+    if (!src) continue;
+    const key = `${(src.document_name || '').trim().toLowerCase()}::${src.page_number ?? ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(src);
+  }
+  return unique;
+}
+
 interface WidgetAppProps {
   initialConfig: WidgetConfig;
   onConfigUpdated?: (theme: string, position: string) => void;
@@ -452,7 +466,7 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
                       ? h(
                           'div',
                           { class: 'dataspeak-sources' },
-                          m.sources.map((src, i) =>
+                          dedupeCitations(m.sources).map((src, i) =>
                             h(
                               'span',
                               {

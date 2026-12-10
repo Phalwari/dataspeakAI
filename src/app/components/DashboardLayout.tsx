@@ -169,6 +169,11 @@ export function DashboardLayout() {
     return { section: "Workspace", page: "Overview" };
   }, [pathname]);
 
+  // One place sets the tab title for every dashboard page (L14).
+  useEffect(() => {
+    document.title = `${activeBreadcrumb.page} | DataSpeakAI`;
+  }, [activeBreadcrumb.page]);
+
   // Close mobile drawer on navigation
   useEffect(() => {
     setMobileMenuOpen(false);

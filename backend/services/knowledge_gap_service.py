@@ -69,13 +69,37 @@ def default_visibility(source_channel: str) -> str:
     return "public" if source_channel in PUBLIC_CHANNELS else "internal"
 
 
-def should_capture(abstained: bool, grounding_status: Optional[str], had_rag_evidence: bool) -> Optional[str]:
+# ``unverified`` reasons that describe our own infrastructure (embedding timeout or
+# outage), not a knowledge gap: the answer may be fully correct and cited.
+_INFRA_UNVERIFIED_PREFIXES = (
+    "grounding verification unavailable",
+    "grounding embedding budget exceeded",
+    "no response text or no retrieved chunks",
+)
+_INFRA_UNVERIFIED_MARKERS = ("timeout", "timed out", "deadline", "budget exceeded", "unavailable", "connection")
+
+
+def is_infra_unverified_reason(unverified_reason: Optional[str]) -> bool:
+    """True when an ``unverified`` grounding status was caused by infrastructure."""
+    reason = (unverified_reason or "").strip().lower()
+    if not reason:
+        return False
+    return reason.startswith(_INFRA_UNVERIFIED_PREFIXES) or any(m in reason for m in _INFRA_UNVERIFIED_MARKERS)
+
+
+def should_capture(
+    abstained: bool,
+    grounding_status: Optional[str],
+    had_rag_evidence: bool,
+    unverified_reason: Optional[str] = None,
+) -> Optional[str]:
     """Return the capture reason for a finished answer, or ``None`` to skip.
 
     Only knowledge abstentions and unsupported/unverified answers that were built
     on retrieved documents count. Guardrail refusals use a separate trace and never
     reach here; SQL-only answers and supported answers are skipped so the queue is
-    not flooded.
+    not flooded. ``unverified`` answers whose reason is an infrastructure failure
+    (embedding timeout/outage) are skipped too: they say nothing about the KB.
     """
     if not autocapture_enabled():
         return None
@@ -83,6 +107,8 @@ def should_capture(abstained: bool, grounding_status: Optional[str], had_rag_evi
         return "abstained"
     status = (grounding_status or "").strip().lower()
     if had_rag_evidence and status in CAPTURE_STATUSES:
+        if status == "unverified" and is_infra_unverified_reason(unverified_reason):
+            return None
         return status
     return None
 
@@ -191,6 +217,7 @@ def schedule_gap_capture(
     had_rag_evidence: bool,
     background_tasks=None,
     bind=None,
+    unverified_reason: Optional[str] = None,
 ) -> Optional[str]:
     """Decide and schedule a capture after an answer has been committed.
 
@@ -202,7 +229,7 @@ def schedule_gap_capture(
     try:
         if not tenant_id or not question:
             return None
-        reason = should_capture(abstained, grounding_status, had_rag_evidence)
+        reason = should_capture(abstained, grounding_status, had_rag_evidence, unverified_reason)
         if not reason:
             return None
         args = (tenant_id, question, source_channel, reason, bind)

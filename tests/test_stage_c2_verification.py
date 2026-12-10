@@ -220,7 +220,12 @@ def test_embedding_and_cross_encoder_constructor_caching_unit(monkeypatch):
         def __init__(self, model_name):
             hf_constructor_calls.append(model_name)
 
+    import services.embedding_provider as embedding_provider_mod
+
     monkeypatch.setattr(chat_mod, "embeddings_model", None)
+    # get_embeddings() shares the process-wide provider cache with retrieval;
+    # start from an empty cache so models loaded by earlier tests don't count.
+    monkeypatch.setattr(embedding_provider_mod, "_local_instances", {})
     monkeypatch.setattr("langchain_huggingface.HuggingFaceEmbeddings", FakeHFEmbeddings, raising=False)
     monkeypatch.setattr("langchain_community.embeddings.HuggingFaceEmbeddings", FakeHFEmbeddings, raising=False)
 

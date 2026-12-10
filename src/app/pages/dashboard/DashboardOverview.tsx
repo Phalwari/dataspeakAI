@@ -878,7 +878,7 @@ export function DashboardOverview() {
               </CardTitle>
             </div>
             <p className="mt-1 text-sm text-muted-foreground">
-              Connected engine breakdown
+              Share of connected sources by engine
             </p>
           </CardHeader>
 
@@ -961,16 +961,16 @@ export function DashboardOverview() {
                           className="mt-0.5 text-sm font-bold tabular-nums"
                           style={{ color: activeSource.color }}
                         >
-                          {Math.round((activeSource.value / sourceTotal) * 100)}%
+                          {Math.round((activeSource.value / sourceTotal) * 100)}% of sources
                         </span>
                       </>
                     ) : (
                       <>
                         <strong className="text-2xl font-bold tracking-tight tabular-nums text-foreground">
-                          100%
+                          {sourceTotal.toLocaleString()}
                         </strong>
                         <span className="mt-0.5 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
-                          ACTIVE
+                          {sourceTotal === 1 ? "Source" : "Sources"}
                         </span>
                       </>
                     )}
@@ -990,7 +990,8 @@ export function DashboardOverview() {
                         className={`source-legend-item flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left ${
                           isActive ? "is-active" : ""
                         }`}
-                        aria-label={`${source.name}: ${source.value} sources, ${percentage}%`}
+                        aria-label={`${source.name}: ${source.value} sources, ${percentage}% of all sources`}
+                        title={`${percentage}% of all connected sources`}
                         aria-pressed={isSelected}
                         onMouseEnter={() => setHoveredSourceIndex(index)}
                         onMouseLeave={() => setHoveredSourceIndex(null)}

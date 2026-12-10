@@ -43,7 +43,7 @@ from services.sql_dialect import (
 )
 
 logger = logging.getLogger(__name__)
-INSIGHTS_CACHE_VERSION = 7
+INSIGHTS_CACHE_VERSION = 8
 # A run that lost headline metrics or charts to the time budget or a query error
 # is shown, but kept only briefly so the next visit retries it.
 PARTIAL_RESULT_TTL_SECONDS = 300
@@ -214,18 +214,65 @@ def _with_dimension_predicate(query: str, table: str, column: str) -> Optional[s
     return f"{head} WHERE {predicate} {tail}"
 
 
+MAX_DIMENSION_FILTERS = 10
+
+
+def normalize_dimension_filters(
+    filter_column: Optional[str] = None,
+    filter_value: Optional[str] = None,
+    filters: Optional[Any] = None,
+) -> List[Tuple[str, str]]:
+    """Merge the legacy single filter and a ``filters`` list into unique ``(column, value)`` pairs.
+
+    ``filters`` is a list of ``{"column": ..., "value": ...}`` dicts. Raises
+    InvalidInsightScope for malformed, oversized or too many filters.
+    """
+    if (filter_column is None) != (filter_value is None):
+        raise InvalidInsightScope("Dimension filter requires both column and value")
+    pairs: List[Tuple[str, str]] = []
+    if filter_column is not None:
+        pairs.append((str(filter_column), str(filter_value)))
+    if filters is not None:
+        if not isinstance(filters, list):
+            raise InvalidInsightScope("Filters must be a list of {column, value} objects")
+        for item in filters:
+            if not isinstance(item, dict):
+                raise InvalidInsightScope("Filters must be a list of {column, value} objects")
+            column, value = item.get("column"), item.get("value")
+            if not isinstance(column, str) or not column.strip() or value is None or isinstance(value, (dict, list)):
+                raise InvalidInsightScope("Each filter requires a column and a value")
+            pairs.append((column.strip(), str(value)))
+    unique: List[Tuple[str, str]] = []
+    seen_columns: set = set()
+    for column, value in pairs:
+        if len(column) > 255 or len(value) > 255:
+            raise InvalidInsightScope("Dimension filter is too long")
+        if column in seen_columns:
+            if (column, value) in unique:
+                continue
+            raise InvalidInsightScope("Only one value per filter column is supported")
+        seen_columns.add(column)
+        unique.append((column, value))
+    if len(unique) > MAX_DIMENSION_FILTERS:
+        raise InvalidInsightScope("Too many dimension filters")
+    return unique
+
+
 def _cache_key(
     tenant_id: Optional[int], connection_id: Any, selected_table: Optional[str],
     date_from: Optional[str], date_to: Optional[str], cache_version: int = 0,
     filter_column: Optional[str] = None, filter_value: Optional[str] = None,
     *, planner_mode: str = "legacy", catalog_version: str | None = None,
     plan_hash: str | None = None,
+    extra_filters: Tuple[Tuple[str, str], ...] = (),
 ) -> str:
     key_parts = [
         "db_insights", str(tenant_id), str(connection_id), f"v{cache_version}",
         selected_table or "all", date_from or "none", date_to or "none",
         filter_column or "no-filter", filter_value or "no-value",
     ]
+    if extra_filters:
+        key_parts.append(json.dumps(sorted([list(pair) for pair in extra_filters])))
     if planner_mode == "v2":
         key_parts.extend(("planner_v2", catalog_version or "unknown", plan_hash or "unknown"))
     return make_cache_key(*key_parts)
@@ -261,9 +308,8 @@ def _run_bounded_ai_synthesis(
             
             Synthesize a concise executive summary using only the supplied numeric values.
             Do not infer category names, customer identities, geographies, percentages, or trends that are not supplied.
-            Return STRICT JSON with business_domain, executive_summary,
-            strategic_insights, and tactical_recommendations. Use empty lists
-            when the numeric aggregates do not support an insight or recommendation.
+            {EXECUTIVE_SUMMARY_SHAPE}
+            Use empty lists when the numeric aggregates do not support an insight or recommendation.
             """
     from services.llm_generation_service import LLMFailure, generate
     for attempt in range(2):
@@ -280,14 +326,84 @@ def _run_bounded_ai_synthesis(
                 raise
             # One format-repair request shares the original deadline.
             # Do not forward/log the rejected provider response.
-            prompt += "\nYour response must be a single JSON object with all required fields. No prose or Markdown."
+            prompt += (
+                "\nYour previous response did not match the required shape. Respond with a single JSON "
+                "object exactly like this, no prose or Markdown:\n" + EXECUTIVE_SUMMARY_SHAPE
+            )
+
+
+EXECUTIVE_SUMMARY_SHAPE = """Return STRICT JSON with exactly this shape:
+{
+  "business_domain": "<short string>",
+  "executive_summary": "<2-4 sentence string>",
+  "strategic_insights": [
+    {"title": "<string>", "finding": "<string>", "impact": "<string>", "category": "<string>"}
+  ],
+  "tactical_recommendations": ["<string>", "<string>"]
+}
+strategic_insights items are OBJECTS with those four string fields.
+tactical_recommendations items are plain STRINGS, not objects."""
+
+
+def _coerce_insight_item(item: Any) -> Optional[Dict[str, str]]:
+    """Accept an insight object or a bare string; return ``{title, finding, impact, category}``."""
+    if isinstance(item, str):
+        text = item.strip()
+        if not text:
+            return None
+        title, sep, rest = text.partition(":")
+        if sep and 0 < len(title.strip()) <= 80 and rest.strip():
+            return {"title": title.strip(), "finding": rest.strip(), "impact": "", "category": ""}
+        return {"title": "Insight", "finding": text, "impact": "", "category": ""}
+    if not isinstance(item, dict):
+        return None
+    coerced: Dict[str, str] = {}
+    for field in ("title", "finding", "impact", "category"):
+        value = item.get(field, "")
+        if value is None:
+            value = ""
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            value = str(value)
+        if not isinstance(value, str):
+            return None
+        coerced[field] = value.strip()
+    if not coerced["finding"]:
+        for alt in ("description", "detail", "insight", "summary"):
+            if isinstance(item.get(alt), str) and item[alt].strip():
+                coerced["finding"] = item[alt].strip()
+                break
+    if not coerced["title"] and not coerced["finding"]:
+        return None
+    if not coerced["title"]:
+        coerced["title"] = "Insight"
+    return coerced
+
+
+def _coerce_recommendation(item: Any) -> Optional[str]:
+    """Accept a recommendation string or an object; return plain text."""
+    if isinstance(item, str):
+        return item.strip() or None
+    if not isinstance(item, dict):
+        return None
+    parts = []
+    for field in ("title", "action", "recommendation", "text", "description", "detail"):
+        value = item.get(field)
+        if isinstance(value, str) and value.strip() and value.strip() not in parts:
+            parts.append(value.strip())
+    if not parts:
+        return None
+    return parts[0] if len(parts) == 1 else f"{parts[0]}: {' '.join(parts[1:])}"
 
 
 def _parse_executive_summary(response: str) -> Dict[str, Any]:
-    """Accept plain/fenced JSON, but never promote malformed output to a finding."""
+    """Accept plain/fenced JSON, but never promote malformed output to a finding.
+
+    Common near-misses are coerced instead of discarded: string insights become
+    ``{title, finding}`` objects and recommendation objects become text.
+    """
     from services.llm_generation_service import LLMFailure
 
-    response = response.strip()
+    response = (response or "").strip()
     fenced = re.fullmatch(r"```(?:json)?\s*([\s\S]*?)\s*```", response, re.IGNORECASE)
     if fenced:
         response = fenced.group(1)
@@ -297,16 +413,29 @@ def _parse_executive_summary(response: str) -> Dict[str, Any]:
         raise LLMFailure("InvalidResponse") from None
     if (not isinstance(parsed, dict)
             or not isinstance(parsed.get("executive_summary"), str)
-            or not parsed["executive_summary"].strip()
-            or not isinstance(parsed.get("business_domain"), str)
-            or not isinstance(parsed.get("strategic_insights"), list)
-            or not isinstance(parsed.get("tactical_recommendations"), list)
-            or any(not isinstance(item, dict)
-                   or any(not isinstance(item.get(field, ""), str)
-                          for field in ("title", "finding", "impact", "category"))
-                   for item in parsed["strategic_insights"])
-            or any(not isinstance(item, str) for item in parsed["tactical_recommendations"])):
+            or not parsed["executive_summary"].strip()):
         raise LLMFailure("InvalidResponse")
+    domain = parsed.get("business_domain")
+    if domain is None:
+        domain = "Unknown"
+    if not isinstance(domain, str):
+        raise LLMFailure("InvalidResponse")
+    raw_insights = parsed.get("strategic_insights") or []
+    raw_recommendations = parsed.get("tactical_recommendations") or []
+    if isinstance(raw_insights, (str, dict)):
+        raw_insights = [raw_insights]
+    if isinstance(raw_recommendations, (str, dict)):
+        raw_recommendations = [raw_recommendations]
+    if not isinstance(raw_insights, list) or not isinstance(raw_recommendations, list):
+        raise LLMFailure("InvalidResponse")
+    insights = [coerced for coerced in (_coerce_insight_item(item) for item in raw_insights) if coerced]
+    recommendations = [text for text in (_coerce_recommendation(item) for item in raw_recommendations) if text]
+    if (raw_insights and not insights) or (raw_recommendations and not recommendations):
+        # Every item was unusable: treat as a malformed response, not an empty playbook.
+        raise LLMFailure("InvalidResponse")
+    parsed["business_domain"] = domain
+    parsed["strategic_insights"] = insights
+    parsed["tactical_recommendations"] = recommendations
     parsed["source"] = "llm"
     parsed.pop("llm_error", None)
     return parsed
@@ -618,6 +747,7 @@ class DatabasePipelineService:
         selected_table: Optional[str],
         filter_column: Optional[str],
         filter_value: Optional[str],
+        extra_filters: Tuple[Tuple[str, str], ...] = (),
     ) -> Dict[str, Any]:
         """Execute opt-in V2 planning, using tenant and schema-derived cache namespaces."""
         from services.insights.runner import (
@@ -634,6 +764,7 @@ class DatabasePipelineService:
             tenant_id, connection_id, selected_table, date_from, date_to,
             cache_version, filter_column, filter_value,
             planner_mode="v2", catalog_version="fast", plan_hash=f"p{PLANNER_VERSION}",
+            extra_filters=extra_filters,
         )
 
         def usable(value: Any) -> bool:
@@ -673,8 +804,11 @@ class DatabasePipelineService:
         def validate_scope(table_names: List[str], columns_of: Callable[[str], List[str]]) -> None:
             if selected_table and selected_table not in table_names:
                 raise InvalidInsightScope("The selected table was not found in this database")
-            if filter_column is not None:
-                table_name, _, column_name = str(filter_column).rpartition(".")
+            scoped_columns = ([filter_column] if filter_column is not None else []) + [
+                column for column, _ in extra_filters
+            ]
+            for scoped_column in scoped_columns:
+                table_name, _, column_name = str(scoped_column).rpartition(".")
                 table_name = table_name or selected_table
                 if not table_name or table_name not in table_names:
                     raise InvalidInsightScope("The filter column's table was not found in this database")
@@ -745,7 +879,7 @@ class DatabasePipelineService:
                     tenant_id, connection_id, selected_table, date_from, date_to,
                     cache_version, filter_column, filter_value,
                     planner_mode="v2", catalog_version=catalog_version,
-                    plan_hash=plan_hash,
+                    plan_hash=plan_hash, extra_filters=extra_filters,
                 )
                 cached_data = cache_get(cache_key)
                 if (
@@ -770,6 +904,7 @@ class DatabasePipelineService:
                     source_connection, prepared, date_from=date_from,
                     date_to_excl=date_to_excl, selected_table=selected_table,
                     filter_column=filter_column, filter_value=filter_value,
+                    extra_filters=extra_filters,
                 )
         elif db_type == "mongodb":
             from pymongo import MongoClient
@@ -809,7 +944,7 @@ class DatabasePipelineService:
                     tenant_id, connection_id, selected_table, date_from, date_to,
                     cache_version, filter_column, filter_value,
                     planner_mode="v2", catalog_version=catalog_version,
-                    plan_hash=plan_hash,
+                    plan_hash=plan_hash, extra_filters=extra_filters,
                 )
                 cached_data = cache_get(cache_key)
                 if (
@@ -834,6 +969,7 @@ class DatabasePipelineService:
                     mongo_database, prepared, date_from=date_from,
                     date_to_excl=date_to_excl, selected_collection=selected_table,
                     filter_column=filter_column, filter_value=filter_value,
+                    extra_filters=extra_filters,
                 )
             finally:
                 client.close()
@@ -944,6 +1080,12 @@ class DatabasePipelineService:
             ),
             "applied_filter_column": filter_column,
             "applied_filter_value": filter_value,
+            "applied_filters": [
+                {"column": column, "value": value}
+                for column, value in (
+                    ([(filter_column, filter_value)] if filter_column is not None else []) + list(extra_filters)
+                )
+            ],
             "layout_plan": layout.model_dump(),
             "pipeline_layers": [
                 {"layer": index, "name": name, "status": "completed"}
@@ -1000,6 +1142,7 @@ class DatabasePipelineService:
         force_refresh: bool = False,
         progress_callback: Optional[Callable[[int, str], None]] = None,
         tenant_id: Optional[int] = None,
+        filters: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         """
         Runs the full 6-Layer Deterministic Database Pipeline synchronously.
@@ -1010,10 +1153,11 @@ class DatabasePipelineService:
         date_from, date_to, date_bindings = _normalize_date_range(date_from, date_to)
         if selected_table is not None and str(selected_table).strip().casefold() in {"", "all tables", "all"}:
             selected_table = None
-        if (filter_column is None) != (filter_value is None):
-            raise InvalidInsightScope("Dimension filter requires both column and value")
-        if filter_column is not None and (len(str(filter_column)) > 255 or len(str(filter_value)) > 255):
-            raise InvalidInsightScope("Dimension filter is too long")
+        # One or more dimension filters: legacy filter_column/filter_value plus a
+        # ``filters`` list; the first pair keeps the legacy parameters.
+        filter_pairs = normalize_dimension_filters(filter_column, filter_value, filters)
+        filter_column, filter_value = filter_pairs[0] if filter_pairs else (None, None)
+        extra_filters: Tuple[Tuple[str, str], ...] = tuple(filter_pairs[1:])
 
         # 1. Fetch connection and verify ownership
         query = db.query(models.DatabaseConnection).filter(
@@ -1037,7 +1181,11 @@ class DatabasePipelineService:
                 cache_version=cache_version, date_from=date_from, date_to=date_to,
                 date_bindings=date_bindings, selected_table=selected_table,
                 filter_column=filter_column, filter_value=filter_value,
+                extra_filters=extra_filters,
             )
+
+        if extra_filters:
+            raise InvalidInsightScope("Multiple dimension filters require the v2 insights planner")
 
         # 2. Check Cache if not force_refresh
         cache_key = _cache_key(

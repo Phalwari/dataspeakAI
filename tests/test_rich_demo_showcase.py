@@ -497,7 +497,7 @@ def test_seed_enterprise_tenants_rich_profile_and_reset_purge(isolated_app, tmp_
         sq = sqlite3.connect(cp_conn.database)
         try:
             mrr_val = sq.execute(cp_terms["Monthly Recurring Revenue (MRR)"].sql_expression).fetchone()[0]
-            eu_val = sq.execute(cp_terms["EU SLA Breach Rate"].sql_expression).fetchone()[0]
+            eu_val = sq.execute(cp_terms["EU SLA Breach Count"].sql_expression).fetchone()[0]
             assert mrr_val > 0
             assert eu_val > 0
         finally:

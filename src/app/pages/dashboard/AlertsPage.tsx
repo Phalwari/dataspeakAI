@@ -39,7 +39,9 @@ export function AlertsPage() {
   const [cadence, setCadence] = useState("daily");
   const [evalRule, setEvalRule] = useState<AlertRule | null>(null);
   const [evalObserved, setEvalObserved] = useState("");
-  const [evalPreview, setEvalPreview] = useState(false);
+  // M10: evaluations default to preview-only so a manual check never fires
+  // events or emails unless the user explicitly unticks "Preview only".
+  const [evalPreview, setEvalPreview] = useState(true);
   const [evaluating, setEvaluating] = useState(false);
 
   const token = localStorage.getItem("token") || "";
@@ -141,7 +143,13 @@ export function AlertsPage() {
       if (!res.ok) throw new Error();
       const data = await res.json();
       const status = data?.run?.status || "evaluated";
-      toast.success(`Evaluation ${evalPreview ? "(preview) " : ""}completed: ${status}`);
+      const errorMessage: string | undefined = data?.run?.error_message || undefined;
+      const label = `Evaluation ${evalPreview ? "(preview) " : ""}completed: ${status}`;
+      if (errorMessage) {
+        toast.error(label, { description: errorMessage });
+      } else {
+        toast.success(label);
+      }
       setEvalRule(null);
       setEvalObserved("");
       fetchData();
@@ -262,7 +270,7 @@ export function AlertsPage() {
                       onClick={() => {
                         setEvalRule(r);
                         setEvalObserved("");
-                        setEvalPreview(r.status === "preview");
+                        setEvalPreview(true);
                       }}
                       title="Evaluate"
                       className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded-lg border hover:bg-muted"

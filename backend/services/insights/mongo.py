@@ -21,6 +21,8 @@ DEFAULT_SAMPLE_SIZE = 1_000
 DEFAULT_MAX_DEPTH = 5
 MONGO_PROFILE_VERSION = "2"
 MAX_MONGO_CHARTS = 8
+# Cap on per-collection document-count Key Metrics when no revenue collection exists.
+MAX_MONGO_COUNT_KPIS = 8
 MAX_ARRAY_UNWIND_DEPTH = 1
 _PII_PATH = re.compile(
     r"(^|\.)(email|e_mail|phone|mobile|ssn|password|passwd|token|secret|"
@@ -511,9 +513,10 @@ def build_mongo_plan(catalog: MongoCatalog) -> MongoPlan:
             "net_revenue", "sum", "", status="unavailable", reason="missing_role", semantic="net_revenue",
         ))
         ranked = sorted(per_collection, key=lambda item: (-(item[2] is not None), -item[0].sample_count, item[0].name))
-        for collection, _, date_field, categorical in ranked[:3]:
-            if collection.sample_count == 0:
-                continue
+        # Drop empty collections *before* slicing so they never take a Key Metrics slot,
+        # then count every non-empty collection up to the cap (charts only for the top 3).
+        non_empty = [item for item in ranked if item[0].sample_count > 0]
+        for position, (collection, _, date_field, categorical) in enumerate(non_empty[:MAX_MONGO_COUNT_KPIS]):
             dated = {
                 "date_path": date_field.path if date_field else None,
                 "date_types": date_field.bson_types if date_field else (),
@@ -522,6 +525,8 @@ def build_mongo_plan(catalog: MongoCatalog) -> MongoPlan:
                 f"document_count_{collection.name}", "count", collection.name, **dated,
                 tier="headline", label=f"Total {_humanize(collection.name).casefold()}",
             ))
+            if position >= 3:
+                continue
             if date_field:
                 charts.insert(0, MongoMetricSpec(
                     f"trend_{collection.name}_documents", "trend", collection.name, None, **dated,
@@ -633,6 +638,7 @@ def compile_mongo_metric(
     filter_value: Any = None,
     sample_limit: int = 10_000,
     max_time_ms: int = 5_000,
+    extra_filters: tuple[tuple[str, Any], ...] = (),
 ) -> tuple[dict[str, Any] | None, list[dict[str, Any]] | None, str, str | None]:
     """Compile a Mongo operation; filter dates before aggregation, never fall back unfiltered."""
     if metric.status != "available":
@@ -669,6 +675,9 @@ def compile_mongo_metric(
     predicates = [date_filter] if date_filter else []
     if filter_path:
         predicates.append({filter_path.replace("[]", ""): filter_value})
+    for extra_path, extra_value in extra_filters:
+        if extra_path:
+            predicates.append({str(extra_path).replace("[]", ""): extra_value})
     if metric.status_path and metric.status_values:
         status_path = metric.status_path.replace("[]", "")
         normalized_status = {
@@ -755,6 +764,7 @@ def execute_mongo_metric(
     filter_value: Any = None,
     sample_limit: int = 10_000,
     deadline: float | None = None,
+    extra_filters: tuple[tuple[str, Any], ...] = (),
 ) -> MongoMetricResult:
     if deadline is not None and time.monotonic() >= deadline:
         return MongoMetricResult(metric.id, "unavailable", "budget_exceeded")
@@ -766,6 +776,7 @@ def execute_mongo_metric(
         metric, date_from=date_from, date_to_excl=date_to_excl,
         filter_path=filter_path, filter_value=filter_value,
         sample_limit=sample_limit, max_time_ms=remaining_ms,
+        extra_filters=extra_filters,
     )
     if status != "available":
         return MongoMetricResult(metric.id, status, reason)

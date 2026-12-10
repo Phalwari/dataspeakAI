@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { useOutletContext } from "react-router";
+import { useOutletContext, useSearchParams } from "react-router";
 import type { DashboardOutletContext } from "../../components/DashboardLayout";
 import { API_BASE_URL } from "../../config/api";
 import {
@@ -58,6 +58,70 @@ import {
 } from "../../utils/permissions";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
+
+const cellNumberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+
+/** Display value for a SQL result cell: non-integer numbers get at most 2 decimals. */
+export function formatCell(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || Number.isInteger(value)) return String(value);
+    return cellNumberFormat.format(value);
+  }
+  return String(value);
+}
+
+const FOLLOWUP_HEADING_RE =
+  /^[ \t]*(?:#{1,6}[ \t]*)?\*{0,2}(?:suggested\s+follow[- ]?ups?|suggested\s+questions?|follow[- ]?up\s+questions?):?\*{0,2}[ \t]*$/i;
+const FOLLOWUP_ITEM_RE = /^(?:\d+[.)]|-|\*|•)\s+/;
+
+/** Remove the "Suggested Follow-ups" block (heading + items); the chips already show them. */
+export function stripSuggestedFollowups(text: string): string {
+  if (!text) return text;
+  const lines = text.split(/\r?\n/);
+  let heading = -1;
+  lines.forEach((line, idx) => {
+    if (FOLLOWUP_HEADING_RE.test(line)) heading = idx;
+  });
+  if (heading < 0) return text;
+  let idx = heading + 1;
+  let sawItem = false;
+  while (idx < lines.length) {
+    const line = lines[idx].trim();
+    if (!line) {
+      idx += 1;
+      continue;
+    }
+    if (FOLLOWUP_ITEM_RE.test(line) || line.endsWith("?")) {
+      sawItem = true;
+      idx += 1;
+      continue;
+    }
+    break;
+  }
+  if (!sawItem) return text;
+  const before = lines.slice(0, heading).join("\n").trimEnd();
+  const tail = lines.slice(idx).join("\n").trim();
+  return before && tail ? `${before}\n\n${tail}` : before || tail;
+}
+
+/** Launch parameters from a deep link such as /dashboard/chat?database_id=18&source=database. */
+export function parseChatLaunchParams(params: URLSearchParams): {
+  databaseId: number | null;
+  source: "auto" | "documents" | "database" | null;
+} {
+  const rawId = params.get("database_id");
+  const parsedId = rawId && /^\d+$/.test(rawId) ? Number(rawId) : null;
+  const databaseId = parsedId && parsedId > 0 ? parsedId : null;
+  const rawSource = (params.get("source") || "").toLowerCase();
+  const source =
+    rawSource === "database" || rawSource === "documents" || rawSource === "auto"
+      ? rawSource
+      : databaseId
+      ? "database"
+      : null;
+  return { databaseId, source };
+}
 
 interface SourceCitation {
   document_name: string;
@@ -295,7 +359,15 @@ export function ChatPage() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [sourcePreference, setSourcePreference] = useState<"auto" | "documents" | "database">("auto");
+  // H5: deep links (DB Insights "Ask AI Analyst") preselect the database source and connection.
+  const [searchParams] = useSearchParams();
+  const [launchParams] = useState(() => parseChatLaunchParams(searchParams));
+  const [pinnedDatabaseId] = useState<number | null>(() =>
+    userCanExecuteQueries ? launchParams.databaseId : null
+  );
+  const [sourcePreference, setSourcePreference] = useState<"auto" | "documents" | "database">(() =>
+    launchParams.source === "database" && !userCanExecuteQueries ? "auto" : launchParams.source ?? "auto"
+  );
   const [deepAnalysis, setDeepAnalysis] = useState(false);
   const [searchFilter, setSearchFilter] = useState("");
   const [isChatHistoryOpen, setIsChatHistoryOpen] = useState(false);
@@ -640,6 +712,8 @@ export function ChatPage() {
           conversation_id: activeConvId,
           query: userMessageContent,
           source_preference: sourcePreference,
+          database_id:
+            sourcePreference === "database" && pinnedDatabaseId ? pinnedDatabaseId : undefined,
           deep_analysis: deepAnalysis,
           stream: true,
           expected_context_version: activeConvId ? contextVersion : undefined,
@@ -1473,7 +1547,9 @@ export function ChatPage() {
                         <div className="min-w-0 break-words">
                           {msg.content ? (
                             <SafeMarkdown
-                              content={msg.content}
+                              content={
+                                suggestions.length > 0 ? stripSuggestedFollowups(msg.content) : msg.content
+                              }
                               onCitationClick={(citeText) => {
                                 const match = sources.find((s) =>
                                   citeText.toLowerCase().includes(s.document_name.toLowerCase())
@@ -1540,7 +1616,7 @@ export function ChatPage() {
                                   <tr key={rIdx} className="hover:bg-muted/40">
                                     {sqlData.columns.map((col, cIdx) => (
                                       <td key={cIdx} className="p-2 border-r border-border last:border-r-0 text-muted-foreground whitespace-nowrap">
-                                        {row[col] !== null ? String(row[col]) : <span className="text-gray-300">NULL</span>}
+                                        {row[col] !== null ? formatCell(row[col]) : <span className="text-gray-300">NULL</span>}
                                       </td>
                                     ))}
                                   </tr>

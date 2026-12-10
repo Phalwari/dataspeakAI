@@ -4,7 +4,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import func, text
+from sqlalchemy import func, null, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -650,7 +650,14 @@ def get_usage_ledger(
     user_id: Optional[int] = None,
     limit: int = 50,
     offset: int = 0,
+    include_tenant_level: bool = False,
 ) -> Dict[str, Any]:
+    """List ledger entries for a period.
+
+    ``user_id`` scopes the items to one member. With ``include_tenant_level`` the
+    member also sees organization-level entries that have no member (widget
+    visitors, schedules), which the tenant-wide summary already counts.
+    """
     period = billing_period or current_billing_period()
     query = db.query(models.UsageLedgerEntry).filter(
         models.UsageLedgerEntry.tenant_id == tenant_id,
@@ -659,7 +666,13 @@ def get_usage_ledger(
     if status_filter and status_filter.strip():
         query = query.filter(models.UsageLedgerEntry.outcome == status_filter.strip().lower())
     if user_id is not None:
-        query = query.filter(models.UsageLedgerEntry.user_id == user_id)
+        if include_tenant_level:
+            query = query.filter(
+                (models.UsageLedgerEntry.user_id == user_id)
+                | (models.UsageLedgerEntry.user_id.is_(None))
+            )
+        else:
+            query = query.filter(models.UsageLedgerEntry.user_id == user_id)
 
     total = query.count()
     items = (
@@ -683,6 +696,155 @@ def get_usage_ledger(
             "retry_attempts": summary["retry_attempts"],
         },
     }
+
+
+def measure_request_tokens(
+    db: Session,
+    *,
+    tenant_id: int,
+    user_id: Optional[int],
+    started_at: datetime,
+    request_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Sum provider-reported tokens (``LlmRequestUsage``) for one served request.
+
+    Rows tagged with ``request_id`` are used when present; otherwise the request's
+    successful LLM calls are the organization/member rows written since it started.
+    Returns ``None`` when no measured row exists (caller falls back to an estimate).
+    """
+    if not hasattr(models, "LlmRequestUsage"):
+        return None
+    usage = models.LlmRequestUsage
+    rows: List[Any] = []
+    if request_id:
+        rows = db.query(usage).filter(usage.request_id == request_id, usage.tenant_id == tenant_id).all()
+    if not rows:
+        query = db.query(usage).filter(
+            usage.tenant_id == tenant_id,
+            usage.created_at >= _utc_now_naive(started_at),
+            usage.status == "success",
+        )
+        if user_id is not None:
+            query = query.filter(usage.user_id == user_id)
+        rows = query.all()
+    if not rows:
+        return None
+    input_tokens = sum(int(r.input_tokens or 0) for r in rows)
+    output_tokens = sum(int(r.output_tokens or 0) for r in rows)
+    total_tokens = sum(int(r.total_tokens or 0) or int(r.input_tokens or 0) + int(r.output_tokens or 0) for r in rows)
+    if total_tokens <= 0:
+        return None
+    last = rows[-1]
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
+        "provider": getattr(last, "provider", None),
+        "model_name": getattr(last, "requested_model", None),
+        "calls": len(rows),
+    }
+
+
+def record_chat_request(
+    db: Session,
+    *,
+    tenant_id: int,
+    user_id: Optional[int],
+    natural_query: str,
+    started_at: datetime,
+    route_type: str = "rag",
+    source: str = "chat",
+    feature: str = "chat",
+    request_id: Optional[str] = None,
+    database_id: Optional[int] = None,
+    generated_sql: Optional[str] = None,
+    status: str = "success",
+    execution_time_ms: Optional[float] = None,
+    rows_returned: Optional[int] = None,
+    error_message: Optional[str] = None,
+    estimated_input_tokens: int = 0,
+    estimated_output_tokens: int = 0,
+    billable_units: int = 1,
+) -> Optional[models.QueryLog]:
+    """Record one answered chat question: one ``QueryLog`` row and one settled ledger entry.
+
+    The QueryLog is what the overview, Logs page and the operator query quota count;
+    the ledger entry is what Usage and Billing read. Tokens are measured from
+    ``LlmRequestUsage`` when available, otherwise estimated (and flagged as such).
+    Best-effort: never raises into the answer path.
+    """
+    import logging
+    import uuid
+
+    log = logging.getLogger("dataspeak.usage")
+    now = _utc_now()
+    measured = None
+    try:
+        measured = measure_request_tokens(
+            db, tenant_id=tenant_id, user_id=user_id, started_at=started_at, request_id=request_id
+        )
+    except Exception as exc:  # pragma: no cover - defensive
+        log.warning("chat token measurement failed: %s", type(exc).__name__)
+        db.rollback()
+
+    if measured:
+        input_tokens = measured["input_tokens"]
+        output_tokens = measured["output_tokens"]
+        total_tokens = measured["total_tokens"]
+        is_estimated = False
+    else:
+        input_tokens = max(0, int(estimated_input_tokens or 0))
+        output_tokens = max(0, int(estimated_output_tokens or 0))
+        total_tokens = input_tokens + output_tokens
+        is_estimated = True
+
+    if execution_time_ms is None:
+        execution_time_ms = round((now - started_at.replace(tzinfo=started_at.tzinfo or timezone.utc)).total_seconds() * 1000, 2)
+
+    entry: Optional[models.QueryLog] = None
+    try:
+        entry = models.QueryLog(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            database_id=database_id,
+            natural_query=natural_query,
+            generated_sql=generated_sql,
+            status=status or "success",
+            execution_time_ms=execution_time_ms,
+            # Explicit NULL: the column default (0) would claim document answers returned rows.
+            rows_returned=rows_returned if rows_returned is not None else null(),
+            tokens_used=total_tokens,
+            error_message=error_message,
+            source=source,
+        )
+        db.add(entry)
+        db.commit()
+    except Exception as exc:
+        log.warning("chat query log write failed: %s", type(exc).__name__)
+        db.rollback()
+        entry = None
+
+    try:
+        settle_usage_reservation(
+            db,
+            request_id or f"chat-{uuid.uuid4().hex}",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            feature=feature,
+            provider=(measured or {}).get("provider") or "llm_gateway",
+            model_name=(measured or {}).get("model_name"),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=total_tokens,
+            is_estimated=is_estimated,
+            billable_units=billable_units if status != "failed" else 0,
+            outcome="completed" if status != "failed" else "failed",
+            metadata={"route": route_type, "source": source, "llm_calls": (measured or {}).get("calls", 0)},
+        )
+    except Exception as exc:
+        log.warning("chat usage ledger write failed: %s", type(exc).__name__)
+        db.rollback()
+    return entry
 
 
 def get_resource_health_snapshot(db: Session, tenant_id: Optional[int] = None) -> Dict[str, Any]:

@@ -911,30 +911,28 @@ def get_billing_overview(db: Session, tenant_id: int) -> Dict[str, Any]:
     budget_policy = get_budget_policy_out(db, tenant_id)
     invoices = list_tenant_invoices(db, tenant_id)
 
-    # Include legacy pre-cutover QueryLog tokens strictly in estimated_legacy_tokens (never billed spend)
+    # Include legacy pre-cutover QueryLog tokens strictly in estimated_legacy_tokens (never billed spend),
+    # limited to the current billing period like every other figure on this page.
+    period_start, period_end = usage_ledger_service._period_bounds()
     earliest_ledger = (
         db.query(func.min(models.UsageLedgerEntry.created_at))
         .filter(models.UsageLedgerEntry.tenant_id == tenant_id)
         .scalar()
     )
+    legacy_filters = [
+        models.QueryLog.tenant_id == tenant_id,
+        models.QueryLog.created_at >= period_start,
+        models.QueryLog.created_at < period_end,
+    ]
     if earliest_ledger is not None:
         cutover_naive = _to_naive_utc(earliest_ledger) - timedelta(seconds=1)
-        legacy_qlog_tokens = int(
-            db.query(func.coalesce(func.sum(models.QueryLog.tokens_used), 0))
-            .filter(
-                models.QueryLog.tenant_id == tenant_id,
-                models.QueryLog.created_at < cutover_naive,
-            )
-            .scalar()
-            or 0
-        )
-    else:
-        legacy_qlog_tokens = int(
-            db.query(func.coalesce(func.sum(models.QueryLog.tokens_used), 0))
-            .filter(models.QueryLog.tenant_id == tenant_id)
-            .scalar()
-            or 0
-        )
+        legacy_filters.append(models.QueryLog.created_at < cutover_naive)
+    legacy_qlog_tokens = int(
+        db.query(func.coalesce(func.sum(models.QueryLog.tokens_used), 0))
+        .filter(*legacy_filters)
+        .scalar()
+        or 0
+    )
 
     payment_problem = None
     if (sub.status or "").lower() == "past_due":

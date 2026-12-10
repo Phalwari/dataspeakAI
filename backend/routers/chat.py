@@ -73,14 +73,14 @@ def get_embeddings():
 
     desired_key = (get_active_embedding_provider_name(), get_active_embedding_model_name())
     if embeddings_model is None:
-        provider = get_embedding_provider(force_reload=True)
+        provider = get_embedding_provider()
         if isinstance(provider, LocalMiniLMProvider):
             provider._get_model()
         embeddings_model = provider
     elif isinstance(embeddings_model, EmbeddingProvider):
         current_key = (embeddings_model.provider_name, embeddings_model.model_name)
         if current_key != desired_key:
-            provider = get_embedding_provider(force_reload=True)
+            provider = get_embedding_provider()
             if isinstance(provider, LocalMiniLMProvider):
                 provider._get_model()
             embeddings_model = provider
@@ -344,6 +344,7 @@ def retrieve_rag_chunks(
 
 
 from services.guardrail_service import sanitize_evidence_text, sanitize_structured_rows
+from ingestion.semantic_chunker import strip_ref_placeholders
 from services.pii_service import get_pii_columns_for_database, mask_for_display, mask_for_llm_egress
 
 
@@ -370,13 +371,15 @@ def build_grounded_rag_context(
         content = r.get("content", "").strip()
         parent_chunk_id = meta.get("parent_chunk_id")
         raw_score = round(float(r.get("score", 0.0)), 3)
+        # L1/L11: never show leftover [[TABLE_REF_n]] / [[FIGURE_REF_n]] anchors in citation snippets.
+        snippet_text = re.sub(r"[ 	]{2,}", " ", strip_ref_placeholders(content)).strip()
 
         citation_obj = schemas.SourceCitation(
             document_name=source_name,
             page_number=page_num,
             content_type=c_type,
             reference_id=ref_id,
-            snippet=(content[:220] + "...") if len(content) > 220 else content,
+            snippet=(snippet_text[:220] + "...") if len(snippet_text) > 220 else snippet_text,
             score=raw_score,
             retrieval_similarity=raw_score,
             claim_support_score=None,
@@ -463,6 +466,71 @@ def extract_suggested_followups(text: str) -> List[str]:
             suggestions.append(cleaned)
 
     return suggestions[:4]
+
+
+_FOLLOWUP_HEADING_RE = re.compile(
+    r"(?im)^[ \t]*(?:#{1,6}[ \t]*)?\*{0,2}(?:suggested\s+follow[- ]?ups?|suggested\s+questions?|follow[- ]?up\s+questions?):?\*{0,2}[ \t]*$"
+)
+_FOLLOWUP_ITEM_RE = re.compile(r"^(?:\d+[\.\)]|\-|\*|•)\s+")
+
+
+def strip_suggested_followups(text: str) -> str:
+    """Remove the trailing "Suggested Follow-ups" block (heading + its items).
+
+    The questions are shown as chips from ``extract_suggested_followups``; keeping
+    them in the answer text too shows every suggestion twice. Narrative text after
+    the list is preserved. Returns the text unchanged when there is no such block.
+    """
+    if not text:
+        return text
+    matches = list(_FOLLOWUP_HEADING_RE.finditer(text))
+    if not matches:
+        return text
+    heading = matches[-1]
+    rest = text[heading.end():].splitlines()
+    idx = 0
+    saw_item = False
+    while idx < len(rest):
+        line = rest[idx].strip()
+        if not line:
+            idx += 1
+            continue
+        if _FOLLOWUP_ITEM_RE.match(line) or line.endswith("?"):
+            saw_item = True
+            idx += 1
+            continue
+        break
+    if not saw_item:
+        return text
+    before = text[:heading.start()].rstrip()
+    tail = "\n".join(rest[idx:]).strip()
+    return f"{before}\n\n{tail}" if tail and before else (before or tail)
+
+
+def tables_used_in_sql(sql: Optional[str]) -> List[str]:
+    """Table names a generated query reads, in order of appearance (for follow-up suggestions)."""
+    if not sql or not isinstance(sql, str):
+        return []
+    names: List[str] = []
+    try:
+        import sqlglot
+        from sqlglot import exp
+
+        cte_names = set()
+        for parsed in sqlglot.parse(sql):
+            if parsed is None:
+                continue
+            cte_names.update(c.alias_or_name for c in parsed.find_all(exp.CTE))
+            for table in parsed.find_all(exp.Table):
+                if table.name and table.name not in cte_names and table.name not in names:
+                    names.append(table.name)
+    except Exception:
+        for match in re.finditer(r'(?i)\b(?:from|join)\s+[`"\[]?([A-Za-z_][\w$]*)(?:[`"\]]?\.[`"\[]?([A-Za-z_][\w$]*))?', sql):
+            name = match.group(2) or match.group(1)
+            if name and name.lower() not in {"select", "lateral"} and name not in names:
+                names.append(name)
+    lowered = sql.lower()
+    return sorted(names, key=lambda n: (lowered.find(n.lower()) if n.lower() in lowered else len(lowered)))
 
 
 def get_default_suggestions_for_route(
@@ -1144,6 +1212,8 @@ def chat_endpoint(
 
     # FE-1 follow-up: platform-operator monthly query limit (no-op without an override)
     assert_query_quota_available(db, tenant_id)
+    # M4: one QueryLog + one settled ledger entry per answered question (see _record_chat_usage)
+    request_started_at = datetime.datetime.now(datetime.timezone.utc)
 
     if (
         (req.source_preference or "").strip().lower() == "database"
@@ -1528,6 +1598,44 @@ def chat_endpoint(
             combined.append(item)
         return combined
 
+    def _hybrid_grounding_inputs(agent_res: Any) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """Split hybrid evidence into document chunks and structured SQL row sets.
+
+        Successful SQL steps are verified as structured rows (the verifier's
+        structured path), not as one flattened text chunk; failed steps keep
+        their text summary chunk.
+        """
+        structured_items: List[Dict[str, Any]] = []
+        covered_steps: Set[Any] = set()
+        for entry in getattr(agent_res, "sql_results", None) or []:
+            if not isinstance(entry, dict) or entry.get("error"):
+                continue
+            cols = list(entry.get("columns") or [])
+            egress = mask_for_llm_egress(
+                list(entry.get("rows") or [])[:25],
+                cols,
+                pii_columns=set(entry.get("pii_columns") or []) or None,
+            )
+            structured_items.append(
+                _build_structured_evidence_item(
+                    source=str(entry.get("database_name") or "Database"),
+                    query_summary=str(entry.get("sql") or ""),
+                    columns=cols,
+                    rows=sanitize_structured_rows(egress),
+                    database_id=entry.get("database_id"),
+                    row_count=entry.get("row_count"),
+                )
+            )
+            covered_steps.add(entry.get("step"))
+        leftover_struct_chunks = [
+            ch for ch in (getattr(agent_res, "structured_evidence_chunks", None) or [])
+            if isinstance(ch, dict) and (ch.get("metadata") or {}).get("step") not in covered_steps
+        ]
+        return (
+            _build_dual_grounding_chunks(getattr(agent_res, "retrieved_chunks", None), leftover_struct_chunks),
+            structured_items,
+        )
+
     def _build_structured_evidence_item(
         source: str,
         query_summary: str,
@@ -1587,6 +1695,44 @@ def chat_endpoint(
             trace_builder.add_guardrail(policy_res.get("reason") or "output_contradiction_blocked")
             return policy_res["answer"], True
         return text, False
+
+    def _suggestion_tables() -> List[str]:
+        """Tables the answer's SQL actually read (L4), else the connection's tables."""
+        used = tables_used_in_sql(getattr(sql_response_obj, "generated_sql", None)) if sql_response_obj is not None else []
+        return used or get_available_tables_summary(db_conn, db)
+
+    def _record_chat_usage(
+        answer_text: str,
+        prompt_text: str,
+        sql_obj: Optional[Any] = None,
+        sql_database_id: Optional[int] = None,
+    ) -> None:
+        """Log the answered question once (QueryLog + settled usage ledger entry)."""
+        try:
+            from services.usage_ledger_service import record_chat_request
+
+            sql_status = (getattr(sql_obj, "status", None) or "success") if sql_obj is not None else "success"
+            record_chat_request(
+                db,
+                tenant_id=tenant_id,
+                user_id=current_user.id,
+                natural_query=user_query,
+                started_at=request_started_at,
+                route_type=route_type,
+                database_id=sql_database_id if sql_obj is not None else None,
+                generated_sql=getattr(sql_obj, "generated_sql", None) if sql_obj is not None else None,
+                status=sql_status,
+                execution_time_ms=getattr(sql_obj, "execution_time_ms", None) if sql_obj is not None else None,
+                rows_returned=getattr(sql_obj, "row_count", None) if sql_obj is not None else None,
+                error_message=getattr(sql_obj, "error_detail", None) if sql_obj is not None else None,
+                estimated_input_tokens=max(1, len(prompt_text or user_query) // 4),
+                estimated_output_tokens=max(1, len(answer_text or "") // 4),
+            )
+        except Exception as usage_err:
+            import logging
+            logging.getLogger("dataspeak.chat").warning(
+                "chat usage recording failed: %s", type(usage_err).__name__
+            )
 
     # ==========================================
     # AGENTIC REACT: Hybrid / Deep-Analysis Orchestrator (CE-3)
@@ -1673,14 +1819,13 @@ def chat_endpoint(
                     "but the AI synthesis provider is temporarily unavailable."
                 )
 
-            grounding_chunks = _build_dual_grounding_chunks(
-                retrieved_chunks, agent_res.structured_evidence_chunks
-            )
-            if grounding_chunks:
+            grounding_chunks, hybrid_struct_ev = _hybrid_grounding_inputs(agent_res)
+            if grounding_chunks or hybrid_struct_ev:
                 with trace_builder.stage("grounding_ms"):
                     grounding_res = citation_service.verify_grounding(
                         response_text=assistant_answer,
                         retrieved_chunks=grounding_chunks,
+                        structured_evidence=hybrid_struct_ev or None,
                         embedding_model=get_embeddings(),
                     )
                 if grounding_res.get("citations"):
@@ -1689,7 +1834,7 @@ def chat_endpoint(
                 assistant_answer, _ = _apply_output_policy(
                     assistant_answer,
                     grounding_res,
-                    struct_ev=agent_res.structured_evidence_chunks,
+                    struct_ev=hybrid_struct_ev or agent_res.structured_evidence_chunks,
                     rag_ev=retrieved_chunks,
                 )
 
@@ -1831,7 +1976,8 @@ def chat_endpoint(
                         "2. Start with an immediate, high-level executive takeaway directly answering the user's question.\n"
                         "3. Bold all key metrics, totals, entities, and figures (e.g., **$124,500**, **1,420 orders**).\n"
                         "4. If multiple rows or categorical data are present, include a concise, well-formatted Markdown table showing the top results.\n"
-                        "5. Conclude with exactly 2 to 3 logical, actionable follow-up questions formatted as:\n"
+                        "5. Conclude with exactly 2 to 3 logical, actionable follow-up questions that build directly on this question "
+                        f"and the tables it queried ({', '.join(tables_used_in_sql(gen_sql)) or 'the queried tables'}), formatted as:\n"
                         "**Suggested Follow-ups:**\n"
                         "1. [First logical follow-up question]\n"
                         "2. [Second logical follow-up question]\n"
@@ -1903,20 +2049,7 @@ def chat_endpoint(
                         error_detail="Internal query execution error"
                     )
 
-            # Record in QueryLog
-            if sql_response_obj:
-                log_entry = models.QueryLog(
-                    tenant_id=tenant_id,
-                    user_id=current_user.id,
-                    database_id=db_conn.id if db_conn else None,
-                    natural_query=user_query,
-                    generated_sql=sql_response_obj.generated_sql,
-                    status=sql_response_obj.status,
-                    execution_time_ms=sql_response_obj.execution_time_ms,
-                    rows_returned=sql_response_obj.row_count,
-                    error_message=sql_response_obj.error_detail
-                )
-                db.add(log_entry)
+            # The QueryLog row for this question is written once at completion (_record_chat_usage).
 
     # ==========================================
     # BRANCH B: RAG Document Knowledge Base Search
@@ -2392,25 +2525,25 @@ def chat_endpoint(
             def on_hybrid_stream_complete(full_answer: str, agent_res) -> Dict[str, Any]:
                 persisted_answer = full_answer
                 guardrail_blocked = False
+                hybrid_sql_obj = None
                 if agent_res.citations:
                     msg_metadata["sources"] = [c.model_dump() for c in agent_res.citations]
-                grounding_chunks = _build_dual_grounding_chunks(
-                    agent_res.retrieved_chunks, agent_res.structured_evidence_chunks
-                )
-                if grounding_chunks:
+                grounding_chunks, hybrid_struct_ev = _hybrid_grounding_inputs(agent_res)
+                if grounding_chunks or hybrid_struct_ev:
                     try:
                         from services.citation_service import citation_service
                         with trace_builder.stage("grounding_ms"):
                             grounding_res = citation_service.verify_grounding(
                                 response_text=full_answer,
                                 retrieved_chunks=grounding_chunks,
+                                structured_evidence=hybrid_struct_ev or None,
                                 embedding_model=get_embeddings(),
                             )
                         _apply_grounding_result(grounding_res, update_msg_sources=True)
                         persisted_answer, guardrail_blocked = _apply_output_policy(
                             full_answer,
                             grounding_res,
-                            struct_ev=agent_res.structured_evidence_chunks,
+                            struct_ev=hybrid_struct_ev or agent_res.structured_evidence_chunks,
                             rag_ev=agent_res.retrieved_chunks,
                         )
                     except Exception as g_err:
@@ -2453,6 +2586,7 @@ def chat_endpoint(
                             execution_time_ms=last_sql.get("execution_time_ms"),
                             status="success",
                         )
+                        hybrid_sql_obj = sql_obj
                         msg_metadata["sql_data"] = sql_obj.model_dump()
                         if last_sql.get("database_id") is not None:
                             msg_metadata["sql_data"]["database_id"] = last_sql["database_id"]
@@ -2460,7 +2594,9 @@ def chat_endpoint(
                             msg_metadata["sql_data"]["database_name"] = last_sql["database_name"]
 
                 extracted_stream_suggestions = extract_suggested_followups(persisted_answer)
-                if not extracted_stream_suggestions:
+                if extracted_stream_suggestions:
+                    persisted_answer = strip_suggested_followups(persisted_answer)
+                else:
                     extracted_stream_suggestions = get_default_suggestions_for_route(
                         route_type,
                         None,
@@ -2494,6 +2630,12 @@ def chat_endpoint(
                 conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
                 db.commit()
                 db.refresh(assistant_msg)
+                _record_chat_usage(
+                    persisted_answer,
+                    agent_res.synthesis_prompt,
+                    sql_obj=hybrid_sql_obj,
+                    sql_database_id=msg_metadata.get("database_id"),
+                )
 
                 # FE-2: capture knowledge gaps off the request path (never affects the answer)
                 schedule_gap_capture(
@@ -2504,6 +2646,7 @@ def chat_endpoint(
                     grounding_status=(msg_metadata.get("grounding") or {}).get("status"),
                     had_rag_evidence=bool(agent_res.retrieved_chunks),
                     bind=db.get_bind(),
+                    unverified_reason=(msg_metadata.get("grounding") or {}).get("unverified_reason"),
                 )
 
                 if is_new_conversation:
@@ -2588,11 +2731,14 @@ def chat_endpoint(
 
             # Extract or assign suggestions
             extracted_stream_suggestions = extract_suggested_followups(persisted_answer)
-            if not extracted_stream_suggestions:
+            if extracted_stream_suggestions:
+                # L5: persisted text keeps the answer only; follow-ups live in metadata chips.
+                persisted_answer = strip_suggested_followups(persisted_answer)
+            else:
                 extracted_stream_suggestions = get_default_suggestions_for_route(
                     route_type,
                     db_conn if route_type == 'sql' else None,
-                    tables=get_available_tables_summary(db_conn, db) if route_type == 'sql' and db_conn else None,
+                    tables=_suggestion_tables() if route_type == 'sql' and db_conn else None,
                     query=user_query
                 )
             msg_metadata["suggestions"] = extracted_stream_suggestions
@@ -2617,6 +2763,12 @@ def chat_endpoint(
             conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
             db.commit()
             db.refresh(assistant_msg)
+            _record_chat_usage(
+                persisted_answer,
+                synthesis_prompt,
+                sql_obj=sql_response_obj,
+                sql_database_id=db_conn.id if db_conn else msg_metadata.get("database_id"),
+            )
 
             # FE-2: capture knowledge gaps off the request path (never affects the answer)
             schedule_gap_capture(
@@ -2627,6 +2779,7 @@ def chat_endpoint(
                 grounding_status=(msg_metadata.get("grounding") or {}).get("status"),
                 had_rag_evidence=bool(retrieved_chunks),
                 bind=db.get_bind(),
+                unverified_reason=(msg_metadata.get("grounding") or {}).get("unverified_reason"),
             )
 
             # Task 7.1.5: Trigger dynamic background title generation on initial turn
@@ -2689,10 +2842,13 @@ def chat_endpoint(
             extracted_suggestions = get_default_suggestions_for_route(
                 route_type,
                 db_conn if route_type == 'sql' else None,
-                tables=get_available_tables_summary(db_conn, db) if route_type == 'sql' and db_conn else None,
+                tables=_suggestion_tables() if route_type == 'sql' and db_conn else None,
                 query=user_query
             )
         msg_metadata["suggestions"] = extracted_suggestions
+    if extract_suggested_followups(assistant_answer):
+        # L5: the follow-ups are returned as chips; don't repeat them in the answer text.
+        assistant_answer = strip_suggested_followups(assistant_answer)
 
     committed_state, new_ver, conflict = _finalize_context_on_success()
     trace_builder.set_tokens(
@@ -2714,6 +2870,12 @@ def chat_endpoint(
     conv.updated_at = datetime.datetime.now(datetime.timezone.utc)
     db.commit()
     db.refresh(assistant_msg)
+    _record_chat_usage(
+        assistant_answer,
+        synthesis_prompt,
+        sql_obj=sql_response_obj,
+        sql_database_id=db_conn.id if db_conn else msg_metadata.get("database_id"),
+    )
 
     # FE-2: capture knowledge gaps off the request path (never affects the answer)
     schedule_gap_capture(
@@ -2725,6 +2887,7 @@ def chat_endpoint(
         had_rag_evidence=bool(retrieved_chunks),
         bind=db.get_bind(),
         background_tasks=background_tasks,
+        unverified_reason=(msg_metadata.get("grounding") or {}).get("unverified_reason"),
     )
 
     # Task 7.1.5: Trigger dynamic background title generation on initial turn

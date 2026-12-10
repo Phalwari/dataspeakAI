@@ -13,6 +13,23 @@ import { Switch } from "../../components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import { Avatar, AvatarFallback, AvatarImage } from "../../components/ui/avatar";
 
+// Roles an Admin can assign; keep in sync with TENANT_ASSIGNABLE_ROLES in backend/schemas.py.
+export const TENANT_INVITE_ROLES = ["Viewer", "Analyst", "Business Owner", "Developer", "Admin"] as const;
+
+/** Remove is hidden on your own row and on the last remaining Admin. */
+export function canRemoveMember(
+  member: { id?: number | string; email?: string; role?: string },
+  members: Array<{ role?: string }>,
+  me: { id?: number | string | null; email?: string | null },
+): boolean {
+  const isSelf = (me.id != null && member.id != null && String(member.id) === String(me.id))
+    || (!!me.email && !!member.email && member.email.toLowerCase() === me.email.toLowerCase());
+  if (isSelf) return false;
+  const adminCount = members.filter((m) => String(m.role || "").toLowerCase() === "admin").length;
+  if (String(member.role || "").toLowerCase() === "admin" && adminCount <= 1) return false;
+  return true;
+}
+
 export function SettingsPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -43,6 +60,7 @@ export function SettingsPage() {
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
+  const [currentUser, setCurrentUserIdentity] = useState<{ id: number | string | null; email: string | null }>({ id: null, email: null });
   const [phone, setPhone] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
   const [userRole, setUserRole] = useState("");
@@ -81,7 +99,6 @@ export function SettingsPage() {
   const [selectedDatabases, setSelectedDatabases] = useState<number[]>([]);
 
   useEffect(() => {
-    document.title = "Settings | DataSpeakAI";
     const fetchInitialData = async () => {
       const token = localStorage.getItem("token");
       if (!token) return;
@@ -98,6 +115,7 @@ export function SettingsPage() {
           const userEmail = userData.email || "";
           const userPhone = userData.phone || "";
           setEmail(userEmail);
+          setCurrentUserIdentity({ id: userData.id ?? null, email: userEmail || null });
           setUserRole(userData.role || "");
           setPhone(userPhone);
           setAvatarUrl(userData.avatar_url || "");
@@ -784,7 +802,9 @@ export function SettingsPage() {
                         <span className="text-sm font-medium bg-gray-100 px-3 py-1 rounded-full text-gray-700">
                           {member.role}
                         </span>
-                        <Button variant="ghost" size="sm" onClick={() => setMemberToRemove(member)}>Remove</Button>
+                        {canRemoveMember(member, members, currentUser) && (
+                          <Button variant="ghost" size="sm" onClick={() => setMemberToRemove(member)}>Remove</Button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -816,10 +836,9 @@ export function SettingsPage() {
                       onChange={(e) => setInviteRole(e.target.value)}
                       className="w-full h-10 px-3 py-2 border rounded-md text-sm border-gray-300 bg-card focus:outline-none focus:ring-2 focus:ring-blue-500"
                     >
-                      <option value="Viewer">Viewer</option>
-                      <option value="Business Owner">Business Owner</option>
-                      <option value="Developer">Developer</option>
-                      <option value="Admin">Admin</option>
+                      {TENANT_INVITE_ROLES.map((role) => (
+                        <option key={role} value={role}>{role}</option>
+                      ))}
                     </select>
                   </div>
                   <Button onClick={handleInviteMember} disabled={isInviting || !inviteEmail}>

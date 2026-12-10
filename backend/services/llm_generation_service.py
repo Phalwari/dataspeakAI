@@ -291,11 +291,12 @@ class ProviderSpec:
 
 
 def _openrouter_extra_headers() -> Dict[str, str]:
-    referer = os.getenv("FRONTEND_URL") or "https://dataspeak-ai.vercel.app"
-    return {
-        "HTTP-Referer": referer,
-        "X-Title": "DataSpeakAI",
-    }
+    # The referer comes from FRONTEND_URL only; with it unset the header is omitted.
+    referer = (os.getenv("FRONTEND_URL") or "").split(",")[0].strip()
+    headers = {"X-Title": "DataSpeakAI"}
+    if referer:
+        headers["HTTP-Referer"] = referer
+    return headers
 
 
 OPENAI_COMPAT_PROVIDERS: Dict[str, ProviderSpec] = {

@@ -43,7 +43,7 @@ interface LogItem {
   status: string;
   executionTime: string;
   timestamp: string;
-  rows: number;
+  rows: number | null;
   tokens?: number;
   error?: string | null;
 }

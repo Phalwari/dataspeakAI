@@ -299,8 +299,64 @@ def _table_rows(profiles: ProfileSet, table: Table) -> int | None:
     return table.row_estimate
 
 
-def _grain(profiles: ProfileSet, table: str, column: str | None) -> tuple[str, bool]:
-    """Choose month/week/day from the sampled date span; flag a partial final month."""
+def _period_start(grain: str, label: Any) -> dt.date | None:
+    """Parse a trend bucket label (``YYYY-MM`` month, ``YYYY-MM-DD`` week start/day)."""
+    text = str(label or "").strip()
+    try:
+        if grain == "month":
+            return dt.date(int(text[0:4]), int(text[5:7]), 1)
+        parsed = dt.date.fromisoformat(text[:10])
+        if grain == "week":
+            return parsed - dt.timedelta(days=parsed.weekday())
+        return parsed
+    except (ValueError, IndexError):
+        return None
+
+
+def _period_end_exclusive(grain: str, start: dt.date) -> dt.date:
+    if grain == "month":
+        return dt.date(start.year + (start.month == 12), start.month % 12 + 1, 1)
+    if grain == "week":
+        return start + dt.timedelta(days=7)
+    return start + dt.timedelta(days=1)
+
+
+def period_is_partial(
+    grain: str,
+    period_label: Any,
+    *,
+    today: dt.date | None = None,
+    date_to_excl: str | dt.date | None = None,
+) -> bool:
+    """True only when the period is still running (contains ``today``) or is cut
+    short by an exclusive ``date_to`` bound. A finished historical period is complete
+    even if its last recorded row falls early in the period."""
+    start = _period_start(grain or "month", period_label)
+    if start is None:
+        return False
+    end_excl = _period_end_exclusive(grain or "month", start)
+    today = today or dt.date.today()
+    if start <= today < end_excl:
+        return True
+    if date_to_excl:
+        try:
+            cut = date_to_excl if isinstance(date_to_excl, dt.date) else dt.date.fromisoformat(str(date_to_excl)[:10])
+        except ValueError:
+            return False
+        if start < cut < end_excl:
+            return True
+    return False
+
+
+def _grain(
+    profiles: ProfileSet, table: str, column: str | None, today: dt.date | None = None,
+) -> tuple[str, bool]:
+    """Choose month/week/day from the sampled date span.
+
+    The final period is flagged partial only when it is the *current* calendar
+    period (the latest row falls in the month/week/day containing ``today``);
+    a completed historical month whose last row is on the 10th is not partial.
+    """
     column_profile = _profile(profiles, table, column)
     if column_profile is None or not column_profile.date_min or not column_profile.date_max:
         return "month", False
@@ -310,11 +366,8 @@ def _grain(profiles: ProfileSet, table: str, column: str | None) -> tuple[str, b
     except ValueError:
         return "month", False
     span = (end - start).days
-    if span >= 90:
-        return "month", end.day < 25
-    if span >= 14:
-        return "week", end.weekday() < 6
-    return "day", False
+    grain = "month" if span >= 90 else "week" if span >= 14 else "day"
+    return grain, period_is_partial(grain, end.date().isoformat(), today=today)
 
 
 @dataclass

@@ -1001,6 +1001,72 @@ Rules:
         return _deterministic_chart_plan(profile, strategy)
 
 
+_ALLOWED_CHART_AGGS = ("sum", "mean", "count", "max", "min")
+_AGG_ALIASES = {"avg": "mean", "average": "mean", "mean": "mean"}
+# Column-name tokens whose values are averages by nature: summing them per
+# group (e.g. tenure months per tier, churn flag per plan) means nothing.
+_MEAN_NAME_TOKENS = {
+    "rate", "rates", "avg", "average", "mean", "ratio", "pct", "percent",
+    "percentage", "tenure", "score", "rating", "satisfaction", "prob", "probability",
+}
+
+
+def _column_name_tokens(name: Any) -> set:
+    text = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(name or ""))
+    return {t for t in re.split(r"[^a-z0-9]+", text.lower()) if t}
+
+
+def _is_mean_semantic_name(name: Any) -> bool:
+    return bool(_column_name_tokens(name) & _MEAN_NAME_TOKENS)
+
+
+def _is_binary_series(series: Optional[pd.Series]) -> bool:
+    """True when a numeric/boolean series only holds 0/1 values (e.g. a churn flag)."""
+    if series is None:
+        return False
+    clean = series.dropna()
+    if clean.empty:
+        return False
+    if pd.api.types.is_bool_dtype(clean):
+        return True
+    if not pd.api.types.is_numeric_dtype(clean):
+        return False
+    return set(pd.unique(clean.astype(float))).issubset({0.0, 1.0})
+
+
+def _is_binary_profile(info: Optional[dict]) -> bool:
+    if not info:
+        return False
+    if info.get("type") == "boolean":
+        return True
+    return (
+        info.get("type") == "numeric"
+        and info.get("unique_count", 0) <= 2
+        and info.get("min") in (0, 0.0)
+        and info.get("max") in (0, 1, 0.0, 1.0)
+    )
+
+
+def resolve_chart_aggregation(agg: Any, y_col: Any, *, is_binary: bool = False) -> str:
+    """Normalise a chart aggregation and force ``mean`` where a sum is meaningless.
+
+    ``avg``/``average`` map to ``mean`` (previously they fell back to ``sum``);
+    binary 0/1 targets and rate/average/tenure-named columns are averaged, so a
+    churn flag grouped by plan tier yields a churn *rate*, not a churned count.
+    """
+    name = _AGG_ALIASES.get(str(agg or "sum").strip().lower(), str(agg or "sum").strip().lower())
+    if name not in _ALLOWED_CHART_AGGS:
+        name = "sum"
+    if name == "sum" and y_col and (is_binary or _is_mean_semantic_name(y_col)):
+        return "mean"
+    return name
+
+
+def _plan_aggregation(profile: dict, y_col: Optional[str], agg: str) -> str:
+    info = (profile.get("columns") or {}).get(y_col) if y_col else None
+    return resolve_chart_aggregation(agg, y_col, is_binary=_is_binary_profile(info))
+
+
 def _deterministic_chart_plan(profile: dict, strategy: dict) -> list:
     """Deterministic fallback chart generator based on profile columns."""
     col_types = {
@@ -1022,7 +1088,7 @@ def _deterministic_chart_plan(profile: dict, strategy: dict) -> list:
             "type": "area",
             "x_column": datetime_cols[0],
             "y_column": target,
-            "aggregation": "sum",
+            "aggregation": _plan_aggregation(profile, target, "sum"),
             "color_key": "secondary",
             "priority": 1
         })
@@ -1033,7 +1099,7 @@ def _deterministic_chart_plan(profile: dict, strategy: dict) -> list:
             "type": "bar",
             "x_column": categorical_cols[0],
             "y_column": target,
-            "aggregation": "sum",
+            "aggregation": _plan_aggregation(profile, target, "sum"),
             "color_key": "primary",
             "priority": 1
         })
@@ -1046,7 +1112,7 @@ def _deterministic_chart_plan(profile: dict, strategy: dict) -> list:
             "type": "donut",
             "x_column": categorical_cols[1],
             "y_column": target,
-            "aggregation": "sum",
+            "aggregation": _plan_aggregation(profile, target, "sum"),
             "color_key": "secondary",
             "priority": 2
         })
@@ -1070,7 +1136,7 @@ def _deterministic_chart_plan(profile: dict, strategy: dict) -> list:
             "type": "scatter",
             "x_column": numeric_cols[0],
             "y_column": numeric_cols[1],
-            "aggregation": "avg",
+            "aggregation": "mean",
             "color_key": "warning",
             "priority": 3
         })
@@ -1083,7 +1149,7 @@ def _deterministic_chart_plan(profile: dict, strategy: dict) -> list:
             "type": "horizontal_bar",
             "x_column": categorical_cols[0],
             "y_column": numeric_cols[1],
-            "aggregation": "sum",
+            "aggregation": _plan_aggregation(profile, numeric_cols[1], "sum"),
             "color_key": "success",
             "priority": 4
         })
@@ -1168,8 +1234,10 @@ def compute_chart_data(
             if y_col_raw and (not y_col or y_col not in df.columns):
                 return None
 
+            resolved_agg = None
             if y_col:
-                grouped = df.groupby(x_col)[y_col].agg(agg if agg in ["sum","mean","count","max","min"] else "sum")
+                resolved_agg = resolve_chart_aggregation(agg, y_col, is_binary=_is_binary_series(df[y_col]))
+                grouped = df.groupby(x_col)[y_col].agg(resolved_agg)
                 if chart_type in ["line", "area"] or x_col in datetime_cols:
                     grouped = grouped.sort_index()
                 else:
@@ -1184,12 +1252,14 @@ def compute_chart_data(
                 if counts.empty:
                     return None
                 data = [{"x": str(k), "y": int(v), "name": str(k), "value": int(v)} for k, v in counts.items()]
+                resolved_agg = "count"
 
             if chart_type in ["donut", "pie", "treemap"]:
                 for i, point in enumerate(data):
                     point["color"] = CHART_COLORS[i % len(CHART_COLORS)]
 
-            return {"type": chart_type, "x_column": x_col, "y_column": y_col, "data": data, "color": color}
+            return {"type": chart_type, "x_column": x_col, "y_column": y_col, "aggregation": resolved_agg,
+                    "data": data, "color": color}
         except Exception:
             return None
 
@@ -1279,10 +1349,116 @@ def compute_chart_data(
 
 # === LAYER 5: GROQ INSIGHT GENERATOR ===
 
+def format_fact_number(value: Any) -> Any:
+    """Pre-format a number for an LLM prompt: integers without ``.0``, else 2 decimals."""
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, np.integer)):
+        return f"{int(value):,}"
+    if isinstance(value, (float, np.floating)):
+        v = float(value)
+        if math.isnan(v) or math.isinf(v):
+            return None
+        if v == int(v):
+            return f"{int(v):,}"
+        return f"{v:,.2f}"
+    return value
+
+
+_CURRENCY_NAME_TOKENS = {"mrr", "arr", "revenue", "amount", "price", "cost", "spend", "value", "sales", "usd", "fee", "fees"}
+
+
+def compute_verified_facts(df: Optional[pd.DataFrame], profile: dict, strategy: dict) -> Optional[dict]:
+    """Pandas-computed group facts for a binary (0/1) target, e.g. churn.
+
+    For each categorical column: rows per group, positive rows, positive rate %
+    and sums of numeric columns over the positive rows only. Returns ``None``
+    when the target is missing or not binary.
+    """
+    if df is None or df.empty:
+        return None
+    target_raw = strategy.get("target_column")
+    if not target_raw:
+        return None
+    normalized_map = {str(c).strip().lower().replace(" ", "_"): c for c in df.columns}
+    target = target_raw if target_raw in df.columns else normalized_map.get(
+        str(target_raw).strip().lower().replace(" ", "_")
+    )
+    if not target or not _is_binary_series(df[target]):
+        return None
+
+    columns = profile.get("columns", {}) or {}
+    flag = df[target].astype(float)
+    positive = df[flag == 1.0]
+    categorical = [c for c, i in columns.items() if i.get("type") == "categorical" and c != target and c in df.columns][:6]
+    numeric = [
+        c for c, i in columns.items()
+        if i.get("type") == "numeric" and c != target and c in df.columns
+        and "id" not in _column_name_tokens(c) and not _is_binary_series(df[c])
+    ]
+    numeric.sort(key=lambda c: 0 if _column_name_tokens(c) & _CURRENCY_NAME_TOKENS else 1)
+    numeric = numeric[:4]
+
+    total = int(flag.notna().sum())
+    positives = int((flag == 1.0).sum())
+    facts = {
+        "target_column": target,
+        "definition": (
+            f"Binary target: 1 = {target}. 'rows' counts records in the group, "
+            f"'{target}_rows' counts records where {target} = 1, and "
+            f"'{target}_rate_pct' = {target}_rows / rows * 100."
+        ),
+        "overall": {
+            "rows": format_fact_number(total),
+            f"{target}_rows": format_fact_number(positives),
+            f"{target}_rate_pct": format_fact_number(round(positives / total * 100, 2) if total else 0),
+        },
+        "by_column": {},
+    }
+    for col in categorical:
+        groups = []
+        counts = df.groupby(col, dropna=True)[target].agg(["count", "sum"]).sort_values("count", ascending=False).head(12)
+        sums = positive.groupby(col, dropna=True)[numeric].sum() if numeric else None
+        for key, row in counts.iterrows():
+            rows_n = int(row["count"])
+            pos_n = int(row["sum"])
+            entry = {
+                "value": str(key),
+                "rows": format_fact_number(rows_n),
+                f"{target}_rows": format_fact_number(pos_n),
+                f"{target}_rate_pct": format_fact_number(round(pos_n / rows_n * 100, 2) if rows_n else 0),
+            }
+            for num in numeric:
+                total_val = float(sums.loc[key, num]) if sums is not None and key in sums.index else 0.0
+                entry[f"sum_of_{num}_where_{target}"] = format_fact_number(round(total_val, 2))
+            groups.append(entry)
+        facts["by_column"][col] = groups
+    return facts
+
+
+def _summarize_chart_for_prompt(chart: dict) -> dict:
+    points = []
+    for point in chart.get("data", [])[:3]:
+        if not isinstance(point, dict):
+            continue
+        label = point.get("name", point.get("x"))
+        value = point.get("value", point.get("y"))
+        points.append({"label": str(label), "value": format_fact_number(value)})
+    return {
+        "title": chart.get("title"),
+        "type": chart.get("type"),
+        "x_column": chart.get("x_column"),
+        "y_column": chart.get("y_column"),
+        "aggregation": chart.get("aggregation"),
+        "top_values": points,
+    }
+
+
 def ai_generate_insights(
     profile: dict,
     strategy: dict, 
-    computed_charts: list
+    computed_charts: list,
+    df: Optional[pd.DataFrame] = None,
 ) -> list:
     """
     Groq (fast) generates specific, quantified 
@@ -1291,12 +1467,17 @@ def ai_generate_insights(
     chart_summaries = []
     for chart in computed_charts[:6]:
         if chart.get("data"):
-            top3 = chart["data"][:3]
-            chart_summaries.append({
-                "title": chart["title"],
-                "type": chart["type"],
-                "top_values": top3
-            })
+            chart_summaries.append(_summarize_chart_for_prompt(chart))
+
+    try:
+        verified_facts = compute_verified_facts(df, profile, strategy)
+    except Exception as e:
+        print(f"[Layer5] verified_facts failed: {e}")
+        verified_facts = None
+    facts_block = (
+        f"\nVerified facts (computed exactly from the full dataset):\n{json.dumps(verified_facts, indent=2)}\n"
+        if verified_facts else ""
+    )
     
     prompt = f"""You are a senior business analyst.
 Write specific, actionable insights for a business owner.
@@ -1306,11 +1487,17 @@ Primary Question: {strategy.get('primary_question')}
 Business Context: {strategy.get('business_context')}
 Target Column: {strategy.get('target_column')}
 
-Chart data (actual values):
+Chart data (actual values; each chart states its aggregation of y_column per x_column):
 {json.dumps(chart_summaries, indent=2)}
+{facts_block}
+Rules for numbers:
+- A value whose aggregation is "sum" is a total of y_column. It is NOT a rate, percentage or count of records/accounts.
+- A value whose aggregation is "mean" is an average (for a 0/1 column it is a fraction of records, e.g. 0.15 = 15%).
+- Take rates and percentages ONLY from the verified facts when they are provided; never turn a count or a total into a percentage.
+- Quote numbers exactly as written above; do not add decimals.
 
 Write exactly 4 insights. Each insight must:
-1. Mention specific numbers from the chart data
+1. Mention specific numbers from the chart data or verified facts
 2. Explain what it means for the business
 3. Suggest one concrete action
 4. Be 1-2 sentences max
@@ -1563,6 +1750,12 @@ def compute_kpis(df: pd.DataFrame,
             if series.empty:
                 continue
 
+            fmt = kpi_spec.get("format", "number")
+            agg = _AGG_ALIASES.get(str(agg).strip().lower(), str(agg).strip().lower())
+            # A 0/1 flag reported as a percent is a rate: average it, never sum it.
+            if fmt == "percent" and agg == "sum" and _is_binary_series(series):
+                agg = "mean"
+
             if agg == "sum":
                 val = float(series.sum())
             elif agg in ["avg", "mean", "average"]:
@@ -1576,8 +1769,11 @@ def compute_kpis(df: pd.DataFrame,
             else:
                 val = float(series.sum())
             
+            # A percent KPI whose values are fractions (0.1425) is scaled to 14.25.
+            if fmt == "percent" and agg != "count" and series.between(0, 1).all():
+                val = val * 100.0
+
             # Format value
-            fmt = kpi_spec.get("format", "number")
             if fmt == "currency":
                 if val >= 1e9:
                     formatted = f"${val/1e9:.2f}B"
@@ -1588,7 +1784,7 @@ def compute_kpis(df: pd.DataFrame,
                 else:
                     formatted = f"${val:,.2f}"
             elif fmt == "percent":
-                formatted = f"{val:.1f}%"
+                formatted = f"{val:.2f}".rstrip("0").rstrip(".") + "%"
             else:
                 if val >= 1e9:
                     formatted = f"{val/1e9:.2f}B"
@@ -1613,6 +1809,7 @@ def compute_kpis(df: pd.DataFrame,
                 "raw_value": val,
                 "column": col,
                 "format": fmt,
+                "aggregation": agg,
                 "icon_type": kpi_spec.get("icon_type", "neutral"),
                 "trend_pct": trend_info["trend_pct"],
                 "trend_direction": trend_info["trend_direction"],
@@ -1651,6 +1848,7 @@ def compute_kpis(df: pd.DataFrame,
                     "raw_value": val,
                     "column": col,
                     "format": "number",
+                    "aggregation": "sum",
                     "icon_type": "neutral",
                     "trend_pct": trend_info["trend_pct"],
                     "trend_direction": trend_info["trend_direction"],
@@ -1777,7 +1975,7 @@ def run_full_pipeline(
     # ── LAYER 5 & LAYER 6: Insights & KPIs (Parallelized) ──
     print("[Pipeline] Layer 5 & 6: Insights & KPIs (Parallel)...")
     with ThreadPoolExecutor(max_workers=2) as executor:
-        future_insights = executor.submit(ai_generate_insights, profile, strategy, computed_charts)
+        future_insights = executor.submit(ai_generate_insights, profile, strategy, computed_charts, full_df)
         future_kpis = executor.submit(compute_kpis, full_df, strategy, profile)
         insights = future_insights.result()
         kpis = future_kpis.result()

@@ -110,6 +110,37 @@ def _safe_int_chunk_id(val: Any) -> Optional[int]:
     return None
 
 
+def _display_snippet(text: str) -> str:
+    """Citation snippet text without leftover [[TABLE_REF_n]] / [[FIGURE_REF_n]] anchors."""
+    try:
+        from ingestion.semantic_chunker import strip_ref_placeholders
+
+        return re.sub(r"[ 	]{2,}", " ", strip_ref_placeholders(text or "")).strip()
+    except Exception:
+        return text or ""
+
+
+def _citation_key(citation: Any) -> Tuple[str, str]:
+    get = citation.get if isinstance(citation, dict) else (lambda k, d=None: getattr(citation, k, d))
+    doc_id = get("document_id")
+    doc = f"id:{doc_id}" if doc_id is not None else f"name:{str(get('document_name') or '').strip().lower()}"
+    page = get("page_number")
+    return doc, "" if page is None else str(page)
+
+
+def _dedupe_citations(citations: List[Any]) -> List[Any]:
+    """Keep one citation per document (id, else name) and page, preserving order."""
+    seen: Set[Tuple[str, str]] = set()
+    unique: List[Any] = []
+    for citation in citations or []:
+        key = _citation_key(citation)
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(citation)
+    return unique
+
+
 def has_negation(text: str) -> bool:
     """Checks whether the text contains explicit negation tokens."""
     words = set(re.findall(r'\b\w+\b', text.lower()))
@@ -147,6 +178,48 @@ def find_best_matching_sentence(claim: str, chunk: str) -> str:
     return best_s if (best_score > 0 and best_s) else chunk
 
 
+_PLAIN_NUMBER_RE = re.compile(r'^-?\d+(?:\.\d+)?$')
+_EVIDENCE_NUMBER_RE = re.compile(r'-?\d{1,3}(?:,\d{3})+(?:\.\d+)?|-?\d+(?:\.\d+)?')
+
+
+def _parse_number(token: Any) -> Optional[Tuple[float, int]]:
+    """Parse a plain numeric token ("$52,831.15", "14.25%", 52831.149999999994).
+
+    Returns (value, decimal_places) or None for anything that is not a plain
+    number (quarters, month names, unit suffixes such as "12m").
+    """
+    if isinstance(token, bool) or token is None:
+        return None
+    if isinstance(token, (int, float)):
+        token = repr(token) if isinstance(token, float) else str(token)
+    s = re.sub(r'[\s,\$€£%]', '', str(token))
+    if not _PLAIN_NUMBER_RE.match(s):
+        return None
+    decimals = len(s.split('.', 1)[1]) if '.' in s else 0
+    try:
+        return float(s), decimals
+    except ValueError:
+        return None
+
+
+def _numbers_match(claim_token: Any, evidence_token: Any) -> bool:
+    """True when a claimed figure is the evidence value, allowing display rounding.
+
+    The claim matches when the evidence rounded to the claim's precision equals the
+    claim ("52,831.15" vs 52831.149999999994) or the two differ only by float noise
+    (relative 1e-9). A one-cent difference ("52,831.16") is still a mismatch.
+    """
+    claim = _parse_number(claim_token)
+    evidence = _parse_number(evidence_token)
+    if claim is None or evidence is None:
+        return False
+    claim_val, claim_decimals = claim
+    ev_val, _ = evidence
+    if abs(claim_val - ev_val) <= 1e-9 * max(abs(claim_val), abs(ev_val), 1e-12):
+        return True
+    return abs(round(ev_val, claim_decimals) - claim_val) <= 1e-9 * max(1.0, abs(claim_val))
+
+
 def verify_numerical_and_negation(claim: str, chunk_content: str) -> Tuple[bool, Optional[str]]:
     """
     Deterministically verifies that numbers/dates and negation polarity in a claim
@@ -155,10 +228,11 @@ def verify_numerical_and_negation(claim: str, chunk_content: str) -> Tuple[bool,
     """
     claim_nums = extract_numbers_and_dates(claim)
     chunk_nums = extract_numbers_and_dates(chunk_content)
-    
+
     # If the claim asserts specific numbers/dates that don't appear in the chunk
     missing_nums = []
     chunk_lower = chunk_content.lower()
+    evidence_numbers: Optional[List[str]] = None
     for num in claim_nums:
         num_clean = re.sub(r'[\$€£,]', '', num).strip()
         num_has_match = (
@@ -167,6 +241,11 @@ def verify_numerical_and_negation(claim: str, chunk_content: str) -> Tuple[bool,
             or num_clean in chunk_nums
             or (len(num_clean) > 0 and num_clean in chunk_lower)
         )
+        if not num_has_match and _parse_number(num_clean) is not None:
+            # Tolerate display rounding / float noise ("52,831.15" vs 52831.149999999994).
+            if evidence_numbers is None:
+                evidence_numbers = _EVIDENCE_NUMBER_RE.findall(chunk_content)
+            num_has_match = any(_numbers_match(num_clean, ev) for ev in evidence_numbers)
         if not num_has_match:
             missing_nums.append(num)
             
@@ -364,6 +443,181 @@ class CitationService:
             })
         return synthetic
 
+    @staticmethod
+    def _evidence_label(
+        retrieved_chunks: Optional[List[Dict[str, Any]]],
+        structured_evidence: Optional[List[Dict[str, Any]]],
+    ) -> str:
+        """Name the evidence the answer was checked against, for the low-confidence notice."""
+        doc_chunks = [
+            c for c in (retrieved_chunks or [])
+            if isinstance(c, dict) and ((c.get("metadata") or {}).get("content_type") != "sql_result")
+        ]
+        has_structured = bool(structured_evidence) or len(doc_chunks) < len(retrieved_chunks or [])
+        if has_structured and doc_chunks:
+            return "the retrieved documents and query results"
+        if has_structured:
+            return "the query results"
+        return "the indexed source documents"
+
+    def _citation_from_chunk(
+        self,
+        chunk: Dict[str, Any],
+        *,
+        status: str,
+        is_grounded: bool,
+        score: Optional[float] = None,
+        claim_support: float = 0.0,
+        grounding_score: Optional[float] = None,
+        snippet_len: int = 320,
+    ) -> schemas.SourceCitation:
+        meta = chunk.get("metadata", {}) or {}
+        ret_sim = round(float(chunk.get("score", score if score is not None else 0.0)), 3)
+        kwargs: Dict[str, Any] = {}
+        if grounding_score is not None:
+            kwargs["grounding_score"] = round(grounding_score, 3)
+        return schemas.SourceCitation(
+            document_name=meta.get("source", "Document"),
+            page_number=meta.get("page_number"),
+            content_type=meta.get("content_type", "text"),
+            reference_id=meta.get("reference_id"),
+            snippet=_display_snippet(chunk.get("evidence_content") or chunk.get("content", ""))[:snippet_len],
+            score=round(score, 3) if score is not None else ret_sim,
+            retrieval_similarity=ret_sim,
+            claim_support_score=round(claim_support, 3),
+            document_id=meta.get("document_id"),
+            chunk_id=_safe_int_chunk_id(meta.get("chunk_id") or chunk.get("id")),
+            document_version=meta.get("version", 1),
+            grounding_status=status,
+            is_grounded=is_grounded,
+            **kwargs,
+        )
+
+    def _fallback_citations(
+        self,
+        original_chunks: List[Dict[str, Any]],
+        *,
+        limit: int,
+        status: str,
+        snippet_len: int,
+        with_grounding_score: bool = True,
+    ) -> List[schemas.SourceCitation]:
+        """Citations from the original retrieved chunks (not their split passages), one per document page."""
+        built = [
+            self._citation_from_chunk(
+                ch,
+                status=status,
+                is_grounded=False,
+                grounding_score=0.0 if with_grounding_score else None,
+                snippet_len=snippet_len,
+            )
+            for ch in original_chunks
+        ]
+        return _dedupe_citations(built)[:limit]
+
+    @staticmethod
+    def _lexical_similarity(overlap: int, claim_word_count: int, strict: bool) -> float:
+        if overlap <= 0:
+            return 0.35
+        ratio = overlap / max(1, claim_word_count)
+        if strict and ratio < 0.5:
+            return round(0.35 + 0.5 * ratio, 3)
+        return min(0.95, 0.70 + 0.25 * ratio)
+
+    def _lexical_grounding(
+        self,
+        claims: List[str],
+        chunks: List[Dict[str, Any]],
+        combined_evidence_text: str = "",
+        *,
+        strict: bool = False,
+        drop_non_factual: bool = False,
+    ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[int, float], int]:
+        """Deterministic word-overlap grounding with numeric and negation checks.
+
+        Used for SQL-only answers (structured evidence) and as the fallback when the
+        embedding budget is exceeded. ``strict`` requires at least half of a claim's
+        content words in one passage before it counts as grounded (document evidence).
+        ``drop_non_factual`` skips claims with no figures and no word overlap with
+        the evidence (advice sentences), so they don't drag confidence down.
+        Returns (claims, contradicted_claims, chunk_claim_scores, dropped_count).
+        """
+        verified_claims: List[Dict[str, Any]] = []
+        contradicted_claims: List[Dict[str, Any]] = []
+        chunk_claim_scores: Dict[int, float] = {}
+        dropped = 0
+        chunk_texts = [ch.get("evidence_content") or ch.get("content", "") for ch in chunks]
+        chunk_words = [get_sentence_words(t) for t in chunk_texts]
+
+        for claim_text in claims:
+            cl_words = get_sentence_words(claim_text)
+            best_score = 0.0
+            best_chunk_idx = 0 if chunks else -1
+            best_valid_score = -1.0
+            best_valid_idx = -1
+            max_overlap = 0
+            for ch_idx, evidence in enumerate(chunk_texts):
+                overlap = len(cl_words & chunk_words[ch_idx])
+                max_overlap = max(max_overlap, overlap)
+                sim = self._lexical_similarity(overlap, len(cl_words), strict)
+                if sim > best_score:
+                    best_score = sim
+                    best_chunk_idx = ch_idx
+                valid, _ = verify_numerical_and_negation(claim_text, evidence)
+                if valid and sim > best_valid_score:
+                    best_valid_score, best_valid_idx = sim, ch_idx
+
+            if drop_non_factual and max_overlap == 0 and not extract_numbers_and_dates(claim_text):
+                dropped += 1
+                continue
+
+            if best_valid_idx >= 0:
+                best_score, best_chunk_idx = best_valid_score, best_valid_idx
+
+            matched_chunk = chunks[best_chunk_idx] if best_chunk_idx >= 0 else {}
+            chunk_content = chunk_texts[best_chunk_idx] if best_chunk_idx >= 0 else ""
+            meta = matched_chunk.get("metadata", {}) or {}
+            num_ok, num_err = verify_numerical_and_negation(claim_text, chunk_content)
+            if (
+                not num_ok
+                and num_err
+                and num_err.startswith("Numerical/date token mismatch")
+                and combined_evidence_text
+            ):
+                union_ok, _ = verify_numerical_and_negation(claim_text, combined_evidence_text)
+                if union_ok and has_negation(claim_text) == has_negation(find_best_matching_sentence(claim_text, chunk_content)):
+                    num_ok = True
+                    num_err = None
+
+            if not num_ok:
+                is_grounded = False
+                effective_score = 0.0
+                claim_reason = num_err
+                contradicted_claims.append({
+                    "claim": claim_text,
+                    "reason": num_err,
+                    "source": meta.get("source", "Document"),
+                })
+            else:
+                is_grounded = best_score >= self.threshold
+                effective_score = round(best_score, 3)
+                claim_reason = None if is_grounded else f"Semantic similarity ({effective_score:.2f}) below grounding threshold ({self.threshold:.2f})"
+
+            if best_chunk_idx >= 0:
+                chunk_claim_scores[best_chunk_idx] = max(chunk_claim_scores.get(best_chunk_idx, 0.0), effective_score)
+
+            verified_claims.append({
+                "claim": claim_text,
+                "is_grounded": is_grounded,
+                "score": effective_score,
+                "matched_source": meta.get("source", "Document") if best_chunk_idx >= 0 else None,
+                "matched_page": meta.get("page_number") if best_chunk_idx >= 0 else None,
+                "source": meta.get("source", "Document") if best_chunk_idx >= 0 else None,
+                "page_number": meta.get("page_number") if best_chunk_idx >= 0 else None,
+                "reason": claim_reason,
+            })
+        return verified_claims, contradicted_claims, chunk_claim_scores, dropped
+
     def verify_grounding(
         self,
         response_text: str = "",
@@ -377,20 +631,24 @@ class CitationService:
         Extracts claims, computes cosine similarity against retrieved chunks and structured evidence,
         verifies numerical and negation constraints, and constructs verifiable citation metadata.
         Honors unverified states and never produces positive confidence on embedding failures.
+        When the embedding budget is exceeded the deterministic lexical check is used instead.
         """
         actual_text = re.sub(r"[\u00a0\u202f]", " ", answer or response_text or "")
         original_chunks = list(retrieved_chunks or []) + self._format_structured_evidence_chunks(structured_evidence)
+        evidence_label = self._evidence_label(retrieved_chunks, structured_evidence)
         combined_evidence_text = "\n".join(
             c.get("evidence_content") or c.get("content", "")
             for c in original_chunks
         )
-        chunks = original_chunks
-        # Match atomic claims to passages, not a long chapter embedding. Keep
-        # whole contexts too for claims that legitimately span several sentences.
+        # Match atomic claims to passages, not a long chapter embedding. Each chunk is
+        # kept whole (for claims spanning several sentences) plus its own sentences and
+        # table rows; passages already seen in an earlier chunk are not embedded again.
         candidates = []
-        for chunk in chunks:
+        seen_passages: Set[str] = set()
+        for chunk in original_chunks:
             evidence = chunk.get("evidence_content") or chunk.get("content", "")
             candidates.append({**chunk, "content": evidence})
+            seen_passages.add(evidence.strip())
             lines = [ln.strip() for ln in evidence.splitlines() if ln.strip()]
             table_header = next(
                 (ln for ln in lines if "|" in ln and re.search(r"[A-Za-z]", ln)),
@@ -401,10 +659,13 @@ class CitationService:
                 for ln in lines:
                     if "|" in ln and ln != table_header and not re.fullmatch(r"[\s|:\-]+", ln):
                         paired_rows.append(f"{table_header}\n{ln}")
-            passages = [*paired_rows, *re.split(r'\n\s*\n', evidence), *re.split(r'(?<=[.!?])\s+|\n+', evidence)]
-            for passage in dict.fromkeys(p.strip() for p in passages if len(p.strip()) > 12):
+            passages = [*paired_rows, *re.split(r'(?<=[.!?])\s+|\n+', evidence)]
+            for passage in (p.strip() for p in passages):
+                if len(passage) <= 12 or passage in seen_passages:
+                    continue
                 if len(candidates) >= 64:
                     break
+                seen_passages.add(passage)
                 meta = dict(chunk.get("metadata") or {})
                 if chunk.get("evidence_parent_id") and passage not in chunk.get("content", ""):
                     meta["chunk_id"] = chunk["evidence_parent_id"]
@@ -428,37 +689,23 @@ class CitationService:
                 "contradicted_claims": [],
             }
 
-        claims, skipped_count = self.extract_claims_with_stats(actual_text, parse_tables=True)
-        if not claims:
-            # Fallback citations directly from chunks if claims could not be extracted
-            citations = []
-            for c in chunks[:4]:
-                meta = c.get("metadata", {}) or {}
-                ret_sim = round(float(c.get("score", 0.0)), 3)
-                citations.append(schemas.SourceCitation(
-                    document_name=meta.get("source", "Document"),
-                    page_number=meta.get("page_number"),
-                    content_type=meta.get("content_type", "text"),
-                    reference_id=meta.get("reference_id"),
-                    snippet=c.get("content", "")[:280],
-                    score=ret_sim,
-                    retrieval_similarity=ret_sim,
-                    claim_support_score=0.0,
-                    document_id=meta.get("document_id"),
-                    chunk_id=_safe_int_chunk_id(meta.get("chunk_id") or c.get("id")),
-                    document_version=meta.get("version", 1),
-                    grounding_status=schemas.GroundingStatus.NO_CLAIMS.value,
-                    is_grounded=False
-                ))
+        def _no_claims_result(skipped: int) -> Dict[str, Any]:
+            # Fallback citations directly from the original chunks if no claims could be checked
             return {
-                "citations": citations,
+                "citations": self._fallback_citations(
+                    original_chunks,
+                    limit=4,
+                    status=schemas.GroundingStatus.NO_CLAIMS.value,
+                    snippet_len=280,
+                    with_grounding_score=False,
+                ),
                 "claims": [],
                 "grounding_status": schemas.GroundingStatus.NO_CLAIMS.value,
                 "grounding_confidence": 0.0,
                 "claim_coverage_ratio": 0.0,
                 "total_claims_count": 0,
                 "verified_claims_count": 0,
-                "skipped_claims_count": skipped_count,
+                "skipped_claims_count": skipped,
                 "unverified_reason": "No factual claims identified in answer",
                 "has_low_confidence": False,
                 "disclaimer": None,
@@ -466,12 +713,17 @@ class CitationService:
                 "contradicted_claims": [],
             }
 
+        claims, skipped_count = self.extract_claims_with_stats(actual_text, parse_tables=True)
+        if not claims:
+            return _no_claims_result(skipped_count)
+
         sql_only_fast_path = bool(structured_evidence) and not bool(retrieved_chunks)
+        lexical_fallback = False
         chunk_embeddings: List[Any] = []
         claim_embeddings: List[Any] = []
         if not sql_only_fast_path:
             try:
-                grounding_deadline = time.monotonic() + float(os.getenv("GROUNDING_DEADLINE_SECONDS", "1.5") or "1.5")
+                grounding_deadline = time.monotonic() + float(os.getenv("GROUNDING_DEADLINE_SECONDS", "4") or "4")
                 # Initialization and inference share the same unverified failure contract.
                 if embedding_model is None:
                     from routers.documents import _load_hf_embeddings
@@ -512,6 +764,11 @@ class CitationService:
                     # Compatibility fallback for 2-call side_effect test mocks
                     chunk_embeddings = [combined_vecs[u_idx] for u_idx in chunk_idx_to_unique] if len(combined_vecs) == len(unique_chunks) else combined_vecs
                     claim_embeddings = embedding_model.embed_documents(claims_to_embed)
+            except TimeoutError as timeout_err:
+                # A slow CPU batch is not an outage: fall back to the deterministic
+                # lexical check instead of reporting the answer as unverified.
+                logger.warning("[CitationService] Grounding embedding deadline exceeded; using lexical grounding (%s)", type(timeout_err).__name__)
+                lexical_fallback = True
             except Exception as embed_err:
                 logger.warning(f"[CitationService] Embedding generation failure: {embed_err}")
                 unverified_msg = f"Grounding verification unavailable: {str(embed_err)}"
@@ -569,26 +826,12 @@ class CitationService:
                             "reason": unverified_msg,
                         })
 
-                citations = []
-                for c in chunks[:4]:
-                    meta = c.get("metadata", {}) or {}
-                    ret_sim = round(float(c.get("score", 0.0)), 3)
-                    citations.append(schemas.SourceCitation(
-                        document_name=meta.get("source", "Document"),
-                        page_number=meta.get("page_number"),
-                        content_type=meta.get("content_type", "text"),
-                        reference_id=meta.get("reference_id"),
-                        snippet=c.get("content", "")[:280],
-                        score=ret_sim,
-                        retrieval_similarity=ret_sim,
-                        claim_support_score=0.0,
-                        document_id=meta.get("document_id"),
-                        chunk_id=_safe_int_chunk_id(meta.get("chunk_id") or c.get("id")),
-                        document_version=meta.get("version", 1),
-                        grounding_status=schemas.GroundingStatus.UNVERIFIED.value,
-                        grounding_score=0.0,
-                        is_grounded=False
-                    ))
+                citations = self._fallback_citations(
+                    original_chunks,
+                    limit=4,
+                    status=schemas.GroundingStatus.UNVERIFIED.value,
+                    snippet_len=280,
+                )
                 return {
                     "citations": citations,
                     "claims": offline_claims,
@@ -609,68 +852,17 @@ class CitationService:
         contradicted_claims = []
         chunk_claim_scores: Dict[int, float] = {}
 
-        if sql_only_fast_path:
-            for claim_text in claims:
-                cl_words = get_sentence_words(claim_text)
-                best_score = 0.0
-                best_chunk_idx = 0 if chunks else -1
-                best_valid_score = -1.0
-                best_valid_idx = -1
-                for ch_idx, ch in enumerate(chunks):
-                    evidence = ch.get("evidence_content") or ch.get("content", "")
-                    ev_words = get_sentence_words(evidence)
-                    overlap = len(cl_words & ev_words)
-                    sim = min(0.95, 0.70 + 0.25 * (overlap / max(1, len(cl_words)))) if overlap > 0 else 0.35
-                    if sim > best_score:
-                        best_score = sim
-                        best_chunk_idx = ch_idx
-                    valid, _ = verify_numerical_and_negation(claim_text, evidence)
-                    if valid and sim > best_valid_score:
-                        best_valid_score, best_valid_idx = sim, ch_idx
-
-                if best_valid_idx >= 0:
-                    best_score, best_chunk_idx = best_valid_score, best_valid_idx
-
-                matched_chunk = chunks[best_chunk_idx] if best_chunk_idx >= 0 else {}
-                chunk_content = matched_chunk.get("evidence_content") or matched_chunk.get("content", "")
-                meta = matched_chunk.get("metadata", {}) or {}
-                num_ok, num_err = verify_numerical_and_negation(claim_text, chunk_content)
-                if (
-                    not num_ok
-                    and num_err
-                    and num_err.startswith("Numerical/date token mismatch")
-                    and combined_evidence_text
-                ):
-                    union_ok, _ = verify_numerical_and_negation(claim_text, combined_evidence_text)
-                    if union_ok and has_negation(claim_text) == has_negation(find_best_matching_sentence(claim_text, chunk_content)):
-                        num_ok = True
-                        num_err = None
-
-                if not num_ok:
-                    is_grounded = False
-                    effective_score = 0.0
-                    claim_reason = num_err
-                    contradicted_claims.append({
-                        "claim": claim_text,
-                        "reason": num_err,
-                        "source": meta.get("source", "Document"),
-                    })
-                else:
-                    is_grounded = best_score >= self.threshold
-                    effective_score = round(best_score, 3)
-                    claim_reason = None if is_grounded else f"Semantic similarity ({effective_score:.2f}) below grounding threshold ({self.threshold:.2f})"
-
-                if best_chunk_idx >= 0:
-                    chunk_claim_scores[best_chunk_idx] = max(chunk_claim_scores.get(best_chunk_idx, 0.0), effective_score)
-
-                verified_claims.append({
-                    "claim": claim_text,
-                    "is_grounded": is_grounded,
-                    "score": effective_score,
-                    "matched_source": meta.get("source", "Document") if best_chunk_idx >= 0 else None,
-                    "matched_page": meta.get("page_number") if best_chunk_idx >= 0 else None,
-                    "reason": claim_reason,
-                })
+        if sql_only_fast_path or lexical_fallback:
+            verified_claims, contradicted_claims, chunk_claim_scores, dropped = self._lexical_grounding(
+                claims,
+                chunks,
+                combined_evidence_text,
+                strict=lexical_fallback,
+                drop_non_factual=sql_only_fast_path,
+            )
+            skipped_count += dropped
+            if not verified_claims:
+                return _no_claims_result(skipped_count)
         else:
           for c_idx, claim_vec in enumerate(claim_embeddings):
             claim_text = claims[c_idx]
@@ -746,7 +938,7 @@ class CitationService:
                     effective_score
                 )
 
-        total_claims_count = len(claims)
+        total_claims_count = len(verified_claims)
         verified_claims_count = sum(1 for cl in verified_claims if cl["is_grounded"])
         coverage_ratio = float(verified_claims_count / total_claims_count) if total_claims_count > 0 else 0.0
 
@@ -763,47 +955,24 @@ class CitationService:
         sorted_hits = sorted(chunk_claim_scores.items(), key=lambda x: x[1], reverse=True)
 
         for ch_idx, hit_score in sorted_hits:
-            ch = chunks[ch_idx]
-            meta = ch.get("metadata", {}) or {}
-            ret_sim = round(float(ch.get("score", hit_score)), 3)
-            citations_list.append(schemas.SourceCitation(
-                document_name=meta.get("source", "Document"),
-                page_number=meta.get("page_number"),
-                content_type=meta.get("content_type", "text"),
-                reference_id=meta.get("reference_id"),
-                snippet=ch.get("content", "")[:320],
-                score=round(hit_score, 3),
-                retrieval_similarity=ret_sim,
-                claim_support_score=round(hit_score, 3),
-                grounding_score=round(hit_score, 3),
-                document_id=meta.get("document_id"),
-                chunk_id=_safe_int_chunk_id(meta.get("chunk_id") or ch.get("id")),
-                document_version=meta.get("version", 1),
-                grounding_status=schemas.GroundingStatus.SUPPORTED.value if hit_score >= self.threshold else schemas.GroundingStatus.PARTIALLY_SUPPORTED.value,
-                is_grounded=True
+            citations_list.append(self._citation_from_chunk(
+                chunks[ch_idx],
+                status=schemas.GroundingStatus.SUPPORTED.value if hit_score >= self.threshold else schemas.GroundingStatus.PARTIALLY_SUPPORTED.value,
+                is_grounded=True,
+                score=hit_score,
+                claim_support=hit_score,
+                grounding_score=hit_score,
             ))
+        citations_list = _dedupe_citations(citations_list)
 
         # If no chunk met full threshold, populate from top retrieved chunks
         if not citations_list:
-            for ch in chunks[:3]:
-                meta = ch.get("metadata", {}) or {}
-                chunk_sc = float(ch.get("score", 0.0))
-                citations_list.append(schemas.SourceCitation(
-                    document_name=meta.get("source", "Document"),
-                    page_number=meta.get("page_number"),
-                    content_type=meta.get("content_type", "text"),
-                    reference_id=meta.get("reference_id"),
-                    snippet=ch.get("content", "")[:320],
-                    score=round(chunk_sc, 3),
-                    retrieval_similarity=round(chunk_sc, 3),
-                    claim_support_score=0.0,
-                    grounding_score=0.0,
-                    document_id=meta.get("document_id"),
-                    chunk_id=_safe_int_chunk_id(meta.get("chunk_id") or ch.get("id")),
-                    document_version=meta.get("version", 1),
-                    grounding_status=schemas.GroundingStatus.UNSUPPORTED.value,
-                    is_grounded=False
-                ))
+            citations_list = self._fallback_citations(
+                original_chunks,
+                limit=3,
+                status=schemas.GroundingStatus.UNSUPPORTED.value,
+                snippet_len=320,
+            )
 
         # Compute aggregate confidence
         scores = [cl["score"] for cl in verified_claims] if verified_claims else [0.0]
@@ -814,7 +983,7 @@ class CitationService:
         if has_low_confidence:
             disclaimer = (
                 "Notice: Some claims in this response have low grounding confidence against "
-                "the indexed source documents. Please verify details with original sources."
+                f"{evidence_label}. Please verify details with original sources."
             )
 
         return {
@@ -831,6 +1000,7 @@ class CitationService:
             "disclaimer": disclaimer,
             "has_contradiction": bool(contradicted_claims),
             "contradicted_claims": contradicted_claims,
+            "grounding_method": "lexical" if sql_only_fast_path else ("lexical_fallback" if lexical_fallback else "embedding"),
         }
 
 
