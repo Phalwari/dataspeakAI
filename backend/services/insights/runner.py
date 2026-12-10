@@ -479,7 +479,10 @@ def prepare_mongo_plan(
     catalog_cache_set: Callable[[str, Any], Any] | None = None,
 ) -> PreparedMongoPlan:
     """Discover and plan Mongo fields before a cache lookup."""
-    deadline = time.monotonic() + max(0.1, min(float(time_budget_seconds), 30.0))
+    budget = max(0.1, min(float(time_budget_seconds), 30.0))
+    started = time.monotonic()
+    # Sampling slow remote clusters must not use up the time the metric queries need.
+    profile_deadline = started + min(PROFILE_BUDGET_SECONDS, budget / 2)
     cache_key = (
         f"{catalog_cache_namespace}:p{MONGO_PROFILE_VERSION}:s{sample_size}:"
         f"c{max_collections}:d{DEFAULT_MONGO_MAX_DEPTH}"
@@ -489,7 +492,7 @@ def prepare_mongo_plan(
     if not isinstance(catalog, MongoCatalog):
         catalog = discover_mongo_catalog(
             database, max_collections=max_collections, sample_size=sample_size,
-            deadline=deadline,
+            deadline=profile_deadline,
         )
         catalog_complete = not any(
             "could not be profiled" in warning or "time budget reached" in warning
@@ -498,7 +501,8 @@ def prepare_mongo_plan(
         if cache_key and catalog_cache_set and catalog_complete:
             catalog_cache_set(cache_key, catalog)
     plan = build_mongo_plan(catalog)
-    return PreparedMongoPlan(catalog, plan, deadline)
+    execution_deadline = max(started + budget, time.monotonic() + min(EXECUTION_BUDGET_SECONDS, budget))
+    return PreparedMongoPlan(catalog, plan, execution_deadline)
 
 
 def execute_prepared_mongo_plan(

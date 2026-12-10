@@ -8,7 +8,7 @@ from services.insights.catalog import Column
 from services.insights.profiling import ColumnProfile
 
 
-ROLE_RULES_VERSION = "2"
+ROLE_RULES_VERSION = "3"
 _PII_NAME = re.compile(
     r"(^|_)(email|e_mail|phone|mobile|fax|ssn|password|passwd|token|secret|"
     r"address|first_name|last_name|full_name|customer_name|person_name|contact_name|"
@@ -33,11 +33,12 @@ _NON_REVENUE_MONEY = {
 _MONEY_TERMS = {
     "amount", "revenue", "sales", "sale", "price", "subtotal", "gross", "net", "total",
     "grand", "income", "payment", "paid", "spend", "spent", "charge", "charges",
-    "billing", "billed", "invoice", "mrr", "arr", "ltv", *(_NON_REVENUE_MONEY - {"limit"}),
+    "billing", "billed", "invoice", "mrr", "arr", "ltv", "due", "value", *(_NON_REVENUE_MONEY - {"limit"}),
 }
+_MONEY_MODIFIERS = {"total", "gross", "net", "grand"}
 _REVENUE_TERMS = {
     "revenue", "sales", "sale", "amount", "subtotal", "gross", "net", "total", "grand",
-    "income", "payment", "paid", "charge", "billed", "mrr", "arr",
+    "income", "payment", "paid", "charge", "billed", "mrr", "arr", "due",
 }
 _COUNT_NOUNS = {
     "orders", "order", "count", "counts", "items", "item", "units", "unit", "qty", "quantity",
@@ -52,6 +53,10 @@ _CODE_TOKENS = {
     "month", "week", "day", "hour", "quarter",
 }
 # Scores and attributes: averaged, never summed.
+_STATUS_LIKE_TOKENS = {
+    "status", "state", "stage", "type", "kind", "flag", "exists", "enabled", "active",
+    "deleted", "visible", "is", "has", "bool", "boolean",
+}
 _ATTRIBUTE_TOKENS = {
     "score", "rating", "rank", "ranking", "level", "grade", "stars", "nps", "age",
     "satisfaction", "temperature", "temp", "priority", "severity", "tier", "percentile",
@@ -59,11 +64,13 @@ _ATTRIBUTE_TOKENS = {
 # Date columns that name a business event (preferred) or a later lifecycle step (demoted).
 _EVENT_DATE_TOKENS = {
     "order", "ordered", "invoice", "invoiced", "transaction", "txn", "created", "creation",
+    "released", "release", "published", "publish",
     "payment", "paid", "purchase", "purchased", "sale", "sold", "booking", "booked", "placed",
     "posted", "issued", "signup", "registered", "registration", "event", "visit", "admission",
     "admitted", "appointment", "encounter", "service", "billing", "billed", "start", "started",
     "opened", "submitted", "received", "recorded", "occurred", "activity",
 }
+_LOW_DATE_STEMS = ("updated", "modified", "deleted", "synced", "expire", "refreshed")
 _LOW_DATE_TOKENS = {
     "updated", "modified", "deleted", "required", "due", "shipped", "ship", "delivered",
     "delivery", "expiry", "expires", "expiration", "expired", "end", "ended", "closed",
@@ -137,6 +144,9 @@ def date_preference(name: str) -> int:
     tokens = _tokens(name)
     if tokens & _LOW_DATE_TOKENS:
         return 0
+    # All-lowercase names glue words together (`lastupdated`, `datemodified`).
+    if any(stem in token for token in tokens for stem in _LOW_DATE_STEMS):
+        return 0
     if tokens & _EVENT_DATE_TOKENS:
         return 2
     return 1
@@ -146,7 +156,12 @@ def _money_role(tokens: set[str], name: str) -> ColumnRole:
     normalized = normalize_name(name).split("_")
     last = normalized[-1] if normalized else ""
     # `total_orders` counts orders; `order_total` is money. The final noun decides.
-    count_like = last in _COUNT_NOUNS
+    # Modifiers alone are not money: `total_matches` and `net_weight` measure the
+    # final noun, so only count them when no real money word is present.
+    real_money = tokens & (_MONEY_TERMS - _MONEY_MODIFIERS)
+    count_like = last in _COUNT_NOUNS or (
+        not real_money and last not in _MONEY_MODIFIERS and last not in _MONEY_TERMS
+    )
     revenue_signal = (
         not count_like
         and bool(tokens & _REVENUE_TERMS)
@@ -179,7 +194,8 @@ def classify_column(
         return ColumnRole("identifier", 0.99, (key_kind,))
 
     # Key-like names win over money words: `sales_rep_id` is a reference, not sales.
-    if _ID_NAME.search(name) and profile.distinct_count > 0 and (
+    # The name alone is enough; without a profile (budget reached) `taxId` was summed as money.
+    if _ID_NAME.search(name) and (
         _integer_type(column.declared_type) or _text_type(column.declared_type)
         or "uuid" in declared
     ):
@@ -234,6 +250,13 @@ def classify_column(
             return ColumnRole(
                 "additive_measure", 0.84, ("numeric values", "count noun"), measure_kind="count",
             )
+        if tokens & _STATUS_LIKE_TOKENS:
+            # Integer status/type/flag codes are labels for groups, never totals.
+            return ColumnRole("attribute", 0.80, ("status or type code",), measure_kind="code")
+        if not profile.sample_count:
+            # No sampled values (profiling budget reached): a bare number is not
+            # safe to add up without name evidence.
+            return ColumnRole("attribute", 0.70, ("numeric type without sampled evidence",), measure_kind="code")
         return ColumnRole(
             "additive_measure", 0.80, ("numeric values without a money word",),
             measure_kind="neutral",

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import time
 from typing import Any
 
-from sqlalchemy import MetaData, Table as SATable, func, select
+from sqlalchemy import column as sa_column, func, select, table as sa_table
 from sqlalchemy.engine import Connection
 
 from services.insights.catalog import Catalog, ForeignKey
@@ -143,17 +143,16 @@ def infer_relationships(
     """Infer only identifier-to-primary-key links with compatible types and bounded containment."""
     if sample_size < 1 or max_checks < 1 or not 0 < min_containment <= 1:
         raise ValueError("Invalid relationship inference bounds")
-    metadata = MetaData()
-    reflected: dict[str, SATable] = {}
-    for table in catalog.tables:
-        if table.kind == "view":
-            continue
-        try:
-            reflected[table.name] = SATable(
-                table.name, metadata, schema=catalog.schema, autoload_with=connection,
-            )
-        except Exception:
-            continue
+    # Lightweight table objects from the catalog's column names. Reflecting every
+    # table again costs several round trips each, and on Postgres a refused
+    # reflection query outside a savepoint aborted every later metric.
+    reflected: dict[str, Any] = {
+        table.name: sa_table(
+            table.name, *(sa_column(column.name) for column in table.columns), schema=catalog.schema,
+        )
+        for table in catalog.tables
+        if table.kind != "view"
+    }
     declared = declared_relationships(catalog)
     declared_columns = {(edge.left_table, column) for edge in declared for column in edge.left_columns}
     found: list[Relationship] = []
