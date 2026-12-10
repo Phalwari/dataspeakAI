@@ -666,65 +666,41 @@
 }
 
 /* ------------------------------------------------------------------ */
-/* CSV Analytics: gradient hero, tinted canvas, accent-bordered cards  */
+/* CSV Analytics: themed hero, plain page canvas, accent-bordered cards */
 /* ------------------------------------------------------------------ */
+/* The canvas is the page itself (no tint or colour haze); cards and the
+   hero use the shared card / border / primary tokens in light and dark. */
 .csv-canvas {
-  --csv-canvas: #F2F4FB;
-  --csv-card: #FFFFFF;
-  --csv-card-border: #E3E6F2;
-  --csv-hero: linear-gradient(118deg, #4338CA 0%, #6D28D9 46%, #0F766E 100%);
-  --csv-hero-shadow: 0 24px 48px -28px rgb(67 56 202 / 55%);
+  --csv-card: var(--card);
+  --csv-card-border: var(--border);
   --csv-shadow: 0 1px 2px rgb(15 23 42 / 4%);
-  background:
-    radial-gradient(1100px 460px at 0% -8%, rgb(99 102 241 / 13%), transparent 62%),
-    radial-gradient(900px 420px at 100% 0%, rgb(20 184 166 / 10%), transparent 60%),
-    var(--csv-canvas);
+  background: transparent;
 }
+.dark .csv-canvas { --csv-shadow: 0 1px 2px rgb(0 0 0 / 30%); }
 
-.dark .csv-canvas {
-  --csv-canvas: #090D17;
-  --csv-card: #121A2B;
-  --csv-card-border: #222C44;
-  --csv-hero: linear-gradient(118deg, #312E81 0%, #4C1D95 48%, #115E59 100%);
-  --csv-hero-shadow: 0 24px 48px -26px rgb(0 0 0 / 70%);
-  --csv-shadow: 0 1px 2px rgb(0 0 0 / 30%);
-  background:
-    radial-gradient(1100px 460px at 0% -8%, rgb(99 102 241 / 16%), transparent 62%),
-    radial-gradient(900px 420px at 100% 0%, rgb(20 184 166 / 10%), transparent 60%),
-    var(--csv-canvas);
-}
-
+/* Hero: a card with a faint cyan glow top-right and violet bottom-left. */
 .csv-hero {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  border-radius: 1.5rem;
-  background: var(--csv-hero);
-  box-shadow: var(--csv-hero-shadow);
-  color: #FFFFFF;
+  border-radius: 1.125rem;
+  border: 1px solid var(--border);
+  background:
+    radial-gradient(520px 260px at 100% 0%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 70%),
+    radial-gradient(520px 260px at 0% 100%, color-mix(in srgb, var(--violet) 10%, transparent), transparent 70%),
+    var(--card);
+  box-shadow: var(--shadow-card, 0 1px 2px rgb(0 0 0 / 20%));
+  color: var(--foreground);
   padding: 1.5rem;
 }
-.csv-hero::before,
-.csv-hero::after {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  border-radius: 9999px;
-  filter: blur(56px);
-  pointer-events: none;
-}
-.csv-hero::before { width: 340px; height: 340px; right: -80px; top: -140px; background: rgb(244 114 182 / 38%); }
-.csv-hero::after { width: 300px; height: 300px; left: 30%; bottom: -200px; background: rgb(45 212 191 / 32%); }
 @media (min-width: 640px) { .csv-hero { padding: 1.75rem 2rem; } }
 
-.csv-hero .csv-hero-muted { color: rgb(255 255 255 / 78%); }
-.csv-hero .csv-hero-faint { color: rgb(255 255 255 / 64%); }
+.csv-hero .csv-hero-muted { color: var(--subtle-foreground, var(--muted-foreground)); }
+.csv-hero .csv-hero-faint { color: var(--muted-foreground); }
 
 .csv-glass {
-  background: rgb(255 255 255 / 12%);
-  border: 1px solid rgb(255 255 255 / 20%);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
+  border: 1px solid var(--border);
 }
 .csv-glass-btn {
   display: inline-flex;
@@ -732,32 +708,32 @@
   gap: 0.375rem;
   height: 2.25rem;
   padding: 0 0.875rem;
-  border-radius: 0.75rem;
+  border-radius: 0.625rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #FFFFFF;
-  background: rgb(255 255 255 / 14%);
-  border: 1px solid rgb(255 255 255 / 26%);
-  transition: background-color 160ms ease, transform 160ms ease;
+  color: var(--foreground);
+  background: transparent;
+  border: 1px solid var(--border);
+  transition: background-color 160ms ease, border-color 160ms ease;
 }
-.csv-glass-btn:hover { background: rgb(255 255 255 / 22%); }
-.csv-glass-btn:focus-visible { outline: 2px solid #FFFFFF; outline-offset: 2px; }
+.csv-glass-btn:hover { background: var(--muted); border-color: var(--primary); }
+.csv-glass-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .csv-solid-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
   height: 2.25rem;
   padding: 0 0.95rem;
-  border-radius: 0.75rem;
+  border-radius: 0.625rem;
   font-size: 0.8125rem;
   font-weight: 600;
-  color: #3730A3;
-  background: #FFFFFF;
-  box-shadow: 0 6px 18px -8px rgb(15 23 42 / 45%);
-  transition: transform 160ms ease, box-shadow 160ms ease;
+  color: var(--primary-foreground);
+  background: var(--primary);
+  box-shadow: 0 6px 18px -10px color-mix(in srgb, var(--primary) 70%, transparent);
+  transition: transform 160ms ease, box-shadow 160ms ease, filter 160ms ease;
 }
-.csv-solid-btn:hover { transform: translateY(-1px); box-shadow: 0 10px 22px -10px rgb(15 23 42 / 55%); }
-.csv-solid-btn:focus-visible { outline: 2px solid #FFFFFF; outline-offset: 2px; }
+.csv-solid-btn:hover { transform: translateY(-1px); filter: brightness(1.06); }
+.csv-solid-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .csv-solid-btn:disabled { opacity: 0.7; transform: none; cursor: progress; }
 
 /* Cards sit on the tinted canvas with a thin accent border and a soft glow in that accent. */
@@ -844,8 +820,8 @@
   box-shadow: 0 30px 60px -20px rgb(0 0 0 / 50%);
 }
 /* Plain classes, not bg-white/N utilities: the dark premium-page rules repaint those. */
-.csv-tile { background: rgb(255 255 255 / 8%); }
-.csv-tile-icon { background: rgb(255 255 255 / 15%); }
+.csv-tile { background: color-mix(in srgb, var(--muted) 55%, transparent); border: 1px solid var(--border); }
+.csv-tile-icon { background: color-mix(in srgb, var(--primary) 12%, transparent); color: var(--primary); }
 /* Platform operator console: shares the Calm Cosmic tokens (no scoped overrides). */
 .platform-console {
   color: var(--foreground);

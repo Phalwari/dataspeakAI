@@ -174,7 +174,7 @@ export function DashboardLayout() {
     <>
       {/* Sidebar Brand Header */}
       <div
-        className={`px-4 py-4 border-b border-hairline flex items-center ${
+        className={`px-4 py-4 flex items-center ${
           collapsed ? "justify-center px-2" : "justify-between gap-2.5"
         }`}
       >
@@ -359,7 +359,7 @@ export function DashboardLayout() {
       <div className="relative flex-1 min-w-0 flex flex-col overflow-hidden">
         <div aria-hidden="true" className="app-stars pointer-events-none absolute inset-0" />
         {/* Top Bar Header */}
-        <header className="relative z-10 bg-background/75 backdrop-blur-md border-b border-hairline px-3 sm:px-6 py-2.5 sm:py-3 shrink-0">
+        <header className="relative z-10 bg-background/75 backdrop-blur-md px-3 sm:px-6 py-2.5 sm:py-3 shrink-0">
           <div className="flex items-center justify-between gap-2 sm:gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <Button

@@ -439,10 +439,10 @@ export function CsvAnalyticsPage() {
         <header className="csv-hero">
           <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
             <div className="min-w-0 max-w-2xl">
-              <span className="csv-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-white">
+              <span className="csv-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-foreground">
                 <Sparkles className="size-3.5" /> AutoML · Charts · AI insights
               </span>
-              <h1 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-[34px]">CSV Analytics</h1>
+              <h1 className="mt-3 text-3xl font-semibold tracking-tight text-foreground sm:text-[34px]">CSV Analytics</h1>
               <p className="csv-hero-muted mt-2 text-sm leading-relaxed sm:text-[15px]">
                 Upload a spreadsheet and get key metrics, charts, a prediction model and AI insights in one dashboard.
               </p>
@@ -454,8 +454,8 @@ export function CsvAnalyticsPage() {
                 <span className="csv-hero-faint text-xs">or drop a CSV, XLSX or XLS file anywhere on this page · up to 25 MB</span>
               </div>
               {uploading && (
-                <div className="mt-4 h-1.5 max-w-sm overflow-hidden rounded-full bg-white/20">
-                  <div className="h-full rounded-full bg-white transition-[width] duration-150" style={{ width: `${uploadProgress}%` }} />
+                <div className="mt-4 h-1.5 max-w-sm overflow-hidden rounded-full bg-muted">
+                  <div className="h-full rounded-full bg-primary transition-[width] duration-150" style={{ width: `${uploadProgress}%` }} />
                 </div>
               )}
               <input
@@ -467,7 +467,7 @@ export function CsvAnalyticsPage() {
                 data-testid="csv-file-input"
               />
             </div>
-            <dl className="grid grid-cols-3 gap-2.5 sm:gap-3 lg:w-[420px]">
+            <dl className="grid grid-cols-3 gap-2.5 sm:gap-3 lg:w-[500px] lg:shrink-0">
               {[
                 { icon: Database, label: 'Datasets', value: listLoading ? '—' : datasets.length.toLocaleString() },
                 { icon: Rows3, label: 'Rows analysed', value: listLoading ? '—' : totalRows.toLocaleString() },
@@ -475,7 +475,7 @@ export function CsvAnalyticsPage() {
               ].map(({ icon: Icon, label, value }) => (
                 <div key={label} className="csv-glass min-w-0 rounded-2xl px-3.5 py-3">
                   <dt className="csv-hero-muted flex items-center gap-1.5 text-[11px]"><Icon className="size-3.5 shrink-0" /> <span className="truncate">{label}</span></dt>
-                  <dd className="mt-1 truncate text-lg font-semibold tabular-nums text-white">{value}</dd>
+                  <dd className="mt-1 truncate text-lg font-semibold tabular-nums text-foreground">{value}</dd>
                 </div>
               ))}
             </dl>
@@ -483,9 +483,9 @@ export function CsvAnalyticsPage() {
           <ul className="mt-6 hidden gap-2.5 sm:grid sm:grid-cols-2 xl:grid-cols-4">
             {OUTPUTS.map(({ icon: Icon, title, text }) => (
               <li key={title} className="flex gap-2.5 csv-tile rounded-xl p-3">
-                <span className="inline-flex size-8 shrink-0 items-center justify-center csv-tile-icon rounded-lg text-white"><Icon className="size-4" /></span>
+                <span className="inline-flex size-8 shrink-0 items-center justify-center csv-tile-icon rounded-lg"><Icon className="size-4" /></span>
                 <span className="min-w-0">
-                  <span className="block text-xs font-semibold text-white">{title}</span>
+                  <span className="block text-xs font-semibold text-foreground">{title}</span>
                   <span className="csv-hero-faint block text-[11px] leading-snug">{text}</span>
                 </span>
               </li>

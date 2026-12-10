@@ -17,6 +17,10 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Changed — CSV Analytics follows the app theme; no header divider lines (2026-12-11)
+- **CSV Analytics:** the page background is now the plain app background, with no indigo or teal haze. The hero (on the landing view and the dataset dashboard) is now a themed card, replacing the purple-to-teal gradient: the card surface with a faint cyan and violet glow, token text, a primary (cyan) "Upload dataset" / "Download" button, muted chips and tiles, and primary-tinted icons. It works in light and dark. The hero stat boxes are wider so "Rows analysed" and the date no longer truncate (`theme.css` `.csv-canvas`/`.csv-hero`/`.csv-glass*`/`.csv-solid-btn`/`.csv-tile*`, `CsvAnalyticsPage.tsx`, `ECommerceTemplate.tsx`).
+- **App shell:** the two horizontal divider lines are removed: the one under the sidebar brand and the one under the top header. They did not line up (`DashboardLayout.tsx`).
+
 ### Changed — Smoother landing page scrolling; CSV cards and Knowledge Base table fixes (2026-12-11)
 - **Landing scroll performance.** While scrolling, the page now only animates what is on screen. Median frame time on a full-page scroll, on an Intel UHD 620 laptop under load, dropped from 33–50 ms to 16.7 ms (60 fps). Changes:
   - Sections that are off screen get `data-off="true"` from an IntersectionObserver, which pauses their CSS animations and SVG packet animations (`LandingPage.tsx`, `landing.css`).
