@@ -90,15 +90,21 @@ def _result_warning(metric_id: str, reason: str) -> str:
     return f"{metric_id}: {messages.get(reason, 'The metric is unavailable.') }"
 
 
+def _format_metric_value(raw: Any, semantic: str | None) -> Any:
+    """Card text for a single KPI value; series (trend/breakdown) are charted, not printed."""
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return f"${raw:,.2f}" if semantic in {"revenue", "net_revenue"} else f"{raw:,.2f}".rstrip("0").rstrip(".")
+    if raw is None or isinstance(raw, (list, dict)):
+        return None
+    return str(raw)
+
+
 def _metric_payload(metric: MetricSpec, result: Any) -> dict[str, Any]:
     raw = _public_value(result.value)
-    formatted = None
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        formatted = f"${raw:,.2f}" if metric.semantic in {"revenue", "net_revenue"} else f"{raw:,.2f}".rstrip("0").rstrip(".")
-    elif raw is not None:
-        formatted = str(raw)
+    formatted = _format_metric_value(raw, metric.semantic)
     return {
         "id": metric.id,
+        "kind": metric.kind,
         "label": _label(metric),
         "value": formatted if result.status in {"available", "zero"} else None,
         "raw_value": raw if result.status in {"available", "zero"} else None,
@@ -369,13 +375,9 @@ def execute_prepared_mongo_plan(
         else:
             label = f"{metric.kind.title()}: {metric.measure}"
         raw_value = value if result.status in {"available", "zero"} else None
-        formatted = (
-            f"${raw_value:,.2f}"
-            if isinstance(raw_value, (int, float)) and metric.semantic in {"revenue", "net_revenue"}
-            else str(raw_value) if isinstance(raw_value, (int, float)) else raw_value
-        )
+        formatted = _format_metric_value(raw_value, metric.semantic)
         metrics.append({
-            "id": metric.id, "label": label, "value": formatted, "raw_value": raw_value,
+            "id": metric.id, "kind": metric.kind, "label": label, "value": formatted, "raw_value": raw_value,
             "status": result.status, "reason": result.reason,
             "format": "currency" if metric.semantic in {"revenue", "net_revenue"} else "number",
             "table": metric.collection, "semantic": "neutral",
