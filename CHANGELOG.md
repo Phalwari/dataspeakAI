@@ -17,6 +17,20 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Changed — CSV Analytics redesign (2026-12-10)
+- **CSV Analytics page and dashboard (`CsvAnalyticsPage.tsx`, `components/templates/ECommerceTemplate.tsx`, new `pages/dashboard/csvAnalytics.ts`)**: Rebuilt on the app's theme tokens (it used its own purple/teal palette). New landing with dataset search, rows/columns/size per file and an upload panel that explains the output; an honest analysis screen with elapsed time and Cancel (it used to show only a spinner for up to three minutes). Dashboard now shows the dataset context, compact filters (+N more, clear), KPI cards with units, AI insights by severity, a predictive-model card (score, holdout, MAE, top drivers, models compared, a warning when a near-perfect score suggests target leakage), two-column charts with download buttons, humanised axes and validated light/dark palettes, a diverging correlation heatmap, a cleaner data preview and a column profile.
+
+- **CSV Analytics premium pass (`CsvAnalyticsPage.tsx`, `ECommerceTemplate.tsx`, `csvAnalytics.ts`, `styles/theme.css`)**: Gradient hero (indigo → violet → teal) with glass KPI tiles on a tinted canvas instead of white cards on a white page; accent-bordered cards with a soft glow; separate light and dark values. Charts use a validated 6-hue palette: gradient bars with rounded ends and one colour per category (2–6 unordered categories), value labels, gradient fills under lines and areas, a thick donut with the total in the centre, gradient treemap tiles and a score ring on the model card. The landing replaces the big upload box with an "Upload dataset" button and a page-wide drag-and-drop overlay, and lists datasets as a grid of cards with rows, columns, size and date.
+
+### Fixed — CSV Analytics (2026-12-10)
+- Opening a dataset whose file is missing or whose analysis fails now shows a clear error instead of an empty dashboard with "0 rows loaded".
+- The dashboard no longer shows made-up "Month"/"Status" filters when the pipeline sends no column list.
+- KPIs recalculated under a filter keep their `$`/`%` (the pipeline sends `format`, not a prefix).
+- Switching datasets no longer shows the previous dataset's analysis while the new one loads.
+- The data preview no longer adds a "Total" row that summed IDs and dates, and shows empty cells as "—" instead of "null".
+- The gauge chart no longer prints an invented "Target: 80% · Industry avg: 68%" caption.
+- Tests: `csvAnalytics.test.ts`, `CsvAnalyticsPage.render.test.tsx`.
+
 ### Added — Dedicated Platform Operator Console (`/platform/*`), Tiered Roles & Team Management (2026-12-10)
 - **Migration `028_platform_roles_and_team` & Platform Staff Isolation (`backend/models.py`, `auth.py`, `dependencies.py`, `scripts/seed_admin.py`)**: Added `users.platform_role` (`"superadmin"` | `"support"` | `NULL`, indexed) with guarded legacy backfill, isolated platform staff accounts (`tenant_id = NULL`) from customer `/dashboard/*` workspaces, added `require_platform_staff` / `require_superadmin_writes` dependencies, auto-seeded `support@dataspeak.ai` alongside `admin@dataspeak.ai` in development mode, and rotated `access_token` on `POST /api/auth/change-password`.
 - **Platform Overview, Team CRUD & Audit (`backend/routers/admin.py`, `services/platform_admin_service.py`)**: Added `GET /api/admin/overview`, `GET/POST /api/admin/team`, `PATCH /api/admin/team/{id}`, and `POST /api/admin/team/{id}/reset-password` with mandatory `reason`, self-deactivation & last-superadmin guards, session invalidation (`token_version` bump), and `team.*` `PlatformAuditLog` entries.
