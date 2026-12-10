@@ -1,7 +1,7 @@
 import { Link, useNavigate } from 'react-router';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { MotionConfig, useReducedMotion } from 'motion/react';
-import { Check, Code2, Loader2, Menu, Pause, Play, X } from 'lucide-react';
+import { Loader2, Menu, Pause, Play, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE_URL } from '../config/api';
 import { getAppHref, getMarketingRedirectForAppRoute } from '../config/domains';
@@ -41,16 +41,19 @@ const ORBIT_STREAMS: [string, string][] = [
   ['M1170 130 C 860 130, 800 360, 620 360', '#9D5CFF'],
   ['M1200 320 C 920 320, 800 370, 620 360', '#3DF5FF'],
   ['M1110 500 C 860 500, 780 370, 620 360', '#9D5CFF'],
+  ['M620 600 C 660 530, 580 440, 620 360', '#3DF5FF'],
 ];
 const PACKET_BEGIN = ['-0.0s', '-0.4s', '-0.7s', '-1.1s', '-1.5s', '-1.9s'];
 
-const ORBIT_TAGS: [string, React.CSSProperties][] = [
-  ['POSTGRESQL', { left: 30, top: 108 }],
-  ['MYSQL', { left: 0, top: 298 }],
-  ['MONGODB', { left: 90, top: 478 }],
-  ['PDF', { right: 30, top: 108 }],
-  ['CSV · EXCEL', { right: 0, top: 298 }],
-  ['SQLITE', { right: 70, top: 478 }],
+/** Source labels around the planet: [label, logo under /assets/landing/, position]. */
+const ORBIT_TAGS: [string, string, React.CSSProperties][] = [
+  ['POSTGRESQL', 'postgresql.svg', { left: 30, top: 108 }],
+  ['MYSQL', 'mysql.svg', { left: 0, top: 298 }],
+  ['MONGODB', 'mongodb.svg', { left: 90, top: 478 }],
+  ['PDF', 'pdf.svg', { right: 30, top: 108 }],
+  ['CSV · EXCEL', 'microsoft-excel.svg', { right: 0, top: 298 }],
+  ['SQLITE', 'sqlite.svg', { right: 70, top: 478 }],
+  ['SHOPIFY', 'shopify.svg', { left: '50%', top: 600, transform: 'translateX(-50%)' }],
 ];
 
 const ICON = { fill: 'none', strokeWidth: 1.6, viewBox: '0 0 24 24', 'aria-hidden': true } as const;
@@ -131,28 +134,6 @@ function Ticker({ items, star }: { items: string[]; star: string }) {
           <span style={{ color: star }}>✦</span>
         </span>
       ))}
-    </div>
-  );
-}
-
-function EmbedSnippet() {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(EMBED_TEMPLATE);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast.error('Clipboard access is unavailable. Your dashboard provides the embed code after setup.');
-    }
-  };
-  return (
-    <div className="lx-snippet">
-      <pre className="lx-mono">{EMBED_TEMPLATE}</pre>
-      <button type="button" className="lx-copy lx-mono" onClick={copy} aria-label={copied ? 'Embed template copied' : 'Copy embed template'}>
-        {copied ? <Check size={13} /> : <Code2 size={13} />}
-        {copied ? 'COPIED' : 'COPY'}
-      </button>
     </div>
   );
 }
@@ -306,7 +287,7 @@ export function LandingPage() {
           <p className="sr-only">Connects to PostgreSQL, MySQL, SQLite, MongoDB, Firebase, CSV and Excel files, PDFs and documents, and Shopify.</p>
           <div className="lx-orbit-wrap">
             <div className="lx-orbit-stage" aria-hidden="true">
-              <svg width="1240" height="560" viewBox="0 0 1240 560">
+              <svg width="1240" height="640" viewBox="0 0 1240 640">
                 <Streams paths={ORBIT_STREAMS} className="lx-stream" dur="2.2s" still={stopMotion} />
               </svg>
               <div className="lx-planet-wrap">
@@ -335,7 +316,12 @@ export function LandingPage() {
                   </div>
                 </div>
               </div>
-              {ORBIT_TAGS.map(([label, pos]) => <span key={label} className="lx-source-tag lx-mono" style={pos}>{label}</span>)}
+              {ORBIT_TAGS.map(([label, logo, pos]) => (
+                <span key={label} className="lx-source-tag lx-mono" style={pos}>
+                  <span className="lx-tag-logo"><img src={`/assets/landing/${logo}`} alt="" width={21} height={21} /></span>
+                  {label}
+                </span>
+              ))}
             </div>
           </div>
         </section>
@@ -377,14 +363,13 @@ export function LandingPage() {
           </div>
         </section>
 
-        <section id="widget" className="lx-section lx-split lx-widget lx-reveal">
-          <WidgetPreview still={stopMotion} />
-          <div className="lx-stack" style={{ flex: '1 1 420px' }}>
-            <span className="lx-eyebrow">// BUILT BY YOU. POWERED BY YOUR KNOWLEDGE.</span>
-            <h2 className="lx-h2">Your website.<br /><span className="lx-shim">Now with answers.</span></h2>
-            <p className="lx-lead">Set the title, greeting, colour and sources. Paste one script with your publishable key. Only the website addresses you approve can use it.</p>
-            <EmbedSnippet />
+        <section id="widget" className="lx-wsec lx-reveal">
+          <div className="lx-wsec-heading">
+            <span className="lx-wdemo-over">BUILT BY YOU. POWERED BY YOUR KNOWLEDGE.</span>
+            <h2>Your website.<br /><span>Now with answers.</span></h2>
+            <p>Make the assistant look at home. Give it your sources.<br />Take your AI from the workspace to your website.</p>
           </div>
+          <WidgetPreview still={stopMotion} embedTemplate={EMBED_TEMPLATE} />
         </section>
 
         <section id="security" className="lx-section lx-split lx-reveal">

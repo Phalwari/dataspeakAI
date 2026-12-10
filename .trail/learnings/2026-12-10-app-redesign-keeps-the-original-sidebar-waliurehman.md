@@ -3,7 +3,7 @@ title: "App redesign keeps the original sidebar and page content, theme only"
 author: Waliurehman
 date: 2026-12-10
 branch: chore/sync-main-2026-12-10
-cost: { minutes: 171, tokens: 1547144 }
+cost: { minutes: 187, tokens: 1602021 }
 id: l-a62d382f
 scope: repo
 status: active
@@ -44,6 +44,15 @@ touches:
 - The user asked to replace the "Everything connects" hub (DATASPEAK orb + six source cards) with the ringed planet scene, and to bring back the pre-redesign Atlas/Forma/Orbit sample-website preview in the widget section (2026-12-11).
 - The planet was moved out of the hero, not copied. Copying would show it twice, and in the hero it was half cut off below the fold at 1440x900. The hero now ends at its call-to-action buttons.
 - The old preview's "Copy embed template" button was not brought back, because the snippet with its Copy button sits right beside it. Brand pills replace it.
+- The user asked for the landing "Your website. Now with answers." section to look exactly like it does on the main-branch landing page (2026-12-11). That layout is:
+  - a full-width light band (#edeef1) with dark ink text inside the otherwise dark cosmic page;
+  - a centred heading using main's wording;
+  - the "01 / MAKE IT YOURS" row, with the Atlas/Forma/Orbit pill switch and the "Edit widget design / Preview on website" toggle;
+  - the full-width sample website;
+  - the "Copy embed template" footer with the placeholder note.
+- This replaces the first port, which had a small preview on the left, the dark snippet block on the right and brand pills under it. The user rejected that in favour of main's layout. This supersedes the earlier note on this branch that the copy-template button was intentionally left out.
+- Sizes, colours and spacing come straight from main's LandingPage.css (`lp-widget-*`, `lp-website*`, `lp-embed-footer`), renamed to `lx-wsec`/`lx-wdemo-*`/`lx-site-*`.
+- One deliberate difference: the launcher stays visible while the chat is closed. On main it was hidden in installed mode, which left no way to reopen the chat.
 
 ## Tried and ruled out
 - Seven hub items plus `HubTabs`/`PageHeader` tab bars and rewritten page content (e.g. dropping the Overview donut or subscription card): rejected by the user. Restyle pages by swapping colour utilities for tokens; do not remove cards, sections or copy.
@@ -68,3 +77,6 @@ In the code: backend/routers/api_keys.py (widget routes only now), backend/depen
 - Screenshots of sections below the hero can come out blank or offset. The `.lx-reveal` scroll-timeline animation is one cause: emulate reduced motion first. Another is a browser zoom other than 100%: take fullPage screenshots with a clip, scaling the coordinates by the page zoom.
 
 In the code: src/app/pages/LandingPage.tsx (ORBIT_STREAMS, ORBIT_TAGS, #connect), src/app/components/landing/WidgetPreview.tsx, src/app/components/landing/landing.css (.lx-orbit-wrap, .lx-site-*).
+- Keep the band light even though the rest of the landing page is dark: that is what the user asked for. Do not re-theme it to cosmic tokens.
+
+In the code: src/app/components/landing/WidgetPreview.tsx, src/app/components/landing/landing.css (.lx-wsec, .lx-wdemo-*, .lx-site-*), src/app/pages/LandingPage.tsx (#widget).
