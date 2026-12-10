@@ -297,6 +297,7 @@ def _sync_user_role(db: Session, user: models.User, role_name: str) -> None:
         return
     user.role = role_name
     user.is_platform_admin = False
+    user.platform_role = None
     matched_role = db.query(models.Role).filter(models.Role.name == role_name).first()
     membership = (
         db.query(models.Membership)

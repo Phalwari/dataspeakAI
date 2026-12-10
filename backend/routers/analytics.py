@@ -11,6 +11,7 @@ from database import get_db
 from dependencies import (
     get_current_user,
     get_current_admin_user,
+    require_platform_staff,
     require_source_manager,
     require_query_executor,
 )
@@ -489,7 +490,7 @@ async def get_profile_status(
 
 @router.get("/admin/system-health")
 def get_system_health(
-    current_user: models.User = Depends(get_current_admin_user),
+    current_user: models.User = Depends(require_platform_staff),
 ):
     return {
         "status": "healthy",
@@ -2121,7 +2122,7 @@ def get_tenant_usage(
 
 
 def get_admin_stats(
-    current_user: models.User = Depends(get_current_admin_user),
+    current_user: models.User = Depends(require_platform_staff),
     db: Session = Depends(get_db),
 ):
     total_tenants = db.query(models.Tenant).count()

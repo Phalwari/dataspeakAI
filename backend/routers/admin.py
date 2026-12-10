@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 import models
 import schemas
 from database import get_db
-from dependencies import get_current_admin_user
+from dependencies import require_platform_staff, require_platform_superadmin
 from services import platform_admin_service as svc
 from services.usage_ledger_service import current_billing_period
 
@@ -36,7 +36,13 @@ WRITES_DISABLED_DETAIL = {
 }
 
 
-def require_superadmin_writes(current_user: models.User = Depends(get_current_admin_user)) -> models.User:
+def require_superadmin_writes(current_user: models.User = Depends(require_platform_superadmin)) -> models.User:
+    if not svc.superadmin_writes_enabled():
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=dict(WRITES_DISABLED_DETAIL))
+    return current_user
+
+
+def require_staff_writes(current_user: models.User = Depends(require_platform_staff)) -> models.User:
     if not svc.superadmin_writes_enabled():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=dict(WRITES_DISABLED_DETAIL))
     return current_user
@@ -65,7 +71,7 @@ def _commit_or_500(db: Session, action: str) -> None:
 @router.get("/tenants/{tenant_id}", response_model=schemas.AdminTenantDetail)
 def get_admin_tenant_detail(
     tenant_id: int,
-    current_user: models.User = Depends(get_current_admin_user),
+    current_user: models.User = Depends(require_platform_staff),
     db: Session = Depends(get_db),
 ):
     return svc.tenant_detail(db, _get_tenant_or_404(db, tenant_id))
@@ -77,7 +83,7 @@ def get_admin_tenant_detail(
 
 @router.get("/llm-telemetry", response_model=schemas.LlmTelemetryResponse)
 def get_llm_telemetry(
-    current_user: models.User = Depends(get_current_admin_user),
+    current_user: models.User = Depends(require_platform_staff),
     db: Session = Depends(get_db),
 ):
     from services.llm_metrics import llm_metrics
@@ -202,7 +208,7 @@ def rebuild_tenant_index(
     tenant_id: int,
     body: schemas.AdminActionRequest,
     background_tasks: BackgroundTasks,
-    current_user: models.User = Depends(require_superadmin_writes),
+    current_user: models.User = Depends(require_staff_writes),
     db: Session = Depends(get_db),
 ):
     tenant = _get_tenant_or_404(db, tenant_id)
@@ -263,7 +269,7 @@ def list_audit_logs(
     offset: int = Query(0, ge=0),
     action: Optional[schemas.PlatformAdminAction] = None,
     target_tenant_id: Optional[int] = Query(None, ge=1),
-    current_user: models.User = Depends(get_current_admin_user),
+    current_user: models.User = Depends(require_platform_staff),
     db: Session = Depends(get_db),
 ):
     q = db.query(models.PlatformAuditLog)

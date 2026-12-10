@@ -245,3 +245,181 @@ def test_platform_schemas_and_team_contracts():
     reset_resp = schemas.PlatformTeamResetPasswordResponse(temporary_password="TempPassword123")
     assert reset_resp.temporary_password == "TempPassword123"
 
+
+def test_platform_role_rbac_and_workspace_isolation(isolated_app, isolated_db):
+    from datetime import timedelta
+    from unittest.mock import patch
+    from fastapi import HTTPException
+    import auth
+    from services import oidc_service
+
+    # 1. Seed tenant and actors: superadmin, support (no tenant), and customer Admin
+    t1 = models.Tenant(name="Acme Corp", plan="Starter", status="active")
+    isolated_db.add(t1)
+    isolated_db.commit()
+    isolated_db.refresh(t1)
+
+    superadmin = models.User(
+        email="superadmin@dataspeak.ai",
+        hashed_password="hashed_pw",
+        full_name="Platform Superadmin",
+        role="Admin",
+        is_platform_admin=True,
+        platform_role="superadmin",
+        is_active=True,
+        is_verified=True,
+        tenant_id=None,
+    )
+    support = models.User(
+        email="support@dataspeak.ai",
+        hashed_password="hashed_pw",
+        full_name="Platform Support",
+        role="Platform Support",
+        is_platform_admin=False,
+        platform_role="support",
+        is_active=True,
+        is_verified=True,
+        tenant_id=None,
+    )
+    customer_admin = models.User(
+        email="admin@acme.com",
+        hashed_password="hashed_pw",
+        full_name="Acme Admin",
+        role="Admin",
+        is_platform_admin=False,
+        platform_role=None,
+        is_active=True,
+        is_verified=True,
+        tenant_id=t1.id,
+    )
+    isolated_db.add_all([superadmin, support, customer_admin])
+    isolated_db.commit()
+    isolated_db.refresh(superadmin)
+    isolated_db.refresh(support)
+    isolated_db.refresh(customer_admin)
+
+    def _headers(u):
+        tok = auth.create_access_token({"sub": u.email, "tv": u.token_version, "tenant_id": u.tenant_id})
+        return {"Authorization": f"Bearer {tok}"}
+
+    sa_hdrs = _headers(superadmin)
+    sup_hdrs = _headers(support)
+    cust_hdrs = _headers(customer_admin)
+
+    # 2. Support gets 200 on platform read routes & rebuild-index
+    for path in (
+        "/api/admin/stats",
+        "/api/admin/system-health",
+        "/api/system/llm-metrics",
+        "/api/admin/llm-telemetry",
+        "/api/admin/audit-logs",
+        f"/api/admin/tenants/{t1.id}",
+    ):
+        resp = isolated_app.get(path, headers=sup_hdrs)
+        assert resp.status_code == 200, f"support GET {path} returned {resp.status_code}: {resp.text}"
+
+    resp = isolated_app.post(
+        f"/api/admin/tenants/{t1.id}/rebuild-index",
+        json={"reason": "Customer ticket #101"},
+        headers=sup_hdrs,
+    )
+    assert resp.status_code == 200, f"support rebuild-index returned {resp.status_code}: {resp.text}"
+
+    # 3. Support gets 403 on destructive/billing-impacting superadmin write routes
+    assert isolated_app.post(
+        f"/api/admin/tenants/{t1.id}/suspend",
+        json={"reason": "Test suspend"},
+        headers=sup_hdrs,
+    ).status_code == 403
+    assert isolated_app.post(
+        f"/api/admin/tenants/{t1.id}/reactivate",
+        json={"reason": "Test reactivate"},
+        headers=sup_hdrs,
+    ).status_code == 403
+    assert isolated_app.put(
+        f"/api/admin/tenants/{t1.id}/quota-override",
+        json={"monthly_query_limit": 500, "reason": "Test quota"},
+        headers=sup_hdrs,
+    ).status_code == 403
+    assert isolated_app.post(
+        f"/api/admin/tenants/{t1.id}/revoke-keys",
+        json={"reason": "Test revoke"},
+        headers=sup_hdrs,
+    ).status_code == 403
+
+    # Customer admin gets 403 on platform routes
+    assert isolated_app.get("/api/admin/stats", headers=cust_hdrs).status_code == 403
+    assert isolated_app.get("/api/admin/audit-logs", headers=cust_hdrs).status_code == 403
+
+    # 4. Workspace isolation: pure platform staff (tenant_id=None) get 403 PLATFORM_STAFF_NO_WORKSPACE
+    #    on customer workspace routes, while /api/auth/me returns 200.
+    for hdrs, label in ((sa_hdrs, "superadmin"), (sup_hdrs, "support")):
+        me_resp = isolated_app.get("/api/auth/me", headers=hdrs)
+        assert me_resp.status_code == 200, f"{label} /api/auth/me failed: {me_resp.text}"
+
+        for method, path, kwargs in (
+            ("get", "/api/databases", {}),
+            ("get", "/api/tenant/current", {}),
+            ("post", "/api/chat", {"json": {"message": "hello"}}),
+            ("get", "/api/documents", {}),
+        ):
+            r = getattr(isolated_app, method)(path, headers=hdrs, **kwargs)
+            assert r.status_code == 403, f"{label} {method.upper()} {path} expected 403, got {r.status_code}: {r.text}"
+            body = r.json()
+            detail = body.get("detail") if isinstance(body, dict) else body
+            assert isinstance(detail, dict) and detail.get("code") == "PLATFORM_STAFF_NO_WORKSPACE", (
+                f"{label} {method.upper()} {path} expected PLATFORM_STAFF_NO_WORKSPACE, got {body}"
+            )
+
+    # 5. OIDC callback matching support or superadmin email raises 403 without clearing platform_role
+    provider = models.TenantIdentityProvider(
+        tenant_id=t1.id,
+        name="Acme SSO",
+        slug="acme-sso",
+        provider_type="oidc",
+        issuer_url="https://idp.acme.example.com",
+        client_id="acme-client-1",
+        is_enabled=True,
+    )
+    isolated_db.add(provider)
+    isolated_db.commit()
+    isolated_db.refresh(provider)
+
+    for staff_user, expected_role in ((support, "support"), (superadmin, "superadmin")):
+        state_jwt = auth.create_access_token(
+            {
+                "purpose": "oidc_state",
+                "provider_id": provider.id,
+                "tenant_id": t1.id,
+                "nonce": "nonce-123",
+                "redirect_uri": "http://localhost:5173/sso/callback",
+            },
+            expires_delta=timedelta(minutes=5),
+        )
+        id_tok = auth.jwt.encode(
+            {
+                "iss": provider.issuer_url,
+                "aud": provider.client_id,
+                "sub": f"sub-{staff_user.id}",
+                "email": staff_user.email,
+                "email_verified": True,
+                "nonce": "nonce-123",
+                "exp": 9999999999,
+            },
+            "hs256-test-secret",
+            algorithm="HS256",
+        )
+        cb_payload = schemas.OIDCCallbackRequest(
+            provider_id=provider.id,
+            state=state_jwt,
+            id_token=id_tok,
+        )
+        with patch("services.oidc_service._resolve_verification_key", return_value=("hs256-test-secret", "HS256")):
+            with pytest.raises(HTTPException) as exc_info:
+                oidc_service.process_callback(isolated_db, cb_payload)
+            assert exc_info.value.status_code == 403
+
+        isolated_db.refresh(staff_user)
+        assert staff_user.platform_role == expected_role
+
+

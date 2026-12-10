@@ -585,6 +585,7 @@ def _sync_user_role(db: Session, user: models.User, role_name: str) -> None:
         return
     user.role = role_name
     user.is_platform_admin = False
+    user.platform_role = None
     matched_role = db.query(models.Role).filter(models.Role.name == role_name).first()
     membership = (
         db.query(models.Membership)
@@ -731,10 +732,13 @@ def process_callback(
         )
         if not user or not getattr(user, "is_active", True):
             raise HTTPException(status_code=403, detail="User account is inactive or disabled")
+        if auth.get_platform_role(user) is not None:
+            raise HTTPException(status_code=403, detail="Platform staff accounts cannot sign in via tenant OIDC")
 
         if mapped_role:
             _sync_user_role(db, user, mapped_role)
         user.is_platform_admin = False
+        user.platform_role = None
         link.last_login_at = _utc_now()
         audit_service.record_audit_event(
             db=db,
@@ -765,6 +769,8 @@ def process_callback(
         .first()
     )
     if existing_user:
+        if auth.get_platform_role(existing_user) is not None:
+            raise HTTPException(status_code=403, detail="Platform staff accounts cannot sign in via tenant OIDC")
         if existing_user.tenant_id != provider.tenant_id:
             raise HTTPException(status_code=403, detail="Account email belongs to another organization")
 
@@ -817,6 +823,7 @@ def process_callback(
         tenant_id=provider.tenant_id,
         role=initial_role,
         is_platform_admin=False,
+        platform_role=None,
         is_active=True,
         is_verified=True,
     )
