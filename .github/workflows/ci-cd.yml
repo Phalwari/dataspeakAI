@@ -263,45 +263,57 @@ jobs:
           exit 1
 
   deploy-frontend:
-    name: Deploy Frontend (Vercel)
+    name: Deploy Frontend (Cloudflare Pages)
     needs: [backend-ci, frontend-ci, integration-ci, deploy-backend]
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     environment: production
     steps:
-      - name: Check Vercel Secrets
-        id: vercel_check
+      - name: Check Cloudflare Secrets
+        id: cf_check
         env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_PAGES_PROJECT: ${{ secrets.CLOUDFLARE_PAGES_PROJECT }}
         run: |
-          if [ -z "$VERCEL_TOKEN" ] || [ -z "$VERCEL_ORG_ID" ] || [ -z "$VERCEL_PROJECT_ID" ]; then
-            echo "VERCEL_TOKEN, VERCEL_ORG_ID, or VERCEL_PROJECT_ID is not configured; skipping Vercel deploy."
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$CLOUDFLARE_PAGES_PROJECT" ]; then
+            echo "CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, or CLOUDFLARE_PAGES_PROJECT is not configured; skipping Cloudflare Pages deploy."
             echo "configured=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "configured=true" >> "$GITHUB_OUTPUT"
 
       - name: Checkout Release Ref
-        if: steps.vercel_check.outputs.configured == 'true'
+        if: steps.cf_check.outputs.configured == 'true'
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.deploy_ref || github.ref }}
 
       - name: Set up Node.js
-        if: steps.vercel_check.outputs.configured == 'true'
+        if: steps.cf_check.outputs.configured == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: '24'
+          cache: 'npm'
 
-      - name: Deploy to Vercel Production
-        if: steps.vercel_check.outputs.configured == 'true'
+      - name: Install dependencies
+        if: steps.cf_check.outputs.configured == 'true'
+        run: npm ci
+
+      - name: Build Frontend Bundle
+        if: steps.cf_check.outputs.configured == 'true'
         env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL || 'https://api.dataspeak.live' }}
+          VITE_APP_URL: ${{ secrets.VITE_APP_URL || 'https://app.dataspeak.live' }}
+          VITE_MARKETING_URL: ${{ secrets.VITE_MARKETING_URL || 'https://dataspeak.live' }}
         run: |
-          npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
-          npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
-          npx --yes vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"
+          npm run build
+          npm run build:widget
+
+      - name: Deploy to Cloudflare Pages
+        if: steps.cf_check.outputs.configured == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_PAGES_PROJECT: ${{ secrets.CLOUDFLARE_PAGES_PROJECT }}
+        run: npx --yes wrangler@latest pages deploy dist --project-name="$CLOUDFLARE_PAGES_PROJECT" --branch=main
