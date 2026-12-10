@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import MetaData, Table as SATable, select
+from sqlalchemy import column as sa_column, select, table as sa_table
 from sqlalchemy.engine import Connection
 
 from services.insights.catalog import Catalog
@@ -170,7 +170,6 @@ def profile_catalog(
     because they repeat base tables and can be expensive to evaluate)."""
     if sample_size < 1 or max_columns_per_table < 1:
         raise ValueError("sample_size and max_columns_per_table must be positive")
-    metadata = MetaData()
     table_profiles: dict[str, TableProfile] = {}
     warnings: list[str] = []
     for table_info in catalog.tables:
@@ -188,12 +187,14 @@ def profile_catalog(
             continue
         try:
             with savepoint_guard(connection), sqlite_deadline(connection, deadline) as timed_out:
-                reflected = SATable(
-                    table_info.name, metadata, schema=catalog.schema,
-                    autoload_with=connection,
+                # Built from the catalog's own column names: reflecting each table
+                # again costs several round trips and fails for roles that cannot
+                # read every system table.
+                sample_source = sa_table(
+                    table_info.name, *(sa_column(column.name) for column in selected_columns),
+                    schema=catalog.schema,
                 )
-                columns = [reflected.c[column.name] for column in selected_columns]
-                statement = select(*columns).limit(sample_size + 1)
+                statement = select(*sample_source.c).limit(sample_size + 1)
                 fetched = connection.execute(statement).fetchmany(sample_size + 1)
                 truncated = len(fetched) > sample_size
                 sampled = fetched[:sample_size]
