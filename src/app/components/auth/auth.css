@@ -1,0 +1,44 @@
+/* Auth screens — Direction C · Calm Cosmic. Always dark (root carries `dark cosmic`). */
+
+.auth-root {
+  position: relative;
+  min-height: 100vh;
+  overflow-x: clip;
+  font-family: 'Space Grotesk', system-ui, sans-serif;
+}
+
+.auth-planet { position: relative; width: 240px; height: 240px; perspective: 1200px; }
+.auth-planet-rings {
+  position: absolute; inset: -40%; border-radius: 50%; transform: rotateX(78deg) rotateZ(-14deg);
+  background: radial-gradient(circle, transparent 0 41%, rgba(180, 220, 255, 0.3) 42%, rgba(120, 190, 255, 0.1) 45%, rgba(200, 230, 255, 0.35) 46%, rgba(61, 245, 255, 0.12) 50%, transparent 51%, rgba(157, 92, 255, 0.24) 53%, transparent 60%);
+}
+.auth-planet-body {
+  position: absolute; inset: 0; border-radius: 50%; overflow: hidden;
+  box-shadow: 0 0 60px 8px rgba(61, 180, 255, 0.3), 0 0 140px 30px rgba(61, 245, 255, 0.1);
+}
+.auth-planet-surface {
+  position: absolute; inset: 0; width: 200%;
+  background: repeating-linear-gradient(98deg, #0b2a5c 0 18px, #123f7a 18px 30px, #0e3468 30px 52px, #1b5a8f 52px 58px, #0a2552 58px 84px);
+  animation: auth-surface 40s linear infinite;
+}
+@keyframes auth-surface { to { transform: translateX(-50%); } }
+.auth-planet-light {
+  position: absolute; inset: 0; border-radius: 50%;
+  background: radial-gradient(circle at 30% 28%, rgba(230, 250, 255, 0.5), rgba(120, 200, 255, 0.12) 25%, transparent 48%), radial-gradient(circle at 72% 72%, rgba(2, 3, 10, 0.92), rgba(2, 3, 10, 0.5) 35%, transparent 62%);
+}
+.auth-planet-rim { position: absolute; inset: 0; border-radius: 50%; box-shadow: inset 0 0 18px 4px rgba(120, 220, 255, 0.55), inset -30px -40px 70px rgba(0, 0, 20, 0.85); }
+.auth-planet-orbit {
+  position: absolute; inset: -22%; border-radius: 50%; border: 1px solid rgba(61, 245, 255, 0.2);
+  animation: auth-orbit 24s linear infinite;
+}
+.auth-planet-orbit span {
+  position: absolute; left: 50%; top: -8px; width: 16px; height: 16px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #f4f1e8, #9a968c 55%, #2a2825);
+}
+@keyframes auth-orbit { to { transform: rotate(360deg); } }
+
+.auth-glow-text { color: var(--primary); text-shadow: 0 0 40px rgb(61 245 255 / 50%); }
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-planet-surface, .auth-planet-orbit { animation: none; }
+}

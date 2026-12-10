@@ -1,10 +1,11 @@
 import { useState, useRef } from "react";
 import { Link } from "react-router";
-import { Mail, ShieldCheck, KeyRound, Loader2, CheckCircle2, ArrowLeft } from "lucide-react";
+import { Mail, ShieldCheck, KeyRound, Loader2, CheckCircle2 } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { AuthShell } from "../components/AuthShell";
+import { useResendCooldown } from "../components/auth/useResendCooldown";
 import { API_BASE_URL } from "../config/api";
 
 export function ForgotPasswordPage() {
@@ -20,6 +21,7 @@ export function ForgotPasswordPage() {
   const [resendMessage, setResendMessage] = useState("");
 
   const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const cooldown = useResendCooldown();
 
   const handleResendOTP = async () => {
     setIsResending(true);
@@ -33,6 +35,7 @@ export function ForgotPasswordPage() {
       });
       if (response.ok) {
         setResendMessage("Verification code resent successfully.");
+        cooldown.start();
       } else {
         const data = await response.json();
         setError(data.detail || "Failed to resend code.");
@@ -85,6 +88,7 @@ export function ForgotPasswordPage() {
       });
       if (response.ok) {
         setStep(2);
+        cooldown.start();
       } else {
         const data = await response.json();
         setError(data.detail || "Failed to send code. Please try again.");
@@ -154,18 +158,19 @@ export function ForgotPasswordPage() {
   if (success) {
     return (
       <AuthShell
-        title="Password Reset"
+        variant="recover"
+        title="Password reset"
         subtitle="Your password has been updated successfully."
       >
         <div className="text-center space-y-5">
-          <div className="mx-auto w-14 h-14 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+          <div className="mx-auto w-14 h-14 rounded-full bg-success/10 text-success flex items-center justify-center">
             <CheckCircle2 className="w-7 h-7" />
           </div>
           <p className="text-sm text-muted-foreground">
             You can now sign in with your new password.
           </p>
           <Button asChild className="w-full h-10">
-            <Link to="/login">Go to Login</Link>
+            <Link to="/login">Go to log in</Link>
           </Button>
         </div>
       </AuthShell>
@@ -174,6 +179,7 @@ export function ForgotPasswordPage() {
 
   return (
     <AuthShell
+      variant="recover"
       title={
         step === 1
           ? "Forgot password?"
@@ -183,16 +189,10 @@ export function ForgotPasswordPage() {
       }
       subtitle={
         step === 1
-          ? "Enter your email to receive a 6-digit reset code."
+          ? "Enter your work email and we’ll send a 6-digit code to reset it."
           : step === 2
           ? `We sent a 6-digit code to ${email}`
           : "Choose a strong new password for your account."
-      }
-      footer={
-        <Link to="/login" className="inline-flex items-center gap-1.5 text-muted-foreground hover:text-primary transition-colors">
-          <ArrowLeft className="w-4 h-4" />
-          Back to Login
-        </Link>
       }
     >
       {error && (
@@ -204,22 +204,22 @@ export function ForgotPasswordPage() {
       {step === 1 && (
         <form onSubmit={handleSendOTP} className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="email">Email Address</Label>
+            <Label htmlFor="email" className="text-subtle-foreground">Work email</Label>
             <div className="relative">
-              <Mail className="absolute left-3 top-2.5 w-4 h-4 text-muted-foreground" />
+              <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <Input
                 id="email"
                 type="email"
-                placeholder="name@company.com"
-                className="pl-9"
+                placeholder="you@company.com"
+                className="pl-10"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 required
               />
             </div>
           </div>
-          <Button type="submit" className="w-full h-10" disabled={isLoading}>
-            {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Send Reset Code"}
+          <Button type="submit" className="w-full h-[50px] text-[15px]" disabled={isLoading}>
+            {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Send reset code"}
           </Button>
         </form>
       )}
@@ -227,7 +227,7 @@ export function ForgotPasswordPage() {
       {step === 2 && (
         <form onSubmit={handleVerifyOTP} className="space-y-6">
           {resendMessage && (
-            <div role="status" className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 text-sm">
+            <div role="status" className="p-3 rounded-lg bg-success/10 border border-success/30 text-success text-sm">
               {resendMessage}
             </div>
           )}
@@ -243,48 +243,51 @@ export function ForgotPasswordPage() {
                 onPaste={(e) => handleOtpPaste(index, e)}
                 onChange={(e) => applyOtpDigits(index, e.target.value)}
                 onKeyDown={(e) => handleKeyDown(index, e)}
-                className="h-12 text-center text-lg font-semibold tabular-nums rounded-lg border border-border bg-background text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring transition-colors"
+                className="h-14 min-w-0 rounded-[10px] border border-input bg-input-background text-center text-xl font-semibold tabular-nums text-foreground transition-colors focus-visible:border-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25"
               />
             ))}
           </div>
 
           <div className="space-y-3">
-            <Button type="submit" className="w-full h-10" disabled={isLoading}>
-              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Verify Code"}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleResendOTP}
-              className="w-full h-10"
-              disabled={isResending}
-            >
-              {isResending ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : null}
-              Resend Code
+            <Button type="submit" className="w-full h-[50px] text-[15px]" disabled={isLoading}>
+              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Verify and continue"}
             </Button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setStep(1)}
-            className="w-full text-xs text-muted-foreground hover:text-primary transition-colors cursor-pointer"
-          >
-            Change email address
-          </button>
+          <p className="m-0 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+            Didn’t get it?
+            <button
+              type="button"
+              onClick={handleResendOTP}
+              disabled={isResending || cooldown.remaining > 0}
+              className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline disabled:cursor-not-allowed disabled:text-muted-foreground disabled:no-underline"
+            >
+              {isResending && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {cooldown.remaining > 0 ? <span className="tabular-nums">Resend in {cooldown.label}</span> : "Resend code"}
+            </button>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="font-medium text-primary hover:underline"
+            >
+              Change email
+            </button>
+          </p>
         </form>
       )}
 
       {step === 3 && (
         <form onSubmit={handleResetPassword} className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="newPassword">New Password</Label>
+            <Label htmlFor="newPassword" className="text-subtle-foreground">New password</Label>
             <div className="relative">
-              <KeyRound className="absolute left-3 top-2.5 w-4 h-4 text-muted-foreground" />
+              <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <Input
                 id="newPassword"
                 type="password"
                 placeholder="••••••••"
-                className="pl-9"
+                className="pl-10"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 required
@@ -292,22 +295,22 @@ export function ForgotPasswordPage() {
             </div>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="confirmPassword">Confirm Password</Label>
+            <Label htmlFor="confirmPassword" className="text-subtle-foreground">Confirm password</Label>
             <div className="relative">
-              <ShieldCheck className="absolute left-3 top-2.5 w-4 h-4 text-muted-foreground" />
+              <ShieldCheck className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
               <Input
                 id="confirmPassword"
                 type="password"
                 placeholder="••••••••"
-                className="pl-9"
+                className="pl-10"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 required
               />
             </div>
           </div>
-          <Button type="submit" className="w-full h-10" disabled={isLoading}>
-            {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Update Password"}
+          <Button type="submit" className="w-full h-[50px] text-[15px]" disabled={isLoading}>
+            {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : "Update password"}
           </Button>
         </form>
       )}
