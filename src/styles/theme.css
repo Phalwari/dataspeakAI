@@ -967,6 +967,16 @@
   display: block;
 }
 
+/* App shell: active sidebar item (cyan wash + inset bar) and avatar fill. */
+.nav-item-active {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--primary) 14%, transparent), color-mix(in srgb, var(--primary) 3%, transparent));
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+.avatar-gradient {
+  background: linear-gradient(135deg, var(--primary), var(--violet));
+  color: var(--primary-foreground);
+}
+
 .cosmic-nebula {
   position: absolute;
   border-radius: 50%;

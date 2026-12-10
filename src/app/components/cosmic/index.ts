@@ -1,8 +1,6 @@
 export { BrandMark, BrandOrb } from "./BrandMark";
 export { EmptyState } from "./EmptyState";
 export { Eyebrow } from "./Eyebrow";
-export { HubTabs } from "./HubTabs";
-export { PageHeader } from "./PageHeader";
 export { SectionCard } from "./SectionCard";
 export { Sparkline } from "./Sparkline";
 export { Starfield } from "./Starfield";
