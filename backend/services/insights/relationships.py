@@ -11,7 +11,8 @@ from sqlalchemy import MetaData, Table as SATable, func, select
 from sqlalchemy.engine import Connection
 
 from services.insights.catalog import Catalog, ForeignKey
-from services.insights.roles import ColumnRole
+from services.insights.budget import savepoint_guard
+from services.insights.roles import ColumnRole, normalize_name
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,31 @@ def _type_family(value: Any) -> str:
     return "other"
 
 
+_KEY_TOKENS = {"id", "key", "ref", "fk", "pk", "uuid", "guid", "no", "code", "num", "number"}
+
+
+def _stem(word: str) -> str:
+    if word.endswith("ies"):
+        return word[:-3] + "y"
+    if word.endswith(("ses", "xes")):
+        return word[:-2]
+    if word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+def _names_match(child_column: str, parent_table: str, parent_pk: str) -> bool:
+    """Require name evidence: `customer_id` -> `customers`, `product_ref` -> `product_dim`."""
+    child = normalize_name(child_column)
+    pk = normalize_name(parent_pk)
+    if child == pk and pk not in {"id", "key", "pk", "uuid"}:
+        return True
+    child_tokens = {_stem(token) for token in child.split("_") if token} - _KEY_TOKENS
+    table_tokens = {_stem(token) for token in normalize_name(parent_table).split("_") if token}
+    pk_tokens = {_stem(token) for token in pk.split("_") if token} - _KEY_TOKENS
+    return bool(child_tokens & (table_tokens | pk_tokens))
+
+
 def infer_relationships(
     connection: Connection,
     catalog: Catalog,
@@ -120,13 +146,14 @@ def infer_relationships(
     metadata = MetaData()
     reflected: dict[str, SATable] = {}
     for table in catalog.tables:
-        if table.primary_key:
-            try:
-                reflected[table.name] = SATable(
-                    table.name, metadata, schema=catalog.schema, autoload_with=connection,
-                )
-            except Exception:
-                continue
+        if table.kind == "view":
+            continue
+        try:
+            reflected[table.name] = SATable(
+                table.name, metadata, schema=catalog.schema, autoload_with=connection,
+            )
+        except Exception:
+            continue
     declared = declared_relationships(catalog)
     declared_columns = {(edge.left_table, column) for edge in declared for column in edge.left_columns}
     found: list[Relationship] = []
@@ -152,7 +179,10 @@ def infer_relationships(
                 if candidate.primary_key_position or (child.name, candidate.name) in declared_columns:
                     continue
                 role = child_roles.get(candidate.name)
-                if role is None or role.role != "identifier" or role.confidence < 0.80:
+                if role is None or role.role != "identifier" or role.confidence < 0.75:
+                    continue
+                if not _names_match(candidate.name, parent.name, parent_pk):
+                    # Overlapping integer ranges alone (product_id vs customers.id) are not a link.
                     continue
                 if _type_family(candidate.declared_type) != _type_family(parent_type):
                     continue
@@ -167,16 +197,17 @@ def infer_relationships(
                 )
                 try:
                     checks += 1
-                    counts = connection.execute(
-                        select(
-                            func.count().label("sampled"),
-                            func.count(parent_column).label("matched"),
-                        ).select_from(
-                            sampled_child.outerjoin(
-                                parent_sa, sampled_child.c.child_key == parent_column,
+                    with savepoint_guard(connection):
+                        counts = connection.execute(
+                            select(
+                                func.count().label("sampled"),
+                                func.count(parent_column).label("matched"),
+                            ).select_from(
+                                sampled_child.outerjoin(
+                                    parent_sa, sampled_child.c.child_key == parent_column,
+                                )
                             )
-                        )
-                    ).one()
+                        ).one()
                 except Exception:
                     continue
                 sampled_count = int(counts.sampled or 0)

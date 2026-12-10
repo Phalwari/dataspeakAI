@@ -160,11 +160,26 @@ class DatabaseConnectionService:
             return DatabaseConnectionFactory.validate_network_target(host, port, dialect=dialect)
         raise ValueError("Unsupported database type.")
 
+    MAX_PREVIEW_ROWS = 500
+
     @staticmethod
     def _validate_table_name(table_name: str) -> str:
-        if not table_name or not re.match(r'^[A-Za-z0-9_]+$', table_name):
-            raise ValueError(f"Invalid table name: {table_name}")
+        # Always used inside quoted identifiers; quotes, dots and control characters are rejected,
+        # spaces and hyphens are allowed (Northwind's "Order Details").
+        if (
+            not table_name or len(table_name) > 128
+            or not re.match(r'^[A-Za-z0-9_][A-Za-z0-9_ \-]*$', table_name)
+        ):
+            raise ValueError("Invalid table name")
         return table_name
+
+    @staticmethod
+    def _validate_filter_column(column: str, available: Optional[list] = None) -> str:
+        if not isinstance(column, str) or not re.match(r'^[A-Za-z0-9_][A-Za-z0-9_ \-]{0,127}$', column):
+            raise ValueError("Invalid filter column")
+        if available is not None and column not in available:
+            raise ValueError("Filter column is not in this table")
+        return column
     
     @staticmethod
     def _serialize_value(val: Any) -> Any:
@@ -179,8 +194,13 @@ class DatabaseConnectionService:
             return val.isoformat()
         if isinstance(val, uuid_mod.UUID):
             return str(val)
-        if isinstance(val, bytes):
-            return val.decode("utf-8", errors="replace")
+        if isinstance(val, (bytes, bytearray, memoryview)):
+            raw = bytes(val)
+            try:
+                return raw.decode("utf-8")
+            except UnicodeDecodeError:
+                # Images and other blobs are not text; say what they are instead of printing noise.
+                return f"<binary data, {len(raw)} bytes>"
         if isinstance(val, dict):
             return {str(k): DatabaseConnectionService._serialize_value(v) for k, v in val.items()}
         if isinstance(val, (list, tuple, set)):
@@ -655,15 +675,20 @@ class DatabaseConnectionService:
                     db_type, host, port, database, connection_string
                 )
             safe_table_name = DatabaseConnectionService._validate_table_name(table_name or "")
+            limit = max(1, min(int(limit or 50), DatabaseConnectionService.MAX_PREVIEW_ROWS))
+            dialect = db_type.lower()
+            if dialect == "mariadb":
+                dialect = "mysql"
             where_clause = ""
             params = []
-            if filter_dict:
+            if filter_dict and dialect in {"postgresql", "mysql", "sqlite"}:
                 filter_clauses = []
                 for col, val in filter_dict.items():
-                    # sanitize col name to alphanumeric & underscore
-                    if not re.match(r'^[a-zA-Z0-9_]+$', col):
-                        continue
-                    quoted_col = f'"{col}"' if db_type.lower() in ["postgresql", "sqlite"] else f"`{col}`"
+                    # Names are checked here and against the table's real columns before running.
+                    DatabaseConnectionService._validate_filter_column(col)
+                    if val is not None and not isinstance(val, (str, int, float, bool)):
+                        raise ValueError("Filter values must be plain values")
+                    quoted_col = f'"{col}"' if dialect in ["postgresql", "sqlite"] else f"`{col}`"
                     
                     # check if val is a month format YYYY-MM
                     if isinstance(val, str) and re.match(r'^\d{4}-\d{2}$', val):
@@ -671,16 +696,16 @@ class DatabaseConnectionService:
                             filter_clauses.append(f"strftime('%Y-%m', {quoted_col}) = ?")
                             params.append(val)
                         elif db_type.lower() == "postgresql":
-                            filter_clauses.append(f"to_char({quoted_col}, 'YYYY-MM') = %s")
+                            filter_clauses.append(f"to_char(CAST({quoted_col} AS timestamp), 'YYYY-MM') = %s")
                             params.append(val)
-                        elif db_type.lower() == "mysql":
+                        elif dialect == "mysql":
                             filter_clauses.append(f"date_format({quoted_col}, '%Y-%m') = %s")
                             params.append(val)
                         else:
                             filter_clauses.append(f"{quoted_col} LIKE ?")
                             params.append(f"{val}%")
                     else:
-                        if db_type.lower() in ["postgresql", "mysql"]:
+                        if dialect in ["postgresql", "mysql"]:
                             filter_clauses.append(f"{quoted_col} = %s")
                             params.append(val)
                         else:
@@ -689,12 +714,21 @@ class DatabaseConnectionService:
                 if filter_clauses:
                     where_clause = "WHERE " + " AND ".join(filter_clauses)
 
+            def check_columns(cursor: Any, probe: str) -> None:
+                if not filter_dict:
+                    return
+                cursor.execute(probe)
+                available = [desc[0] for desc in cursor.description] if cursor.description else []
+                for col in filter_dict:
+                    DatabaseConnectionService._validate_filter_column(col, available)
+
             if db_type.lower() == "postgresql":
                 pg_pool_conn = get_pg_pool(host, port, username, password, database)
                 if pg_pool_conn:
                     conn = pg_pool_conn.getconn()
                     try:
                         cursor = conn.cursor()
+                        check_columns(cursor, f'SELECT * FROM "{safe_table_name}" LIMIT 0')
                         query = f'SELECT * FROM "{safe_table_name}" {where_clause} LIMIT %s'
                         cursor.execute(query, tuple(params + [limit]))
                         columns = [desc[0] for desc in cursor.description] if cursor.description else []
@@ -707,6 +741,7 @@ class DatabaseConnectionService:
                     # Fallback: direct connection
                     conn = psycopg2.connect(host=host, port=port, user=username, password=password, database=database or "postgres")
                     cursor = conn.cursor()
+                    check_columns(cursor, f'SELECT * FROM "{safe_table_name}" LIMIT 0')
                     query = f'SELECT * FROM "{safe_table_name}" {where_clause} LIMIT %s'
                     cursor.execute(query, tuple(params + [limit]))
                     columns = [desc[0] for desc in cursor.description] if cursor.description else []
@@ -714,9 +749,10 @@ class DatabaseConnectionService:
                     cursor.close()
                     conn.close()
                     return {"columns": columns, "rows": rows}
-            elif db_type.lower() == "mysql":
+            elif dialect == "mysql":
                 conn = pymysql.connect(host=host, port=port, user=username, password=password, database=database)
                 cursor = conn.cursor()
+                check_columns(cursor, f"SELECT * FROM `{safe_table_name}` LIMIT 0")
                 query = f"SELECT * FROM `{safe_table_name}` {where_clause} LIMIT %s"
                 cursor.execute(query, tuple(params + [limit]))
                 columns = [desc[0] for desc in cursor.description] if cursor.description else []
@@ -737,6 +773,11 @@ class DatabaseConnectionService:
                 mongo_filter = {}
                 if filter_dict and isinstance(filter_dict, dict):
                     for col, val in filter_dict.items():
+                        # Plain field paths and scalar values only: no `$where`, `$ne` or nested operators.
+                        if not isinstance(col, str) or not re.match(r'^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}$', col):
+                            raise ValueError("Invalid filter field")
+                        if val is not None and not isinstance(val, (str, int, float, bool)):
+                            raise ValueError("Filter values must be plain values")
                         if col and val not in (None, "", "All", "all"):
                             if isinstance(val, str) and re.match(r'^\d{4}-\d{2}$', val):
                                 mongo_filter[col] = {"$regex": f"^{val}"}
@@ -760,6 +801,7 @@ class DatabaseConnectionService:
             elif db_type.lower() == "sqlite":
                 conn = sqlite3.connect(validated_path)
                 cursor = conn.cursor()
+                check_columns(cursor, f'SELECT * FROM "{safe_table_name}" LIMIT 0')
                 query = f'SELECT * FROM "{safe_table_name}" {where_clause} LIMIT ?'
                 cursor.execute(query, tuple(params + [limit]))
                 columns = [desc[0] for desc in cursor.description] if cursor.description else []
@@ -792,10 +834,13 @@ class DatabaseConnectionService:
                 if not columns and rows:
                     columns = list(rows[0].keys())
                 return {"columns": columns, "rows": rows}
-            return {"error": "Unsupported database type"}
+            return {"error": "Unsupported database type", "status": 400}
+        except ValueError as e:
+            logger.warning("Database preview rejected (%s)", type(e).__name__)
+            return {"error": "Invalid preview request: check the table and filter", "status": 400}
         except Exception as e:
             logger.error("Database preview failed (%s)", type(e).__name__)
-            return {"error": "Database preview failed"}
+            return {"error": "Database preview failed", "status": 502}
 
     @staticmethod
     def execute_query(db_type: str, host: str = "localhost", port: Optional[int] = None, username: str = "", password: Optional[str] = None, database: Optional[str] = None, connection_string: Optional[str] = None, query: Optional[str] = None) -> List[Dict[str, Any]]:

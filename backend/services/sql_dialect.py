@@ -27,6 +27,26 @@ def month_bucket(column: str, dialect: str) -> str:
     return f"DATE_FORMAT({column}, '%Y-%m')"
 
 
+def period_bucket(column: str, dialect: str, grain: str = "month") -> str:
+    """Label a date by its month (YYYY-MM), ISO week start (YYYY-MM-DD) or day (YYYY-MM-DD)."""
+    if grain == "month":
+        return month_bucket(column, dialect)
+    kind = _dialect(dialect)
+    if grain == "week":
+        if kind == "sqlite":
+            return f"date({column}, 'weekday 0', '-6 days')"
+        if kind == "postgresql":
+            return f"to_char(date_trunc('week', {column}), 'YYYY-MM-DD')"
+        return f"DATE_FORMAT(DATE_SUB({column}, INTERVAL WEEKDAY({column}) DAY), '%Y-%m-%d')"
+    if grain == "day":
+        if kind == "sqlite":
+            return f"date({column})"
+        if kind == "postgresql":
+            return f"to_char({column}, 'YYYY-MM-DD')"
+        return f"DATE_FORMAT({column}, '%Y-%m-%d')"
+    raise ValueError("Unsupported period grain")
+
+
 def concat(parts: Sequence[str], dialect: str) -> str:
     kind = _dialect(dialect)
     if not parts:

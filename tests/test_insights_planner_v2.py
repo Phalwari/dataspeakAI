@@ -211,7 +211,7 @@ def test_count_zero_and_null_sum_have_distinct_states():
     engine.dispose()
 
 
-def test_empty_catalog_and_ambiguous_dates_fail_closed():
+def test_empty_catalog_fails_closed_and_business_date_beats_audit_timestamp():
     empty_engine = create_engine("sqlite:///:memory:")
     with empty_engine.connect() as connection:
         catalog = discover_sql_catalog(connection)
@@ -239,13 +239,16 @@ def test_empty_catalog_and_ambiguous_dates_fail_closed():
             metric for metric in prepared.plan.metrics
             if metric.kind == "sum" and metric.measure == "amount"
         )
-        assert amount_sum.date_column is None
+        # created_on is a business event; updated_on is an audit timestamp and ranks lower.
+        assert amount_sum.date_column == "created_on"
         filtered = execute_prepared_sql_plan(
             connection, prepared, date_from="2026-01-01", date_to_excl="2026-01-02",
         )
-    assert next(
+    filtered_metric = next(
         metric for metric in filtered["key_metrics"] if metric["id"] == amount_sum.id
-    )["reason"] == "missing_role"
+    )
+    assert filtered_metric["status"] == "available" and filtered_metric["raw_value"] == 10
+    assert any("Created on is used for trends" in warning for warning in filtered["data_quality"]["warnings"])
     engine.dispose()
 
 
@@ -349,26 +352,32 @@ def test_declared_fk_path_resolves_with_depth_limit_and_ambiguous_paths_reject()
     engine.dispose()
 
 
-def test_inferred_relationship_requires_identifier_role_and_containment():
+def test_inferred_relationship_requires_name_evidence_identifier_role_and_containment():
     from services.insights.roles import ColumnRole
 
     engine = create_engine("sqlite:///:memory:")
     with engine.begin() as connection:
         connection.exec_driver_sql("CREATE TABLE parent (pk INTEGER PRIMARY KEY)")
-        connection.exec_driver_sql("CREATE TABLE child (row_key INTEGER PRIMARY KEY, network_id INTEGER)")
+        connection.exec_driver_sql(
+            "CREATE TABLE child (row_key INTEGER PRIMARY KEY, parent_ref INTEGER, network_id INTEGER)"
+        )
         connection.exec_driver_sql("INSERT INTO parent VALUES (100), (101)")
-        connection.exec_driver_sql("INSERT INTO child VALUES (1, 100), (2, 101)")
+        connection.exec_driver_sql("INSERT INTO child VALUES (1, 100, 100), (2, 101, 101)")
     with engine.connect() as connection:
         catalog = discover_sql_catalog(connection)
         edges = infer_relationships(
             connection,
             catalog,
-            {"child": {"network_id": ColumnRole("identifier", 0.9, ("high distinct ratio",))}},
+            {"child": {
+                "parent_ref": ColumnRole("identifier", 0.9, ("key token",)),
+                "network_id": ColumnRole("identifier", 0.9, ("high distinct ratio",)),
+            }},
             min_containment=0.95,
         )
     inferred = [edge for edge in edges if edge.source == "inferred"]
+    # network_id overlaps parent.pk perfectly but names no parent: value overlap alone is not a link.
     assert len(inferred) == 1
-    assert inferred[0].left_columns == ("network_id",)
+    assert inferred[0].left_columns == ("parent_ref",)
     assert inferred[0].right_columns == ("pk",)
     engine.dispose()
 
@@ -379,14 +388,14 @@ def test_inferred_relationship_below_containment_threshold_is_rejected():
     engine = create_engine("sqlite:///:memory:")
     with engine.begin() as connection:
         connection.exec_driver_sql("CREATE TABLE parent (pk INTEGER PRIMARY KEY)")
-        connection.exec_driver_sql("CREATE TABLE child (row_key INTEGER PRIMARY KEY, network_id INTEGER)")
+        connection.exec_driver_sql("CREATE TABLE child (row_key INTEGER PRIMARY KEY, parent_ref INTEGER)")
         connection.exec_driver_sql("INSERT INTO parent VALUES (100), (101)")
         connection.exec_driver_sql("INSERT INTO child VALUES (1, 100), (2, 999), (3, 998)")
     with engine.connect() as connection:
         catalog = discover_sql_catalog(connection)
         edges = infer_relationships(
             connection, catalog,
-            {"child": {"network_id": ColumnRole("identifier", 0.9, ("sample evidence",))}},
+            {"child": {"parent_ref": ColumnRole("identifier", 0.9, ("sample evidence",))}},
             min_containment=0.95,
         )
     assert not any(edge.source == "inferred" for edge in edges)
@@ -742,9 +751,14 @@ def test_profile_cache_is_catalog_and_connection_generation_scoped(monkeypatch):
             profile_cache_get=cache.get, profile_cache_set=cache.__setitem__,
         )
     assert calls["profiles"] == 2
-    assert len(cache) == 2
+    # One profile set and one relationship set per connection generation.
+    assert len(cache) == 4
     assert all("v0" in key or "v1" in key for key in cache)
-    assert all(isinstance(value, runner.ProfileSet) for value in cache.values())
+    assert all(
+        isinstance(value, runner.ProfileSet) for key, value in cache.items()
+        if not key.endswith(":relationships")
+    )
+    assert all(isinstance(value, tuple) for key, value in cache.items() if key.endswith(":relationships"))
     engine.dispose()
 
 

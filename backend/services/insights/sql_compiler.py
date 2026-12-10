@@ -12,12 +12,17 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.engine import Connection
 
 from services.insights.catalog import Catalog, Table
-from services.insights.planner import MetricSpec
+from services.insights.planner import JoinSpec, MetricSpec, TREND_PERIODS
 from services.insights.budget import sqlite_deadline
-from services.sql_dialect import UnsupportedDialectError, cast_numeric, cast_text, month_bucket, quote_ident
+from services.sql_dialect import (
+    UnsupportedDialectError, cast_numeric, cast_text, period_bucket, quote_ident,
+)
 
 
 logger = logging.getLogger(__name__)
+MAX_BREAKDOWN_CATEGORIES = 12
+_BREAKDOWN_FETCH_LIMIT = 200
+_MIN_STATEMENT_TIMEOUT_MS = 1_000
 
 
 @dataclass(frozen=True)
@@ -28,6 +33,7 @@ class CompiledMetric:
     params: dict[str, Any]
     status: str = "available"
     reason: str | None = None
+    dialect: str | None = None
 
 
 @dataclass(frozen=True)
@@ -65,12 +71,30 @@ def _qualified(table: Table, column_name: str | None, catalog: Catalog) -> str:
     return f"{table_name}.{quote_ident(_column(table, column_name), catalog.dialect)}"
 
 
-def _from_clause(metric: MetricSpec, catalog: Catalog) -> str:
+def _date_sql(table: Table, column_name: str, catalog: Catalog) -> str:
+    """Postgres cannot bucket or compare a text date until it is cast to a timestamp."""
+    expression = _qualified(table, column_name, catalog)
+    if catalog.dialect == "postgresql":
+        declared = next(
+            (column.declared_type for column in table.columns if column.name == column_name), "",
+        ).casefold()
+        if "date" not in declared and "time" not in declared:
+            return f"CAST({expression} AS timestamp)"
+    return expression
+
+
+def _from_clause(metric: MetricSpec, catalog: Catalog, extra_joins: tuple[JoinSpec, ...] = ()) -> tuple[str, set[str]]:
     base = _table(catalog, metric.table)
     clause = _qualified(base, None, catalog)
-    current = base.name
-    for step in metric.joins:
-        if step.from_table != current or len(step.from_columns) != len(step.join_columns) or not step.from_columns:
+    reached = {base.name}
+    steps: list[JoinSpec] = []
+    for step in (*metric.joins, *extra_joins):
+        if step not in steps:
+            steps.append(step)
+    for step in steps:
+        if step.join_table in reached:
+            continue
+        if step.from_table not in reached or len(step.from_columns) != len(step.join_columns) or not step.from_columns:
             raise MetricPlanValidationError("Relationship path is inconsistent with the metric plan")
         left = _table(catalog, step.from_table)
         right = _table(catalog, step.join_table)
@@ -79,10 +103,29 @@ def _from_clause(metric: MetricSpec, catalog: Catalog) -> str:
             for left_column, right_column in zip(step.from_columns, step.join_columns)
         ]
         clause += f" JOIN {_qualified(right, None, catalog)} ON {' AND '.join(conditions)}"
-        current = right.name
-    if metric.dimension_table and metric.dimension_table != current:
-        raise MetricPlanValidationError("Dimension table is not reached by the declared relationship path")
-    return clause
+        reached.add(right.name)
+    for referenced in (metric.dimension_table, metric.date_table, metric.status_table):
+        if referenced and referenced not in reached:
+            raise MetricPlanValidationError("Dimension table is not reached by the declared relationship path")
+    return clause, reached
+
+
+def _measure_sql(metric: MetricSpec, table: Table, catalog: Catalog) -> str | None:
+    """The per-row value being aggregated; None means "count rows"."""
+    if metric.factors:
+        parts = [_qualified(table, factor, catalog) for factor in metric.factors]
+        expression = " * ".join(parts)
+        if metric.discount_column:
+            discount = _qualified(table, metric.discount_column, catalog)
+            expression = f"{expression} * (1 - COALESCE({discount}, 0))"
+        return f"({expression})"
+    if metric.measure is None:
+        return None
+    return _qualified(table, metric.measure, catalog)
+
+
+def _aggregate(measure: str | None) -> str:
+    return "COUNT(*)" if measure is None else f"SUM({measure})"
 
 
 def compile_metric(
@@ -93,6 +136,7 @@ def compile_metric(
     date_to_excl: str | None = None,
     filter_column: str | None = None,
     filter_value: str | None = None,
+    filter_joins: tuple[JoinSpec, ...] = (),
 ) -> CompiledMetric:
     """Compile only known metric kinds, catalog identifiers, and bound date values."""
     if metric.status != "available":
@@ -109,13 +153,14 @@ def compile_metric(
     except (TypeError, ValueError):
         return CompiledMetric(metric.id, metric.kind, None, {}, "error", "invalid_date")
     table = _table(catalog, metric.table)
-    from_clause = _from_clause(metric, catalog)
+    from_clause, reached = _from_clause(metric, catalog, filter_joins)
+    date_table = _table(catalog, metric.date_table or metric.table)
     params: dict[str, Any] = {}
     predicates: list[str] = []
     if date_from or date_to_excl:
         if not metric.date_column:
             return CompiledMetric(metric.id, metric.kind, None, {}, "unavailable", "missing_role")
-        date_sql = _qualified(table, metric.date_column, catalog)
+        date_sql = _date_sql(date_table, metric.date_column, catalog)
         if date_from:
             predicates.append(f"{date_sql} >= :date_from")
             params["date_from"] = date_from
@@ -127,34 +172,51 @@ def compile_metric(
         filter_parts = filter_column.split(".", 1)
         filter_table_name = filter_parts[0] if len(filter_parts) == 2 else metric.table
         filter_name = filter_parts[1] if len(filter_parts) == 2 else filter_column
-        involved_tables = {metric.table, *(step.join_table for step in metric.joins)}
-        if filter_table_name in involved_tables:
-            filter_table = _table(catalog, filter_table_name)
-            filter_sql = _qualified(filter_table, filter_name, catalog)
-            predicates.append(f"{filter_sql} = :dimension_value")
-            params["dimension_value"] = filter_value
+        if filter_table_name not in reached:
+            # Applying the filter would need a join this metric cannot make safely;
+            # an unfiltered number shown under a filter label would be wrong.
+            return CompiledMetric(metric.id, metric.kind, None, {}, "unavailable", "filter_not_applicable")
+        filter_table = _table(catalog, filter_table_name)
+        if not any(column.name == filter_name for column in filter_table.columns):
+            return CompiledMetric(metric.id, metric.kind, None, {}, "unavailable", "filter_not_applicable")
+        filter_sql = _qualified(filter_table, filter_name, catalog)
+        predicates.append(f"{cast_text(filter_sql, catalog.dialect)} = :dimension_value")
+        params["dimension_value"] = None if filter_value is None else str(filter_value)
 
-    where_sql = f" WHERE {' AND '.join(predicates)}" if predicates else ""
-    if metric.kind == "trend" and not (date_from or date_to_excl):
-        date_sql = _qualified(table, metric.date_column, catalog)
-        predicates.append(f"{date_sql} IS NOT NULL")
-        where_sql = f" WHERE {' AND '.join(predicates)}"
+    if metric.kind == "trend":
+        if not metric.date_column:
+            raise MetricPlanValidationError("Trend metric needs a date column")
+        predicates.append(f"{_date_sql(date_table, metric.date_column, catalog)} IS NOT NULL")
     if metric.status_values:
-        status_table = _table(catalog, metric.table)
+        status_table = _table(catalog, metric.status_table or metric.table)
         status_column = _qualified(status_table, metric.status_column, catalog)
         predicates.append(f"LOWER({cast_text(status_column, catalog.dialect)}) IN :delivered_statuses")
         params["delivered_statuses"] = tuple(value.casefold() for value in metric.status_values)
-        where_sql = f" WHERE {' AND '.join(predicates)}"
+    measure = _measure_sql(metric, table, catalog)
+    if metric.kind == "breakdown":
+        dimension_table = _table(catalog, metric.dimension_table or metric.table)
+        predicates.append(f"{_qualified(dimension_table, metric.dimension, catalog)} IS NOT NULL")
+    where_sql = f" WHERE {' AND '.join(predicates)}" if predicates else ""
+
     if metric.kind == "count":
         sql = f"SELECT COUNT(*) AS value FROM {from_clause}{where_sql}"
     elif metric.kind in {"sum", "avg", "distinct_count"}:
-        measure = _qualified(table, metric.measure, catalog)
+        if measure is None:
+            raise MetricPlanValidationError("Metric column is absent from the discovered catalog")
         expression = {
             "sum": f"SUM({measure})",
             "avg": f"AVG({measure})",
             "distinct_count": f"COUNT(DISTINCT {measure})",
         }[metric.kind]
         sql = f"SELECT {expression} AS value FROM {from_clause}{where_sql}"
+    elif metric.kind == "avg_per_group":
+        if measure is None or metric.group_column is None:
+            raise MetricPlanValidationError("Metric column is absent from the discovered catalog")
+        group = _qualified(table, metric.group_column, catalog)
+        sql = (
+            f"SELECT {cast_numeric(f'SUM({measure})', catalog.dialect)} "
+            f"/ NULLIF(COUNT(DISTINCT {group}), 0) AS value FROM {from_clause}{where_sql}"
+        )
     elif metric.kind == "ratio":
         numerator = _qualified(table, metric.numerator, catalog)
         denominator = _qualified(table, metric.denominator, catalog)
@@ -164,48 +226,110 @@ def compile_metric(
             f"FROM {from_clause}{where_sql}"
         )
     elif metric.kind == "trend":
-        measure = _qualified(table, metric.measure, catalog)
-        date_column = _qualified(table, metric.date_column, catalog)
-        bucket = month_bucket(date_column, catalog.dialect)
+        bucket = period_bucket(
+            _date_sql(date_table, metric.date_column, catalog), catalog.dialect, metric.grain or "month",
+        )
+        # Latest periods first so LIMIT keeps the most recent ones; the executor re-sorts ascending.
         sql = (
-            f"SELECT {bucket} AS category, SUM({measure}) AS value FROM {from_clause}{where_sql} "
-            f"GROUP BY {bucket} ORDER BY {bucket}"
+            f"SELECT {bucket} AS category, {_aggregate(measure)} AS value FROM {from_clause}{where_sql} "
+            f"GROUP BY {bucket} ORDER BY {bucket} DESC LIMIT {TREND_PERIODS}"
         )
     elif metric.kind == "breakdown":
-        measure = _qualified(table, metric.measure, catalog)
         dimension_table = _table(catalog, metric.dimension_table or metric.table)
         dimension = _qualified(dimension_table, metric.dimension, catalog)
         sql = (
-            f"SELECT {dimension} AS category, SUM({measure}) AS value FROM {from_clause}{where_sql} "
-            f"GROUP BY {dimension} ORDER BY value DESC LIMIT 50"
+            f"SELECT {dimension} AS category, {_aggregate(measure)} AS value FROM {from_clause}{where_sql} "
+            f"GROUP BY {dimension} ORDER BY value DESC LIMIT {_BREAKDOWN_FETCH_LIMIT}"
         )
     else:
         raise MetricPlanValidationError("Metric kind is not supported by the V2 compiler")
-    return CompiledMetric(metric.id, metric.kind, sql, params)
+    return CompiledMetric(metric.id, metric.kind, sql, params, dialect=catalog.dialect)
+
+
+def _sort_key(value: Any) -> tuple[int, Any]:
+    if value is None:
+        return (1, "")
+    return (0, str(value))
+
+
+def _shape_series(kind: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    if kind == "trend":
+        return sorted(rows, key=lambda row: _sort_key(row.get("category")))
+    ordered = sorted(
+        rows,
+        key=lambda row: float(row["value"]) if row.get("value") is not None else float("-inf"),
+        reverse=True,
+    )
+    if len(ordered) <= MAX_BREAKDOWN_CATEGORIES:
+        return ordered
+    top = ordered[: MAX_BREAKDOWN_CATEGORIES - 1]
+    rest = ordered[MAX_BREAKDOWN_CATEGORIES - 1:]
+    other = sum(float(row["value"]) for row in rest if row.get("value") is not None)
+    return top + [{"category": "Other", "value": other, "is_other": True}]
+
+
+def _timeout_ms(deadline: float | None) -> int | None:
+    if deadline is None:
+        return None
+    return max(_MIN_STATEMENT_TIMEOUT_MS, int((deadline - time.monotonic()) * 1000))
+
+
+# One slow statement may run at most this long past the budget check before it.
+_MAX_STATEMENT_TIMEOUT_MS = 10_000
+
+
+def _set_postgres_timeout(connection: Connection, timeout: int) -> None:
+    """SET LOCAL once per transaction: a released or rolled-back savepoint keeps a
+    setting made outside it, so repeating it before every query only adds round trips."""
+    info = getattr(connection, "info", None)
+    transaction = connection.get_transaction() if hasattr(connection, "get_transaction") else None
+    if info is not None and transaction is not None and info.get("insights_timeout_txn") == id(transaction):
+        return
+    connection.execute(text(f"SET LOCAL statement_timeout = {int(min(timeout, _MAX_STATEMENT_TIMEOUT_MS))}"))
+    if info is not None and hasattr(connection, "get_transaction"):
+        info["insights_timeout_txn"] = id(connection.get_transaction())
 
 
 def execute_metric(
     connection: Connection, compiled: CompiledMetric, *, deadline: float | None = None,
 ) -> MetricResult:
-    """Execute one compiled plan and preserve zero, unavailable, and error separately."""
+    """Execute one compiled plan and preserve zero, unavailable, and error separately.
+
+    On Postgres every query runs inside a SAVEPOINT with a statement timeout taken
+    from the remaining budget, so one failed or slow query can neither abort the
+    surrounding transaction nor stall the rest of the dashboard.
+    """
     if compiled.status != "available" or compiled.sql is None:
         return MetricResult(compiled.metric_id, compiled.kind, compiled.status, compiled.reason)
+    dialect = compiled.dialect or getattr(getattr(connection, "dialect", None), "name", "")
+    sql = compiled.sql
+    timeout = _timeout_ms(deadline)
+    if timeout is not None and dialect in {"mysql", "mariadb"} and sql.startswith("SELECT "):
+        sql = f"SELECT /*+ MAX_EXECUTION_TIME({timeout}) */ " + sql[len("SELECT "):]
+    savepoint = None
     try:
         with sqlite_deadline(connection, deadline) as timed_out:
             if timed_out():
                 return MetricResult(compiled.metric_id, compiled.kind, "unavailable", "budget_exceeded")
-            statement = text(compiled.sql)
+            if dialect == "postgresql":
+                if timeout is not None:
+                    _set_postgres_timeout(connection, timeout)
+                savepoint = connection.begin_nested()
+            statement = text(sql)
             if "delivered_statuses" in compiled.params:
                 statement = statement.bindparams(bindparam("delivered_statuses", expanding=True))
             rows = [dict(row._mapping) for row in connection.execute(statement, compiled.params)]
+            if savepoint is not None:
+                savepoint.commit()
+                savepoint = None
             if timed_out():
                 return MetricResult(compiled.metric_id, compiled.kind, "unavailable", "budget_exceeded")
         if compiled.kind in {"trend", "breakdown"}:
-            if not rows:
+            if not rows or all(row.get("value") is None for row in rows):
                 return MetricResult(compiled.metric_id, compiled.kind, "unavailable", "no_rows", [])
-            if all(row.get("value") is None for row in rows):
-                return MetricResult(compiled.metric_id, compiled.kind, "unavailable", "no_rows", [])
-            return MetricResult(compiled.metric_id, compiled.kind, "available", None, rows)
+            return MetricResult(
+                compiled.metric_id, compiled.kind, "available", None, _shape_series(compiled.kind, rows),
+            )
         value = rows[0].get("value") if rows else None
         if value is None:
             return MetricResult(compiled.metric_id, compiled.kind, "unavailable", "no_rows")
@@ -216,8 +340,15 @@ def execute_metric(
         return MetricResult(
             compiled.metric_id, compiled.kind, "zero" if is_zero else "available", None, value,
         )
-    except Exception:
-        logger.warning("Insights metric query failed")
-        if deadline is not None and time.monotonic() >= deadline:
+    except Exception as exc:
+        if savepoint is not None:
+            try:
+                savepoint.rollback()
+            except Exception:
+                logger.warning("Insights metric savepoint rollback failed")
+        logger.warning("Insights metric query failed (%s)", type(exc).__name__)
+        error_name = type(getattr(exc, "orig", None) or exc).__name__.casefold()
+        timed_out_error = "timeout" in error_name or "querycanceled" in error_name
+        if timed_out_error or (deadline is not None and time.monotonic() >= deadline):
             return MetricResult(compiled.metric_id, compiled.kind, "unavailable", "budget_exceeded")
         return MetricResult(compiled.metric_id, compiled.kind, "error", "query_failed")

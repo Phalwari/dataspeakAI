@@ -44,6 +44,7 @@ class Catalog:
     tables: tuple[Table, ...]
     version: str
     truncated: bool = False
+    skipped_tables: int = 0
 
     def table(self, name: str) -> Table | None:
         return next((table for table in self.tables if table.name == name), None)
@@ -123,10 +124,20 @@ def discover_sql_catalog(
     all_names = sorted(table_names | view_names, key=lambda value: (value.casefold(), value))
     truncated = len(all_names) > max_tables
     tables: list[Table] = []
+    skipped = 0
 
     for name in all_names[:max_tables]:
-        raw_columns = inspector.get_columns(name, schema=schema)
-        pk_info = inspector.get_pk_constraint(name, schema=schema) or {}
+        try:
+            raw_columns = inspector.get_columns(name, schema=schema)
+        except Exception:
+            # One unreadable table (missing storage engine, revoked grant) must not
+            # make the whole catalog unusable; it is skipped without driver text.
+            skipped += 1
+            continue
+        try:
+            pk_info = inspector.get_pk_constraint(name, schema=schema) or {}
+        except Exception:
+            pk_info = {}
         pk_names = tuple(pk_info.get("constrained_columns") or ())
         pk_positions = {column_name: index + 1 for index, column_name in enumerate(pk_names)}
         columns = tuple(
@@ -139,7 +150,11 @@ def discover_sql_catalog(
             for item in raw_columns
         )
         foreign_keys: list[ForeignKey] = []
-        for item in inspector.get_foreign_keys(name, schema=schema) or ():
+        try:
+            raw_foreign_keys = inspector.get_foreign_keys(name, schema=schema) or ()
+        except Exception:
+            raw_foreign_keys = ()
+        for item in raw_foreign_keys:
             local = tuple(str(value) for value in (item.get("constrained_columns") or ()))
             remote = tuple(str(value) for value in (item.get("referred_columns") or ()))
             remote_table = item.get("referred_table")
@@ -166,4 +181,5 @@ def discover_sql_catalog(
         tables=normalized_tables,
         version=_catalog_digest(dialect, schema, normalized_tables),
         truncated=truncated,
+        skipped_tables=skipped,
     )
