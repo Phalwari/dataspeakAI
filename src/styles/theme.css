@@ -1,50 +1,64 @@
 @custom-variant dark (&:is(.dark *));
 
+/* ==========================================================================
+   Direction C · Calm Cosmic (see DESIGN.md)
+   :root  = calm light, the app default
+   .dark  = cosmic dark, matches the mockups exactly. Landing + auth force it
+            by rendering inside `.dark.cosmic`.
+   ========================================================================== */
 :root {
   --font-size: 16px;
-  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: "Space Grotesk", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Space Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Direction B · Dual-Theme Adaptive (Light) */
-  --background: #F9FAFB;
-  --foreground: #09090B;
+  --background: #F6F7FB;
+  --foreground: #0B0E1F;
   --card: #FFFFFF;
-  --card-foreground: #09090B;
+  --card-foreground: #0B0E1F;
   --popover: #FFFFFF;
-  --popover-foreground: #09090B;
-  --primary: #3B5BDB;
+  --popover-foreground: #0B0E1F;
+  --primary: #00788A;
   --primary-foreground: #FFFFFF;
-  --secondary: #F4F4F5;
-  --secondary-foreground: #09090B;
-  --muted: #F4F4F5;
-  --muted-foreground: #52525B;
-  --accent: #EEF2FF;
-  --accent-foreground: #2740A6;
-  --destructive: #DC2626;
+  --secondary: #EEF0F7;
+  --secondary-foreground: #0B0E1F;
+  --muted: #EEF0F7;
+  --muted-foreground: #4E5576;
+  --subtle-foreground: #2E3454;
+  --accent: #E3F6F9;
+  --accent-foreground: #005E6B;
+  --destructive: #C8243F;
   --destructive-foreground: #FFFFFF;
-  --border: #E4E4E7;
-  --input: #E4E4E7;
+  --success: #0B7A54;
+  --warning: #9A5800;
+  --violet: #6E3FF3;
+  --violet-soft: #5B2FD9;
+  --border: #DDE1EF;
+  --hairline: #E8EBF4;
+  --input: #CDD2E6;
   --input-background: #FFFFFF;
-  --switch-background: #D4D4D8;
+  --switch-background: #CDD2E6;
+  --segment: #FFFFFF;
   --font-weight-medium: 500;
   --font-weight-normal: 400;
-  --ring: #3B5BDB;
+  --ring: #00788A;
+  --glow: 0 8px 24px rgb(0 120 138 / 18%);
 
-  --chart-1: #3B5BDB;
-  --chart-2: #0D9488;
-  --chart-3: #D97706;
-  --chart-4: #7C3AED;
-  --chart-5: #DC2626;
+  /* Validated categorical order, see src/app/utils/chartPalette.ts */
+  --chart-1: #0089A3;
+  --chart-2: #6A4CE2;
+  --chart-3: #C77700;
+  --chart-4: #D6336C;
+  --chart-5: #2F6FD6;
 
-  --radius: 0.625rem;
+  --radius: 0.75rem;
   --sidebar: #FFFFFF;
-  --sidebar-foreground: #09090B;
-  --sidebar-primary: #3B5BDB;
+  --sidebar-foreground: #0B0E1F;
+  --sidebar-primary: #00788A;
   --sidebar-primary-foreground: #FFFFFF;
-  --sidebar-accent: #EEF2FF;
-  --sidebar-accent-foreground: #2740A6;
-  --sidebar-border: #E4E4E7;
-  --sidebar-ring: #3B5BDB;
+  --sidebar-accent: #E3F6F9;
+  --sidebar-accent-foreground: #005E6B;
+  --sidebar-border: #E3E6F2;
+  --sidebar-ring: #00788A;
 
   /* Semantic compatibility aliases for BusinessInsightsPage */
   --bg: var(--background);
@@ -55,49 +69,56 @@
   --text-muted: var(--muted-foreground);
   --hover-bg: var(--muted);
   --hover-card: var(--accent);
-  --shadow-card: 0 1px 3px 0 rgba(9, 9, 11, 0.05), 0 1px 2px -1px rgba(9, 9, 11, 0.04);
-  --shadow-md: 0 4px 6px -1px rgba(9, 9, 11, 0.07), 0 2px 4px -2px rgba(9, 9, 11, 0.05);
+  --shadow-card: 0 1px 2px rgb(11 14 31 / 5%), 0 1px 3px rgb(11 14 31 / 4%);
+  --shadow-md: 0 12px 32px -12px rgb(11 14 31 / 18%);
 }
 
 .dark {
   color-scheme: dark;
-  /* Direction B · Dual-Theme Adaptive (Dark) */
-  --background: #090C12;
-  --foreground: #F1F5F9;
-  --card: #111622;
-  --card-foreground: #F1F5F9;
-  --popover: #181F2E;
-  --popover-foreground: #F1F5F9;
-  --primary: #60A5FA;
-  --primary-foreground: #090C12;
-  --secondary: #181F2E;
-  --secondary-foreground: #F1F5F9;
-  --muted: #181F2E;
-  --muted-foreground: #94A3B8;
-  --accent: rgba(96, 165, 250, 0.14);
-  --accent-foreground: #93C5FD;
-  --destructive: #F87171;
-  --destructive-foreground: #090C12;
-  --border: #242E42;
-  --input: #242E42;
-  --input-background: #0D111A;
-  --switch-background: #334155;
-  --ring: #60A5FA;
+  --background: #04050D;
+  --foreground: #EEF1FF;
+  --card: #0A0D1C;
+  --card-foreground: #EEF1FF;
+  --popover: #0F1330;
+  --popover-foreground: #EEF1FF;
+  --primary: #3DF5FF;
+  --primary-foreground: #02030A;
+  --secondary: #10142B;
+  --secondary-foreground: #EEF1FF;
+  --muted: #10142B;
+  --muted-foreground: #7F87AE;
+  --subtle-foreground: #A3AAC8;
+  --accent: rgba(61, 245, 255, 0.1);
+  --accent-foreground: #9FEFFF;
+  --destructive: #FF7A93;
+  --destructive-foreground: #02030A;
+  --success: #4BE3A0;
+  --warning: #FFC15C;
+  --violet: #9D5CFF;
+  --violet-soft: #C39BFF;
+  --border: #1C2245;
+  --hairline: #141A38;
+  --input: #2A3263;
+  --input-background: #070A1A;
+  --switch-background: #2A3263;
+  --segment: #1B2152;
+  --ring: #3DF5FF;
+  --glow: 0 0 26px rgb(61 245 255 / 50%);
 
-  --chart-1: #60A5FA;
-  --chart-2: #2DD4BF;
-  --chart-3: #FBBF24;
-  --chart-4: #A78BFA;
-  --chart-5: #F87171;
+  --chart-1: #14AFC2;
+  --chart-2: #9466F2;
+  --chart-3: #D98A1E;
+  --chart-4: #E24D8B;
+  --chart-5: #5B7CF0;
 
-  --sidebar: #0D111A;
-  --sidebar-foreground: #F1F5F9;
-  --sidebar-primary: #60A5FA;
-  --sidebar-primary-foreground: #090C12;
-  --sidebar-accent: rgba(96, 165, 250, 0.14);
-  --sidebar-accent-foreground: #93C5FD;
-  --sidebar-border: #242E42;
-  --sidebar-ring: #60A5FA;
+  --sidebar: #060814;
+  --sidebar-foreground: #EEF1FF;
+  --sidebar-primary: #3DF5FF;
+  --sidebar-primary-foreground: #02030A;
+  --sidebar-accent: rgba(61, 245, 255, 0.1);
+  --sidebar-accent-foreground: #EEF1FF;
+  --sidebar-border: #141A38;
+  --sidebar-ring: #3DF5FF;
 
   --bg: var(--background);
   --card-elevated: var(--popover);
@@ -107,8 +128,8 @@
   --text-muted: var(--muted-foreground);
   --hover-bg: var(--muted);
   --hover-card: var(--popover);
-  --shadow-card: 0 2px 10px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-card: 0 1px 0 rgb(255 255 255 / 2%) inset;
+  --shadow-md: 0 12px 40px rgb(0 0 0 / 40%);
 }
 
 @theme inline {
@@ -130,6 +151,13 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-subtle-foreground: var(--subtle-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-violet: var(--violet);
+  --color-violet-soft: var(--violet-soft);
+  --color-hairline: var(--hairline);
+  --color-segment: var(--segment);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-input-background: var(--input-background);
@@ -143,7 +171,7 @@
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-xl: calc(var(--radius) + 2px);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -291,10 +319,10 @@
 }
 
 .premium-overview {
-  --overview-chart-accent: #8b5cf6;
-  --overview-chart-accent-strong: #7c3aed;
-  --overview-chart-inventory-accent: #14b8a6;
-  --overview-chart-grid: color-mix(in srgb, var(--overview-chart-accent) 18%, var(--border));
+  --overview-chart-accent: var(--primary);
+  --overview-chart-accent-strong: var(--violet);
+  --overview-chart-inventory-accent: var(--violet);
+  --overview-chart-grid: var(--hairline);
 }
 
 .premium-overview .overview-kpi-card {
@@ -367,54 +395,6 @@
   transform: translateX(2px);
 }
 
-.dark .premium-overview {
-  --overview-chart-accent: #9333ea;
-  --overview-chart-accent-strong: #a855f7;
-  --overview-chart-inventory-accent: #14b8a6;
-  --overview-chart-grid: rgba(139, 92, 246, 0.16);
-}
-
-.dark .premium-overview .overview-kpi-card {
-  background: linear-gradient(180deg, #10081c 0%, #0a0514 100%);
-  border-color: rgba(139, 92, 246, 0.22);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 10px 30px rgba(0, 0, 0, 0.35);
-}
-
-.dark .premium-overview .overview-kpi-card:hover {
-  border-color: rgba(168, 85, 247, 0.48);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 14px 36px rgba(88, 28, 135, 0.22);
-}
-
-.dark .premium-overview .overview-chart-card {
-  background: radial-gradient(120% 90% at 15% 0%, rgba(124, 58, 237, 0.09) 0%, rgba(9, 4, 18, 0.98) 58%), #090412;
-  border-color: rgba(139, 92, 246, 0.32);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 18px 44px rgba(0, 0, 0, 0.45);
-}
-
-.dark .premium-overview .overview-chart-card:hover {
-  border-color: rgba(168, 85, 247, 0.56);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 20px 50px rgba(88, 28, 135, 0.2);
-}
-
-.dark .premium-overview .overview-chart-control {
-  background-color: #10081e;
-  border-color: rgba(139, 92, 246, 0.38);
-  color: #f8fafc;
-  color-scheme: dark;
-}
-
-.dark .premium-overview .overview-chart-control option {
-  background-color: #130b24;
-  color: #f8fafc;
-}
-
-.dark .premium-overview .source-legend-item:hover,
-.dark .premium-overview .source-legend-item:focus-visible,
-.dark .premium-overview .source-legend-item.is-active {
-  background-color: rgba(139, 92, 246, 0.14);
-  border-color: rgba(168, 85, 247, 0.3);
-}
-
 .dark .premium-page :is(
   [class~="bg-white"],
   [class*="bg-white/"]:not([class~="bg-white/10"]):not([class~="bg-white/20"])
@@ -442,7 +422,7 @@
   [class~="bg-blue-50"], [class~="bg-blue-100"], [class*="bg-blue-50/"], [class*="bg-blue-100/"],
   [class~="bg-sky-50"], [class~="bg-sky-100"], [class*="bg-sky-50/"], [class*="bg-sky-100/"]
 ) {
-  background-color: color-mix(in srgb, #60a5fa 14%, var(--card)) !important;
+  background-color: color-mix(in srgb, var(--primary) 10%, var(--card)) !important;
 }
 
 .dark .premium-page :is(
@@ -450,7 +430,7 @@
   [class~="bg-violet-50"], [class~="bg-violet-100"], [class*="bg-violet-50/"], [class*="bg-violet-100/"],
   [class~="bg-purple-50"], [class~="bg-purple-100"], [class*="bg-purple-50/"], [class*="bg-purple-100/"]
 ) {
-  background-color: color-mix(in srgb, #a78bfa 14%, var(--card)) !important;
+  background-color: color-mix(in srgb, var(--violet) 14%, var(--card)) !important;
 }
 
 .dark .premium-page :is(
@@ -458,7 +438,7 @@
   [class~="bg-green-50"], [class~="bg-green-100"], [class*="bg-green-50/"], [class*="bg-green-100/"],
   [class~="bg-teal-50"], [class~="bg-teal-100"], [class*="bg-teal-50/"], [class*="bg-teal-100/"]
 ) {
-  background-color: color-mix(in srgb, #34d399 13%, var(--card)) !important;
+  background-color: color-mix(in srgb, var(--success) 12%, var(--card)) !important;
 }
 
 .dark .premium-page :is(
@@ -466,14 +446,14 @@
   [class~="bg-orange-50"], [class~="bg-orange-100"], [class*="bg-orange-50/"], [class*="bg-orange-100/"],
   [class~="bg-yellow-50"], [class~="bg-yellow-100"], [class*="bg-yellow-50/"], [class*="bg-yellow-100/"]
 ) {
-  background-color: color-mix(in srgb, #fbbf24 14%, var(--card)) !important;
+  background-color: color-mix(in srgb, var(--warning) 12%, var(--card)) !important;
 }
 
 .dark .premium-page :is(
   [class~="bg-red-50"], [class~="bg-red-100"], [class*="bg-red-50/"], [class*="bg-red-100/"],
   [class~="bg-rose-50"], [class~="bg-rose-100"], [class*="bg-rose-50/"], [class*="bg-rose-100/"]
 ) {
-  background-color: color-mix(in srgb, #f87171 14%, var(--card)) !important;
+  background-color: color-mix(in srgb, var(--destructive) 12%, var(--card)) !important;
 }
 
 .dark .premium-page :is(
@@ -496,7 +476,7 @@
   [class~="text-blue-600"], [class~="text-blue-700"], [class~="text-blue-800"],
   [class~="text-sky-600"], [class~="text-sky-700"], [class~="text-sky-800"]
 ) {
-  color: #93c5fd !important;
+  color: var(--primary) !important;
 }
 
 .dark .premium-page :is(
@@ -504,7 +484,7 @@
   [class~="text-violet-600"], [class~="text-violet-700"], [class~="text-violet-800"],
   [class~="text-purple-600"], [class~="text-purple-700"], [class~="text-purple-800"]
 ) {
-  color: #c4b5fd !important;
+  color: var(--violet-soft) !important;
 }
 
 .dark .premium-page :is(
@@ -512,7 +492,7 @@
   [class~="text-green-600"], [class~="text-green-700"], [class~="text-green-800"],
   [class~="text-teal-600"], [class~="text-teal-700"], [class~="text-teal-800"]
 ) {
-  color: #86efac !important;
+  color: var(--success) !important;
 }
 
 .dark .premium-page :is(
@@ -520,14 +500,14 @@
   [class~="text-orange-600"], [class~="text-orange-700"], [class~="text-orange-800"],
   [class~="text-yellow-600"], [class~="text-yellow-700"], [class~="text-yellow-800"]
 ) {
-  color: #fde68a !important;
+  color: var(--warning) !important;
 }
 
 .dark .premium-page :is(
   [class~="text-red-600"], [class~="text-red-700"], [class~="text-red-800"],
   [class~="text-rose-600"], [class~="text-rose-700"], [class~="text-rose-800"]
 ) {
-  color: #fca5a5 !important;
+  color: var(--destructive) !important;
 }
 
 .dark .premium-page :is(
@@ -544,7 +524,7 @@
   [class~="border-sky-100"], [class~="border-sky-200"], [class~="border-sky-300"],
   [class*="border-sky-100/"], [class*="border-sky-200/"], [class*="border-sky-300/"]
 ) {
-  border-color: color-mix(in srgb, #60a5fa 42%, var(--border)) !important;
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--border)) !important;
 }
 
 .dark .premium-page :is(
@@ -555,7 +535,7 @@
   [class~="border-purple-100"], [class~="border-purple-200"], [class~="border-purple-300"],
   [class*="border-purple-100/"], [class*="border-purple-200/"], [class*="border-purple-300/"]
 ) {
-  border-color: color-mix(in srgb, #a78bfa 42%, var(--border)) !important;
+  border-color: color-mix(in srgb, var(--violet) 40%, var(--border)) !important;
 }
 
 .dark .premium-page :is(
@@ -566,7 +546,7 @@
   [class~="border-teal-100"], [class~="border-teal-200"], [class~="border-teal-300"],
   [class*="border-teal-100/"], [class*="border-teal-200/"], [class*="border-teal-300/"]
 ) {
-  border-color: color-mix(in srgb, #34d399 42%, var(--border)) !important;
+  border-color: color-mix(in srgb, var(--success) 38%, var(--border)) !important;
 }
 
 .dark .premium-page :is(
@@ -577,7 +557,7 @@
   [class~="border-yellow-100"], [class~="border-yellow-200"], [class~="border-yellow-300"],
   [class*="border-yellow-100/"], [class*="border-yellow-200/"], [class*="border-yellow-300/"]
 ) {
-  border-color: color-mix(in srgb, #fbbf24 42%, var(--border)) !important;
+  border-color: color-mix(in srgb, var(--warning) 38%, var(--border)) !important;
 }
 
 .dark .premium-page :is(
@@ -586,13 +566,12 @@
   [class~="border-rose-100"], [class~="border-rose-200"], [class~="border-rose-300"],
   [class*="border-rose-100/"], [class*="border-rose-200/"], [class*="border-rose-300/"]
 ) {
-  border-color: color-mix(in srgb, #f87171 42%, var(--border)) !important;
+  border-color: color-mix(in srgb, var(--destructive) 38%, var(--border)) !important;
 }
 
-.dark .premium-page [data-state="active"] {
-  background-color: var(--accent) !important;
-  color: var(--accent-foreground) !important;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 24%);
+.dark .premium-page [data-state="active"]:not([role="switch"]):not([role="checkbox"]):not([role="radio"]) {
+  background-color: var(--segment) !important;
+  color: var(--foreground) !important;
 }
 
 .dark .premium-page :is(
@@ -638,102 +617,52 @@
   display: none;
 }
 
-/* Lavish Dual-Theme AI Chat Workspace */
+/* Ask AI workspace (calm cosmic) */
 .premium-chat-page {
   background:
-    radial-gradient(60% 42% at 62% 0%, rgba(99, 102, 241, 0.07) 0%, transparent 70%),
-    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%);
+    radial-gradient(60% 40% at 70% 0%, color-mix(in srgb, var(--violet) 7%, transparent) 0%, transparent 70%),
+    var(--background);
 }
 
 .premium-chat-page .chat-rail {
-  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  background: var(--card);
+  border-color: var(--border);
 }
 
 .premium-chat-page .chat-header-glass {
-  background: rgba(255, 255, 255, 0.84);
+  background: color-mix(in srgb, var(--background) 82%, transparent);
+  border-color: var(--hairline);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
 }
 
 .premium-chat-page .chat-assistant-bubble {
-  background: #ffffff;
-  border: 1px solid rgba(226, 232, 240, 0.95);
-  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.03);
+  background: var(--card);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
 }
 
 .premium-chat-page .chat-composer-dock {
-  background: #ffffff;
-  border: 1px solid rgba(203, 213, 225, 0.9);
-  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.07), 0 2px 6px rgba(99, 102, 241, 0.05);
+  background: var(--card);
+  border: 1px solid var(--input);
+  box-shadow: var(--shadow-md);
 }
 
 .premium-chat-page .chat-composer-dock:focus-within {
-  border-color: rgba(99, 102, 241, 0.65);
-  box-shadow: 0 12px 34px rgba(99, 102, 241, 0.14), 0 0 0 4px rgba(99, 102, 241, 0.12);
+  border-color: var(--primary);
+  box-shadow: var(--shadow-md), 0 0 0 3px color-mix(in srgb, var(--primary) 15%, transparent);
 }
 
 .premium-chat-page .chat-suggestion-chip {
-  background: rgba(238, 242, 255, 0.72);
-  border: 1px solid rgba(165, 180, 252, 0.65);
-  color: #312e81;
-  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease, transform 160ms ease;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--subtle-foreground);
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
 }
 
 .premium-chat-page .chat-suggestion-chip:hover:not(:disabled) {
-  background: rgba(224, 231, 255, 0.95);
-  border-color: rgba(99, 102, 241, 0.65);
-  color: #1e1b4b;
-  transform: translateY(-1px);
-}
-
-.dark .premium-chat-page {
-  background:
-    radial-gradient(58% 38% at 62% 0%, rgba(124, 58, 237, 0.14) 0%, transparent 68%),
-    radial-gradient(45% 35% at 22% 100%, rgba(59, 130, 246, 0.08) 0%, transparent 70%),
-    #070a13;
-}
-
-.dark .premium-chat-page .chat-rail {
-  background: linear-gradient(180deg, #0b101d 0%, #080c16 100%);
-  border-color: rgba(148, 163, 184, 0.14);
-}
-
-.dark .premium-chat-page .chat-header-glass {
-  background: rgba(11, 16, 29, 0.82);
-  border-color: rgba(148, 163, 184, 0.14);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-}
-
-.dark .premium-chat-page .chat-assistant-bubble {
-  background: linear-gradient(180deg, rgba(19, 25, 42, 0.96) 0%, rgba(14, 19, 34, 0.98) 100%);
-  border: 1px solid rgba(148, 163, 184, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 12px 32px rgba(0, 0, 0, 0.32);
-}
-
-.dark .premium-chat-page .chat-composer-dock {
-  background: linear-gradient(180deg, #11182b 0%, #0d1323 100%);
-  border: 1px solid rgba(139, 92, 246, 0.28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 14px 36px rgba(0, 0, 0, 0.45);
-}
-
-.dark .premium-chat-page .chat-composer-dock:focus-within {
-  border-color: rgba(139, 92, 246, 0.68);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 16px 42px rgba(99, 102, 241, 0.22), 0 0 0 4px rgba(124, 58, 237, 0.16);
-}
-
-.dark .premium-chat-page .chat-suggestion-chip {
-  background: rgba(99, 102, 241, 0.12);
-  border: 1px solid rgba(129, 140, 248, 0.28);
-  color: #e0e7ff;
-}
-
-.dark .premium-chat-page .chat-suggestion-chip:hover:not(:disabled) {
-  background: rgba(124, 58, 237, 0.26);
-  border-color: rgba(167, 139, 250, 0.65);
-  color: #ffffff;
-  box-shadow: 0 4px 16px rgba(124, 58, 237, 0.22);
-  transform: translateY(-1px);
+  border-color: var(--primary);
+  color: var(--foreground);
 }
 
 /* ------------------------------------------------------------------ */
@@ -904,36 +833,150 @@
 /* Plain classes, not bg-white/N utilities: the dark premium-page rules repaint those. */
 .csv-tile { background: rgb(255 255 255 / 8%); }
 .csv-tile-icon { background: rgb(255 255 255 / 15%); }
-/* ==========================================================================
-   Platform Operator Console Scoped Theme (.platform-console)
-   Distinct Teal / Emerald operator accent over Direction B adaptive surfaces
-   ========================================================================== */
+/* Platform operator console: shares the Calm Cosmic tokens (no scoped overrides). */
 .platform-console {
-  --primary: #0D9488;
-  --primary-foreground: #FFFFFF;
-  --accent: #F0FDFA;
-  --accent-foreground: #0F766E;
-  --ring: #0D9488;
-  --chart-1: #0D9488;
+  color: var(--foreground);
 }
 
-.dark .platform-console {
-  --background: #070B0E;
-  --card: #0E151B;
-  --popover: #141E26;
-  --primary: #2DD4BF;
-  --primary-foreground: #070B0E;
-  --secondary: #141E26;
-  --muted: #141E26;
-  --accent: rgba(45, 212, 191, 0.14);
-  --accent-foreground: #5EEAD4;
-  --border: #1E293B;
-  --input: #1E293B;
-  --input-background: #0A1015;
-  --ring: #2DD4BF;
-  --chart-1: #2DD4BF;
-  --bg: var(--background);
-  --card-elevated: var(--popover);
-  --border-subtle: var(--border);
-  --hover-card: var(--popover);
+/* ==========================================================================
+   Legacy brand hues -> Calm Cosmic tokens (both themes)
+   Pages still written with indigo/blue/violet utilities pick up the cyan /
+   violet palette. New UI should use tokens directly; remove once unused.
+   ========================================================================== */
+.premium-page :is(
+  [class~="bg-blue-600"], [class~="bg-indigo-600"], [class~="bg-sky-600"],
+  [class~="bg-blue-500"], [class~="bg-indigo-500"]
+) {
+  background-color: var(--primary) !important;
+  color: var(--primary-foreground) !important;
+}
+.premium-page :is(
+  [class~="bg-blue-600"], [class~="bg-indigo-600"], [class~="bg-sky-600"],
+  [class~="bg-blue-500"], [class~="bg-indigo-500"]
+) :is([class~="text-white"], svg) {
+  color: var(--primary-foreground) !important;
+}
+.premium-page :is(
+  [class~="hover:bg-blue-700"], [class~="hover:bg-indigo-700"], [class~="hover:bg-sky-700"]
+):hover {
+  background-color: var(--primary) !important;
+  box-shadow: var(--glow);
+}
+.premium-page :is([class~="bg-violet-600"], [class~="bg-purple-600"]) {
+  background-color: var(--violet) !important;
+}
+.premium-page :is(
+  [class~="text-blue-600"], [class~="text-blue-700"], [class~="text-blue-500"],
+  [class~="text-sky-600"], [class~="text-sky-700"]
+) {
+  color: var(--primary) !important;
+}
+.premium-page :is(
+  [class~="text-indigo-600"], [class~="text-indigo-700"], [class~="text-indigo-500"],
+  [class~="text-violet-600"], [class~="text-violet-700"], [class~="text-violet-500"],
+  [class~="text-purple-600"], [class~="text-purple-700"], [class~="text-purple-500"]
+) {
+  color: var(--violet) !important;
+}
+.dark .premium-page :is(
+  [class~="text-indigo-600"], [class~="text-indigo-700"], [class~="text-indigo-500"],
+  [class~="text-violet-600"], [class~="text-violet-700"], [class~="text-violet-500"],
+  [class~="text-purple-600"], [class~="text-purple-700"], [class~="text-purple-500"]
+) {
+  color: var(--violet-soft) !important;
+}
+.premium-page :is(
+  [class~="bg-blue-50"], [class~="bg-blue-100"], [class*="bg-blue-50/"],
+  [class~="bg-sky-50"], [class~="bg-sky-100"], [class~="bg-indigo-50"], [class~="bg-indigo-100"], [class*="bg-indigo-50/"]
+) {
+  background-color: var(--accent) !important;
+}
+.premium-page :is(
+  [class~="border-blue-200"], [class~="border-blue-100"], [class~="border-indigo-200"], [class~="border-indigo-100"],
+  [class~="border-sky-200"]
+) {
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--border)) !important;
+}
+
+/* ==========================================================================
+   Calm Cosmic utilities
+   ========================================================================== */
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* Uppercase mono label used for eyebrows, table heads and KPI captions. */
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+.text-glow {
+  text-shadow: 0 0 24px color-mix(in srgb, var(--primary) 45%, transparent);
+}
+
+.live-dot {
+  animation: cosmic-live 2.2s ease-in-out infinite;
+}
+@keyframes cosmic-live {
+  50% { opacity: 0.3; }
+}
+
+.cosmic-skeleton {
+  background: linear-gradient(90deg, var(--muted) 25%, color-mix(in srgb, var(--primary) 10%, var(--muted)) 50%, var(--muted) 75%);
+  background-size: 200% 100%;
+  animation: cosmic-skel 1.8s linear infinite;
+}
+@keyframes cosmic-skel {
+  to { background-position: -200% 0; }
+}
+
+.lift {
+  transition: border-color 0.25s, box-shadow 0.25s;
+}
+.lift:hover {
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
+  box-shadow: var(--shadow-md);
+}
+
+/* Cosmic surfaces: dark starfield canvas used by landing, auth and the dark app. */
+.cosmic {
+  background-color: var(--background);
+  color: var(--foreground);
+}
+.cosmic-stars,
+.dark .app-stars {
+  background-image:
+    radial-gradient(1px 1px at 23px 41px, #fff, transparent),
+    radial-gradient(1px 1px at 141px 97px, #cfe8ff, transparent),
+    radial-gradient(1.5px 1.5px at 260px 180px, #fff, transparent),
+    radial-gradient(1px 1px at 330px 270px, #ffe9c9, transparent),
+    radial-gradient(1px 1px at 80px 300px, #fff, transparent);
+  background-size: 380px 380px;
+  opacity: 0.28;
+  pointer-events: none;
+}
+.app-stars {
+  display: none;
+}
+.dark .app-stars {
+  display: block;
+}
+
+.cosmic-nebula {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(closest-side, rgb(90 60 200 / 16%), transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot,
+  .cosmic-skeleton {
+    animation: none !important;
+  }
 }

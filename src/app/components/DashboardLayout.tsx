@@ -1,44 +1,22 @@
-import { Outlet, NavLink, Link, useNavigate, useLocation } from "react-router";
+import { Outlet, Link, useNavigate, useLocation } from "react-router";
 import { useState, useEffect, useMemo } from "react";
 import { useTheme } from "next-themes";
 import { API_BASE_URL } from "../config/api";
 import { PermissionUser, canAccessPlatformConsole, getStoredUser, setStoredUser } from "../utils/permissions";
 import {
-  LayoutDashboard,
-  Database,
-  Key,
-  MessageSquare,
-  FileText,
-  Settings,
   Bell,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
-  BookOpen,
-  BookMarked,
-  ShieldCheck,
-  BookmarkCheck,
-  ClipboardCheck,
-  Lightbulb,
-  Activity,
-  Building2,
-  MessageSquareCode,
-  Sparkles,
-  FileSpreadsheet,
-  GitMerge,
-  KeyRound,
-  CreditCard,
   LogOut,
   Menu,
   X,
   Search,
   Sun,
   Moon,
-  Gauge,
-  PhoneCall,
+  Sparkles,
+  CornerDownLeft,
 } from "lucide-react";
 import { Button } from "./ui/button";
-import { Badge } from "./ui/badge";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -57,76 +35,29 @@ import {
 } from "./ui/command";
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import { formatRoleName } from "../utils/permissions";
-
-interface NavItem {
-  name: string;
-  href: string;
-  icon: any;
-}
-
-interface NavSection {
-  title: string;
-  items: NavItem[];
-}
-
-const navigationGroups: NavSection[] = [
-  {
-    title: "Workspace",
-    items: [
-      { name: "Overview", href: "/dashboard", icon: LayoutDashboard },
-      { name: "AI Assistant", href: "/dashboard/chat", icon: MessageSquare },
-    ],
-  },
-  {
-    title: "Data Sources",
-    items: [
-      { name: "Databases", href: "/dashboard/databases", icon: Database },
-      { name: "Knowledge Base", href: "/dashboard/knowledge-base", icon: BookOpen },
-      { name: "Business Glossary", href: "/dashboard/glossary", icon: BookMarked },
-      { name: "Governed Joins", href: "/dashboard/joins", icon: GitMerge },
-    ],
-  },
-  {
-    title: "Insights",
-    items: [
-      { name: "DB Insights", href: "/dashboard/insights", icon: Sparkles },
-      { name: "CSV Analytics", href: "/dashboard/csv-analytics", icon: FileSpreadsheet },
-      { name: "AI Insights", href: "/dashboard/ai-insights", icon: Lightbulb },
-      { name: "Saved Analyses", href: "/dashboard/analyses", icon: BookmarkCheck },
-    ],
-  },
-  {
-    title: "Quality & Ops",
-    items: [
-      { name: "Evidence Explorer", href: "/dashboard/evidence", icon: ShieldCheck },
-      { name: "Feedback & Eval", href: "/dashboard/feedback", icon: ClipboardCheck },
-      { name: "Alerts", href: "/dashboard/alerts", icon: Bell },
-      { name: "Monitoring", href: "/dashboard/monitoring", icon: Gauge },
-    ],
-  },
-  {
-    title: "Platform",
-    items: [
-      { name: "Chatbot Widget", href: "/dashboard/chatbot", icon: MessageSquareCode },
-      { name: "Voice Support", href: "/dashboard/voice-support", icon: PhoneCall },
-      { name: "API Keys", href: "/dashboard/api-keys", icon: Key },
-      { name: "AI Credentials", href: "/dashboard/ai-credentials", icon: Sparkles },
-    ],
-  },
-  {
-    title: "System",
-    items: [
-      { name: "Usage", href: "/dashboard/usage", icon: Activity },
-      { name: "Logs", href: "/dashboard/logs", icon: FileText },
-      { name: "Identity & Audit", href: "/dashboard/enterprise-identity", icon: KeyRound },
-      { name: "Billing & Budgets", href: "/dashboard/billing", icon: CreditCard },
-      { name: "Settings", href: "/dashboard/settings", icon: Settings },
-    ],
-  },
-];
+import { HUBS, findActiveNav, resolveTabHref } from "./shell/navigation";
+import { BrandMark } from "./cosmic/BrandMark";
+import { cn } from "./ui/utils";
 
 export interface DashboardOutletContext {
   currentUser: PermissionUser | null;
+}
+
+interface UsageMeter {
+  used: number;
+  limit: number;
+  plan?: string;
+}
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/[\s@._-]+/).filter(Boolean);
+  if (parts.length === 0) return "A";
+  return (parts[0][0] + (parts[1]?.[0] ?? "")).toUpperCase();
+}
+
+function avatarSrc(url: string): string {
+  if (!url) return "";
+  return url.startsWith("http") ? url : `${API_BASE_URL}${url}`;
 }
 
 export function DashboardLayout() {
@@ -140,9 +71,11 @@ export function DashboardLayout() {
   const [userRole, setUserRole] = useState("Member");
   const [userAvatar, setUserAvatar] = useState("");
   const [currentUser, setCurrentUser] = useState<PermissionUser | null>(() => getStoredUser());
-  const [organizationName, setOrganizationName] = useState("Loading...");
+  const [organizationName, setOrganizationName] = useState("");
+  const [usage, setUsage] = useState<UsageMeter | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [commandQuery, setCommandQuery] = useState("");
   const [isCollapsed, setIsCollapsed] = useState(() => {
     try {
       return localStorage.getItem("dataspeak_sidebar_collapsed") === "true";
@@ -151,28 +84,17 @@ export function DashboardLayout() {
     }
   });
 
-  const activeBreadcrumb = useMemo(() => {
+  const active = useMemo(() => findActiveNav(pathname), [pathname]);
+  const breadcrumb = useMemo(() => {
     const clean = pathname.replace(/\/$/, "");
-    if (clean.endsWith("/erd")) {
-      return { section: "Data Sources", page: "Schema ERD" };
-    }
-    if (clean === "/dashboard/upload-documents") {
-      return { section: "Data Sources", page: "Upload Documents" };
-    }
-    for (const group of navigationGroups) {
-      for (const item of group.items) {
-        if (item.href === clean) {
-          return { section: group.title, page: item.name };
-        }
-      }
-    }
-    return { section: "Workspace", page: "Overview" };
-  }, [pathname]);
+    const page = clean === "/dashboard/upload-documents" ? "Upload documents" : active.tab.label;
+    return { section: active.hub.key === "overview" ? "Workspace" : active.hub.label, page };
+  }, [active, pathname]);
 
   // One place sets the tab title for every dashboard page (L14).
   useEffect(() => {
-    document.title = `${activeBreadcrumb.page} | DataSpeakAI`;
-  }, [activeBreadcrumb.page]);
+    document.title = `${breadcrumb.page} | DataSpeakAI`;
+  }, [breadcrumb.page]);
 
   // Close mobile drawer on navigation
   useEffect(() => {
@@ -248,12 +170,21 @@ export function DashboardLayout() {
         setUserRole(userData.role || "Member");
         setUserAvatar(userData.avatar_url || "");
 
-        const tenantRes = await fetch(`${API_BASE_URL}/api/tenant/current`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        const headers = { Authorization: `Bearer ${token}` };
+        const [tenantRes, usageRes] = await Promise.all([
+          fetch(`${API_BASE_URL}/api/tenant/current`, { headers }),
+          fetch(`${API_BASE_URL}/api/usage?period=30d`, { headers }).catch(() => null),
+        ]);
         if (tenantRes.ok) {
           const tenantData = await tenantRes.json();
           setOrganizationName(tenantData.name);
+        }
+        if (usageRes && usageRes.ok) {
+          const u = await usageRes.json();
+          const used = Number(u.billable_units_used);
+          const limit = Number(u.billable_units_limit);
+          // Only show the meter when the API reports a real limit.
+          setUsage(Number.isFinite(used) && Number.isFinite(limit) && limit > 0 ? { used, limit, plan: u.plan } : null);
         }
       } catch (err) {
         console.error("Failed to fetch profile", err);
@@ -272,33 +203,26 @@ export function DashboardLayout() {
     navigate("/login");
   };
 
+  const runCommand = (href: string) => {
+    navigate(href);
+    setCommandOpen(false);
+    setCommandQuery("");
+  };
+
+  const usagePct = usage ? Math.min(100, Math.round((usage.used / usage.limit) * 100)) : 0;
+  const displayName = userName === "Loading..." ? "" : userName;
+
   const renderSidebarContent = (collapsed: boolean, isMobile = false) => (
-    <>
-      {/* Sidebar Brand Header */}
-      <div
-        className={`p-4 border-b border-sidebar-border flex items-center ${
-          collapsed ? "justify-center px-2" : "justify-between gap-2.5"
-        }`}
-      >
+    <div className={cn("flex h-full flex-col gap-5", collapsed ? "px-2.5 py-5" : "px-3.5 pb-[18px] pt-5")}>
+      {/* Brand */}
+      <div className={cn("flex items-center", collapsed ? "justify-center" : "justify-between gap-2 px-2")}>
         <Link
           to="/dashboard"
-          className="flex items-center gap-2.5 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg"
+          aria-label="DataSpeakAI overview"
+          className="rounded-lg text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <div className="w-8 h-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shrink-0">
-            <MessageSquareCode className="w-4 h-4" />
-          </div>
-          {!collapsed && (
-            <div className="flex flex-col overflow-hidden">
-              <span className="font-bold text-base text-sidebar-foreground tracking-tight leading-none">
-                DataSpeak<span className="text-primary">AI</span>
-              </span>
-              <span className="text-xs text-muted-foreground font-medium mt-1">
-                Enterprise BI
-              </span>
-            </div>
-          )}
+          <BrandMark compact={collapsed} />
         </Link>
-
         {isMobile && (
           <Button
             type="button"
@@ -313,110 +237,125 @@ export function DashboardLayout() {
         )}
       </div>
 
-      {/* Navigation Sections */}
+      {/* Workspace card (single workspace per account: no switcher) */}
+      {!collapsed && organizationName && (
+        <div className="flex h-12 items-center gap-2.5 rounded-xl border border-border bg-card px-2.5">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-segment font-bold text-xs text-violet dark:text-violet-soft">
+            {initialsOf(organizationName)}
+          </span>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-sm font-medium">{organizationName}</span>
+            {usage?.plan && (
+              <span className="truncate text-[11px] capitalize text-muted-foreground">{usage.plan} plan</span>
+            )}
+          </span>
+        </div>
+      )}
+
+      {/* Hubs */}
       <nav
         aria-label="Primary navigation"
-        className="flex-1 px-3 py-3 space-y-4 overflow-y-auto overflow-x-hidden custom-sidebar-scroll"
+        className="-mx-1 flex flex-col gap-1 overflow-y-auto overflow-x-hidden px-1 custom-sidebar-scroll"
       >
-        {navigationGroups.map((group, gIdx) => (
-          <div key={group.title} className="space-y-1">
-            {!collapsed ? (
-              <div className="text-xs font-semibold text-muted-foreground tracking-wider uppercase px-2.5 pt-1 pb-0.5">
-                {group.title}
-              </div>
-            ) : (
-              gIdx > 0 && <div className="border-t border-sidebar-border my-2 mx-1" />
-            )}
-
-            {group.items.map((item) => (
-              <NavLink
-                key={item.href}
-                to={item.href}
-                end={item.href === "/dashboard"}
-                title={collapsed ? item.name : undefined}
-                aria-label={collapsed ? item.name : undefined}
-                className={({ isActive }) =>
-                  `group flex items-center rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                    collapsed
-                      ? "justify-center h-10 w-10 mx-auto"
-                      : "gap-3 px-3 py-2 w-full"
-                  } ${
-                    isActive
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-sidebar-foreground hover:bg-muted"
-                  }`
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <item.icon
-                      className={`w-4 h-4 shrink-0 transition-colors ${
-                        isActive
-                          ? "text-primary-foreground"
-                          : "text-muted-foreground group-hover:text-sidebar-foreground"
-                      }`}
-                    />
-                    {!collapsed && <span className="truncate">{item.name}</span>}
-                  </>
-                )}
-              </NavLink>
-            ))}
-          </div>
-        ))}
-
+        {HUBS.map((hub) => {
+          const isActive = hub === active.hub;
+          const Icon = hub.icon;
+          return (
+            <Link
+              key={hub.key}
+              to={resolveTabHref(hub.tabs[0])}
+              aria-current={isActive ? "page" : undefined}
+              title={collapsed ? hub.label : undefined}
+              aria-label={collapsed ? hub.label : undefined}
+              className={cn(
+                "group flex h-11 shrink-0 items-center rounded-[10px] text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                collapsed ? "mx-auto w-11 justify-center" : "gap-3 px-3",
+                isActive
+                  ? "text-sidebar-foreground shadow-[inset_2px_0_0_var(--primary)]"
+                  : "text-subtle-foreground hover:bg-muted/70 hover:text-sidebar-foreground",
+              )}
+              style={
+                isActive
+                  ? {
+                      background:
+                        "linear-gradient(90deg, color-mix(in srgb, var(--primary) 16%, transparent), color-mix(in srgb, var(--primary) 3%, transparent))",
+                    }
+                  : undefined
+              }
+            >
+              <Icon className={cn("size-[18px] shrink-0", isActive && "text-primary")} strokeWidth={1.7} aria-hidden="true" />
+              {!collapsed && <span className="flex-1 truncate">{hub.label}</span>}
+            </Link>
+          );
+        })}
       </nav>
 
-      {/* Bottom Profile Footer */}
-      <div className="p-3 border-t border-sidebar-border mt-auto bg-muted/30">
-        <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between"} gap-1 p-1 rounded-lg`}>
-          <button
-            type="button"
-            onClick={() => navigate("/dashboard/settings")}
-            aria-label="Open account settings"
-            className="flex items-center gap-2.5 overflow-hidden cursor-pointer flex-1 min-w-0 text-left rounded-lg p-1 hover:bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            title="Settings"
+      <div className="flex-1" />
+
+      {/* Usage meter: real billable units for this billing period */}
+      {!collapsed && usage && (
+        <div className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3.5">
+          <div className="flex justify-between text-xs">
+            <span className="text-subtle-foreground">Usage this month</span>
+            <span className="font-mono text-foreground">{usagePct}%</span>
+          </div>
+          <div
+            className="h-1.5 overflow-hidden rounded-full bg-border"
+            role="progressbar"
+            aria-label="Usage this month"
+            aria-valuenow={usagePct}
+            aria-valuemin={0}
+            aria-valuemax={100}
           >
-            <Avatar className="w-8 h-8 rounded-full ring-1 ring-border shrink-0">
-              <AvatarImage
-                src={
-                  userAvatar
-                    ? userAvatar.startsWith("http")
-                      ? userAvatar
-                      : `${API_BASE_URL}${userAvatar}`
-                    : ""
-                }
-              />
-              <AvatarFallback className="bg-primary text-primary-foreground font-semibold text-xs">
-                {userName ? userName.charAt(0).toUpperCase() : "A"}
-              </AvatarFallback>
-            </Avatar>
-            {!collapsed && (
-              <div className="flex flex-col overflow-hidden text-left min-w-0">
-                <span className="text-xs font-semibold text-sidebar-foreground truncate leading-tight">
-                  {userName || "Administrator"}
-                </span>
-                <span className="text-xs text-muted-foreground truncate leading-tight mt-0.5">
-                  {organizationName || userRole || "admin"}
-                </span>
-              </div>
-            )}
-          </button>
-          {!collapsed && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              onClick={handleLogout}
-              aria-label="Log out"
-              title="Log out"
-              className="h-9 w-9 text-muted-foreground hover:text-destructive shrink-0"
-            >
-              <LogOut className="w-4 h-4" />
-            </Button>
-          )}
+            <div
+              className="h-1.5 rounded-full"
+              style={{ width: `${usagePct}%`, background: "linear-gradient(90deg, var(--primary), var(--violet))" }}
+            />
+          </div>
+          <span className="font-mono text-[11px] text-muted-foreground">
+            {usage.used.toLocaleString()} / {usage.limit.toLocaleString()} units
+          </span>
         </div>
+      )}
+
+      {/* User row */}
+      <div className={cn("flex items-center gap-2.5", collapsed ? "flex-col" : "px-1.5")}>
+        <button
+          type="button"
+          onClick={() => navigate("/dashboard/settings")}
+          aria-label="Open account settings"
+          title="Settings"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Avatar className="size-[34px] shrink-0">
+            <AvatarImage src={avatarSrc(userAvatar)} />
+            <AvatarFallback
+              className="font-bold text-[13px] text-[#02030A]"
+              style={{ background: "linear-gradient(135deg, #3DF5FF, #9D5CFF)" }}
+            >
+              {initialsOf(displayName || "A")}
+            </AvatarFallback>
+          </Avatar>
+          {!collapsed && (
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate text-sm font-medium text-sidebar-foreground">{displayName || "Account"}</span>
+              <span className="truncate text-xs text-muted-foreground">{formatRoleName(userRole)}</span>
+            </span>
+          )}
+        </button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          onClick={handleLogout}
+          aria-label="Log out"
+          title="Log out"
+          className="size-9 shrink-0 text-subtle-foreground hover:text-destructive"
+        >
+          <LogOut className="size-[17px]" />
+        </Button>
       </div>
-    </>
+    </div>
   );
 
   return (
@@ -425,7 +364,7 @@ export function DashboardLayout() {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-40 md:hidden">
           <div
-            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
+            className="fixed inset-0 bg-[#02030A]/60 backdrop-blur-xs"
             aria-hidden="true"
             onClick={() => setMobileMenuOpen(false)}
           />
@@ -437,16 +376,17 @@ export function DashboardLayout() {
 
       {/* Desktop Collapsible Rail (>= 768px) */}
       <aside
-        className={`hidden md:flex relative bg-sidebar border-r border-sidebar-border flex-col transition-all duration-300 ease-in-out shrink-0 select-none z-20 ${
-          isCollapsed ? "w-16" : "w-64"
-        }`}
+        className={cn(
+          "hidden md:flex relative bg-sidebar border-r border-sidebar-border flex-col transition-[width] duration-300 ease-in-out shrink-0 select-none z-20",
+          isCollapsed ? "w-[72px]" : "w-[248px]",
+        )}
       >
         <div className="absolute top-1/2 -translate-y-1/2 right-0 translate-x-1/2 z-30 group">
           <button
             type="button"
             onClick={toggleSidebar}
             aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="w-7 h-7 rounded-full bg-card border border-border shadow-xs hover:border-primary flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-7 h-7 rounded-full bg-card border border-border hover:border-primary flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {isCollapsed ? (
               <ChevronRight className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary" />
@@ -460,156 +400,161 @@ export function DashboardLayout() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
-        {/* Top Bar Header */}
-        <header className="bg-card border-b border-border px-3 sm:px-6 py-2.5 sm:py-3 shrink-0">
-          <div className="flex items-center justify-between gap-2 sm:gap-3">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Button
+      <div className="relative flex-1 min-w-0 flex flex-col overflow-hidden">
+        <div aria-hidden="true" className="app-stars pointer-events-none absolute inset-0" />
+
+        {/* Top Bar */}
+        <header className="relative z-10 flex shrink-0 items-center gap-3 border-b border-hairline bg-background/70 px-3 py-3 backdrop-blur-md sm:px-8 sm:py-3.5">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label="Open navigation menu"
+            onClick={() => setMobileMenuOpen(true)}
+            className="h-11 w-11 md:hidden shrink-0"
+          >
+            <Menu className="w-5 h-5" />
+          </Button>
+
+          <nav aria-label="Breadcrumb" className="min-w-0 flex-1">
+            <ol className="flex min-w-0 items-center gap-2 font-mono text-xs text-muted-foreground">
+              <li className="truncate">{breadcrumb.section}</li>
+              <li aria-hidden="true" className="text-border">/</li>
+              <li className="truncate text-subtle-foreground" aria-current="page">
+                {breadcrumb.page}
+              </li>
+            </ol>
+          </nav>
+
+          <button
+            type="button"
+            onClick={() => setCommandOpen(true)}
+            className="hidden h-10 w-[280px] items-center gap-2.5 rounded-[10px] border border-border bg-input-background px-3.5 text-sm text-muted-foreground transition-colors hover:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex"
+          >
+            <Search className="size-4" aria-hidden="true" />
+            <span className="flex-1 text-left">Ask or jump to…</span>
+            <kbd className="rounded-[5px] border border-input px-1.5 py-0.5 font-mono text-[11px]">⌘K</kbd>
+          </button>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            onClick={() => setCommandOpen(true)}
+            aria-label="Ask or jump to"
+            className="sm:hidden"
+          >
+            <Search className="size-4" />
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
+            onClick={() => setTheme(isDark ? "light" : "dark")}
+          >
+            {isDark ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
+          </Button>
+
+          <Button asChild variant="outline" size="icon">
+            <Link to="/dashboard/alerts" aria-label="View alerts">
+              <Bell className="size-[18px]" />
+            </Link>
+          </Button>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
                 type="button"
-                variant="ghost"
-                size="icon"
-                aria-label="Open navigation menu"
-                onClick={() => setMobileMenuOpen(true)}
-                className="h-11 w-11 md:hidden shrink-0"
+                aria-label="Your account"
+                className="rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <Menu className="w-5 h-5" />
-              </Button>
-
-              <nav aria-label="Breadcrumb" className="min-w-0">
-                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <span className="truncate">{activeBreadcrumb.section}</span>
-                  <span>/</span>
-                </div>
-                <div className="text-sm sm:text-base font-semibold text-foreground tracking-tight truncate">
-                  {activeBreadcrumb.page}
-                </div>
-              </nav>
-            </div>
-
-            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setCommandOpen(true)}
-                className="hidden sm:inline-flex items-center gap-2 h-9 px-3 text-xs text-muted-foreground"
-              >
-                <Search className="w-3.5 h-3.5" />
-                <span>Quick jump…</span>
-                <kbd className="px-1.5 py-0.5 rounded bg-muted text-foreground font-mono text-xs">
-                  ⌘K
-                </kbd>
-              </Button>
-
-              <div className="hidden lg:inline-flex items-center gap-2 h-9 px-3 rounded-md border border-border bg-muted/40 text-xs font-medium text-foreground">
-                <Building2 className="w-3.5 h-3.5 text-muted-foreground" />
-                <span className="truncate max-w-[160px]">{organizationName}</span>
-              </div>
-
-              <Badge variant="outline" className="text-xs font-medium hidden xl:inline-flex">
-                {formatRoleName(userRole)}
-              </Badge>
-
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
-                onClick={() => setTheme(isDark ? "light" : "dark")}
-                className="h-9 w-9"
-              >
-                {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-              </Button>
-
-              <Button asChild variant="ghost" size="icon" className="h-9 w-9">
-                <Link to="/dashboard/alerts" aria-label="View alerts">
-                  <Bell className="w-4 h-4" />
-                </Link>
-              </Button>
-
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" className="gap-2 h-9 pl-1 pr-2">
-                    <Avatar className="w-7 h-7">
-                      <AvatarImage
-                        src={
-                          userAvatar
-                            ? userAvatar.startsWith("http")
-                              ? userAvatar
-                              : `${API_BASE_URL}${userAvatar}`
-                            : ""
-                        }
-                      />
-                      <AvatarFallback className="text-xs font-semibold bg-muted text-foreground">
-                        {userName ? userName.charAt(0).toUpperCase() : "A"}
-                      </AvatarFallback>
-                    </Avatar>
-                    <span className="hidden sm:inline text-xs font-medium text-foreground max-w-[140px] truncate">
-                      {userName}
-                    </span>
-                    <ChevronDown className="w-3.5 h-3.5 text-muted-foreground" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-56 text-xs">
-                  <DropdownMenuLabel>My Account</DropdownMenuLabel>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    onClick={() => navigate("/dashboard/settings?tab=profile")}
-                    className="cursor-pointer"
+                <Avatar className="size-10">
+                  <AvatarImage src={avatarSrc(userAvatar)} />
+                  <AvatarFallback
+                    className="font-bold text-sm text-[#02030A]"
+                    style={{ background: "linear-gradient(135deg, #3DF5FF, #9D5CFF)" }}
                   >
-                    Profile
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => navigate("/dashboard/settings?tab=billing")}
-                    className="cursor-pointer"
-                  >
-                    Billing
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    onClick={() => navigate("/dashboard/settings?tab=team")}
-                    className="cursor-pointer"
-                  >
-                    Team
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={handleLogout} className="text-destructive cursor-pointer">
-                    Log out
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
-          </div>
+                    {initialsOf(displayName || "A")}
+                  </AvatarFallback>
+                </Avatar>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-60">
+              <DropdownMenuLabel className="flex flex-col gap-0.5">
+                <span className="truncate text-sm">{displayName || "My account"}</span>
+                <span className="truncate text-xs font-normal text-muted-foreground">
+                  {formatRoleName(userRole)}
+                  {organizationName ? ` · ${organizationName}` : ""}
+                </span>
+              </DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => navigate("/dashboard/settings?tab=profile")} className="cursor-pointer">
+                Profile
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => navigate("/dashboard/billing")} className="cursor-pointer">
+                Billing
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => navigate("/dashboard/settings?tab=team")} className="cursor-pointer">
+                Team
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={handleLogout} className="text-destructive cursor-pointer">
+                Log out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </header>
 
         {/* Page Content */}
         <main
-          className={`premium-dashboard premium-page flex-1 min-h-0 bg-background ${
-            isChatRoute ? "overflow-hidden p-0" : "overflow-auto p-3 sm:p-6"
-          }`}
+          className={cn(
+            "premium-dashboard premium-page relative flex-1 min-h-0",
+            isChatRoute ? "overflow-hidden p-0" : "overflow-auto px-4 py-6 sm:px-8 sm:py-7",
+          )}
         >
           <Outlet context={{ currentUser } satisfies DashboardOutletContext} />
         </main>
       </div>
 
-      {/* Cmd+K Quick-Jump Command Palette */}
-      <CommandDialog open={commandOpen} onOpenChange={setCommandOpen}>
-        <CommandInput placeholder="Jump to any workspace page..." />
+      {/* Cmd+K: ask a question or jump to any hub tab */}
+      <CommandDialog
+        open={commandOpen}
+        onOpenChange={(open) => {
+          setCommandOpen(open);
+          if (!open) setCommandQuery("");
+        }}
+      >
+        <CommandInput
+          placeholder="Ask a question or jump to a page…"
+          value={commandQuery}
+          onValueChange={setCommandQuery}
+        />
         <CommandList>
-          <CommandEmpty>No matching pages found.</CommandEmpty>
-          {navigationGroups.map((group) => (
-            <CommandGroup key={group.title} heading={group.title}>
-              {group.items.map((item) => (
+          <CommandEmpty>No matching pages.</CommandEmpty>
+          {commandQuery.trim().length > 0 && (
+            <CommandGroup heading="Ask AI" forceMount>
+              <CommandItem
+                value={`ask ${commandQuery}`}
+                forceMount
+                onSelect={() => runCommand(`/dashboard/chat?q=${encodeURIComponent(commandQuery.trim())}`)}
+              >
+                <Sparkles className="mr-2 h-4 w-4 text-primary" />
+                <span className="truncate">Ask: “{commandQuery.trim()}”</span>
+                <CornerDownLeft className="ml-auto h-3.5 w-3.5 text-muted-foreground" />
+              </CommandItem>
+            </CommandGroup>
+          )}
+          {HUBS.map((hub) => (
+            <CommandGroup key={hub.key} heading={hub.label}>
+              {hub.tabs.map((tab) => (
                 <CommandItem
-                  key={item.href}
-                  value={`${group.title} ${item.name}`}
-                  onSelect={() => {
-                    navigate(item.href);
-                    setCommandOpen(false);
-                  }}
+                  key={`${hub.key}-${tab.label}`}
+                  value={`${hub.label} ${tab.label} ${tab.keywords ?? ""}`}
+                  onSelect={() => runCommand(resolveTabHref(tab))}
                 >
-                  <item.icon className="mr-2 h-4 w-4" />
-                  <span>{item.name}</span>
+                  <hub.icon className="mr-2 h-4 w-4" />
+                  <span>{tab.label}</span>
                 </CommandItem>
               ))}
             </CommandGroup>
