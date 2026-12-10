@@ -249,6 +249,11 @@ def require_rag_reader(current_user: models.User = Depends(get_current_user)) ->
     Dependency that enforces read-only Knowledge Base search and RAG chat privileges.
     Allows all active tenant roles including Viewer.
     """
+    if getattr(current_user, "tenant_id", None) is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=dict(PLATFORM_STAFF_NO_WORKSPACE_DETAIL),
+        )
     if not auth.can_read_rag(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

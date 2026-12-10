@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
@@ -63,6 +63,83 @@ def effective_limits(db: Session, tenant_id: int) -> Dict[str, Any]:
         limits["max_databases"] = override.max_databases
         limits["quota_source"] = "override"
     return limits
+
+
+def effective_limits_by_tenant(
+    db: Session,
+    tenants: Sequence[models.Tenant],
+    *,
+    subs_by_tenant: Optional[Dict[int, models.Subscription]] = None,
+) -> Dict[int, Dict[str, Any]]:
+    """Batch-resolve effective plan + override limits for ``tenants`` without per-tenant N+1 queries."""
+    if not tenants:
+        return {}
+
+    from services import billing_service
+
+    tenant_ids = [t.id for t in tenants]
+    subs = subs_by_tenant if subs_by_tenant is not None else latest_subscriptions_by_tenant(db)
+    overrides_by_tenant: Dict[int, models.TenantQuotaOverride] = {
+        int(o.tenant_id): o
+        for o in db.query(models.TenantQuotaOverride)
+        .filter(models.TenantQuotaOverride.tenant_id.in_(tenant_ids))
+        .all()
+    }
+    rate_limits_by_tenant: Dict[Tuple[int, str], int] = {}
+    for rl in (
+        db.query(models.RateLimit)
+        .filter(
+            models.RateLimit.tenant_id.in_(tenant_ids),
+            models.RateLimit.endpoint_group.in_(("monthly_billable_units", "monthly_tokens")),
+        )
+        .order_by(models.RateLimit.id.desc())
+        .all()
+    ):
+        if rl.tenant_id is not None and rl.max_requests_per_min is not None:
+            rate_limits_by_tenant.setdefault(
+                (int(rl.tenant_id), str(rl.endpoint_group)),
+                max(0, int(rl.max_requests_per_min)),
+            )
+
+    result: Dict[int, Dict[str, Any]] = {}
+    for t in tenants:
+        sub = subs.get(t.id)
+        if sub is not None:
+            effective_tier = billing_service._effective_tier_for_subscription(sub)
+            if sub.stripe_id or sub.stripe_customer_id or (sub.last_event_created or 0) > 0:
+                quota_source = "subscription"
+            else:
+                quota_source = "plan_policy" if getattr(t, "plan", None) else "default"
+        else:
+            effective_tier = billing_service.normalize_plan_tier(getattr(t, "plan", None))
+            quota_source = "plan_policy" if getattr(t, "plan", None) else "default"
+
+        spec = billing_service.PLAN_CATALOG[effective_tier]
+        limits: Dict[str, Any] = {
+            "plan": spec["display_name"],
+            "token_limit": int(spec["monthly_tokens"]),
+            "billable_units_limit": int(spec["monthly_billable_units"]),
+            "monthly_query_limit": None,
+            "monthly_voice_minutes_limit": None,
+            "max_databases": None,
+            "quota_source": quota_source,
+        }
+        if (t.id, "monthly_billable_units") in rate_limits_by_tenant:
+            limits["billable_units_limit"] = rate_limits_by_tenant[(t.id, "monthly_billable_units")]
+            limits["quota_source"] = "plan_policy"
+        if (t.id, "monthly_tokens") in rate_limits_by_tenant:
+            limits["token_limit"] = rate_limits_by_tenant[(t.id, "monthly_tokens")]
+            limits["quota_source"] = "plan_policy"
+
+        override = overrides_by_tenant.get(t.id)
+        if override is not None:
+            limits["monthly_query_limit"] = override.monthly_query_limit
+            limits["monthly_voice_minutes_limit"] = override.monthly_voice_minutes_limit
+            limits["max_databases"] = override.max_databases
+            limits["quota_source"] = "override"
+        result[t.id] = limits
+
+    return result
 
 
 def period_usage_by_tenant(
@@ -295,7 +372,7 @@ def is_billing_attention_30d(
     """True for active tenants whose subscription is past_due, cancelling, or ending/trialing within 30d."""
     if tenant_status != "active" or sub is None:
         return False
-    if sub.status == "past_due" or bool(sub.cancel_at_period_end):
+    if sub.status in ("past_due", "unpaid") or bool(sub.cancel_at_period_end):
         return True
     if sub.current_period_end is None:
         return False
@@ -320,6 +397,7 @@ def platform_overview(db: Session, now: Optional[datetime] = None) -> Dict[str, 
     counts = tenant_resource_counts(db)
     caps = capability_counts_by_tenant(db)
     period_usage = period_usage_by_tenant(db, tenant_ids) if tenant_ids else {}
+    limits_by_tenant = effective_limits_by_tenant(db, tenants, subs_by_tenant=subs_by_tenant)
 
     active_count = 0
     trialing_count = 0
@@ -347,10 +425,10 @@ def platform_overview(db: Session, now: Optional[datetime] = None) -> Dict[str, 
         if is_billing_attention_30d(t_status, sub, ref_now):
             billing_attention_count += 1
 
-        limits = effective_limits(db, t.id)
+        limits = limits_by_tenant[t.id]
         usage = period_usage.get(t.id, {"tokens": 0, "billable_units": 0, "cost_usd": 0.0})
         period_queries = counts["period_queries"].get(t.id, 0)
-        if usage_percent(limits, period_queries, usage["billable_units"]) >= 90:
+        if t_status == "active" and usage_percent(limits, period_queries, usage["billable_units"]) >= 90:
             near_quota_count += 1
 
         is_cancelled = sub is not None and sub.status in ("canceled", "cancelled")

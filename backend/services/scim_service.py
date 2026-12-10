@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException, status
-from sqlalchemy import func
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 import auth
@@ -420,7 +420,10 @@ def create_or_update_scim_user(
         # Prevent cross-tenant email hijack
         other_tenant_user = (
             db.query(models.User)
-            .filter(func.lower(models.User.email) == email, models.User.tenant_id != tenant_id)
+            .filter(
+                func.lower(models.User.email) == email,
+                or_(models.User.tenant_id != tenant_id, models.User.tenant_id.is_(None)),
+            )
             .first()
         )
         if other_tenant_user:
@@ -433,6 +436,7 @@ def create_or_update_scim_user(
             hashed_password=auth.get_password_hash(secrets.token_urlsafe(32)),
             tenant_id=tenant_id,
             role=role_name,
+            platform_role=None,
             is_platform_admin=False,
             is_active=active,
             is_verified=True,
@@ -478,6 +482,7 @@ def create_or_update_scim_user(
     if mapped_role:
         _sync_user_role(db, user, mapped_role)
     user.is_platform_admin = False
+    user.platform_role = None
 
     if not active:
         deprovision_or_deactivate_user(db, user, ip_address=ip_address, reason="scim_deactivated", commit=False)
@@ -538,6 +543,7 @@ def replace_scim_user(
     if mapped_role:
         _sync_user_role(db, user, mapped_role)
     user.is_platform_admin = False
+    user.platform_role = None
 
     active = True if payload.active is None else bool(payload.active)
     if not active:
@@ -617,6 +623,7 @@ def patch_scim_user(
                 _sync_user_role(db, user, mapped)
 
     user.is_platform_admin = False
+    user.platform_role = None
     if deactivated:
         deprovision_or_deactivate_user(db, user, ip_address=ip_address, reason="scim_patch_deactivated", commit=False)
     else:

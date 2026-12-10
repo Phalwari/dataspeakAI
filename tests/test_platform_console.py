@@ -1049,6 +1049,132 @@ def test_platform_team_crud_guards_and_audit(isolated_app, isolated_db, monkeypa
     assert reset_audit is not None
 
 
+def test_scim_create_collides_with_platform_staff_email_409(isolated_db):
+    import pytest
+    from fastapi import HTTPException
+    from services import scim_service
+
+    t1 = models.Tenant(name="SCIM Org", plan="Starter", status="active")
+    isolated_db.add(t1)
+    isolated_db.commit()
+    isolated_db.refresh(t1)
+
+    staff = models.User(
+        email="staff@dataspeak.ai",
+        hashed_password="hashed_pw",
+        full_name="Platform Staff",
+        role="Platform Support",
+        is_platform_admin=False,
+        platform_role="support",
+        is_active=True,
+        is_verified=True,
+        tenant_id=None,
+    )
+    isolated_db.add(staff)
+    isolated_db.commit()
+
+    payload = schemas.ScimUserPayload(
+        userName="staff@dataspeak.ai",
+        emails=[schemas.ScimEmail(value="staff@dataspeak.ai", primary=True)],
+    )
+    with pytest.raises(HTTPException) as exc:
+        scim_service.create_or_update_scim_user(isolated_db, t1.id, payload)
+    assert exc.value.status_code == 409
+
+
+def test_require_rag_reader_and_support_resource_health(isolated_app, isolated_db):
+    import pytest
+    from fastapi import HTTPException
+    import auth
+    import dependencies
+
+    support = models.User(
+        email="support-health@dataspeak.ai",
+        hashed_password="hashed_pw",
+        full_name="Support Health",
+        role="Platform Support",
+        is_platform_admin=False,
+        platform_role="support",
+        is_active=True,
+        is_verified=True,
+        tenant_id=None,
+    )
+    superadmin = models.User(
+        email="sa-health@dataspeak.ai",
+        hashed_password="hashed_pw",
+        full_name="SA Health",
+        role="Platform Superadmin",
+        is_platform_admin=True,
+        platform_role="superadmin",
+        is_active=True,
+        is_verified=True,
+        tenant_id=None,
+    )
+    isolated_db.add_all([support, superadmin])
+    isolated_db.commit()
+    isolated_db.refresh(support)
+    isolated_db.refresh(superadmin)
+
+    for actor in (support, superadmin):
+        with pytest.raises(HTTPException) as exc:
+            dependencies.require_rag_reader(actor)
+        assert exc.value.status_code == 403
+        assert exc.value.detail["code"] == "PLATFORM_STAFF_NO_WORKSPACE"
+
+    sup_tok = auth.create_access_token({"sub": support.email, "tv": support.token_version, "tenant_id": None})
+    resp = isolated_app.get(
+        "/api/system/resource-health",
+        headers={"Authorization": f"Bearer {sup_tok}"},
+    )
+    assert resp.status_code == 200, resp.text
+
+
+def test_overview_excludes_suspended_from_near_quota_and_includes_unpaid_billing_attention(isolated_db):
+    from datetime import datetime, timezone
+    from services import platform_admin_service
+    from services.usage_ledger_service import current_billing_period
+
+    t_unpaid = models.Tenant(name="Unpaid Active", plan="Starter", status="active")
+    t_susp = models.Tenant(name="Suspended Near Quota", plan="Starter", status="suspended")
+    isolated_db.add_all([t_unpaid, t_susp])
+    isolated_db.commit()
+    isolated_db.refresh(t_unpaid)
+    isolated_db.refresh(t_susp)
+
+    sub_unpaid = models.Subscription(
+        tenant_id=t_unpaid.id,
+        plan_tier="pro",
+        plan_version="v1",
+        status="unpaid",
+    )
+    override_susp = models.TenantQuotaOverride(
+        tenant_id=t_susp.id,
+        monthly_query_limit=10,
+        reason="Test quota",
+    )
+    isolated_db.add_all([sub_unpaid, override_susp])
+    isolated_db.commit()
+
+    # Push suspended tenant to 100% query usage in current billing period
+    period = current_billing_period()
+    month_dt = datetime.strptime(period + "-01", "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    for idx in range(10):
+        isolated_db.add(
+            models.QueryLog(
+                tenant_id=t_susp.id,
+                natural_query=f"q{idx}",
+                created_at=month_dt,
+            )
+        )
+    isolated_db.commit()
+
+    assert platform_admin_service.is_billing_attention_30d("active", sub_unpaid, datetime.now(timezone.utc)) is True
+    overview = platform_admin_service.platform_overview(isolated_db)
+    assert overview["billing_attention_30d"]["count"] == 1
+    assert overview["near_quota_limit"]["count"] == 0
+
+
+
 
 
 

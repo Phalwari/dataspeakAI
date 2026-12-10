@@ -66,7 +66,7 @@ def get_resource_health(
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    is_platform = bool(getattr(current_user, "is_platform_admin", False))
+    is_platform = auth.is_platform_staff(current_user)
     is_tenant_admin = auth.can_manage_tenant(current_user)
     if not (is_platform or is_tenant_admin):
         raise HTTPException(

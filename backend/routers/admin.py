@@ -397,7 +397,7 @@ def create_platform_team_member(
 
     return {
         "member": new_user,
-        "temporary_password": raw_password,
+        "temporary_password": raw_password if not body.password else None,
         "email_sent": email_sent,
     }
 

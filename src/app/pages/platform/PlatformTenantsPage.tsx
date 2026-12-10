@@ -65,11 +65,11 @@ function matchesFilter(tenant: TenantItem, filter: TenantFilterKey): boolean {
   const subStatus = (tenant.subscription_status ?? "").toLowerCase();
   switch (filter) {
     case "trialing":
-      return subStatus === "trialing";
+      return tenant.status !== "suspended" && subStatus === "trialing";
     case "billing_attention":
       return Boolean(tenant.billing_attention_30d);
     case "near_limit":
-      return (tenant.usage ?? 0) >= 90;
+      return tenant.status !== "suspended" && (tenant.usage ?? 0) >= 90;
     case "suspended_cancelled":
       return tenant.status === "suspended" || subStatus === "canceled" || subStatus === "cancelled";
     case "all":

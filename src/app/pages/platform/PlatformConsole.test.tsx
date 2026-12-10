@@ -438,6 +438,52 @@ describe("PlatformTenantsPage", () => {
     expect(screen.getByRole("button", { name: /Revoke all keys/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Rebuild index/i })).toBeInTheDocument();
   });
+
+  it("excludes suspended tenants from near_limit and trialing filters", async () => {
+    const suspendedWithHighUsageAndTrial = [
+      ...SAMPLE_TENANTS,
+      {
+        id: 99,
+        company: "Delta Suspended Trial",
+        email: "ops@delta.test",
+        plan: "Starter",
+        queries: 500,
+        databases: 1,
+        users_count: 2,
+        status: "suspended",
+        joined: "Mar 01, 2026",
+        usage: 98,
+        subscription_status: "trialing",
+        cancel_at_period_end: false,
+        widgets_count: 0,
+        voice_enabled: false,
+        connectors_count: 0,
+        billing_attention_30d: false,
+      },
+    ];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/auth/me")) {
+        return new Response(JSON.stringify(SUPERADMIN_ME), { status: 200 });
+      }
+      if (url.endsWith("/api/admin/tenants")) {
+        return new Response(JSON.stringify(suspendedWithHighUsageAndTrial), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderPlatformRoutes("/platform/tenants?filter=near_limit");
+
+    await waitFor(() => {
+      expect(screen.getByText("Acme Corp")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Delta Suspended Trial")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Trialing/i }));
+    expect(screen.getByText("Beta Labs")).toBeInTheDocument();
+    expect(screen.queryByText("Delta Suspended Trial")).not.toBeInTheDocument();
+  });
 });
 
 describe("PlatformTelemetryPage", () => {

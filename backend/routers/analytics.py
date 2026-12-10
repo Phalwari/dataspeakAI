@@ -2245,6 +2245,9 @@ def get_admin_tenants(
     caps = platform_admin_service.capability_counts_by_tenant(db)
     subs_by_tenant = platform_admin_service.latest_subscriptions_by_tenant(db)
     period_usage = platform_admin_service.period_usage_by_tenant(db, tenant_ids)
+    limits_by_tenant = platform_admin_service.effective_limits_by_tenant(
+        db, tenants, subs_by_tenant=subs_by_tenant
+    )
     now_utc = datetime.now(timezone.utc)
     admin_emails: Dict[int, str] = {}
     any_emails: Dict[int, str] = {}
@@ -2261,7 +2264,7 @@ def get_admin_tenants(
 
     result = []
     for t in tenants:
-        limits = platform_admin_service.effective_limits(db, t.id)
+        limits = limits_by_tenant[t.id]
         usage = period_usage.get(t.id, {"tokens": 0, "billable_units": 0, "cost_usd": 0.0})
         period_queries = counts["period_queries"].get(t.id, 0)
         sub = subs_by_tenant.get(t.id)
