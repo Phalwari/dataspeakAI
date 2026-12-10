@@ -3,7 +3,7 @@ title: "Quota overrides apply only where set, and every dashboard chat (RAG incl
 author: Waliurehman
 date: 2026-12-10
 branch: fix/qa-report-2026-12-10
-cost: { minutes: 57, tokens: 407608 }
+cost: { minutes: 62, tokens: 436843 }
 id: l-f7762471
 scope: repo
 status: active
@@ -32,6 +32,7 @@ touches:
 - The dashboard widget preview iframe has no allow-same-origin (allow-scripts plus allow-same-origin cancels the sandbox, and Chrome warns about it). The frame therefore has an opaque origin and sends "Origin: null".
 - The authenticated dashboard mints a 30-minute preview session for it, only for key managers of the owning tenant. The token carries preview: true and is bound to origin "null". Widget chat, widget config and voice accept it only from that origin.
 - The public visitor handshake is unchanged: it still rejects a null origin, and visitor tokens never get the exemption.
+- Run the offline core eval gate locally with DATABASE_URL set to a new throwaway SQLite file. It only calls create_all, which adds missing tables but never adds missing columns. Against an older local dev database it crashes while seeding ("table users has no column named platform_role") before evaluating any case. CI starts from an empty database, so CI is not affected.
 
 ## Watch out
 - Dashboard RAG chats now count toward the monthly query limit and billable units. Before 2026-12-10 only SQL answers did.
@@ -54,6 +55,10 @@ In the code:
 - backend/routers/widget.py (get_widget_config, process_widget_chat) and backend/routers/voice.py (_validate_widget_request, websocket) use the helper
 - src/widget/api.ts (parsePreviewSession, setPreviewSession), src/widget/index.ts (data-preview-session), src/app/pages/dashboard/ChatbotWidgetPage.tsx
 - tests/test_qa_2026_12_10_widget_preview.py
+- That crash is printed in the middle of the output, and the expansion gate that runs next still ends with "gate_failures": [], so a chained run can look green. Check that the core gate printed "passed": true.
+
+- backend/scripts/run_core_evals.py (run_ci_offline: Base.metadata.create_all, seed_enterprise_tenants); backend/database.py reads DATABASE_URL from backend/.env unless it is exported
+- DATABASE_URL="sqlite:///<scratch>/core_evals.db" python backend/scripts/run_core_evals.py --tier ci-offline
 
 ## Tried and ruled out
 - Seeding with --data-dir <folder>/data: ERD still works (it reads the catalog), but chat SQL, alerts and saved-analysis runs all fail, which looks like a regression and isn't one.
