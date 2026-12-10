@@ -466,7 +466,10 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
             'div',
             { class: 'dataspeak-messages', 'aria-live': 'polite' },
             [
-              ...messages.map((m) =>
+              // While the answer has no text yet, the typing indicator stands in for it.
+              ...messages
+                .filter((m) => !(isStreaming && m.role === 'assistant' && !m.text))
+                .map((m) =>
                 h(
                   'div',
                   { key: m.id, class: `dataspeak-msg-row ${m.role}` },

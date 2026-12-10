@@ -3,7 +3,7 @@ title: "App redesign keeps the original sidebar and page content, theme only"
 author: Waliurehman
 date: 2026-12-10
 branch: chore/sync-main-2026-12-10
-cost: { minutes: 119, tokens: 1066496 }
+cost: { minutes: 128, tokens: 1145768 }
 id: l-a62d382f
 scope: repo
 status: active
@@ -28,6 +28,10 @@ touches:
 - The widget auto-scroll moves only its own message list. `scrollIntoView` also scrolls every scrollable ancestor, including the customer's page and the dashboard `<main>`, on first render.
 - The dashboard preview column is 500px wide above 1360px, because the widget switches to its full-screen mobile layout at a viewport of 480px or less; a narrower frame never shows the real desktop panel.
 - In the code: `mergeWidgetConfig` in `src/widget/api.ts`, used by `initWidget` in `src/widget/index.ts`; `WidgetApp` re-adopts `initialConfig` on prop change; `.widget-layout` in `src/styles/theme.css`. `PUT /api/chatbot-config` must assign every field it accepts (it was dropping `widget_title` and `sound_enabled`).
+- The dashboard preview does not open the chat by itself: opening focuses the widget input, which moves keyboard focus into the sandboxed frame on every page load. A "Try your assistant" callout beside the launcher invites a click instead.
+- Widget styling derives every accent from the customer's theme colour via color-mix (tint/lift/shade), with a solid colour declared first as the fallback, because the widget is white-label.
+- Go-live status lives on the existing tabs, not in a separate card row; the user found the card row a duplicate of the tabs.
+- In the code: `tint`, `lift`, `shade` in `src/widget/styles.ts`; the callout script in the preview srcdoc in `ChatbotWidgetPage.tsx` finds the launcher and positions itself from its rect.
 
 ## Tried and ruled out
 - Seven hub items plus `HubTabs`/`PageHeader` tab bars and rewritten page content (e.g. dropping the Overview donut or subscription card): rejected by the user. Restyle pages by swapping colour utilities for tokens; do not remove cards, sections or copy.
@@ -38,3 +42,4 @@ touches:
 - After changing `src/widget/*`, run `npm run build:widget`: the preview and customer sites load the built `public/widget.js` served by the backend, not the source.
 - Playwright `addInitScript` also runs inside the sandboxed preview iframe (no `allow-same-origin`), so a bare `localStorage` call there throws SecurityError. Wrap it in try/catch, or it looks like a widget bug.
 - `.dark .premium-page [data-state="active"]` matched tab panels as well as tab buttons; keep theme rules for active tabs scoped to `[role="tab"]`.
+- Don't put unsaved form state (theme colour, position) in the preview srcdoc's memo deps: the iframe reloads on every keystroke and closes any open chat.

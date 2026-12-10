@@ -21,7 +21,6 @@ import {
   Lock,
   FileText,
   MessageSquare,
-  ArrowRight,
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../../components/ui/card";
@@ -774,6 +773,7 @@ export function ChatbotWidgetPage() {
     setTimeout(() => setCopiedKey(false), 2000);
   };
 
+  // Go-live status shown on the matching tab; every state comes from the loaded key, origins and documents.
   const setupSteps: { label: string; hint: string; tab: string; state: "done" | "warn" | "todo" }[] = [
     {
       label: "Publishable key",
@@ -797,13 +797,24 @@ export function ChatbotWidgetPage() {
         ? `${publishedDocIds.length} of ${documents.length} documents public`
         : "Upload documents in Knowledge Base",
     },
-    {
-      label: "Brand & greeting",
-      tab: "appearance",
-      state: "todo",
-      hint: `${widgetTitle || "AI Assistant"} · ${position === "bottom-left" ? "bottom left" : "bottom right"}`,
-    },
   ];
+
+  const tabStatus = (tab: string) => {
+    const step = setupSteps.find((s) => s.tab === tab);
+    if (!step) return null;
+    return (
+      <>
+        {step.state === "done" && (
+          <span className="flex size-3.5 items-center justify-center rounded-full bg-success/15 text-success" aria-hidden="true">
+            <Check className="size-2.5" strokeWidth={3.5} />
+          </span>
+        )}
+        {step.state === "warn" && <span className="size-2 rounded-full bg-warning ring-2 ring-warning/20" aria-hidden="true" />}
+        <span className="sr-only">({step.hint})</span>
+      </>
+    );
+  };
+  const tabHint = (tab: string) => setupSteps.find((s) => s.tab === tab)?.hint;
 
   // Sandbox HTML for the Real /widget.js Live Preview
   const sandboxSrcDoc = useMemo(() => {
@@ -831,47 +842,92 @@ export function ChatbotWidgetPage() {
     }
     .site-nav {
       display: flex; align-items: center; justify-content: space-between;
-      padding: 14px 22px; background: #ffffff; border-bottom: 1px solid #e7eaf1;
+      padding: 14px 22px; background: #ffffff; border-bottom: 1px solid #e9ecf2;
     }
     .logo { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; color: #0f172a; }
-    .logo i { width: 18px; height: 18px; border-radius: 6px; background: linear-gradient(135deg, #0f172a, #475569); display: inline-block; }
-    .links { display: flex; gap: 14px; }
-    .links span { width: 38px; height: 7px; border-radius: 4px; background: #e5e8ef; display: inline-block; }
-    main { padding: 26px 22px; }
+    .logo i { width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(135deg, #0f172a, #475569); display: inline-block; }
+    .links { display: flex; gap: 16px; font-size: 12px; color: #64748b; }
+    .hero {
+      padding: 30px 22px 26px;
+      background:
+        radial-gradient(70% 90% at 100% 0%, rgba(99, 102, 241, 0.10), transparent 60%),
+        linear-gradient(180deg, #ffffff, #f7f8fb);
+      border-bottom: 1px solid #eef0f5;
+    }
     .tag {
       display: inline-flex; align-items: center; gap: 6px;
       font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
       padding: 4px 10px; border-radius: 9999px; background: #eef2ff; color: #4338ca; margin-bottom: 12px;
     }
-    h2 { margin: 0 0 8px 0; font-size: 22px; line-height: 1.2; font-weight: 750; color: #0f172a; letter-spacing: -0.01em; }
-    p { margin: 0 0 18px 0; font-size: 13px; line-height: 1.6; color: #64748b; max-width: 380px; }
+    h2 { margin: 0 0 8px 0; font-size: 24px; line-height: 1.2; font-weight: 750; color: #0f172a; letter-spacing: -0.02em; }
+    p { margin: 0 0 18px 0; font-size: 13px; line-height: 1.6; color: #64748b; max-width: 390px; }
     code { font-size: 12px; background: #f1f3f8; padding: 1px 5px; border-radius: 4px; color: #334155; }
-    .cta { display: flex; gap: 8px; margin-bottom: 26px; }
-    .cta span { height: 32px; border-radius: 8px; display: inline-block; }
-    .cta .primary { width: 112px; background: #0f172a; }
-    .cta .ghost { width: 92px; background: #ffffff; border: 1px solid #e2e6ee; }
+    .cta { display: flex; gap: 8px; }
+    .cta span { height: 34px; border-radius: 9px; display: inline-flex; align-items: center; padding: 0 14px; font-size: 12px; font-weight: 600; }
+    .cta .primary { background: #0f172a; color: #ffffff; }
+    .cta .ghost { background: #ffffff; border: 1px solid #e2e6ee; color: #334155; }
+    main { padding: 20px 22px 120px; }
     .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-    .card { background: #ffffff; border: 1px solid #e7eaf1; border-radius: 12px; padding: 14px; }
-    .card .icon { width: 22px; height: 22px; border-radius: 7px; background: #eef2f7; margin-bottom: 12px; }
+    .card { background: #ffffff; border: 1px solid #e9ecf2; border-radius: 12px; padding: 14px; }
+    .card .icon { width: 24px; height: 24px; border-radius: 8px; background: #eef1f6; margin-bottom: 12px; }
     .bar { height: 7px; border-radius: 4px; background: #eceff5; margin-bottom: 7px; }
+    .try {
+      position: fixed; bottom: 34px; right: 92px;
+      display: none; align-items: center; gap: 8px;
+      background: #ffffff; color: #0f172a; font-size: 12.5px; font-weight: 600;
+      padding: 9px 13px; border-radius: 12px;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(15, 23, 42, 0.06);
+      animation: try-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.6s both;
+    }
+    .try.ready { display: flex; }
+    .try small { display: block; font-weight: 400; color: #64748b; font-size: 11px; }
+    @keyframes try-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+    @media (prefers-reduced-motion: reduce) { .try { animation: none; } }
   </style>
 </head>
 <body>
   <nav class="site-nav" aria-hidden="true">
     <div class="logo"><i></i>Your website</div>
-    <div class="links"><span></span><span></span><span></span></div>
+    <div class="links"><span>Products</span><span>Pricing</span><span>Support</span></div>
   </nav>
-  <main>
+  <section class="hero">
     <div class="tag">● Simulated Host Website</div>
     <h2>Customer Portal Preview</h2>
     <p>This frame simulates your live website. The button in the corner is rendered directly by the standalone <code>widget.js</code> bundle inside an open Shadow DOM root.</p>
-    <div class="cta" aria-hidden="true"><span class="primary"></span><span class="ghost"></span></div>
-    <div class="cards" aria-hidden="true">
+    <div class="cta" aria-hidden="true"><span class="primary">Get started</span><span class="ghost">Learn more</span></div>
+  </section>
+  <main aria-hidden="true">
+    <div class="cards">
       <div class="card"><div class="icon"></div><div class="bar" style="width: 85%;"></div><div class="bar" style="width: 60%;"></div></div>
       <div class="card"><div class="icon"></div><div class="bar" style="width: 75%;"></div><div class="bar" style="width: 50%;"></div></div>
       <div class="card"><div class="icon"></div><div class="bar" style="width: 80%;"></div><div class="bar" style="width: 55%;"></div></div>
     </div>
   </main>
+  ${widgetScript ? `<div class="try" id="try-callout">👋<span>Try your assistant<small>Click the button to start a chat</small></span></div>
+  <script>
+    (function () {
+      var callout = document.getElementById("try-callout");
+      // Sit the callout beside the launcher, wherever the saved position puts it.
+      var tries = 0;
+      var timer = setInterval(function () {
+        tries += 1;
+        var host = Array.prototype.find.call(document.body.children, function (el) { return el.shadowRoot; });
+        var launcher = host && host.shadowRoot.querySelector(".dataspeak-launcher");
+        if (launcher && callout) {
+          clearInterval(timer);
+          var r = launcher.getBoundingClientRect();
+          callout.style.bottom = (window.innerHeight - r.bottom + r.height / 2 - 20) + "px";
+          if (r.left < window.innerWidth / 2) { callout.style.right = "auto"; callout.style.left = (r.right + 14) + "px"; }
+          else { callout.style.right = (window.innerWidth - r.left + 14) + "px"; }
+          callout.classList.add("ready");
+        }
+        if (tries > 60) clearInterval(timer);
+      }, 150);
+      document.addEventListener("click", function (e) {
+        if (e.target && e.target.shadowRoot && callout) { callout.remove(); callout = null; }
+      }, true);
+    })();
+  </script>` : ""}
 
   <!-- Real Standalone Chatbot Script -->
   ${widgetScript}
@@ -987,39 +1043,6 @@ export function ChatbotWidgetPage() {
         )}
         </div>
 
-        {/* Go-live checklist: every state comes from the loaded key, origins and documents */}
-        <ol className="relative mt-5 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          {setupSteps.map((step, i) => (
-            <li key={step.label}>
-              <button
-                type="button"
-                onClick={() => setActiveTab(step.tab)}
-                className={`group w-full h-full text-left flex items-start gap-3 rounded-[12px] border px-3.5 py-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                  activeTab === step.tab ? "border-primary/40 bg-primary/5" : "border-border bg-background/50 hover:border-primary/30"
-                }`}
-              >
-                <span
-                  className={`mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold mono ${
-                    step.state === "done"
-                      ? "bg-success/15 text-success"
-                      : step.state === "warn"
-                      ? "bg-warning/15 text-warning"
-                      : "bg-muted text-muted-foreground"
-                  }`}
-                >
-                  {step.state === "done" ? <Check className="w-3.5 h-3.5" /> : i + 1}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-1 text-[13px] font-semibold text-foreground">
-                    {step.label}
-                    <ArrowRight className="w-3 h-3 text-muted-foreground opacity-0 -translate-x-1 transition-all group-hover:opacity-100 group-hover:translate-x-0" />
-                  </span>
-                  <span className="block text-[11.5px] text-muted-foreground mt-0.5 truncate">{step.hint}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ol>
       </section>
 
       {!userCanManageKeys && (
@@ -1065,20 +1088,20 @@ export function ChatbotWidgetPage() {
         {/* Left Side: Configuration Tabs (7 cols) */}
         <div className="widget-layout-main lg:col-span-7 space-y-6 min-w-0">
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <TabsList className="flex flex-wrap h-auto gap-1 sm:grid sm:grid-cols-5 w-full">
-              <TabsTrigger value="snippet" className="text-xs gap-1.5">
-                <Code2 className="w-3.5 h-3.5" /> Embed Code
+            <TabsList className="flex flex-nowrap h-auto gap-0 w-full overflow-x-auto">
+              <TabsTrigger value="snippet" className="text-xs gap-1.5 px-1.5 flex-auto" title={tabHint("snippet")}>
+                <Code2 className="w-3.5 h-3.5" /> Embed Code {tabStatus("snippet")}
               </TabsTrigger>
-              <TabsTrigger value="origins" className="text-xs gap-1.5">
-                <Globe className="w-3.5 h-3.5" /> Allowed Origins
+              <TabsTrigger value="origins" className="text-xs gap-1.5 px-1.5 flex-auto" title={tabHint("origins")}>
+                <Globe className="w-3.5 h-3.5" /> Allowed Origins {tabStatus("origins")}
               </TabsTrigger>
-              <TabsTrigger value="security" className="text-xs gap-1.5">
+              <TabsTrigger value="security" className="text-xs gap-1.5 px-1.5 flex-auto">
                 <Database className="w-3.5 h-3.5" /> Data & SQL
               </TabsTrigger>
-              <TabsTrigger value="knowledge" className="text-xs gap-1.5">
-                <FileText className="w-3.5 h-3.5" /> Knowledge
+              <TabsTrigger value="knowledge" className="text-xs gap-1.5 px-1.5 flex-auto" title={tabHint("knowledge")}>
+                <FileText className="w-3.5 h-3.5" /> Knowledge {tabStatus("knowledge")}
               </TabsTrigger>
-              <TabsTrigger value="appearance" className="text-xs gap-1.5">
+              <TabsTrigger value="appearance" className="text-xs gap-1.5 px-1.5 flex-auto">
                 <Sliders className="w-3.5 h-3.5" /> Appearance
               </TabsTrigger>
             </TabsList>
