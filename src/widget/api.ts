@@ -32,9 +32,43 @@ export interface SourceCitation {
 const STORAGE_KEY_PREFIX = 'dataspeak_widget_';
 
 /**
+ * Sessions handed in by the dashboard's sandboxed live preview (data-preview-session).
+ * The preview frame has an opaque origin, so it cannot use the public /api/widget/session
+ * handshake; the dashboard mints a short-lived preview token instead. Kept in memory only.
+ */
+const previewSessions = new Map<string, SessionData>();
+
+export function parsePreviewSession(raw: string | null | undefined): SessionData | null {
+  if (!raw) return null;
+  try {
+    const data = JSON.parse(raw);
+    if (!data || typeof data.session_token !== 'string' || !data.session_token) return null;
+    const expiresIn = Number(data.expires_in);
+    return {
+      sessionToken: data.session_token,
+      expiresAt: Date.now() + (Number.isFinite(expiresIn) ? expiresIn : 0) * 1000,
+      tenantId: Number(data.tenant_id),
+      conversationId: Number(data.conversation_id),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function setPreviewSession(publicKey: string, data: SessionData): void {
+  previewSessions.set(publicKey, data);
+}
+
+function getPreviewSession(publicKey: string): SessionData | null {
+  return previewSessions.get(publicKey) || null;
+}
+
+/**
  * Safe local storage reader that gracefully degrades if cookies/storage are blocked.
  */
 export function getStoredSession(publicKey: string): SessionData | null {
+  const preview = getPreviewSession(publicKey);
+  if (preview) return preview;
   try {
     const raw = localStorage.getItem(`${STORAGE_KEY_PREFIX}${publicKey}`);
     if (!raw) return null;
@@ -87,6 +121,12 @@ export async function createWidgetSession(
   conversationId?: number,
   continuityToken?: string
 ): Promise<SessionData> {
+  const preview = getPreviewSession(publicKey);
+  if (preview) {
+    // A preview cannot renew itself; the dashboard's Reload button mints a fresh one.
+    if (Date.now() < preview.expiresAt - 5000) return preview;
+    throw new Error('Preview session expired. Click Reload to start a new preview.');
+  }
   const url = `${apiBase.replace(/\/+$/, '')}/api/widget/session`;
   const res = await fetch(url, {
     method: 'POST',
@@ -132,6 +172,9 @@ export async function ensureActiveWidgetSession(
   publicKey: string,
   existingSession?: SessionData | null
 ): Promise<SessionData> {
+  if (getPreviewSession(publicKey)) {
+    return await createWidgetSession(apiBase, publicKey);
+  }
   const current = existingSession || getStoredSession(publicKey);
   if (!current) {
     return await createWidgetSession(apiBase, publicKey);
@@ -166,7 +209,12 @@ export async function fetchWidgetConfig(
 ): Promise<Partial<WidgetConfig>> {
   try {
     const url = `${apiBase.replace(/\/+$/, '')}/api/widget/config?key=${encodeURIComponent(publicKey)}`;
-    const res = await fetch(url);
+    // The sandboxed dashboard preview has an opaque origin; its preview token vouches for it.
+    const preview = getPreviewSession(publicKey);
+    const res = await fetch(
+      url,
+      preview ? { headers: { Authorization: `Bearer ${preview.sessionToken}` } } : undefined
+    );
     if (!res.ok) return {};
     const data = await res.json();
     return {

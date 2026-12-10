@@ -27,6 +27,7 @@ logger = logging.getLogger("dataspeak.insights_engine")
 
 
 INSIGHT_CATEGORIES = ("Revenue", "Performance", "Customer Success", "Operational")
+DOCUMENT_DB_TYPES = {"mongodb", "firebase"}
 _INTERNAL_ID_PATTERNS = (
     (re.compile(r"\btenant\s*#?\s*\d+", re.IGNORECASE), "your workspace"),
     (re.compile(r"\b(?:database|connection)\s*(?:id\s*)?#\s*\d+", re.IGNORECASE), "the database"),
@@ -178,9 +179,14 @@ class InsightsEngine:
         db_summaries = []
         total_tables = 0
         for conn in databases:
-            table_count = _count_connection_tables(conn, db)
+            table_count: Optional[int] = _count_connection_tables(conn, db)
+            if table_count == 0 and str(conn.db_type or "").lower() in DOCUMENT_DB_TYPES:
+                # Document stores (MongoDB/Firebase) have collections that the
+                # relational catalog never records; an empty catalog means "not
+                # counted", not "0 tables", so it must not be reported as such.
+                table_count = None
 
-            total_tables += table_count
+            total_tables += table_count or 0
             db_summaries.append({
                 "id": conn.id,
                 "name": conn.name,
@@ -262,7 +268,7 @@ class InsightsEngine:
             })
 
         # Anomaly 3: Unprofiled or Empty Databases
-        unprofiled_dbs = [d for d in dbs.get("connections", []) if d.get("tables_count", 0) == 0]
+        unprofiled_dbs = [d for d in dbs.get("connections", []) if d.get("tables_count") == 0]
         if unprofiled_dbs:
             anomalies.append({
                 "rule": "UNPROFILED_DATABASES",
@@ -333,6 +339,7 @@ Adhere strictly to:
 3. Severities: Classify accurately as "critical", "warning", "alert", or "opportunity".
 4. Actionable Recommendations: Every insight must provide 1 to 2 clear, concrete action steps with priority ("high", "medium", "low"), action_type ("navigate_logs", "navigate_databases", "navigate_analytics", "general"), and relative action_url (e.g. "/dashboard/logs", "/dashboard/databases", "/dashboard/analytics", "/dashboard/knowledge-base").
 5. Privacy: Never mention internal identifiers (tenant, workspace, database or connection ids/numbers). Refer to "your workspace" or to databases by name.
+6. A "tables_count" of null means a document database (e.g. MongoDB) whose collections are not catalogued yet. Never describe it as having 0 tables or as unprofiled.
 
 Format the output strictly as a JSON array of objects with this schema:
 [
@@ -451,7 +458,7 @@ Return ONLY raw JSON. Do NOT wrap in markdown formatting or explanation text.
 
         # 2. Database Coverage Insight
         if dbs.get("count", 0) > 0:
-            unprofiled = [d for d in dbs.get("connections", []) if d.get("tables_count", 0) == 0]
+            unprofiled = [d for d in dbs.get("connections", []) if d.get("tables_count") == 0]
             if unprofiled:
                 insights.append({
                     "database_id": target_db_id,

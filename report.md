@@ -243,3 +243,45 @@ These look shuffled, either in the seed data or in the dependency mapping. Drift
 - 1 preview alert evaluation run
 - 1 Monitoring revalidation
 - 1 AI Insights refresh
+
+---
+
+## Fix verification (2026-12-10, branch `fix/qa-report-2026-12-10`)
+
+All findings are fixed in code, including **M9** (see below). Results so far are from a local copy of the CloudPulse demo tenant. Production still needs a deploy and a re-test on https://www.dataspeak.live/.
+
+### Automated checks
+| Check | Result |
+|---|---|
+| Backend test suite (`pytest tests`) | 1364 passed, 7 failed, 9 skipped |
+| The 7 failures | 3 pass when run alone (timing under full-suite load). 4 fail the same way on untouched `main` (7156f86): Windows CRLF Caddyfile, `backend/.env` supplying `SECRET_KEY`, prod-seed Shopify schema, hybrid ReAct deadline. None are caused by this branch. |
+| New regression tests (4 backend files, 5 frontend files) | All pass |
+| Frontend tests (`vitest`) | 28 files, 207 passed |
+| Production build (`npm run build`) | OK |
+| `insights_smoke.py` | 5/5 databases pass |
+
+### Local end-to-end (rich-seeded CloudPulse, scratch database)
+| Finding | Before | After |
+|---|---|---|
+| H1 CSV churn KPI | 0.1% | **14.25%** (mean of `churned`) |
+| H1 AI insight | "Enterprise 22.0% churn" | "Enterprise … 15.49 percent churn rate" |
+| H2 overdue invoices answer | Top 2 rows withheld, dangling "…are:" | All 5 rows plus the $265,419.29 total. Nothing dangling, no float noise. |
+| H4 ERD | 502 | 200, 12 tables from catalog |
+| H5 Ask AI Analyst | 404 | Opens `/dashboard/chat?database_id=1&source=database` |
+| H6 alert preview | `source_unhealthy` | `ok` 0.92 / `triggered` 65 / `insufficient_data` (with reason) |
+| H7 AI Insights | "0 introspected tables", "0 documents ready", "Tenant #21" | None of the three appear. MongoDB is no longer called "0 tables". |
+| M1 DB Insights summary | "AI unavailable", 0 recommendations | AI summary shown, 2 recommendations |
+| M4 counts | 90-day count > all-time count, 0 tokens | Overview 1 = 90-day 1 = Usage 1, 4,202 tokens recorded |
+| M5 Knowledge Base polling | 3 calls every 5 s | 0 calls in 15 s while idle |
+| M6 unknown URL | Raw router error | 404 page (dashboard and top level) |
+| M8 saved analysis rerun | Metadata only | `completeness: complete` with results or metrics (3/3) |
+| M10 alert dialog | Preview off | Preview on by default |
+| L13 own row Remove / roles | Remove shown, no Analyst | No Remove on own row. Roles: Viewer, Analyst, Business Owner, Developer, Admin. |
+| L14 tab title | Stuck on "Settings" | Follows the page |
+| L16 HydrateFallback warning | On every load | None |
+
+### Still open
+- **M9 (widget preview sandbox): fixed.** The preview iframe no longer has `allow-same-origin`. Because the frame now sends `Origin: null`, the dashboard signs in to a 30-minute preview session through `POST /api/keys/widget/{id}/preview-session`. Only key managers of the owning tenant can call it. Preview tokens work only from the `null` origin. The public handshake still rejects `Origin: null`, so the visitor origin policy (AGENTS.md §4.6) is unchanged. Covered by 6 tests in `tests/test_qa_2026_12_10_widget_preview.py`. Still to do: check in a browser on production after deploy.
+- **Grounding notice:** when the model writes a sentence the rows don't support, that sentence is still withheld and the notice says so. The correct rows are always shown now. Derived figures, such as a percentage computed from rows, can't be verified against the rows and may be withheld.
+- **Production:** deploy, then run `backend/scripts/remediate_qa_2026_12_10.py`. It defaults to a dry run; `--apply` and `--dismiss-gap-ids` require approval. Then repeat the table above on https://www.dataspeak.live/. Add the new domain to `CORS_ORIGINS`, `FRONTEND_URL` and the widget keys' allowed origins.
+- **Billing behaviour change:** every dashboard chat now writes a query log and uses 1 billable unit. RAG chats used to be free and unlogged.

@@ -230,6 +230,32 @@ def test_insights_engine_counts_completed_documents_and_real_tables(isolated_db)
     assert not any(a["rule"] == "UNPROFILED_DATABASES" for a in anomalies)
 
 
+def test_insights_engine_never_reports_mongo_as_zero_tables(isolated_db):
+    """A MongoDB connection has collections the relational catalog never records.
+
+    Local QA (2026-12-10) showed "cloudpulse_telemetry (mongodb) contains 0
+    introspected tables" while it has four collections.
+    """
+    from services.insights_engine import InsightsEngine
+
+    db = isolated_db
+    tenant = _tenant(db)
+    db.add_all([
+        models.DatabaseConnection(tenant_id=tenant.id, name="telemetry", db_type="mongodb"),
+        models.DatabaseConnection(tenant_id=tenant.id, name="empty_pg", db_type="postgresql"),
+    ])
+    db.commit()
+
+    telemetry = InsightsEngine.collect_tenant_telemetry(tenant.id, None, db)
+    counts = {c["name"]: c["tables_count"] for c in telemetry["databases"]["connections"]}
+    assert counts == {"telemetry": None, "empty_pg": 0}
+
+    anomalies = InsightsEngine.detect_deterministic_anomalies(telemetry)
+    unprofiled = [a for a in anomalies if a["rule"] == "UNPROFILED_DATABASES"]
+    assert len(unprofiled) == 1
+    assert "empty_pg" in unprofiled[0]["detail"] and "telemetry" not in unprofiled[0]["detail"]
+
+
 def test_insights_prompt_has_no_internal_ids_and_output_is_scrubbed(isolated_db):
     from services import insights_engine as ie
 

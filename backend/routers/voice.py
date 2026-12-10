@@ -30,7 +30,7 @@ from services.voice.providers import VoiceProviderRouter
 from services.widget_session_service import (
     extract_request_origin,
     get_widget_hmac_secret,
-    is_origin_allowed,
+    is_session_origin_allowed,
     verify_widget_session_token,
 )
 
@@ -120,7 +120,7 @@ def _validate_widget_request(
     ).first()
     if wk is None or not wk.enabled:
         raise HTTPException(status_code=403, detail="Widget key is disabled or revoked")
-    if origin and not is_origin_allowed(origin, wk.allowed_origins):
+    if origin and not is_session_origin_allowed(origin, claims, wk.allowed_origins):
         raise HTTPException(status_code=403, detail="Origin not permitted for this widget key")
     return claims, tenant_id, wk
 
@@ -244,7 +244,7 @@ async def web_voice_ws(websocket: WebSocket, token: str = Query(...)):
         if wk is None or not wk.enabled:
             await websocket.close(code=1008, reason="Widget key disabled or revoked")
             return
-        if origin_hdr and not is_origin_allowed(origin_hdr, wk.allowed_origins):
+        if origin_hdr and not is_session_origin_allowed(origin_hdr, claims, wk.allowed_origins):
             await websocket.close(code=1008, reason="Origin not permitted")
             return
 

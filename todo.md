@@ -827,6 +827,8 @@ The implementation session must receive the saved plan in the same up-to-date ch
 
 ## 📦 Archived / Completed Tasks
 
+- [x] **QA-2026-12-10 Production QA remediation (`report.md` H1–H7, M1–M10, L1–L16)**: Fixed and verified every finding, including M9: the widget preview iframe is sandboxed without `allow-same-origin` and uses a dashboard-minted, null-origin-bound preview session. Data remediation script `backend/scripts/remediate_qa_2026_12_10.py` (dry run by default) is not yet run on production. [Completed: 2026-12-10 | Claude Code | Backend 1364 passed / 7 failed (all 7 also fail on untouched `main` or pass in isolation); vitest 28 files / 207 passed; `npm run build` OK; local end-to-end API 18/21 → all remaining items verified by hand, UI 9/9]
+
 - [x] **FE-3.1-A-T01..FE-3.1-C-T03 (Phase FE-3 Pluggable BaseConnector & Shopify Integration — 11/11)**:
   - [x] **FE-3.1-A-T01**: Migration `026_pluggable_connectors_and_shopify` (guarded, reversible) + `ConnectorInstallation`, `ConnectorSyncRun`, `ConnectorWebhookEvent`, `WidgetKey.allow_connector_tools` + `Full_Project_Schemas.sql`. [Completed: 2026-12-09 | Antigravity AI Engineer | `alembic heads` single head `026`; `test_migration_026_roundtrip_and_models` passed]
   - [x] **FE-3.1-A-T02**: `BaseConnector` ABC, `SyncResult`/`ToolResult`, `ConnectorRegistry` in `backend/services/connectors/{base.py,registry.py}`. [Completed: 2026-12-09 | Antigravity AI Engineer | `test_base_connector_abc_and_registry` passed]

@@ -1,5 +1,5 @@
 import { h, render } from 'preact';
-import { WidgetConfig, fetchWidgetConfig } from './api';
+import { WidgetConfig, fetchWidgetConfig, parsePreviewSession, setPreviewSession } from './api';
 import { createWidgetHost } from './host';
 import { WidgetApp } from './ui/WidgetApp';
 
@@ -71,6 +71,12 @@ export function initWidget(overrideConfig?: Partial<WidgetConfig>) {
   if (!config.publicKey) {
     console.warn('[DataSpeakAI] Missing data-key on widget script. Widget initialization aborted.');
     return;
+  }
+
+  // Dashboard live preview only: a session minted by the authenticated dashboard.
+  const previewSession = parsePreviewSession(currentScript?.getAttribute('data-preview-session'));
+  if (previewSession) {
+    setPreviewSession(config.publicKey, previewSession);
   }
 
   // Prevent multiple mountings

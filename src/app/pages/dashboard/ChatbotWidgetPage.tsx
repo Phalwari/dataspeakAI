@@ -113,6 +113,60 @@ export function ChatbotWidgetPage() {
   const [previewReloadKey, setPreviewReloadKey] = useState(0);
 
   const previewIframeRef = useRef<HTMLIFrameElement>(null);
+  // Short-lived session minted by the dashboard for the sandboxed preview (M9). The preview
+  // frame has no allow-same-origin, so it cannot use the public origin-checked handshake.
+  const [previewSession, setPreviewSession] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!widgetKey || !widgetKey.enabled) {
+      setPreviewSession(null);
+      setPreviewError(widgetKey ? "Enable the widget key to preview it." : null);
+      return;
+    }
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    let active = true;
+    setPreviewError(null);
+    (async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/keys/widget/${widgetKey.id}/preview-session`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!active) return;
+        if (!res.ok) {
+          let detail = "Could not start the preview session.";
+          try {
+            const body = await res.json();
+            if (typeof body?.detail === "string") detail = body.detail;
+          } catch {
+            // keep the generic message
+          }
+          setPreviewSession(null);
+          setPreviewError(detail);
+          return;
+        }
+        const data = await res.json();
+        setPreviewSession(
+          JSON.stringify({
+            session_token: data.session_token,
+            expires_in: data.expires_in,
+            tenant_id: data.tenant_id,
+            conversation_id: data.conversation_id,
+          })
+        );
+      } catch {
+        if (active) {
+          setPreviewSession(null);
+          setPreviewError("Could not reach the server to start the preview.");
+        }
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [widgetKey?.id, widgetKey?.enabled, widgetKey?.public_key, previewReloadKey]);
 
   // Fetch initial data: Config, Widget Key, Databases
   useEffect(() => {
@@ -720,6 +774,11 @@ export function ChatbotWidgetPage() {
   // Sandbox HTML for the Real /widget.js Live Preview
   const sandboxSrcDoc = useMemo(() => {
     const pubKey = widgetKey ? widgetKey.public_key : "";
+    const escapeAttr = (value: string) =>
+      value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const widgetScript = previewSession
+      ? `<script src="${API_BASE_URL}/widget.js" data-key="${escapeAttr(pubKey)}" data-api="${API_BASE_URL}" data-preview-session="${escapeAttr(previewSession)}" async></script>`
+      : "";
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -790,10 +849,10 @@ export function ChatbotWidgetPage() {
   </div>
 
   <!-- Real Standalone Chatbot Script -->
-  <script src="${API_BASE_URL}/widget.js" data-key="${pubKey}" data-api="${API_BASE_URL}" async></script>
+  ${widgetScript}
 </body>
 </html>`;
-  }, [widgetKey, previewReloadKey]);
+  }, [widgetKey, previewSession]);
 
   return (
     <div className="premium-page premium-chatbot-page space-y-6 max-w-7xl mx-auto pb-12">
@@ -1575,12 +1634,17 @@ export function ChatbotWidgetPage() {
                   srcDoc={sandboxSrcDoc}
                   title="DataSpeakAI Standalone Chatbot Widget Preview"
                   className="w-full h-full border-none"
-                  // allow-same-origin is required here: without it the srcdoc frame has an
-                  // opaque origin, widget.js sends "Origin: null", and POST /api/widget/session
-                  // rejects it (origin must be on the key's allowlist). The frame only loads our
-                  // own template and widget.js, never tenant- or visitor-supplied HTML.
-                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+                  // No allow-same-origin: combined with allow-scripts it would let the frame
+                  // escape its sandbox. The frame therefore has an opaque origin ("Origin: null"),
+                  // so it uses a dashboard-minted preview session instead of the public
+                  // origin-checked /api/widget/session handshake.
+                  sandbox="allow-scripts allow-forms allow-popups"
                 />
+                {previewError && (
+                  <div className="absolute inset-x-4 top-4 rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground shadow-sm">
+                    Preview unavailable: {previewError}
+                  </div>
+                )}
               </div>
             </CardContent>
           </Card>

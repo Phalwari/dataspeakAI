@@ -72,6 +72,32 @@ def is_origin_allowed(origin: Optional[str], allowed_origins: Optional[List[str]
 
     return False
 
+# Origin carried by the dashboard's sandboxed widget preview. A srcdoc iframe without
+# allow-same-origin has an opaque origin, so its requests send "Origin: null".
+PREVIEW_ORIGIN = "null"
+PREVIEW_SESSION_MINUTES = 30
+
+def is_session_origin_allowed(
+    origin: Optional[str],
+    claims: Optional[Dict[str, Any]],
+    allowed_origins: Optional[List[str]],
+) -> bool:
+    """Origin check for requests that already carry a verified widget session token.
+
+    A preview token is minted only by the authenticated dashboard (POST
+    /api/keys/widget/{id}/preview-session) and is bound to the opaque "null" origin,
+    so its holder is accepted from that origin without "null" ever being added to a
+    key's allowlist. Every other token must still match the key's allowed_origins.
+    """
+    if (
+        claims
+        and claims.get("preview") is True
+        and normalize_origin(origin) == PREVIEW_ORIGIN
+        and normalize_origin(claims.get("origin")) == PREVIEW_ORIGIN
+    ):
+        return True
+    return is_origin_allowed(origin, allowed_origins)
+
 def create_widget_session_token(
     tenant_id: int,
     public_key: str,
@@ -80,7 +106,8 @@ def create_widget_session_token(
     widget_key_id: Optional[int] = None,
     visitor_id: Optional[str] = None,
     allow_sql: bool = False,
-    expires_minutes: int = 60
+    expires_minutes: int = 60,
+    preview: bool = False
 ) -> str:
     now = datetime.now(timezone.utc)
     exp = now + timedelta(minutes=expires_minutes)
@@ -97,6 +124,8 @@ def create_widget_session_token(
         "exp": int(exp.timestamp()),
         "jti": secrets.token_hex(16)
     }
+    if preview:
+        payload["preview"] = True
     return jwt.encode(payload, get_widget_hmac_secret(), algorithm="HS256")
 
 def verify_widget_session_token(token: str, expected_origin: Optional[str] = None) -> Dict[str, Any]:

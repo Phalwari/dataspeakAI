@@ -18,6 +18,7 @@ from dependencies import assert_query_quota_available, assert_tenant_active
 from services.widget_session_service import (
     extract_request_origin,
     is_origin_allowed,
+    is_session_origin_allowed,
     create_widget_session_token,
     verify_widget_session_token,
     create_widget_continuity_token,
@@ -315,15 +316,20 @@ def get_widget_config(
     Guaranteed to never expose internal IDs, secrets, or database connection strings.
     """
     public_key = key
-    if not public_key and request:
+    token_claims: Optional[Dict[str, Any]] = None
+    if request:
         auth_hdr = request.headers.get("authorization")
         if auth_hdr and auth_hdr.startswith("Bearer "):
             token = auth_hdr.split(" ", 1)[1]
             try:
-                claims = verify_widget_session_token(token)
-                public_key = claims.get("public_key")
+                token_claims = verify_widget_session_token(token)
             except Exception:
-                pass
+                token_claims = None
+    if token_claims and public_key and token_claims.get("public_key") != public_key:
+        # A token for another key never vouches for this request's origin.
+        token_claims = None
+    if not public_key and token_claims:
+        public_key = token_claims.get("public_key")
 
     if not public_key:
         raise HTTPException(
@@ -348,7 +354,7 @@ def get_widget_config(
 
     if request:
         origin = extract_request_origin(request)
-        if origin and not is_origin_allowed(origin, widget_key.allowed_origins):
+        if origin and not is_session_origin_allowed(origin, token_claims, widget_key.allowed_origins):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Origin not permitted for this widget key"
@@ -442,7 +448,7 @@ def process_widget_chat(
             detail="Widget key is disabled or revoked"
         )
 
-    if not is_origin_allowed(origin, widget_key.allowed_origins):
+    if not is_session_origin_allowed(origin, claims, widget_key.allowed_origins):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Origin is not in allowed origins for this widget key"

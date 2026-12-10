@@ -47,6 +47,7 @@ To maintain seamless multi-developer and AI agent collaboration:
   - Tables are counted from the catalog with fallbacks, and documents by `Completed` status.
   - Internal ids ("Tenant #21") are removed from the prompt and scrubbed from output.
   - Categories are validated; system health is filed under Performance.
+  - MongoDB/Firebase connections without catalogued collections report no table count, instead of "0 introspected tables", and are no longer flagged as unprofiled.
 - **DB Insights (M1–M3)** (`services/db_pipeline_service.py`, `services/insights/*`, `BusinessInsightsPage.tsx`, `insightsDashboard.ts`):
   - The summary prompt states the exact JSON shape, and the parser coerces common variants. The failure reason appears next to "AI unavailable".
   - Several filters can be active at once, with an "Applying filters…" overlay. KPI labels reflect the filters, and drill-downs carry them.
@@ -87,7 +88,7 @@ To maintain seamless multi-developer and AI agent collaboration:
   - optional Knowledge Gap dismissal
 
   It is idempotent and runs as a dry run unless `--apply` is passed.
-- **Not changed (M9)**: the widget preview iframe keeps `allow-same-origin`. Without it the frame sends `Origin: null`, which the widget session origin check rejects. Changing that is a separate security decision.
+- **Widget preview sandbox (M9)**: `ChatbotWidgetPage.tsx` drops `allow-same-origin` from the live-preview iframe, so the frame no longer escapes its sandbox. The frame now has an opaque origin, so the dashboard mints a 30-minute preview session through the new authenticated `POST /api/keys/widget/{id}/preview-session` (key managers of the owning tenant only) and passes it to `widget.js` as `data-preview-session`. Tokens carry `preview: true` and are bound to the `null` origin. `is_session_origin_allowed()` (`widget_session_service.py`) accepts them only from that origin, in widget chat, widget config and voice. The public `/api/widget/session` handshake still rejects `Origin: null`, and visitor tokens never get the exemption. Covered by `tests/test_qa_2026_12_10_widget_preview.py`.
 
 ### Changed — CSV Analytics redesign (2026-12-10)
 - **CSV Analytics page and dashboard (`CsvAnalyticsPage.tsx`, `components/templates/ECommerceTemplate.tsx`, new `pages/dashboard/csvAnalytics.ts`)**: Rebuilt on the app's theme tokens (it used its own purple/teal palette). New landing with dataset search, rows/columns/size per file and an upload panel that explains the output; an honest analysis screen with elapsed time and Cancel (it used to show only a spinner for up to three minutes). Dashboard now shows the dataset context, compact filters (+N more, clear), KPI cards with units, AI insights by severity, a predictive-model card (score, holdout, MAE, top drivers, models compared, a warning when a near-perfect score suggests target leakage), two-column charts with download buttons, humanised axes and validated light/dark palettes, a diverging correlation heatmap, a cleaner data preview and a column profile.

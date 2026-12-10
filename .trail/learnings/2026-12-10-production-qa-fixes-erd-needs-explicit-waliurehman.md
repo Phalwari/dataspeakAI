@@ -27,7 +27,7 @@ touches:
 
 ## Tried and ruled out
 - Routing ERD URLs through DatabaseConnectionFactory.get_connection_url: it does a DNS lookup (unreachable host becomes 400, not 502) and passes bare postgresql:// strings through unchanged.
-- Dropping allow-same-origin from the widget preview iframe: the frame then sends Origin "null", which the widget session origin check rejects with 403. It needs a decision on accepting a null origin first.
+- Letting the public /api/widget/session handshake accept Origin "null", or adding "null" to a key allowlist, so the sandboxed preview can sign in: any page can send a null origin (sandboxed iframes, data: URLs), so this would bypass every allowlist. M9 was fixed the other way (2026-12-10): the preview iframe has no allow-same-origin and gets a session from the authenticated POST /api/keys/widget/{id}/preview-session. That token has preview: true and is bound to origin "null", and is_session_origin_allowed() (widget_session_service.py) accepts it only from that origin. Any new route that re-checks the origin of a session token must use that helper, or the preview breaks.
 
 ## Watch out
 - Postgres has no ROUND(double precision, int). Seeded or glossary SQL must use ROUND(CAST(x AS NUMERIC), n).
