@@ -771,6 +771,285 @@ def test_platform_overview_7_cards_and_support_tenants_access(isolated_app, isol
     assert by_id[t_suspended.id]["billing_attention_30d"] is False
 
 
+def test_platform_team_crud_guards_and_audit(isolated_app, isolated_db, monkeypatch):
+    import auth
+
+    sent_emails = []
+    monkeypatch.setattr(
+        "services.email_service.send_email",
+        lambda **kwargs: sent_emails.append(kwargs) or True,
+    )
+
+    # Deactivate any startup-seeded superadmins so `superadmin` is genuinely the sole active superadmin
+    seeded_superadmins = (
+        isolated_db.query(models.User)
+        .filter(models.User.platform_role == "superadmin")
+        .all()
+    )
+    for sa in seeded_superadmins:
+        sa.is_active = False
+    isolated_db.commit()
+
+    # Seed one customer tenant + customer admin, one superadmin, and one support user
+    t1 = models.Tenant(name="Team Test Tenant", plan="Starter", status="active")
+    isolated_db.add(t1)
+    isolated_db.flush()
+
+    superadmin = models.User(
+        email="team-sa@dataspeak.ai",
+        hashed_password=auth.get_password_hash("InitialPass123!"),
+        full_name="Lead Superadmin",
+        role="Platform Superadmin",
+        is_platform_admin=True,
+        platform_role="superadmin",
+        is_active=True,
+        is_verified=True,
+        tenant_id=None,
+    )
+    support = models.User(
+        email="team-sup@dataspeak.ai",
+        hashed_password=auth.get_password_hash("InitialPass123!"),
+        full_name="Existing Support",
+        role="Platform Support",
+        is_platform_admin=False,
+        platform_role="support",
+        is_active=True,
+        is_verified=True,
+        tenant_id=None,
+    )
+    customer = models.User(
+        email="cust-user@acme.com",
+        hashed_password=auth.get_password_hash("InitialPass123!"),
+        full_name="Customer User",
+        role="Admin",
+        is_platform_admin=False,
+        platform_role=None,
+        is_active=True,
+        is_verified=True,
+        tenant_id=t1.id,
+    )
+    isolated_db.add_all([superadmin, support, customer])
+    isolated_db.commit()
+    isolated_db.refresh(superadmin)
+    isolated_db.refresh(support)
+    isolated_db.refresh(customer)
+
+    def _headers(u):
+        tok = auth.create_access_token({"sub": u.email, "tv": u.token_version, "tenant_id": u.tenant_id})
+        return {"Authorization": f"Bearer {tok}"}
+
+    sa_hdrs = _headers(superadmin)
+    sup_hdrs = _headers(support)
+    cust_hdrs = _headers(customer)
+
+    # Support can GET /api/admin/team (200) — customer is excluded
+    list_resp = isolated_app.get("/api/admin/team", headers=sup_hdrs)
+    assert list_resp.status_code == 200, list_resp.text
+    emails = {m["email"] for m in list_resp.json()}
+    assert {"team-sa@dataspeak.ai", "team-sup@dataspeak.ai"}.issubset(emails)
+    assert "cust-user@acme.com" not in emails
+
+    # Customer gets 403 on GET /api/admin/team
+    assert isolated_app.get("/api/admin/team", headers=cust_hdrs).status_code == 403
+
+    # Support gets 403 on all /api/admin/team write routes
+    assert isolated_app.post(
+        "/api/admin/team",
+        headers=sup_hdrs,
+        json={"email": "blocked@dataspeak.ai", "full_name": "Blocked", "platform_role": "support", "reason": "Try create"},
+    ).status_code == 403
+    assert isolated_app.patch(
+        f"/api/admin/team/{support.id}",
+        headers=sup_hdrs,
+        json={"full_name": "Nope", "reason": "Try patch"},
+    ).status_code == 403
+    assert isolated_app.post(
+        f"/api/admin/team/{support.id}/reset-password",
+        headers=sup_hdrs,
+        json={"reason": "Try reset"},
+    ).status_code == 403
+
+    # Superadmin creates a new Support member (201)
+    create_resp = isolated_app.post(
+        "/api/admin/team",
+        headers=sa_hdrs,
+        json={
+            "email": "new-support@dataspeak.ai",
+            "full_name": "New Support Agent",
+            "platform_role": "support",
+            "reason": "Onboard L2 support engineer",
+        },
+    )
+    assert create_resp.status_code == 201, create_resp.text
+    created_payload = create_resp.json()
+    new_member = created_payload["member"]
+    temp_pw = created_payload["temporary_password"]
+    assert temp_pw and len(temp_pw) >= 8
+    assert new_member["email"] == "new-support@dataspeak.ai"
+    assert new_member["platform_role"] == "support"
+    assert new_member["is_active"] is True
+
+    created_user = isolated_db.query(models.User).filter(models.User.id == new_member["id"]).first()
+    assert created_user is not None
+    assert created_user.tenant_id is None
+    assert created_user.is_platform_admin is False
+    assert created_user.is_verified is True
+    assert auth.verify_password(temp_pw, created_user.hashed_password)
+
+    assert len(sent_emails) == 1
+    assert sent_emails[0]["to"] == "new-support@dataspeak.ai"
+    assert temp_pw not in sent_emails[0]["text_body"]
+    if sent_emails[0].get("html_body"):
+        assert temp_pw not in sent_emails[0]["html_body"]
+
+    create_audit = (
+        isolated_db.query(models.PlatformAuditLog)
+        .filter(
+            models.PlatformAuditLog.action == "team.member_created",
+            models.PlatformAuditLog.target_resource == f"user:{created_user.id}",
+        )
+        .first()
+    )
+    assert create_audit is not None
+    assert create_audit.target_tenant_id is None
+
+    # Duplicate email returns 400
+    dup_resp = isolated_app.post(
+        "/api/admin/team",
+        headers=sa_hdrs,
+        json={
+            "email": "new-support@dataspeak.ai",
+            "full_name": "Duplicate",
+            "platform_role": "support",
+            "reason": "Duplicate email check",
+        },
+    )
+    assert dup_resp.status_code == 400
+
+    # Mutating a customer user ID returns 404
+    assert isolated_app.patch(
+        f"/api/admin/team/{customer.id}",
+        headers=sa_hdrs,
+        json={"platform_role": "support", "reason": "Cross boundary test"},
+    ).status_code == 404
+    assert isolated_app.post(
+        f"/api/admin/team/{customer.id}/reset-password",
+        headers=sa_hdrs,
+        json={"reason": "Cross boundary reset test"},
+    ).status_code == 404
+
+    # Self-deactivation returns 400
+    assert isolated_app.patch(
+        f"/api/admin/team/{superadmin.id}",
+        headers=sa_hdrs,
+        json={"is_active": False, "reason": "Self deactivate"},
+    ).status_code == 400
+
+    # Demoting the last active superadmin returns 400
+    assert isolated_app.patch(
+        f"/api/admin/team/{superadmin.id}",
+        headers=sa_hdrs,
+        json={"platform_role": "support", "reason": "Demote last superadmin"},
+    ).status_code == 400
+
+    # Promote Support -> Superadmin: bumps token_version (old JWT -> 401) and sets is_platform_admin=True
+    old_sup_hdrs = _headers(support)
+    old_tv = support.token_version
+    promo_resp = isolated_app.patch(
+        f"/api/admin/team/{support.id}",
+        headers=sa_hdrs,
+        json={"platform_role": "superadmin", "reason": "Promote support to superadmin"},
+    )
+    assert promo_resp.status_code == 200, promo_resp.text
+    assert promo_resp.json()["platform_role"] == "superadmin"
+
+    isolated_db.expire_all()
+    promoted = isolated_db.query(models.User).filter(models.User.id == support.id).first()
+    assert promoted.is_platform_admin is True
+    assert promoted.token_version == old_tv + 1
+    assert isolated_app.get("/api/admin/team", headers=old_sup_hdrs).status_code == 401
+
+    role_audit = (
+        isolated_db.query(models.PlatformAuditLog)
+        .filter(
+            models.PlatformAuditLog.action == "team.role_updated",
+            models.PlatformAuditLog.target_resource == f"user:{support.id}",
+        )
+        .first()
+    )
+    assert role_audit is not None
+
+    # Deactivate and reactivate the second superadmin (now allowed because lead superadmin remains active)
+    deact_resp = isolated_app.patch(
+        f"/api/admin/team/{support.id}",
+        headers=sa_hdrs,
+        json={"is_active": False, "reason": "Temporary leave"},
+    )
+    assert deact_resp.status_code == 200, deact_resp.text
+    assert deact_resp.json()["is_active"] is False
+    assert (
+        isolated_db.query(models.PlatformAuditLog)
+        .filter(
+            models.PlatformAuditLog.action == "team.deactivated",
+            models.PlatformAuditLog.target_resource == f"user:{support.id}",
+        )
+        .first()
+    ) is not None
+
+    # Now lead superadmin is again the last active superadmin -> cannot deactivate or demote
+    assert isolated_app.patch(
+        f"/api/admin/team/{superadmin.id}",
+        headers=sa_hdrs,
+        json={"platform_role": "support", "reason": "Still last active superadmin"},
+    ).status_code == 400
+
+    react_resp = isolated_app.patch(
+        f"/api/admin/team/{support.id}",
+        headers=sa_hdrs,
+        json={"is_active": True, "reason": "Return from leave"},
+    )
+    assert react_resp.status_code == 200, react_resp.text
+    assert react_resp.json()["is_active"] is True
+    assert (
+        isolated_db.query(models.PlatformAuditLog)
+        .filter(
+            models.PlatformAuditLog.action == "team.reactivated",
+            models.PlatformAuditLog.target_resource == f"user:{support.id}",
+        )
+        .first()
+    ) is not None
+
+    # Reset password returns new temporary_password, bumps token_version, and logs team.password_reset
+    isolated_db.expire_all()
+    pre_reset_tv = isolated_db.query(models.User).filter(models.User.id == created_user.id).first().token_version
+    new_sup_hdrs = _headers(created_user)
+    reset_resp = isolated_app.post(
+        f"/api/admin/team/{created_user.id}/reset-password",
+        headers=sa_hdrs,
+        json={"reason": "Lost credentials"},
+    )
+    assert reset_resp.status_code == 200, reset_resp.text
+    new_temp_pw = reset_resp.json()["temporary_password"]
+    assert new_temp_pw and new_temp_pw != temp_pw
+
+    isolated_db.expire_all()
+    reset_user = isolated_db.query(models.User).filter(models.User.id == created_user.id).first()
+    assert reset_user.token_version == pre_reset_tv + 1
+    assert auth.verify_password(new_temp_pw, reset_user.hashed_password)
+    assert isolated_app.get("/api/admin/team", headers=new_sup_hdrs).status_code == 401
+
+    reset_audit = (
+        isolated_db.query(models.PlatformAuditLog)
+        .filter(
+            models.PlatformAuditLog.action == "team.password_reset",
+            models.PlatformAuditLog.target_resource == f"user:{created_user.id}",
+        )
+        .first()
+    )
+    assert reset_audit is not None
+
+
+
 
 
 

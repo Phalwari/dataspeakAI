@@ -12,7 +12,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 import models
@@ -396,3 +396,35 @@ def platform_overview(db: Session, now: Optional[datetime] = None) -> Dict[str, 
             "cancelled": cancelled_count,
         },
     }
+
+
+def _platform_staff_filter():
+    return or_(
+        models.User.platform_role.in_(("superadmin", "support")),
+        and_(models.User.platform_role.is_(None), models.User.is_platform_admin.is_(True)),
+    )
+
+
+def count_active_superadmins(db: Session) -> int:
+    """Return the number of active platform superadmin accounts."""
+    return (
+        db.query(models.User)
+        .filter(
+            models.User.is_active.isnot(False),
+            or_(
+                models.User.platform_role == "superadmin",
+                and_(models.User.platform_role.is_(None), models.User.is_platform_admin.is_(True)),
+            ),
+        )
+        .count()
+    )
+
+
+def list_platform_team(db: Session) -> List[models.User]:
+    """List all platform staff accounts (superadmin and support, active or deactivated)."""
+    return (
+        db.query(models.User)
+        .filter(_platform_staff_filter())
+        .order_by(models.User.created_at.asc(), models.User.id.asc())
+        .all()
+    )
