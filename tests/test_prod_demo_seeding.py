@@ -197,7 +197,14 @@ def test_seed_enterprise_tenants_prod_cloud_end_to_end(monkeypatch, tmp_path: Pa
     assert {c.db_type for c in conns} == {"postgresql", "mysql", "mongodb", "sqlite"}
     schemas = {s.schema_name for s in db.query(models.DatabaseSchema).all()}
     assert {"public", "northstar_ops"}.issubset(schemas)
-    assert any(s.endswith("shopify_t2_1.db") for s in schemas)
+    # SQLite catalogs live under "main" (erd_service.default_schema_for), the same name the
+    # ERD and SQL schema lookups read; they used to be stored under the file path and missed.
+    shopify_conn = next(c for c in conns if c.db_type == "sqlite" and (c.database or "").endswith("shopify_t2_1.db"))
+    shopify_schemas = {
+        s.schema_name
+        for s in db.query(models.DatabaseSchema).filter(models.DatabaseSchema.connection_id == shopify_conn.id)
+    }
+    assert shopify_schemas == {"main"}
 
     widgets = db.query(models.WidgetKey).all()
     assert len(widgets) == 3
