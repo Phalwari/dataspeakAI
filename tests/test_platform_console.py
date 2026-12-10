@@ -614,5 +614,163 @@ def test_seed_superadmin_detaches_and_cleans_legacy_tenant(isolated_db_engine, m
         assert db.query(models.Tenant).filter_by(name="DataSpeak Enterprise").first() is not None
 
 
+def _assert_no_forbidden_keys(payload):
+    forbidden = {"messages", "sql", "query_text", "content", "api_key", "password", "secret"}
+    if isinstance(payload, dict):
+        for k, v in payload.items():
+            assert k not in forbidden, f"Forbidden key {k!r} found in admin payload"
+            _assert_no_forbidden_keys(v)
+    elif isinstance(payload, list):
+        for item in payload:
+            _assert_no_forbidden_keys(item)
+
+
+def test_platform_overview_7_cards_and_support_tenants_access(isolated_app, isolated_db):
+    from datetime import datetime, timedelta, timezone
+    import auth
+
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    # Seed 4 tenants
+    t_paid = models.Tenant(name="Paid Corp", plan="Pro", status="active", created_at=now)
+    t_trial_active = models.Tenant(name="Trial Active", plan="Starter", status="active", created_at=now)
+    t_trial_expired = models.Tenant(name="Trial Expired", plan="Starter", status="active", created_at=now)
+    t_suspended = models.Tenant(name="Suspended Corp", plan="Starter", status="suspended", created_at=now)
+    isolated_db.add_all([t_paid, t_trial_active, t_trial_expired, t_suspended])
+    isolated_db.flush()
+
+    # Subscriptions
+    isolated_db.add_all([
+        models.Subscription(
+            tenant_id=t_paid.id,
+            plan_tier="pro",
+            status="active",
+            cancel_at_period_end=False,
+            current_period_end=now + timedelta(days=60),
+        ),
+        models.Subscription(
+            tenant_id=t_trial_active.id,
+            plan_tier="starter",
+            status="trialing",
+            cancel_at_period_end=False,
+            current_period_end=now + timedelta(days=10),
+        ),
+        models.Subscription(
+            tenant_id=t_trial_expired.id,
+            plan_tier="starter",
+            status="trialing",
+            cancel_at_period_end=False,
+            current_period_end=now - timedelta(days=2),
+        ),
+        models.Subscription(
+            tenant_id=t_suspended.id,
+            plan_tier="starter",
+            status="canceled",
+            cancel_at_period_end=False,
+            current_period_end=now - timedelta(days=5),
+        ),
+    ])
+
+    # Tenant 1 capabilities: 1 DB, 1 enabled WidgetKey, 1 enabled VoiceConfig, 1 active ConnectorInstallation w/ failed latest sync
+    db_conn = models.DatabaseConnection(tenant_id=t_paid.id, name="Primary PG", db_type="postgresql", status="connected")
+    wk = models.WidgetKey(tenant_id=t_paid.id, public_key="pk_live_overview_test_1", name="Main Widget", enabled=True)
+    isolated_db.add_all([db_conn, wk])
+    isolated_db.flush()
+
+    vc = models.VoiceConfig(tenant_id=t_paid.id, widget_key_id=wk.id, enabled=True)
+    conn_inst = models.ConnectorInstallation(
+        tenant_id=t_paid.id,
+        provider="shopify",
+        external_account_id="paid-shop.myshopify.com",
+        status="active",
+    )
+    isolated_db.add_all([vc, conn_inst])
+    isolated_db.flush()
+
+    isolated_db.add(
+        models.ConnectorSyncRun(
+            installation_id=conn_inst.id,
+            tenant_id=t_paid.id,
+            sync_type="incremental",
+            status="failed",
+            records_synced=0,
+        )
+    )
+
+    # Tenant 1 quota override at >=90% usage (9 / 10 queries this month)
+    isolated_db.add(
+        models.TenantQuotaOverride(
+            tenant_id=t_paid.id,
+            monthly_query_limit=10,
+            reason="Test near-quota limit",
+        )
+    )
+    for _ in range(9):
+        isolated_db.add(models.QueryLog(tenant_id=t_paid.id, created_at=now))
+
+    # Support user (tenant_id=None, is_platform_admin=False)
+    support = models.User(
+        email="support-overview@dataspeak.ai",
+        hashed_password="hashed_pw",
+        full_name="Platform Support",
+        role="Platform Support",
+        is_platform_admin=False,
+        platform_role="support",
+        is_active=True,
+        is_verified=True,
+        tenant_id=None,
+    )
+    isolated_db.add(support)
+    isolated_db.commit()
+    isolated_db.refresh(support)
+
+    tok = auth.create_access_token({"sub": support.email, "tv": support.token_version, "tenant_id": support.tenant_id})
+    sup_hdrs = {"Authorization": f"Bearer {tok}"}
+
+    overview_resp = isolated_app.get("/api/admin/overview", headers=sup_hdrs)
+    assert overview_resp.status_code == 200, overview_resp.text
+    overview = overview_resp.json()
+
+    assert overview["tenants"] == {"total": 4, "active": 1, "trialing": 2, "suspended": 1}
+    assert overview["capabilities"] == {
+        "total_enabled": 4,
+        "databases": 1,
+        "widgets": 1,
+        "voice_configs": 1,
+        "connectors": 1,
+    }
+    assert overview["new_this_month"]["count"] == 4
+    assert overview["billing_attention_30d"]["count"] == 2
+    assert overview["near_quota_limit"]["count"] == 1
+    assert overview["operational_alerts"]["failed_connector_syncs"] == 1
+    assert overview["suspended_or_cancelled"] == {"total": 1, "suspended": 1, "cancelled": 1}
+    _assert_no_forbidden_keys(overview)
+
+    tenants_resp = isolated_app.get("/api/admin/tenants", headers=sup_hdrs)
+    assert tenants_resp.status_code == 200, tenants_resp.text
+    tenants_list = tenants_resp.json()
+    assert len(tenants_list) == 4
+    _assert_no_forbidden_keys(tenants_list)
+
+    by_id = {t["id"]: t for t in tenants_list}
+    assert by_id[t_paid.id]["subscription_status"] == "active"
+    assert by_id[t_paid.id]["cancel_at_period_end"] is False
+    assert by_id[t_paid.id]["current_period_end"] is not None
+    assert by_id[t_paid.id]["widgets_count"] == 1
+    assert by_id[t_paid.id]["voice_enabled"] is True
+    assert by_id[t_paid.id]["connectors_count"] == 1
+    assert by_id[t_paid.id]["billing_attention_30d"] is False
+
+    assert by_id[t_trial_active.id]["subscription_status"] == "trialing"
+    assert by_id[t_trial_active.id]["billing_attention_30d"] is True
+
+    assert by_id[t_trial_expired.id]["subscription_status"] == "trialing"
+    assert by_id[t_trial_expired.id]["billing_attention_30d"] is True
+
+    assert by_id[t_suspended.id]["subscription_status"] == "canceled"
+    assert by_id[t_suspended.id]["billing_attention_30d"] is False
+
+
+
 
 

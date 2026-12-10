@@ -1047,6 +1047,14 @@ class AdminTenantItem(BaseModel):
     period_tokens: int = 0
     period_cost_usd: float = 0.0
     quota_source: str = "default"
+    # Platform Console Task 4 (additive): subscription & capability enrichment
+    subscription_status: Optional[str] = None
+    cancel_at_period_end: bool = False
+    current_period_end: Optional[datetime] = None
+    widgets_count: int = 0
+    voice_enabled: bool = False
+    connectors_count: int = 0
+    billing_attention_30d: bool = False
 
 
 # ==========================================

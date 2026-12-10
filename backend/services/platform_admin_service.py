@@ -25,6 +25,12 @@ def _utc_now_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+def _as_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 def _month_start(now: datetime) -> datetime:
     return now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
 
@@ -230,3 +236,163 @@ def record_audit(
     )
     db.add(entry)
     return entry
+
+
+def latest_subscriptions_by_tenant(db: Session) -> Dict[int, models.Subscription]:
+    """Return the latest Subscription row per tenant_id in one query (no N+1)."""
+    latest: Dict[int, models.Subscription] = {}
+    rows = (
+        db.query(models.Subscription)
+        .order_by(models.Subscription.id.desc())
+        .all()
+    )
+    for sub in rows:
+        if sub.tenant_id not in latest:
+            latest[int(sub.tenant_id)] = sub
+    return latest
+
+
+def capability_counts_by_tenant(db: Session) -> Dict[str, Dict[int, int]]:
+    """Grouped counts of enabled widgets, voice configs, and active connectors per tenant."""
+    return {
+        "widgets": _grouped_count(db, models.WidgetKey.tenant_id, models.WidgetKey.enabled.is_(True)),
+        "voice_configs": _grouped_count(db, models.VoiceConfig.tenant_id, models.VoiceConfig.enabled.is_(True)),
+        "connectors": _grouped_count(
+            db,
+            models.ConnectorInstallation.tenant_id,
+            models.ConnectorInstallation.status == "active",
+        ),
+    }
+
+
+def failed_connector_syncs_count(db: Session) -> int:
+    """Count active ConnectorInstallations whose latest ConnectorSyncRun has status == 'failed'."""
+    active_ids = [
+        int(row[0])
+        for row in db.query(models.ConnectorInstallation.id)
+        .filter(models.ConnectorInstallation.status == "active")
+        .all()
+    ]
+    if not active_ids:
+        return 0
+    latest_status: Dict[int, str] = {}
+    runs = (
+        db.query(models.ConnectorSyncRun.installation_id, models.ConnectorSyncRun.status)
+        .filter(models.ConnectorSyncRun.installation_id.in_(active_ids))
+        .order_by(models.ConnectorSyncRun.started_at.desc(), models.ConnectorSyncRun.id.desc())
+        .all()
+    )
+    for inst_id, run_status in runs:
+        latest_status.setdefault(int(inst_id), run_status)
+    return sum(1 for st in latest_status.values() if st == "failed")
+
+
+def is_billing_attention_30d(
+    tenant_status: str,
+    sub: Optional[models.Subscription],
+    now: datetime,
+) -> bool:
+    """True for active tenants whose subscription is past_due, cancelling, or ending/trialing within 30d."""
+    if tenant_status != "active" or sub is None:
+        return False
+    if sub.status == "past_due" or bool(sub.cancel_at_period_end):
+        return True
+    if sub.current_period_end is None:
+        return False
+    now_utc = _as_utc(now)
+    period_end_utc = _as_utc(sub.current_period_end)
+    horizon_utc = now_utc + timedelta(days=30)
+    if sub.status == "trialing":
+        return period_end_utc <= horizon_utc
+    return now_utc <= period_end_utc <= horizon_utc
+
+
+def platform_overview(db: Session, now: Optional[datetime] = None) -> Dict[str, Any]:
+    """Return the 7-card platform console overview aggregates (privacy-safe counts only)."""
+    from services.llm_metrics import llm_metrics
+
+    ref_now = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    month_start_utc = _as_utc(_month_start(ref_now.replace(tzinfo=None)))
+
+    tenants = db.query(models.Tenant).all()
+    tenant_ids = [t.id for t in tenants]
+    subs_by_tenant = latest_subscriptions_by_tenant(db)
+    counts = tenant_resource_counts(db)
+    caps = capability_counts_by_tenant(db)
+    period_usage = period_usage_by_tenant(db, tenant_ids) if tenant_ids else {}
+
+    active_count = 0
+    trialing_count = 0
+    suspended_count = 0
+    new_this_month_count = 0
+    billing_attention_count = 0
+    near_quota_count = 0
+    cancelled_count = 0
+    suspended_or_cancelled_count = 0
+
+    for t in tenants:
+        t_status = getattr(t, "status", None) or "active"
+        sub = subs_by_tenant.get(t.id)
+
+        if t_status == "suspended":
+            suspended_count += 1
+        elif sub is not None and sub.status == "trialing":
+            trialing_count += 1
+        elif t_status == "active":
+            active_count += 1
+
+        if t.created_at is not None and _as_utc(t.created_at) >= month_start_utc:
+            new_this_month_count += 1
+
+        if is_billing_attention_30d(t_status, sub, ref_now):
+            billing_attention_count += 1
+
+        limits = effective_limits(db, t.id)
+        usage = period_usage.get(t.id, {"tokens": 0, "billable_units": 0, "cost_usd": 0.0})
+        period_queries = counts["period_queries"].get(t.id, 0)
+        if usage_percent(limits, period_queries, usage["billable_units"]) >= 90:
+            near_quota_count += 1
+
+        is_cancelled = sub is not None and sub.status in ("canceled", "cancelled")
+        if is_cancelled:
+            cancelled_count += 1
+        if t_status == "suspended" or is_cancelled:
+            suspended_or_cancelled_count += 1
+
+    databases_total = sum(counts["databases"].values())
+    widgets_total = sum(caps["widgets"].values())
+    voice_total = sum(caps["voice_configs"].values())
+    connectors_total = sum(caps["connectors"].values())
+
+    metrics_summary = llm_metrics.get_summary()
+    keys_in_cooldown = int((metrics_summary.get("keys") or {}).get("in_cooldown") or 0)
+    failed_syncs = failed_connector_syncs_count(db)
+
+    return {
+        "tenants": {
+            "total": len(tenants),
+            "active": active_count,
+            "trialing": trialing_count,
+            "suspended": suspended_count,
+        },
+        "capabilities": {
+            "total_enabled": databases_total + widgets_total + voice_total + connectors_total,
+            "databases": databases_total,
+            "widgets": widgets_total,
+            "voice_configs": voice_total,
+            "connectors": connectors_total,
+        },
+        "new_this_month": {"count": new_this_month_count},
+        "billing_attention_30d": {"count": billing_attention_count},
+        "near_quota_limit": {"count": near_quota_count},
+        "operational_alerts": {
+            "total": keys_in_cooldown + failed_syncs,
+            "llm_keys_in_cooldown": keys_in_cooldown,
+            "failed_connector_syncs": failed_syncs,
+        },
+        "suspended_or_cancelled": {
+            "total": suspended_or_cancelled_count,
+            "suspended": suspended_count,
+            "cancelled": cancelled_count,
+        },
+    }

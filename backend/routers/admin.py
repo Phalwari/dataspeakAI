@@ -65,6 +65,18 @@ def _commit_or_500(db: Session, action: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Platform Console Overview (7-card live aggregates)
+# ---------------------------------------------------------------------------
+
+@router.get("/overview", response_model=schemas.PlatformOverviewResponse)
+def get_admin_overview(
+    current_user: models.User = Depends(require_platform_staff),
+    db: Session = Depends(get_db),
+):
+    return svc.platform_overview(db)
+
+
+# ---------------------------------------------------------------------------
 # FE-1.1-A-T01 — Tenant detail telemetry
 # ---------------------------------------------------------------------------
 
