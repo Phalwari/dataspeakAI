@@ -34,12 +34,14 @@ def upgrade() -> None:
     if "ix_users_platform_role" not in existing_indexes:
         op.create_index("ix_users_platform_role", "users", ["platform_role"], unique=False)
 
-    op.execute(
-        sa.text(
-            "UPDATE users SET platform_role = 'superadmin' "
-            "WHERE is_platform_admin = :is_true AND platform_role IS NULL"
-        ).bindparams(is_true=True)
-    )
+    user_cols = {col["name"] for col in sa.inspect(bind).get_columns("users")}
+    if "is_platform_admin" in user_cols:
+        op.execute(
+            sa.text(
+                "UPDATE users SET platform_role = 'superadmin' "
+                "WHERE is_platform_admin = :is_true AND platform_role IS NULL"
+            ).bindparams(is_true=True)
+        )
 
 
 def downgrade() -> None:

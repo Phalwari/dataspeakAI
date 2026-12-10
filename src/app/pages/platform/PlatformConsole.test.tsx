@@ -10,6 +10,8 @@ import { PlatformOverviewPage } from "./PlatformOverviewPage";
 import { PlatformTenantsPage } from "./PlatformTenantsPage";
 import { PlatformTelemetryPage } from "./PlatformTelemetryPage";
 import { PlatformAuditPage } from "./PlatformAuditPage";
+import { PlatformTeamPage } from "./PlatformTeamPage";
+import { PlatformAccountPage } from "./PlatformAccountPage";
 
 vi.mock("sonner", () => ({
   toast: {
@@ -155,7 +157,9 @@ function renderPlatformRoutes(initialPath: string) {
             <Route index element={<PlatformOverviewPage />} />
             <Route path="tenants" element={<PlatformTenantsPage />} />
             <Route path="telemetry" element={<PlatformTelemetryPage />} />
+            <Route path="team" element={<PlatformTeamPage />} />
             <Route path="audit" element={<PlatformAuditPage />} />
+            <Route path="account" element={<PlatformAccountPage />} />
           </Route>
         </Routes>
       </MemoryRouter>
@@ -583,5 +587,246 @@ describe("PlatformAuditPage", () => {
     expect(screen.getByText("Platform Team")).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "Acme Corp" })).toBeInTheDocument();
     expect(screen.getByRole("cell", { name: "Team member created" })).toBeInTheDocument();
+  });
+});
+
+const SAMPLE_TEAM = [
+  {
+    id: 1,
+    email: "admin@dataspeak.ai",
+    full_name: "Root Operator",
+    platform_role: "superadmin" as const,
+    is_active: true,
+    created_at: "2026-12-01T00:00:00Z",
+  },
+  {
+    id: 10,
+    email: "support@dataspeak.ai",
+    full_name: "Sam Support",
+    platform_role: "support" as const,
+    is_active: true,
+    created_at: "2026-12-02T00:00:00Z",
+  },
+];
+
+describe("PlatformTeamPage", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("token", "test-platform-token");
+    installResizeObserverMock();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("shows read-only team roster for Support without Add Team Member or mutation controls", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/auth/me")) {
+        return new Response(JSON.stringify(SUPPORT_ME), { status: 200 });
+      }
+      if (url.endsWith("/api/admin/team")) {
+        return new Response(JSON.stringify(SAMPLE_TEAM), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderPlatformRoutes("/platform/team");
+
+    await waitFor(() => {
+      expect(screen.getByText("support@dataspeak.ai")).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("admin@dataspeak.ai")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /add team member/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /change role/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /deactivate/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /reset password/i })).not.toBeInTheDocument();
+  });
+
+  it("allows Superadmin to add a team member, view one-time temporary password, change role, deactivate, and reset password with reason", async () => {
+    let roster = [...SAMPLE_TEAM];
+    const requests: { url: string; method: string; body: unknown }[] = [];
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      if (url.endsWith("/api/auth/me")) {
+        return new Response(JSON.stringify(SUPERADMIN_ME), { status: 200 });
+      }
+      if (url.endsWith("/api/admin/team") && method === "GET") {
+        return new Response(JSON.stringify(roster), { status: 200 });
+      }
+      if (url.endsWith("/api/admin/team") && method === "POST") {
+        requests.push({ url, method, body });
+        const created = {
+          id: 22,
+          email: body.email,
+          full_name: body.full_name,
+          platform_role: body.platform_role,
+          is_active: true,
+          created_at: "2026-12-10T08:00:00Z",
+        };
+        roster = [...roster, created];
+        return new Response(
+          JSON.stringify({
+            member: created,
+            temporary_password: "TempPass!2026",
+            email_sent: false,
+          }),
+          { status: 201 }
+        );
+      }
+      if (url.endsWith("/api/admin/team/10") && method === "PATCH") {
+        requests.push({ url, method, body });
+        roster = roster.map((m) =>
+          m.id === 10
+            ? {
+                ...m,
+                platform_role: body.platform_role ?? m.platform_role,
+                is_active: body.is_active ?? m.is_active,
+              }
+            : m
+        );
+        return new Response(JSON.stringify(roster.find((m) => m.id === 10)), { status: 200 });
+      }
+      if (url.endsWith("/api/admin/team/10/reset-password") && method === "POST") {
+        requests.push({ url, method, body });
+        return new Response(JSON.stringify({ temporary_password: "ResetPass!999" }), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderPlatformRoutes("/platform/team");
+
+    await waitFor(() => {
+      expect(screen.getByText("support@dataspeak.ai")).toBeInTheDocument();
+    });
+
+    // 1. Add Team Member
+    fireEvent.click(screen.getByRole("button", { name: /add team member/i }));
+    fireEvent.change(screen.getByLabelText(/email/i), { target: { value: "newop@dataspeak.ai" } });
+    fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: "Nina Operator" } });
+    fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: "New support hire" } });
+    fireEvent.click(screen.getByRole("button", { name: /create member/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("TempPass!2026")).toBeInTheDocument();
+    });
+    expect(requests.some((r) => r.method === "POST" && r.url.endsWith("/api/admin/team"))).toBe(true);
+
+    // 2. Change role of Sam Support (id: 10)
+    fireEvent.click(screen.getAllByRole("button", { name: /change role/i })[1]);
+    fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: "Promoted to superadmin" } });
+    fireEvent.click(screen.getByRole("button", { name: /confirm/i }));
+
+    await waitFor(() => {
+      expect(requests.some((r) => r.method === "PATCH" && r.url.endsWith("/api/admin/team/10"))).toBe(true);
+    });
+
+    // 3. Reset password of Sam Support (id: 10)
+    fireEvent.click(screen.getAllByRole("button", { name: /reset password/i })[1]);
+    fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: "Lost credentials" } });
+    fireEvent.click(screen.getByRole("button", { name: /confirm/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("ResetPass!999")).toBeInTheDocument();
+    });
+
+    // 4. Deactivate Sam Support (id: 10)
+    fireEvent.click(screen.getAllByRole("button", { name: /deactivate/i })[1]);
+    fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: "Offboarding contractor" } });
+    fireEvent.click(screen.getByRole("button", { name: /confirm/i }));
+
+    await waitFor(() => {
+      expect(
+        requests.some(
+          (r) =>
+            r.method === "PATCH" &&
+            r.url.endsWith("/api/admin/team/10") &&
+            (r.body as { is_active?: boolean }).is_active === false
+        )
+      ).toBe(true);
+    });
+  });
+});
+
+describe("PlatformAccountPage", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("token", "initial-operator-token");
+    installResizeObserverMock();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("updates profile name via PUT /api/auth/me and updates localStorage token on password change", async () => {
+    let profileCalls = 0;
+    let passwordCalls = 0;
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/api/auth/me") && method === "GET") {
+        return new Response(JSON.stringify(SUPERADMIN_ME), { status: 200 });
+      }
+      if (url.endsWith("/api/auth/me") && method === "PUT") {
+        profileCalls += 1;
+        const body = JSON.parse(String(init?.body ?? "{}"));
+        return new Response(
+          JSON.stringify({ ...SUPERADMIN_ME, full_name: body.full_name }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/auth/change-password") && method === "POST") {
+        passwordCalls += 1;
+        return new Response(
+          JSON.stringify({
+            message: "Password updated successfully",
+            access_token: "fresh-rotated-token",
+            token_type: "bearer",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderPlatformRoutes("/platform/account");
+
+    await waitFor(() => {
+      expect(screen.getByDisplayValue("Root Operator")).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByLabelText(/full name/i), {
+      target: { value: "Root Operator Updated" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save profile/i }));
+
+    await waitFor(() => {
+      expect(profileCalls).toBe(1);
+    });
+
+    fireEvent.change(screen.getByLabelText(/current password/i), {
+      target: { value: "OldPass123!" },
+    });
+    fireEvent.change(screen.getByLabelText(/^new password$/i), {
+      target: { value: "NewPass123!" },
+    });
+    fireEvent.change(screen.getByLabelText(/confirm new password/i), {
+      target: { value: "NewPass123!" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /update password/i }));
+
+    await waitFor(() => {
+      expect(passwordCalls).toBe(1);
+    });
+    expect(localStorage.getItem("token")).toBe("fresh-rotated-token");
   });
 });
