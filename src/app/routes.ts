@@ -1,4 +1,4 @@
-import { createElement } from "react";
+import { createElement, useEffect, type ComponentType } from "react";
 import { createBrowserRouter, Navigate } from "react-router";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -8,36 +8,110 @@ import { EmailVerificationPage } from "./pages/EmailVerificationPage";
 import { DashboardLayout } from "./components/DashboardLayout";
 import { PlatformLayout } from "./components/PlatformLayout";
 import { NotFoundPage, RouteErrorBoundary, RouteHydrateFallback } from "./pages/NotFoundPage";
+import {
+  getAppRootRedirect,
+  getMarketingRedirectForAppRoute,
+} from "./config/domains";
+import { canAccessPlatformConsole, getStoredUser } from "./utils/permissions";
+
+function getBrowserLocationLike() {
+  return {
+    hostname: window.location.hostname,
+    origin: window.location.origin,
+    pathname: window.location.pathname,
+    search: window.location.search,
+    hash: window.location.hash,
+  };
+}
+
+function RootRoute() {
+  const loc = typeof window !== "undefined" ? getBrowserLocationLike() : null;
+  const marketingRedirect = loc ? getMarketingRedirectForAppRoute(loc) : null;
+
+  useEffect(() => {
+    if (marketingRedirect) {
+      window.location.replace(marketingRedirect);
+    }
+  }, [marketingRedirect]);
+
+  if (marketingRedirect) return null;
+
+  if (loc) {
+    const appRootRedirect = getAppRootRedirect(
+      loc,
+      Boolean(localStorage.getItem("token")),
+      canAccessPlatformConsole(getStoredUser())
+    );
+    if (appRootRedirect) {
+      return createElement(Navigate, { to: appRootRedirect, replace: true });
+    }
+  }
+
+  return createElement(LandingPage);
+}
+
+function withAppHostGuard<P extends object>(Wrapped: ComponentType<P>): ComponentType<P> {
+  return function GuardedAppRoute(props: P) {
+    const loc = typeof window !== "undefined" ? getBrowserLocationLike() : null;
+    const redirectTarget = loc ? getMarketingRedirectForAppRoute(loc) : null;
+
+    useEffect(() => {
+      if (redirectTarget) {
+        window.location.replace(redirectTarget);
+      }
+    }, [redirectTarget]);
+
+    if (redirectTarget) return null;
+    return createElement(Wrapped, props);
+  };
+}
+
+const GuardedLoginPage = withAppHostGuard(LoginPage);
+const GuardedSignupPage = withAppHostGuard(SignupPage);
+const GuardedForgotPasswordPage = withAppHostGuard(ForgotPasswordPage);
+const GuardedEmailVerificationPage = withAppHostGuard(EmailVerificationPage);
+const GuardedDashboardLayout = withAppHostGuard(DashboardLayout);
+const GuardedPlatformLayout = withAppHostGuard(PlatformLayout);
 
 function AdminToPlatformRedirect() {
+  const loc = typeof window !== "undefined" ? getBrowserLocationLike() : null;
+  const redirectTarget = loc ? getMarketingRedirectForAppRoute(loc) : null;
+
+  useEffect(() => {
+    if (redirectTarget) {
+      window.location.replace(redirectTarget);
+    }
+  }, [redirectTarget]);
+
+  if (redirectTarget) return null;
   return createElement(Navigate, { to: "/platform", replace: true });
 }
 
 export const router = createBrowserRouter([
   {
     path: "/",
-    Component: LandingPage,
+    Component: RootRoute,
     ErrorBoundary: RouteErrorBoundary,
   },
   {
     path: "/login",
-    Component: LoginPage,
+    Component: GuardedLoginPage,
   },
   {
     path: "/signup",
-    Component: SignupPage,
+    Component: GuardedSignupPage,
   },
   {
     path: "/forgot-password",
-    Component: ForgotPasswordPage,
+    Component: GuardedForgotPasswordPage,
   },
   {
     path: "/verify-email",
-    Component: EmailVerificationPage,
+    Component: GuardedEmailVerificationPage,
   },
   {
     path: "/dashboard",
-    Component: DashboardLayout,
+    Component: GuardedDashboardLayout,
     ErrorBoundary: RouteErrorBoundary,
     HydrateFallback: RouteHydrateFallback,
     children: [
@@ -238,7 +312,7 @@ export const router = createBrowserRouter([
   },
   {
     path: "/platform",
-    Component: PlatformLayout,
+    Component: GuardedPlatformLayout,
     ErrorBoundary: RouteErrorBoundary,
     HydrateFallback: RouteHydrateFallback,
     children: [

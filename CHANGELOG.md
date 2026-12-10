@@ -17,6 +17,12 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Changed & Infrastructure — Cloudflare Pages Domain Split & Vercel Rate-Limit Fix (2026-12-10)
+- **Host-aware frontend routing (`src/app/config/domains.ts`, `src/app/routes.ts`, `src/app/pages/LandingPage.tsx`)**: Added optional `VITE_APP_URL` and `VITE_MARKETING_URL` support so a single Vite build serves `dataspeak.live` as the marketing landing page (with Login/Sign-up CTAs pointing to `app.dataspeak.live`) and `app.dataspeak.live` as the authenticated app (`/` routes to `/dashboard`, `/platform`, or `/login`, and GitHub OAuth callbacks land on the app origin), while keeping local development single-origin when unset. Added unit tests in `src/app/config/domains.test.ts`.
+- **Cloudflare Pages CD (`.github/workflows/ci-cd.yml`)**: Switched `deploy-frontend` (`Deploy Frontend (Cloudflare Pages)`) from Vercel CLI to `wrangler@latest pages deploy dist` with `VITE_API_BASE_URL=https://api.dataspeak.live`, `VITE_APP_URL=https://app.dataspeak.live`, and `VITE_MARKETING_URL=https://dataspeak.live` defaults, gated on `v*` tags / `workflow_dispatch`.
+- **Disable Vercel Git auto-deploys (`vercel.json`, `demo-sites/*/vercel.json`)**: Set `"git": { "deploymentEnabled": false }` across the root and all 3 demo-site `vercel.json` files to eliminate PR-triggered Vercel 24-hour rate-limit failures (`tests/test_cloud_deployment_configs.py`).
+- **Docs & Spec**: Added `docs/superpowers/specs/2026-12-10-cloudflare-pages-domain-split-design.md`, `.env.example` domain vars, and Section 5 in `docs/setup/DEPLOYMENT_LIGHTSAIL_AZURE.md`.
+
 ### Fixed — Production QA pass (2026-12-10, `report.md` H1–H7, M1–M10, L1–L16)
 - **CSV Analytics showed wrong churn figures (H1, L9, L10)** (`services/automl_service.py`, `components/templates/ECommerceTemplate.tsx`):
   - Chart plans asking for `avg` fell back to `sum`, so churn counts appeared as rates. `avg` now means `mean`, and 0/1 targets always use the mean.

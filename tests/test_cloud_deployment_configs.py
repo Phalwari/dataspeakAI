@@ -245,20 +245,32 @@ def test_cicd_deploy_backend_uses_lightsail_ssh_and_health_check():
     assert "deploy-backend" in fe_job.get("needs", [])
     assert "refs/tags/v" in str(fe_job.get("if", ""))
     fe_steps_text = "\n".join(str(step) for step in fe_job.get("steps", []))
-    for token in ("VERCEL_TOKEN", "VERCEL_ORG_ID", "VERCEL_PROJECT_ID", "vercel@latest deploy --prebuilt --prod"):
+    for token in (
+        "CLOUDFLARE_API_TOKEN",
+        "CLOUDFLARE_ACCOUNT_ID",
+        "CLOUDFLARE_PAGES_PROJECT",
+        "wrangler@latest pages deploy dist",
+    ):
         assert token in fe_steps_text, f"deploy-frontend job must reference {token}"
 
 
 def test_vercel_json_disables_main_auto_deploy():
     import json
 
-    vercel_path = REPO_ROOT / "vercel.json"
-    vercel_cfg = json.loads(vercel_path.read_text(encoding="utf-8"))
-    assert vercel_cfg["git"]["deploymentEnabled"]["main"] is False
-    assert any(
-        r.get("source") == "/(.*)" and r.get("destination") == "/index.html"
-        for r in vercel_cfg.get("rewrites", [])
-    )
+    for vercel_path in (
+        REPO_ROOT / "vercel.json",
+        REPO_ROOT / "demo-sites" / "cloudpulse" / "vercel.json",
+        REPO_ROOT / "demo-sites" / "medvista" / "vercel.json",
+        REPO_ROOT / "demo-sites" / "northstar" / "vercel.json",
+    ):
+        vercel_cfg = json.loads(vercel_path.read_text(encoding="utf-8"))
+        assert vercel_cfg["git"]["deploymentEnabled"] is False, (
+            f"{vercel_path} must disable Vercel Git auto-deploys"
+        )
+        assert any(
+            r.get("source") == "/(.*)" and r.get("destination") == "/index.html"
+            for r in vercel_cfg.get("rewrites", [])
+        )
 
 
 def test_docker_compose_prod_forwards_core_engine_rollback_env_vars():

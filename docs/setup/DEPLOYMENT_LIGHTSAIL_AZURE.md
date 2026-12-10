@@ -96,3 +96,27 @@ OLLAMA_ENABLED=false
 - **RAM Headroom:** `docker stats --no-stream` (verify `postgres <= 512m`, `redis <= 300m`, `api <= 1536m`, `worker <= 1100m`, and host swap active via `free -h`).
 - **Vercel:** Confirm `VITE_API_BASE_URL=https://<static-ip>.sslip.io` in Vercel Config and trigger production deploy.
 - **Latency Targets:** Uncached RAG/Simple SQL `~2s–5s`, Complex SQL / Hybrid Auto `<15–20s`, Repeat Widget FAQs `<150 ms` (`0` LLM tokens), co-located Postgres `<15 ms`.
+
+---
+
+## 5. Custom Domain Split: Cloudflare Pages (`dataspeak.live` + `app.dataspeak.live`) & Lightsail (`api.dataspeak.live`)
+
+To avoid Vercel's 24-hour Hobby deployment rate limit while keeping the 3 static demo sites on Vercel (`demo-sites/*/vercel.json` with `git.deploymentEnabled: false`), the main frontend deploys via GitHub Actions to **Cloudflare Pages**:
+
+1. **Cloudflare DNS (`dataspeak.live` zone):**
+   - `A` record `api` → `<Lightsail static IP>` (DNS-only / grey cloud initially so host Caddy provisions Let's Encrypt TLS directly, or Proxied with SSL mode **Full (strict)**).
+2. **Cloudflare Pages Project (Direct Upload):**
+   - Create one Cloudflare Pages project (e.g. `dataspeak-ai`) with **Direct Upload** (no Git auto-build needed; GitHub Actions deploys on `v*` tags / `workflow_dispatch`).
+   - Attach both custom domains: `dataspeak.live` (marketing landing page) and `app.dataspeak.live` (authenticated app). Optionally add a Redirect Rule for `www.dataspeak.live/*` → `https://dataspeak.live/$1`.
+3. **GitHub Repository Secrets:**
+   - `CLOUDFLARE_API_TOKEN` (Account → Cloudflare Pages: Edit)
+   - `CLOUDFLARE_ACCOUNT_ID`
+   - `CLOUDFLARE_PAGES_PROJECT` (e.g. `dataspeak-ai`)
+   - Optional overrides: `VITE_API_BASE_URL` (default `https://api.dataspeak.live`), `VITE_APP_URL` (default `https://app.dataspeak.live`), `VITE_MARKETING_URL` (default `https://dataspeak.live`).
+4. **Lightsail `.env.production` & Caddy:**
+   - Set `CADDY_DOMAIN=api.dataspeak.live`, `FRONTEND_URL=https://app.dataspeak.live`, `CORS_ORIGINS=https://dataspeak.live,https://app.dataspeak.live`, and `BACKEND_PUBLIC_URL=https://api.dataspeak.live`.
+   - Re-run `CADDY_DOMAIN=api.dataspeak.live sudo bash deploy/lightsail_setup.sh` (or update `/etc/caddy/Caddyfile` and `systemctl reload caddy`).
+5. **GitHub OAuth App & Vercel Cleanup:**
+   - Update your GitHub OAuth App Authorization callback URL to `https://app.dataspeak.live/login`.
+   - In Vercel Dashboard, delete/unlink any duplicate projects (`dataspeak-ai-9fr9`, `dataspeak-ai-thj5`) and disconnect Git auto-deploys on the main project.
+
