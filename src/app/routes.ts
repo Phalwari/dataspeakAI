@@ -1,10 +1,16 @@
-import { createBrowserRouter } from "react-router";
+import { createElement } from "react";
+import { createBrowserRouter, Navigate } from "react-router";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { SignupPage } from "./pages/SignupPage";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { EmailVerificationPage } from "./pages/EmailVerificationPage";
 import { DashboardLayout } from "./components/DashboardLayout";
+import { PlatformLayout } from "./components/PlatformLayout";
+
+function AdminToPlatformRedirect() {
+  return createElement(Navigate, { to: "/platform", replace: true });
+}
 
 export const router = createBrowserRouter([
   {
@@ -223,10 +229,55 @@ export const router = createBrowserRouter([
     ],
   },
   {
+    path: "/platform",
+    Component: PlatformLayout,
+    children: [
+      {
+        index: true,
+        async lazy() {
+          const mod = await import("./pages/platform/PlatformOverviewPage");
+          return { Component: mod.PlatformOverviewPage };
+        },
+      },
+      {
+        path: "tenants",
+        async lazy() {
+          const mod = await import("./pages/platform/PlatformTenantsPage");
+          return { Component: mod.PlatformTenantsPage };
+        },
+      },
+      {
+        path: "telemetry",
+        async lazy() {
+          const mod = await import("./pages/platform/PlatformTelemetryPage");
+          return { Component: mod.PlatformTelemetryPage };
+        },
+      },
+      {
+        path: "team",
+        async lazy() {
+          const mod = await import("./pages/platform/PlatformTeamPage");
+          return { Component: mod.PlatformTeamPage };
+        },
+      },
+      {
+        path: "audit",
+        async lazy() {
+          const mod = await import("./pages/platform/PlatformAuditPage");
+          return { Component: mod.PlatformAuditPage };
+        },
+      },
+      {
+        path: "account",
+        async lazy() {
+          const mod = await import("./pages/platform/PlatformAccountPage");
+          return { Component: mod.PlatformAccountPage };
+        },
+      },
+    ],
+  },
+  {
     path: "/admin",
-    async lazy() {
-      const mod = await import("./pages/admin/AdminPanel");
-      return { Component: mod.AdminPanel };
-    },
+    Component: AdminToPlatformRedirect,
   },
 ]);

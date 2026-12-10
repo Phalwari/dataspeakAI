@@ -134,15 +134,25 @@ class UserChangePassword(BaseModel):
     current_password: str
     new_password: str
 
+PlatformRole = Literal["superadmin", "support"]
+
+
 class UserResponse(UserBase):
     id: int
     role: str
     is_platform_admin: bool = False
+    platform_role: Optional[PlatformRole] = None
     token_version: int = 1
     is_active: bool
     is_verified: bool
     tenant_id: Optional[int] = None
     scim_external_id: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _derive_legacy_platform_role(self) -> "UserResponse":
+        if self.platform_role is None and self.is_platform_admin:
+            self.platform_role = "superadmin"
+        return self
 
     class Config:
         from_attributes = True
@@ -1037,6 +1047,14 @@ class AdminTenantItem(BaseModel):
     period_tokens: int = 0
     period_cost_usd: float = 0.0
     quota_source: str = "default"
+    # Platform Console Task 4 (additive): subscription & capability enrichment
+    subscription_status: Optional[str] = None
+    cancel_at_period_end: bool = False
+    current_period_end: Optional[datetime] = None
+    widgets_count: int = 0
+    voice_enabled: bool = False
+    connectors_count: int = 0
+    billing_attention_30d: bool = False
 
 
 # ==========================================
@@ -2712,6 +2730,11 @@ PlatformAdminAction = Literal[
     "tenant.quota_override",
     "tenant.revoke_keys",
     "tenant.rebuild_index",
+    "team.member_created",
+    "team.role_updated",
+    "team.deactivated",
+    "team.reactivated",
+    "team.password_reset",
 ]
 
 
@@ -2843,6 +2866,162 @@ class AdminAuditLogPage(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class PlatformOverviewTenants(BaseModel):
+    total: int = 0
+    active: int = 0
+    trialing: int = 0
+    suspended: int = 0
+
+
+class PlatformOverviewCapabilities(BaseModel):
+    total_enabled: int = 0
+    databases: int = 0
+    widgets: int = 0
+    voice_configs: int = 0
+    connectors: int = 0
+
+
+class PlatformOverviewCountCard(BaseModel):
+    count: int = 0
+
+
+class PlatformOverviewOperationalAlerts(BaseModel):
+    total: int = 0
+    llm_keys_in_cooldown: int = 0
+    failed_connector_syncs: int = 0
+
+
+class PlatformOverviewSuspendedOrCancelled(BaseModel):
+    total: int = 0
+    suspended: int = 0
+    cancelled: int = 0
+
+
+class PlatformOverviewResponse(BaseModel):
+    tenants: PlatformOverviewTenants
+    capabilities: PlatformOverviewCapabilities
+    new_this_month: PlatformOverviewCountCard
+    billing_attention_30d: PlatformOverviewCountCard
+    near_quota_limit: PlatformOverviewCountCard
+    operational_alerts: PlatformOverviewOperationalAlerts
+    suspended_or_cancelled: PlatformOverviewSuspendedOrCancelled
+
+
+class PlatformTeamMemberOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    email: EmailStr
+    full_name: Optional[str] = None
+    platform_role: PlatformRole
+    is_active: bool
+    created_at: Optional[datetime] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_legacy_platform_role(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if data.get("platform_role") is None and data.get("is_platform_admin"):
+                return {**data, "platform_role": "superadmin"}
+            return data
+        if getattr(data, "platform_role", None) is None and getattr(data, "is_platform_admin", False):
+            return {
+                "id": getattr(data, "id"),
+                "email": getattr(data, "email"),
+                "full_name": getattr(data, "full_name", None),
+                "platform_role": "superadmin",
+                "is_active": getattr(data, "is_active", True),
+                "created_at": getattr(data, "created_at", None),
+            }
+        return data
+
+
+class PlatformTeamCreateRequest(BaseModel):
+    email: EmailStr
+    full_name: str = Field(..., min_length=1, max_length=255)
+    platform_role: PlatformRole
+    password: Optional[str] = None
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+    @field_validator("full_name")
+    @classmethod
+    def _full_name_not_blank(cls, v: str) -> str:
+        stripped = (v or "").strip()
+        if not stripped:
+            raise ValueError("Full name is required")
+        return stripped
+
+    @field_validator("password")
+    @classmethod
+    def _password_min_length(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and len(v) < 8:
+            raise ValueError("Password must be at least 8 characters")
+        return v
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, v: str) -> str:
+        stripped = (v or "").strip()
+        if len(stripped) < 3:
+            raise ValueError("A non-empty operator reason is required")
+        return stripped
+
+
+class PlatformTeamCreateResponse(BaseModel):
+    member: PlatformTeamMemberOut
+    temporary_password: Optional[str] = None
+    email_sent: bool = False
+
+
+class PlatformTeamUpdateRequest(BaseModel):
+    platform_role: Optional[PlatformRole] = None
+    is_active: Optional[bool] = None
+    full_name: Optional[str] = None
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+    @field_validator("full_name")
+    @classmethod
+    def _full_name_not_blank(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Full name cannot be blank")
+        return stripped
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, v: str) -> str:
+        stripped = (v or "").strip()
+        if len(stripped) < 3:
+            raise ValueError("A non-empty operator reason is required")
+        return stripped
+
+
+class PlatformTeamResetPasswordRequest(BaseModel):
+    password: Optional[str] = None
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+    @field_validator("password")
+    @classmethod
+    def _password_min_length(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None and len(v) < 8:
+            raise ValueError("Password must be at least 8 characters")
+        return v
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, v: str) -> str:
+        stripped = (v or "").strip()
+        if len(stripped) < 3:
+            raise ValueError("A non-empty operator reason is required")
+        return stripped
+
+
+class PlatformTeamResetPasswordResponse(BaseModel):
+    temporary_password: str
 
 
 KnowledgeGapChannel =Literal["dashboard", "widget", "voice"]

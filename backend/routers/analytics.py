@@ -5,12 +5,14 @@ import io
 from sqlalchemy.orm import Session
 from typing import Dict, List, Optional, Any, Union, cast
 import models, schemas
+import auth
 
 import logging
 from database import get_db
 from dependencies import (
     get_current_user,
     get_current_admin_user,
+    require_platform_staff,
     require_source_manager,
     require_query_executor,
 )
@@ -489,7 +491,7 @@ async def get_profile_status(
 
 @router.get("/admin/system-health")
 def get_system_health(
-    current_user: models.User = Depends(get_current_admin_user),
+    current_user: models.User = Depends(require_platform_staff),
 ):
     return {
         "status": "healthy",
@@ -2121,7 +2123,7 @@ def get_tenant_usage(
 
 
 def get_admin_stats(
-    current_user: models.User = Depends(get_current_admin_user),
+    current_user: models.User = Depends(require_platform_staff),
     db: Session = Depends(get_db),
 ):
     total_tenants = db.query(models.Tenant).count()
@@ -2222,10 +2224,10 @@ def get_admin_stats(
 
 
 def get_admin_tenants(
-    current_user: models.User = Depends(get_current_admin_user),
+    current_user: models.User = Depends(require_platform_staff),
     db: Session = Depends(get_db),
 ):
-    if not getattr(current_user, "is_platform_admin", False):
+    if not auth.is_platform_staff(current_user):
         if not current_user.tenant_id:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -2240,7 +2242,13 @@ def get_admin_tenants(
 
     tenant_ids = [t.id for t in tenants]
     counts = platform_admin_service.tenant_resource_counts(db)
+    caps = platform_admin_service.capability_counts_by_tenant(db)
+    subs_by_tenant = platform_admin_service.latest_subscriptions_by_tenant(db)
     period_usage = platform_admin_service.period_usage_by_tenant(db, tenant_ids)
+    limits_by_tenant = platform_admin_service.effective_limits_by_tenant(
+        db, tenants, subs_by_tenant=subs_by_tenant
+    )
+    now_utc = datetime.now(timezone.utc)
     admin_emails: Dict[int, str] = {}
     any_emails: Dict[int, str] = {}
     for tid, email, role in (
@@ -2256,9 +2264,11 @@ def get_admin_tenants(
 
     result = []
     for t in tenants:
-        limits = platform_admin_service.effective_limits(db, t.id)
+        limits = limits_by_tenant[t.id]
         usage = period_usage.get(t.id, {"tokens": 0, "billable_units": 0, "cost_usd": 0.0})
         period_queries = counts["period_queries"].get(t.id, 0)
+        sub = subs_by_tenant.get(t.id)
+        tenant_status = getattr(t, "status", None) or "active"
         result.append({
             "id": t.id,
             "company": t.name,
@@ -2267,13 +2277,20 @@ def get_admin_tenants(
             "queries": counts["queries"].get(t.id, 0),
             "databases": counts["databases"].get(t.id, 0),
             "users_count": counts["users"].get(t.id, 0),
-            "status": getattr(t, "status", None) or "active",
+            "status": tenant_status,
             "joined": t.created_at.strftime("%b %d, %Y") if t.created_at else "—",
             "usage": platform_admin_service.usage_percent(limits, period_queries, usage["billable_units"]),
             "suspended_at": t.suspended_at,
             "period_tokens": usage["tokens"],
             "period_cost_usd": usage["cost_usd"],
             "quota_source": limits["quota_source"],
+            "subscription_status": sub.status if sub is not None else None,
+            "cancel_at_period_end": bool(sub.cancel_at_period_end) if sub is not None else False,
+            "current_period_end": sub.current_period_end if sub is not None else None,
+            "widgets_count": caps["widgets"].get(t.id, 0),
+            "voice_enabled": caps["voice_configs"].get(t.id, 0) > 0,
+            "connectors_count": caps["connectors"].get(t.id, 0),
+            "billing_attention_30d": platform_admin_service.is_billing_attention_30d(tenant_status, sub, now_utc),
         })
 
     return result

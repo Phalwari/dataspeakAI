@@ -21,6 +21,7 @@ interface TenantDetailSheetProps {
   detail: TenantDetail | null;
   loading: boolean;
   writesEnabled: boolean;
+  canRunSuperadminActions?: boolean;
   onAction: (action: PlatformAdminAction) => void;
 }
 
@@ -35,7 +36,15 @@ function Row({ label, value }: { label: string; value: string }) {
 
 const limit = (v: number | null) => (v === null ? "No override" : formatNumber(v));
 
-export function TenantDetailSheet({ open, onOpenChange, detail, loading, writesEnabled, onAction }: TenantDetailSheetProps) {
+export function TenantDetailSheet({
+  open,
+  onOpenChange,
+  detail,
+  loading,
+  writesEnabled,
+  canRunSuperadminActions = true,
+  onAction,
+}: TenantDetailSheetProps) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-lg">
@@ -103,21 +112,25 @@ export function TenantDetailSheet({ open, onOpenChange, detail, loading, writesE
 
             {writesEnabled ? (
               <section className="grid gap-2 sm:grid-cols-2">
-                {detail.status === "suspended" ? (
-                  <Button variant="outline" onClick={() => onAction("tenant.reactivate")}>
-                    <PlayCircle className="mr-2 h-4 w-4" /> Reactivate
-                  </Button>
-                ) : (
-                  <Button variant="destructive" onClick={() => onAction("tenant.suspend")}>
-                    <Ban className="mr-2 h-4 w-4" /> Suspend
-                  </Button>
+                {canRunSuperadminActions && (
+                  <>
+                    {detail.status === "suspended" ? (
+                      <Button variant="outline" onClick={() => onAction("tenant.reactivate")}>
+                        <PlayCircle className="mr-2 h-4 w-4" /> Reactivate
+                      </Button>
+                    ) : (
+                      <Button variant="destructive" onClick={() => onAction("tenant.suspend")}>
+                        <Ban className="mr-2 h-4 w-4" /> Suspend
+                      </Button>
+                    )}
+                    <Button variant="outline" onClick={() => onAction("tenant.quota_override")}>
+                      <SlidersHorizontal className="mr-2 h-4 w-4" /> Quota override
+                    </Button>
+                    <Button variant="outline" onClick={() => onAction("tenant.revoke_keys")}>
+                      <KeyRound className="mr-2 h-4 w-4" /> Revoke all keys
+                    </Button>
+                  </>
                 )}
-                <Button variant="outline" onClick={() => onAction("tenant.quota_override")}>
-                  <SlidersHorizontal className="mr-2 h-4 w-4" /> Quota override
-                </Button>
-                <Button variant="outline" onClick={() => onAction("tenant.revoke_keys")}>
-                  <KeyRound className="mr-2 h-4 w-4" /> Revoke all keys
-                </Button>
                 <Button variant="outline" onClick={() => onAction("tenant.rebuild_index")}>
                   <RefreshCw className="mr-2 h-4 w-4" /> Rebuild index
                 </Button>

@@ -28,6 +28,21 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+def _init_trial_subscription(db: Session, tenant_id: int) -> models.Subscription:
+    """Initialize a 14-day free trialing subscription for a newly created tenant."""
+    subscription = models.Subscription(
+        tenant_id=tenant_id,
+        plan_tier="free",
+        plan_version=1,
+        status="trialing",
+        currency="usd",
+        unit_amount_minor=0,
+        current_period_end=datetime.now(timezone.utc) + timedelta(days=14),
+    )
+    db.add(subscription)
+    return subscription
+
+
 
 @router.post("/register", response_model=schemas.UserResponse)
 def register_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
@@ -72,6 +87,7 @@ def register_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
                 notifications_enabled=True
             )
             db.add(tenant_settings)
+            _init_trial_subscription(db, tenant_id)
 
         hashed_password = auth.get_password_hash(user.password)
         new_user = models.User(
@@ -80,6 +96,7 @@ def register_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
             hashed_password=hashed_password,
             tenant_id=tenant_id,
             role=role,
+            platform_role=None,
             is_platform_admin=False
         )
         db.add(new_user)
@@ -264,6 +281,7 @@ def github_login(data: schemas.GithubLoginRequest, request: Request, db: Session
             new_tenant = models.Tenant(name=f"{name}'s Company")
             db.add(new_tenant)
             db.flush()
+            _init_trial_subscription(db, new_tenant.id)
             
             import secrets
             dummy_password = auth.get_password_hash(secrets.token_urlsafe(32))
@@ -274,6 +292,7 @@ def github_login(data: schemas.GithubLoginRequest, request: Request, db: Session
                 hashed_password=dummy_password,
                 tenant_id=new_tenant.id,
                 role="Admin",
+                platform_role=None,
                 is_platform_admin=False,
                 is_verified=True
             )
@@ -354,7 +373,16 @@ def change_password(data: schemas.UserChangePassword, request: Request, db: Sess
         commit=False,
     )
     db.commit()
-    return {"message": "Password updated successfully"}
+    access_token_expires = timedelta(minutes=auth.ACCESS_TOKEN_EXPIRE_MINUTES)
+    new_token = auth.create_access_token(
+        data={"sub": current_user.email, "tv": current_user.token_version},
+        expires_delta=access_token_expires,
+    )
+    return {
+        "message": "Password updated successfully",
+        "access_token": new_token,
+        "token_type": "bearer",
+    }
 
 
 @router.get("/me", response_model=schemas.UserResponse)

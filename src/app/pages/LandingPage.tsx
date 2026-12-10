@@ -4,7 +4,7 @@ import { motion, MotionConfig, useReducedMotion, useScroll, useTransform } from 
 import { ArrowDown, ArrowRight, ArrowUpRight, Check, ChevronDown, Database, FileText, Globe2, Menu, MessageSquareCode, Pause, Play, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE_URL } from '../config/api';
-import { setStoredUser } from '../utils/permissions';
+import { canAccessPlatformConsole, setStoredUser, type PermissionUser } from '../utils/permissions';
 import { ChatScene, RevenueChart, WidgetScene } from '../components/landing/ProductScenes';
 import { IntegrationCards } from '../components/landing/IntegrationCards';
 import './LandingPage.css';
@@ -65,9 +65,22 @@ export function LandingPage() {
         const data = await response.json();
         if (!data.access_token) throw new Error('Missing token');
         localStorage.setItem('token', data.access_token);
-        setStoredUser(null);
+        let user: PermissionUser | null = data.user ?? null;
+        if (!user) {
+          try {
+            const meRes = await fetch(`${API_BASE_URL}/api/auth/me`, {
+              headers: { Authorization: `Bearer ${data.access_token}` },
+            });
+            if (meRes.ok) {
+              user = await meRes.json();
+            }
+          } catch {
+            // Fallback to /dashboard if /api/auth/me cannot be reached
+          }
+        }
+        setStoredUser(user);
         window.history.replaceState({}, document.title, window.location.pathname);
-        navigate('/dashboard');
+        navigate(canAccessPlatformConsole(user) ? '/platform' : '/dashboard');
       } catch { toast.error('GitHub sign-in could not be completed. Please try again.'); }
       finally { setIsLoggingIn(false); }
     };

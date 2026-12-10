@@ -327,6 +327,7 @@ async def stream_ml_analysis(
     if not raw_token and auth_header and auth_header.startswith("Bearer "):
         raw_token = auth_header.split(" ")[1]
 
+    payload = None
     if raw_token:
         try:
             payload = jwt.decode(raw_token, auth.SECRET_KEY, algorithms=[auth.ALGORITHM])
@@ -336,12 +337,23 @@ async def stream_ml_analysis(
         except Exception:
             user = None
 
-    if not user:
+    if not user or payload is None:
         raise HTTPException(status_code=401, detail="Authentication required for SSE stream")
 
+    if not getattr(user, "is_active", True):
+        raise HTTPException(status_code=403, detail="User account is inactive or disabled")
+
+    token_version = payload.get("tv")
+    user_token_version = getattr(user, "token_version", 1)
+    if token_version is not None and token_version != user_token_version:
+        raise HTTPException(status_code=401, detail="Session has been revoked. Please log in again.")
+
+    from dependencies import PLATFORM_STAFF_NO_WORKSPACE_DETAIL, assert_tenant_active
+    if auth.is_platform_staff(user) and getattr(user, "tenant_id", None) is None:
+        raise HTTPException(status_code=403, detail=dict(PLATFORM_STAFF_NO_WORKSPACE_DETAIL))
+
     # FE-0.1-A-T02: this SSE route decodes its own token, so enforce the kill-switch here too.
-    if not getattr(user, "is_platform_admin", False):
-        from dependencies import assert_tenant_active
+    if not auth.is_platform_staff(user):
         assert_tenant_active(db, user.tenant_id)
 
     dataset = _get_dataset_with_tenant(db, file_id, user.tenant_id)

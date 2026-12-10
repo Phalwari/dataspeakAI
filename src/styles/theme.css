@@ -735,3 +735,37 @@
   box-shadow: 0 4px 16px rgba(124, 58, 237, 0.22);
   transform: translateY(-1px);
 }
+
+/* ==========================================================================
+   Platform Operator Console Scoped Theme (.platform-console)
+   Distinct Teal / Emerald operator accent over Direction B adaptive surfaces
+   ========================================================================== */
+.platform-console {
+  --primary: #0D9488;
+  --primary-foreground: #FFFFFF;
+  --accent: #F0FDFA;
+  --accent-foreground: #0F766E;
+  --ring: #0D9488;
+  --chart-1: #0D9488;
+}
+
+.dark .platform-console {
+  --background: #070B0E;
+  --card: #0E151B;
+  --popover: #141E26;
+  --primary: #2DD4BF;
+  --primary-foreground: #070B0E;
+  --secondary: #141E26;
+  --muted: #141E26;
+  --accent: rgba(45, 212, 191, 0.14);
+  --accent-foreground: #5EEAD4;
+  --border: #1E293B;
+  --input: #1E293B;
+  --input-background: #0A1015;
+  --ring: #2DD4BF;
+  --chart-1: #2DD4BF;
+  --bg: var(--background);
+  --card-elevated: var(--popover);
+  --border-subtle: var(--border);
+  --hover-card: var(--popover);
+}

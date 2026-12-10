@@ -13,7 +13,61 @@ from auth import get_password_hash
 DEFAULT_ADMIN_EMAIL = os.getenv("DEFAULT_ADMIN_EMAIL", "admin@dataspeak.ai")
 DEFAULT_ADMIN_PASSWORD = os.getenv("DEFAULT_ADMIN_PASSWORD", "AdminPassword123!")
 DEFAULT_ADMIN_NAME = os.getenv("DEFAULT_ADMIN_NAME", "Super Admin")
+DEFAULT_SUPPORT_EMAIL = os.getenv("DEFAULT_SUPPORT_EMAIL", "support@dataspeak.ai")
+DEFAULT_SUPPORT_PASSWORD = os.getenv("DEFAULT_SUPPORT_PASSWORD", "SupportPassword123!")
+DEFAULT_SUPPORT_NAME = os.getenv("DEFAULT_SUPPORT_NAME", "Platform Support")
 DEFAULT_ORG_NAME = os.getenv("DEFAULT_ORG_NAME", "DataSpeak Enterprise")
+
+
+def _seed_platform_staff_user(
+    db,
+    *,
+    email: str,
+    full_name: str,
+    default_password: str,
+    role_label: str,
+    platform_role: str,
+    is_platform_admin: bool,
+    legacy_tenant_id: int | None,
+):
+    """Create or verify a platform staff user without overwriting existing passwords."""
+    user = db.query(models.User).filter(models.User.email == email).first()
+    if not user:
+        user = models.User(
+            email=email,
+            full_name=full_name,
+            hashed_password=get_password_hash(default_password),
+            role=role_label,
+            platform_role=platform_role,
+            is_platform_admin=is_platform_admin,
+            is_active=True,
+            is_verified=True,
+            tenant_id=None,
+        )
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+        print(f"[SEED] Successfully created Platform Staff User:")
+        print(f"       Email:         {email}")
+        print(f"       Platform Role: {platform_role} (is_platform_admin={is_platform_admin}, Verified=True)")
+        return user
+
+    user.platform_role = platform_role
+    user.is_platform_admin = is_platform_admin
+    user.role = role_label
+    user.is_active = True
+    user.is_verified = True
+    if legacy_tenant_id is not None and user.tenant_id == legacy_tenant_id:
+        user.tenant_id = None
+        db.query(models.Membership).filter(
+            models.Membership.user_id == user.id,
+            models.Membership.tenant_id == legacy_tenant_id,
+        ).delete(synchronize_session=False)
+    db.commit()
+    db.refresh(user)
+    print(f"[SEED] Platform Staff User '{email}' already exists. Authority verified & active (existing password preserved).")
+    return user
+
 
 def seed_superadmin():
     # Strict production gate: development seeding is strictly forbidden in production
@@ -30,74 +84,67 @@ def seed_superadmin():
             print(f"[MIGRATION] Note during seed: {err}")
     db = SessionLocal()
     try:
-        # 1. Ensure default tenant exists
-        tenant = db.query(models.Tenant).first()
-        if not tenant:
-            tenant = models.Tenant(
-                name=DEFAULT_ORG_NAME,
-                industry="Artificial Intelligence & Analytics",
-                website="https://dataspeak.ai",
-                address="Enterprise HQ"
-            )
-            db.add(tenant)
-            db.commit()
-            db.refresh(tenant)
-            print(f"[SEED] Created default Tenant: '{tenant.name}' (ID: {tenant.id})")
+        legacy_tenant = (
+            db.query(models.Tenant)
+            .filter(models.Tenant.name == DEFAULT_ORG_NAME)
+            .first()
+        )
+        legacy_tenant_id = legacy_tenant.id if legacy_tenant else None
 
-        # 2. Check if default superadmin user exists
-        admin_user = db.query(models.User).filter(models.User.email == DEFAULT_ADMIN_EMAIL).first()
-        if not admin_user:
-            admin_user = models.User(
-                email=DEFAULT_ADMIN_EMAIL,
-                full_name=DEFAULT_ADMIN_NAME,
-                hashed_password=get_password_hash(DEFAULT_ADMIN_PASSWORD),
-                role="Admin",
-                is_platform_admin=True,
-                is_active=True,
-                is_verified=True,
-                tenant_id=tenant.id
-            )
-            db.add(admin_user)
-            db.commit()
-            db.refresh(admin_user)
-            print(f"[SEED] Successfully created Superadmin User:")
-            print(f"       Email:    {DEFAULT_ADMIN_EMAIL}")
-            print(f"       Role:     Admin (Platform Admin: True, Verified: True)")
-        else:
-            # Ensure admin is active, verified, and granted platform authority WITHOUT overwriting password
-            admin_user.is_platform_admin = True
-            admin_user.is_active = True
-            admin_user.is_verified = True
-            if not admin_user.tenant_id:
-                admin_user.tenant_id = tenant.id
-            db.commit()
-            db.refresh(admin_user)
-            print(f"[SEED] Superadmin User '{DEFAULT_ADMIN_EMAIL}' already exists. Platform authority verified & active (existing password preserved).")
+        # 1. Seed/verify platform superadmin and platform support staff (tenant_id=None)
+        admin_user = _seed_platform_staff_user(
+            db,
+            email=DEFAULT_ADMIN_EMAIL,
+            full_name=DEFAULT_ADMIN_NAME,
+            default_password=DEFAULT_ADMIN_PASSWORD,
+            role_label="Platform Superadmin",
+            platform_role="superadmin",
+            is_platform_admin=True,
+            legacy_tenant_id=legacy_tenant_id,
+        )
+        _seed_platform_staff_user(
+            db,
+            email=DEFAULT_SUPPORT_EMAIL,
+            full_name=DEFAULT_SUPPORT_NAME,
+            default_password=DEFAULT_SUPPORT_PASSWORD,
+            role_label="Platform Support",
+            platform_role="support",
+            is_platform_admin=False,
+            legacy_tenant_id=legacy_tenant_id,
+        )
 
-        # 3. Ensure default ChatbotConfig exists for tenant
-        cb_config = db.query(models.ChatbotConfig).filter(models.ChatbotConfig.tenant_id == tenant.id).first()
-        if not cb_config:
-            cb_config = models.ChatbotConfig(
-                tenant_id=tenant.id,
-                theme_color="#3b82f6",
-                widget_title="DataSpeak Assistant",
-                greeting_message="Hi there! How can I help you explore your data today?"
+        # 2. Delete legacy "DataSpeak Enterprise" tenant only when completely unused
+        if legacy_tenant is not None:
+            remaining_users = (
+                db.query(models.User)
+                .filter(models.User.tenant_id == legacy_tenant.id)
+                .count()
             )
-            db.add(cb_config)
-            db.commit()
-
-        # 4. Ensure default TenantSettings exists for tenant (Stage 4A)
-        settings = db.query(models.TenantSettings).filter(models.TenantSettings.tenant_id == tenant.id).first()
-        if not settings:
-            settings = models.TenantSettings(
-                tenant_id=tenant.id,
-                theme_mode="light",
-                notifications_enabled=True
+            remaining_dbs = (
+                db.query(models.DatabaseConnection)
+                .filter(models.DatabaseConnection.tenant_id == legacy_tenant.id)
+                .count()
             )
-            db.add(settings)
-            db.commit()
+            remaining_docs = (
+                db.query(models.Document)
+                .filter(models.Document.tenant_id == legacy_tenant.id)
+                .count()
+            )
+            if remaining_users == 0 and remaining_dbs == 0 and remaining_docs == 0:
+                db.query(models.ChatbotConfig).filter(
+                    models.ChatbotConfig.tenant_id == legacy_tenant.id
+                ).delete(synchronize_session=False)
+                db.query(models.TenantSettings).filter(
+                    models.TenantSettings.tenant_id == legacy_tenant.id
+                ).delete(synchronize_session=False)
+                db.query(models.Membership).filter(
+                    models.Membership.tenant_id == legacy_tenant.id
+                ).delete(synchronize_session=False)
+                db.delete(legacy_tenant)
+                db.commit()
+                print(f"[SEED] Removed unused legacy tenant '{DEFAULT_ORG_NAME}' (ID: {legacy_tenant_id}).")
 
-        # 5. Ensure standard RBAC Roles & Permissions exist (Stage 4A)
+        # 3. Ensure standard customer RBAC Roles & Permissions exist (Stage 4A)
         standard_roles = [
             ("Admin", "Full enterprise administrative control across all resources and configurations.", [
                 ("manage", "all"), ("read", "all"), ("write", "all"), ("delete", "all")
@@ -125,22 +172,6 @@ def seed_superadmin():
                     perm = models.Permission(role_id=role.id, action=action, resource=resource)
                     db.add(perm)
                 db.commit()
-
-        # 6. Ensure default Admin user has Membership record (Stage 4A)
-        admin_role = db.query(models.Role).filter(models.Role.name == "Admin").first()
-        membership = db.query(models.Membership).filter(
-            models.Membership.user_id == admin_user.id,
-            models.Membership.tenant_id == tenant.id
-        ).first()
-        if not membership:
-            membership = models.Membership(
-                user_id=admin_user.id,
-                tenant_id=tenant.id,
-                role_id=admin_role.id if admin_role else None,
-                is_owner=True
-            )
-            db.add(membership)
-            db.commit()
 
         db.refresh(admin_user)
         db.expunge_all()

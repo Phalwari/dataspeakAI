@@ -16,7 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 import models
 from database import engine, get_db
-from dependencies import get_current_admin_user
+from dependencies import require_platform_staff
 from scripts.schema_preflight import inspect_database_layout, redact_url
 from services.storage import storage_service
 from routers.chat import start_embedding_warmup_async, get_embedding_warmup_status
@@ -385,7 +385,7 @@ def get_widget_embed_root(public_key: str, request: Request, db: Session = Depen
 
 
 @app.get("/api/system/llm-metrics")
-def get_system_llm_metrics(current_user: models.User = Depends(get_current_admin_user)):
+def get_system_llm_metrics(current_user: models.User = Depends(require_platform_staff)):
     """
     Returns aggregated LLM gateway telemetry and key health metrics (Admin only).
     """
