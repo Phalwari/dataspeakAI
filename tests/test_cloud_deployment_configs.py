@@ -361,6 +361,7 @@ def test_docker_compose_prod_forwards_fe3_fe4_env_vars():
 
     for var in (
         "CONNECTORS_SHOPIFY_ENABLED",
+        "BACKEND_PUBLIC_URL",
         "SHOPIFY_API_KEY",
         "SHOPIFY_API_SECRET",
         "SHOPIFY_API_VERSION",
