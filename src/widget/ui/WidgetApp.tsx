@@ -183,7 +183,12 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
     if (isOpen) {
       setTimeout(() => inputRef.current?.focus(), 150);
     } else if (wasOpenRef.current) {
-      launcherRef.current?.focus();
+      // Return focus to the launcher only if focus is still inside the widget; when the
+      // visitor closed it by clicking elsewhere on the page, leave their focus there.
+      const root = launcherRef.current?.getRootNode() as ShadowRoot | Document | undefined;
+      if (document.hasFocus() && root && 'activeElement' in root && root.activeElement) {
+        launcherRef.current?.focus();
+      }
     }
     wasOpenRef.current = isOpen;
   }, [isOpen]);

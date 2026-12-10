@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useOutletContext } from "react-router";
 import type { DashboardOutletContext } from "../../components/DashboardLayout";
 import { API_BASE_URL } from "../../config/api";
@@ -35,6 +35,7 @@ import { toast } from "sonner";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 import { canManageKeys, getStoredUser } from "../../utils/permissions";
 import { fetchVoiceConfigs, upsertVoiceConfig } from "./voiceSupport";
+import { FloatingWidgetPreview, PREVIEW_BRIDGE_SCRIPT } from "./FloatingWidgetPreview";
 
 interface WidgetKeyData {
   id: number;
@@ -114,7 +115,6 @@ export function ChatbotWidgetPage() {
   const [previewReloadKey, setPreviewReloadKey] = useState(0);
   const [activeTab, setActiveTab] = useState("snippet");
 
-  const previewIframeRef = useRef<HTMLIFrameElement>(null);
   // Short-lived session minted by the dashboard for the sandboxed preview (M9). The preview
   // frame has no allow-same-origin, so it cannot use the public origin-checked handshake.
   const [previewSession, setPreviewSession] = useState<string | null>(null);
@@ -822,121 +822,26 @@ export function ChatbotWidgetPage() {
     const escapeAttr = (value: string) =>
       value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const widgetScript = previewSession
-      ? `<script src="${API_BASE_URL}/widget.js" data-key="${escapeAttr(pubKey)}" data-api="${API_BASE_URL}" data-preview-session="${escapeAttr(previewSession)}" async></script>`
+      ? `<script src="${API_BASE_URL}/widget.js" data-key="${escapeAttr(pubKey)}" data-api="${API_BASE_URL}" data-preview-session="${escapeAttr(previewSession)}" data-position="bottom-right" async></script>`
       : "";
+    // Transparent host page: only the widget shows, floating over the dashboard.
     return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Host Website Preview</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      background: #f7f8fb;
-      color: #334155;
-      min-height: 100vh;
-      overflow-x: hidden;
-    }
-    .site-nav {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 14px 22px; background: #ffffff; border-bottom: 1px solid #e9ecf2;
-    }
-    .logo { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; color: #0f172a; }
-    .logo i { width: 20px; height: 20px; border-radius: 6px; background: linear-gradient(135deg, #0f172a, #475569); display: inline-block; }
-    .links { display: flex; gap: 16px; font-size: 12px; color: #64748b; }
-    .hero {
-      padding: 30px 22px 26px;
-      background:
-        radial-gradient(70% 90% at 100% 0%, rgba(99, 102, 241, 0.10), transparent 60%),
-        linear-gradient(180deg, #ffffff, #f7f8fb);
-      border-bottom: 1px solid #eef0f5;
-    }
-    .tag {
-      display: inline-flex; align-items: center; gap: 6px;
-      font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em;
-      padding: 4px 10px; border-radius: 9999px; background: #eef2ff; color: #4338ca; margin-bottom: 12px;
-    }
-    h2 { margin: 0 0 8px 0; font-size: 24px; line-height: 1.2; font-weight: 750; color: #0f172a; letter-spacing: -0.02em; }
-    p { margin: 0 0 18px 0; font-size: 13px; line-height: 1.6; color: #64748b; max-width: 390px; }
-    code { font-size: 12px; background: #f1f3f8; padding: 1px 5px; border-radius: 4px; color: #334155; }
-    .cta { display: flex; gap: 8px; }
-    .cta span { height: 34px; border-radius: 9px; display: inline-flex; align-items: center; padding: 0 14px; font-size: 12px; font-weight: 600; }
-    .cta .primary { background: #0f172a; color: #ffffff; }
-    .cta .ghost { background: #ffffff; border: 1px solid #e2e6ee; color: #334155; }
-    main { padding: 20px 22px 120px; }
-    .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-    .card { background: #ffffff; border: 1px solid #e9ecf2; border-radius: 12px; padding: 14px; }
-    .card .icon { width: 24px; height: 24px; border-radius: 8px; background: #eef1f6; margin-bottom: 12px; }
-    .bar { height: 7px; border-radius: 4px; background: #eceff5; margin-bottom: 7px; }
-    .try {
-      position: fixed; bottom: 34px; right: 92px;
-      display: none; align-items: center; gap: 8px;
-      background: #ffffff; color: #0f172a; font-size: 12.5px; font-weight: 600;
-      padding: 9px 13px; border-radius: 12px;
-      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(15, 23, 42, 0.06);
-      animation: try-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) 0.6s both;
-    }
-    .try.ready { display: flex; }
-    .try small { display: block; font-weight: 400; color: #64748b; font-size: 11px; }
-    @keyframes try-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-    @media (prefers-reduced-motion: reduce) { .try { animation: none; } }
-  </style>
+  <title>Widget Preview</title>
+  <style>html, body { margin: 0; background: transparent; overflow: hidden; }</style>
 </head>
 <body>
-  <nav class="site-nav" aria-hidden="true">
-    <div class="logo"><i></i>Your website</div>
-    <div class="links"><span>Products</span><span>Pricing</span><span>Support</span></div>
-  </nav>
-  <section class="hero">
-    <div class="tag">● Simulated Host Website</div>
-    <h2>Customer Portal Preview</h2>
-    <p>This frame simulates your live website. The button in the corner is rendered directly by the standalone <code>widget.js</code> bundle inside an open Shadow DOM root.</p>
-    <div class="cta" aria-hidden="true"><span class="primary">Get started</span><span class="ghost">Learn more</span></div>
-  </section>
-  <main aria-hidden="true">
-    <div class="cards">
-      <div class="card"><div class="icon"></div><div class="bar" style="width: 85%;"></div><div class="bar" style="width: 60%;"></div></div>
-      <div class="card"><div class="icon"></div><div class="bar" style="width: 75%;"></div><div class="bar" style="width: 50%;"></div></div>
-      <div class="card"><div class="icon"></div><div class="bar" style="width: 80%;"></div><div class="bar" style="width: 55%;"></div></div>
-    </div>
-  </main>
-  ${widgetScript ? `<div class="try" id="try-callout">👋<span>Try your assistant<small>Click the button to start a chat</small></span></div>
-  <script>
-    (function () {
-      var callout = document.getElementById("try-callout");
-      // Sit the callout beside the launcher, wherever the saved position puts it.
-      var tries = 0;
-      var timer = setInterval(function () {
-        tries += 1;
-        var host = Array.prototype.find.call(document.body.children, function (el) { return el.shadowRoot; });
-        var launcher = host && host.shadowRoot.querySelector(".dataspeak-launcher");
-        if (launcher && callout) {
-          clearInterval(timer);
-          var r = launcher.getBoundingClientRect();
-          callout.style.bottom = (window.innerHeight - r.bottom + r.height / 2 - 20) + "px";
-          if (r.left < window.innerWidth / 2) { callout.style.right = "auto"; callout.style.left = (r.right + 14) + "px"; }
-          else { callout.style.right = (window.innerWidth - r.left + 14) + "px"; }
-          callout.classList.add("ready");
-        }
-        if (tries > 60) clearInterval(timer);
-      }, 150);
-      document.addEventListener("click", function (e) {
-        if (e.target && e.target.shadowRoot && callout) { callout.remove(); callout = null; }
-      }, true);
-    })();
-  </script>` : ""}
-
-  <!-- Real Standalone Chatbot Script -->
   ${widgetScript}
+  ${widgetScript ? `<script>${PREVIEW_BRIDGE_SCRIPT}</script>` : ""}
 </body>
 </html>`;
   }, [widgetKey, previewSession]);
 
   return (
-    <div className="premium-page premium-chatbot-page space-y-6 max-w-7xl mx-auto pb-12">
+    <div className="premium-page premium-chatbot-page space-y-6 max-w-7xl mx-auto pb-28">
       {/* Page Header */}
       <section className="widget-hero relative overflow-hidden rounded-[18px] border border-border bg-card px-5 py-5 sm:px-7 sm:py-6">
         <div aria-hidden="true" className="widget-hero-glow" />
@@ -1084,9 +989,9 @@ export function ChatbotWidgetPage() {
       )}
 
       {/* Main Grid: Settings & Live Preview */}
-      <div className="widget-layout grid lg:grid-cols-12 gap-6 items-start">
-        {/* Left Side: Configuration Tabs (7 cols) */}
-        <div className="widget-layout-main lg:col-span-7 space-y-6 min-w-0">
+      <div>
+        {/* Configuration Tabs */}
+        <div className="space-y-6 min-w-0">
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
             <TabsList className="flex flex-nowrap h-auto gap-0 w-full overflow-x-auto">
               <TabsTrigger value="snippet" className="text-xs gap-1.5 px-1.5 flex-auto" title={tabHint("snippet")}>
@@ -1696,65 +1601,15 @@ export function ChatbotWidgetPage() {
           </Tabs>
         </div>
 
-        {/* Right Side: Real Standalone /widget.js Live Preview (5 cols) */}
-        <div className="widget-layout-preview lg:col-span-5 lg:sticky lg:top-0 space-y-3 min-w-0">
-          <Card className="overflow-hidden gap-0 py-0 border-border shadow-[var(--shadow-md)]">
-            <CardHeader className="border-b border-border py-3 px-4 flex flex-row items-center justify-between gap-3 space-y-0 [.border-b]:pb-3">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="live-dot size-2 rounded-full bg-success shrink-0" aria-hidden="true" />
-                <div className="min-w-0">
-                  <CardTitle className="mono text-[11px] font-normal uppercase tracking-[0.12em] text-foreground">
-                    Live Sandbox Preview
-                  </CardTitle>
-                  <p className="text-[11px] text-muted-foreground mt-0.5">Powered by real /widget.js bundle</p>
-                </div>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 text-xs gap-1.5 px-2.5 bg-card text-foreground hover:bg-muted"
-                onClick={() => setPreviewReloadKey((k) => k + 1)}
-              >
-                <RefreshCw className="w-3 h-3 text-muted-foreground" />
-                Reload
-              </Button>
-            </CardHeader>
-            <CardContent className="p-0 [&:last-child]:pb-0">
-              {/* Browser chrome around the simulated host page */}
-              <div className="flex items-center gap-3 border-b border-border bg-muted/50 px-4 py-2" aria-hidden="true">
-                <span className="flex gap-1.5">
-                  <span className="size-2.5 rounded-full bg-[#FF5F57]/80" />
-                  <span className="size-2.5 rounded-full bg-[#FEBC2E]/80" />
-                  <span className="size-2.5 rounded-full bg-[#28C840]/80" />
-                </span>
-                <span className="flex flex-1 items-center gap-1.5 truncate rounded-md border border-border bg-background px-2.5 py-1 font-mono text-[11px] text-muted-foreground">
-                  <Lock className="w-3 h-3 shrink-0" />
-                  {originsList.find((o) => o.startsWith("https://"))?.replace(/^https:\/\//, "") || "your-website.com"}
-                </span>
-              </div>
-              <div className="w-full h-[620px] bg-muted relative">
-                <iframe
-                  ref={previewIframeRef}
-                  key={previewReloadKey}
-                  srcDoc={sandboxSrcDoc}
-                  title="DataSpeakAI Standalone Chatbot Widget Preview"
-                  className="w-full h-full border-none"
-                  // No allow-same-origin: combined with allow-scripts it would let the frame
-                  // escape its sandbox. The frame therefore has an opaque origin ("Origin: null"),
-                  // so it uses a dashboard-minted preview session instead of the public
-                  // origin-checked /api/widget/session handshake.
-                  sandbox="allow-scripts allow-forms allow-popups"
-                />
-                {previewError && (
-                  <div className="absolute inset-x-4 top-4 rounded-md border border-border bg-card px-3 py-2 text-xs text-muted-foreground shadow-sm">
-                    Preview unavailable: {previewError}
-                  </div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
       </div>
+
+      {/* Real Standalone /widget.js Live Preview, floating in the page corner */}
+      <FloatingWidgetPreview
+        srcDoc={sandboxSrcDoc}
+        reloadKey={previewReloadKey}
+        error={previewError}
+        enabled={Boolean(previewSession)}
+      />
 
       <ConfirmActionDialog
         open={Boolean(confirmKeyAction)}

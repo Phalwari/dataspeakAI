@@ -986,16 +986,6 @@
     radial-gradient(60% 120% at 100% 0%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 60%),
     radial-gradient(40% 90% at 0% 100%, color-mix(in srgb, var(--violet) 9%, transparent), transparent 65%);
 }
-/* Above 1360px the preview gets 500px so the widget shows its desktop panel (it goes full-screen at <=480px). */
-@media (min-width: 1360px) {
-  .widget-layout {
-    grid-template-columns: minmax(0, 1fr) 500px;
-  }
-  .widget-layout > .widget-layout-main,
-  .widget-layout > .widget-layout-preview {
-    grid-column: auto;
-  }
-}
 .code-surface {
   background: #070A1A;
   color: #D7DCF5;

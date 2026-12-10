@@ -3,7 +3,7 @@ title: "App redesign keeps the original sidebar and page content, theme only"
 author: Waliurehman
 date: 2026-12-10
 branch: chore/sync-main-2026-12-10
-cost: { minutes: 128, tokens: 1145768 }
+cost: { minutes: 133, tokens: 1193214 }
 id: l-a62d382f
 scope: repo
 status: active
@@ -32,6 +32,9 @@ touches:
 - Widget styling derives every accent from the customer's theme colour via color-mix (tint/lift/shade), with a solid colour declared first as the fallback, because the widget is white-label.
 - Go-live status lives on the existing tabs, not in a separate card row; the user found the card row a duplicate of the tabs.
 - In the code: `tint`, `lift`, `shade` in `src/widget/styles.ts`; the callout script in the preview srcdoc in `ChatbotWidgetPage.tsx` finds the launcher and positions itself from its rect.
+- The user asked for the preview column to go: the real widget now floats in the page's bottom-right corner and closes on a click elsewhere, a page scroll or Esc. It stays a sandboxed srcdoc iframe (no allow-same-origin) that is launcher-sized while closed and grows while open, rather than loading widget.js into the dashboard page, so the widget never shares the logged-in dashboard's origin or storage.
+- The dashboard and the frame only exchange postMessage: the srcdoc bridge reports open/closed; the dashboard sends a close request. Messages are accepted only when event.source is the frame's contentWindow.
+- In the code: `FloatingWidgetPreview` and `PREVIEW_BRIDGE_SCRIPT` in `src/app/pages/dashboard/FloatingWidgetPreview.tsx`; the preview script tag sets `data-position="bottom-right"`.
 
 ## Tried and ruled out
 - Seven hub items plus `HubTabs`/`PageHeader` tab bars and rewritten page content (e.g. dropping the Overview donut or subscription card): rejected by the user. Restyle pages by swapping colour utilities for tokens; do not remove cards, sections or copy.
@@ -43,3 +46,6 @@ touches:
 - Playwright `addInitScript` also runs inside the sandboxed preview iframe (no `allow-same-origin`), so a bare `localStorage` call there throws SecurityError. Wrap it in try/catch, or it looks like a widget bug.
 - `.dark .premium-page [data-state="active"]` matched tab panels as well as tab buttons; keep theme rules for active tabs scoped to `[role="tab"]`.
 - Don't put unsaved form state (theme colour, position) in the preview srcdoc's memo deps: the iframe reloads on every keystroke and closes any open chat.
+- The open frame must be wider than 480px or the widget switches to its full-screen phone layout; on phones the frame takes the whole viewport on purpose.
+- Set `color-scheme: normal` on the iframe: in dark mode a mismatched color scheme makes the browser paint an opaque backdrop behind the transparent frame.
+- The frame shrinks only after the panel's close animation (about 280ms), or the closing panel is clipped.
