@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  canAccessPlatformConsole,
   canExecuteQueries,
   canManageKeys,
   canManageSources,
+  getPlatformRole,
   getStoredUser,
+  isPlatformSuperadmin,
   setStoredUser,
 } from "./permissions";
 
@@ -84,5 +87,39 @@ describe("RBAC role helpers", () => {
         });
       }
     }
+  });
+});
+
+describe("Platform console role helpers", () => {
+  it("recognizes support operator role without granting superadmin", () => {
+    const support = { role: "Member", is_platform_admin: false, platform_role: "support" as const };
+    expect(getPlatformRole(support)).toBe("support");
+    expect(canAccessPlatformConsole(support)).toBe(true);
+    expect(isPlatformSuperadmin(support)).toBe(false);
+  });
+
+  it("recognizes explicit superadmin platform_role", () => {
+    const superadmin = { role: "Admin", is_platform_admin: true, platform_role: "superadmin" as const };
+    expect(getPlatformRole(superadmin)).toBe("superadmin");
+    expect(canAccessPlatformConsole(superadmin)).toBe(true);
+    expect(isPlatformSuperadmin(superadmin)).toBe(true);
+  });
+
+  it("treats legacy is_platform_admin: true without platform_role as superadmin", () => {
+    const legacy = { is_platform_admin: true };
+    expect(getPlatformRole(legacy)).toBe("superadmin");
+    expect(canAccessPlatformConsole(legacy)).toBe(true);
+    expect(isPlatformSuperadmin(legacy)).toBe(true);
+  });
+
+  it("denies customer Admin and null/undefined users from platform console", () => {
+    const customerAdmin = { role: "Admin", is_platform_admin: false, platform_role: null };
+    expect(getPlatformRole(customerAdmin)).toBeNull();
+    expect(canAccessPlatformConsole(customerAdmin)).toBe(false);
+    expect(isPlatformSuperadmin(customerAdmin)).toBe(false);
+
+    expect(getPlatformRole(null)).toBeNull();
+    expect(canAccessPlatformConsole(undefined)).toBe(false);
+    expect(isPlatformSuperadmin(undefined)).toBe(false);
   });
 });

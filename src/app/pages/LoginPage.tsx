@@ -13,7 +13,7 @@ import { Label } from "../components/ui/label";
 import { AuthShell } from "../components/AuthShell";
 import { useState, useEffect } from "react";
 import { API_BASE_URL } from "../config/api";
-import { setStoredUser } from "../utils/permissions";
+import { canAccessPlatformConsole, setStoredUser, type PermissionUser } from "../utils/permissions";
 
 interface DiscoveredOIDCProvider {
   provider_id: number;
@@ -57,6 +57,34 @@ export function LoginPage() {
   const fillAdminCredentials = () => {
     setEmail("admin@dataspeak.ai");
     setPassword("AdminPassword123!");
+  };
+
+  const fillSupportCredentials = () => {
+    setEmail("support@dataspeak.ai");
+    setPassword("SupportPassword123!");
+  };
+
+  const resolvePostLoginRoute = async (
+    accessToken: string,
+    user?: PermissionUser | null
+  ): Promise<string> => {
+    if (user) {
+      setStoredUser(user);
+      return canAccessPlatformConsole(user) ? "/platform" : "/dashboard";
+    }
+    try {
+      const meRes = await fetch(`${API_BASE_URL}/api/auth/me`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (meRes.ok) {
+        const meUser: PermissionUser = await meRes.json();
+        setStoredUser(meUser);
+        return canAccessPlatformConsole(meUser) ? "/platform" : "/dashboard";
+      }
+    } catch {
+      // Fallback to /dashboard if /api/auth/me cannot be reached
+    }
+    return "/dashboard";
   };
 
   const handleGithubLogin = () => {
@@ -147,9 +175,9 @@ export function LoginPage() {
             // ignore
           }
           localStorage.setItem("token", data.access_token);
-          setStoredUser(null);
+          setStoredUser(data.user ?? null);
           window.history.replaceState({}, document.title, window.location.pathname);
-          navigate("/dashboard");
+          navigate(await resolvePostLoginRoute(data.access_token, data.user));
         } catch (err: any) {
           setError(err.message || "Enterprise SSO login failed");
         } finally {
@@ -184,9 +212,9 @@ export function LoginPage() {
 
           const data = await response.json();
           localStorage.setItem("token", data.access_token);
-          setStoredUser(null);
+          setStoredUser(data.user ?? null);
           window.history.replaceState({}, document.title, window.location.pathname);
-          navigate("/dashboard");
+          navigate(await resolvePostLoginRoute(data.access_token, data.user));
         } catch (err: any) {
           setError(err.message);
         } finally {
@@ -226,7 +254,7 @@ export function LoginPage() {
 
       const data = await response.json();
       localStorage.setItem("token", data.access_token);
-      setStoredUser(null);
+      setStoredUser(data.user ?? null);
 
       if (pendingLinkToken) {
         const linkRes = await fetch(`${API_BASE_URL}/api/enterprise/oidc/link`, {
@@ -244,7 +272,7 @@ export function LoginPage() {
         setPendingLinkToken(null);
       }
 
-      navigate("/dashboard");
+      navigate(await resolvePostLoginRoute(data.access_token, data.user));
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -392,19 +420,32 @@ export function LoginPage() {
           <div className="text-left min-w-0">
             <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-primary shrink-0" />
-              Default Admin User
+              Dev Operator Quick-Fill
             </div>
-            <div className="text-xs text-muted-foreground truncate">admin@dataspeak.ai</div>
+            <div className="text-xs text-muted-foreground truncate">
+              admin@dataspeak.ai / support@dataspeak.ai
+            </div>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={fillAdminCredentials}
-            className="h-8 text-xs shrink-0"
-          >
-            Auto-fill
-          </Button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={fillAdminCredentials}
+              className="h-8 text-xs"
+            >
+              Superadmin
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={fillSupportCredentials}
+              className="h-8 text-xs"
+            >
+              Support
+            </Button>
+          </div>
         </div>
       )}
 
