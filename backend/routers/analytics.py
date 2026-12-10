@@ -1561,6 +1561,21 @@ def apply_user_confirmed_mapping(
 # Phase 1: Core Dashboard Analytics, Query Logs, Usage & Admin Endpoints
 # ===========================================================================
 
+def _query_log_source_label(log: Any) -> str:
+    """Where a logged question was answered: the database name, else the channel."""
+    database = getattr(log, "database", None)
+    if database is not None and getattr(database, "name", None):
+        return database.name
+    source = (getattr(log, "source", None) or "").strip().lower()
+    if source == "widget" or getattr(log, "widget_key_id", None):
+        return "Widget"
+    if source == "api":
+        return "API"
+    if source == "hybrid":
+        return "Knowledge Base + Database"
+    return "Database" if getattr(log, "generated_sql", None) else "Knowledge Base"
+
+
 def get_analytics_overview(
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -1636,7 +1651,7 @@ def get_analytics_overview(
 
     recent_queries = []
     for log in recent_logs:
-        db_name = log.database.name if log.database else "Database"
+        db_name = _query_log_source_label(log)
         formatted_time = log.created_at.strftime("%Y-%m-%d %H:%M") if log.created_at else ""
         recent_queries.append({
             "id": log.id,
@@ -1666,7 +1681,7 @@ def get_overview_query_timeline(
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Return daily workspace query execution counts across QueryLog, Chat messages, and LLM usage."""
+    """Return daily query counts (QueryLog, same scope as the all-time total) and LLM token usage."""
     tenant_id = current_user.tenant_id
     if not tenant_id:
         raise HTTPException(
@@ -1700,37 +1715,23 @@ def get_overview_query_timeline(
     start_naive = datetime(parsed_start.year, parsed_start.month, parsed_start.day, 0, 0, 0)
     end_excl_naive = datetime(parsed_end.year, parsed_end.month, parsed_end.day, 0, 0, 0) + timedelta(days=1)
 
+    import auth
+
+    # Count QueryLog rows only, with the same admin/member scope as the all-time
+    # total on the overview, so the window can never exceed the all-time count.
+    is_tenant_admin = auth.can_manage_tenant(current_user)
     ql_counts: Dict[str, int] = {}
-    ql_rows = (
-        db.query(models.QueryLog.created_at)
-        .filter(
-            models.QueryLog.tenant_id == tenant_id,
-            models.QueryLog.created_at >= start_naive,
-            models.QueryLog.created_at < end_excl_naive,
-        )
-        .all()
+    ql_query = db.query(models.QueryLog.created_at).filter(
+        models.QueryLog.tenant_id == tenant_id,
+        models.QueryLog.created_at >= start_naive,
+        models.QueryLog.created_at < end_excl_naive,
     )
-    for (ts,) in ql_rows:
+    if not is_tenant_admin:
+        ql_query = ql_query.filter(models.QueryLog.user_id == current_user.id)
+    for (ts,) in ql_query.all():
         if ts:
             key = ts.strftime("%Y-%m-%d")
             ql_counts[key] = ql_counts.get(key, 0) + 1
-
-    msg_counts: Dict[str, int] = {}
-    msg_rows = (
-        db.query(models.Message.created_at)
-        .join(models.Conversation, models.Message.conversation_id == models.Conversation.id)
-        .filter(
-            models.Conversation.tenant_id == tenant_id,
-            models.Message.sender_role == "user",
-            models.Message.created_at >= start_naive,
-            models.Message.created_at < end_excl_naive,
-        )
-        .all()
-    )
-    for (ts,) in msg_rows:
-        if ts:
-            key = ts.strftime("%Y-%m-%d")
-            msg_counts[key] = msg_counts.get(key, 0) + 1
 
     # One question can make several LLM calls, so LLM usage contributes tokens only.
     llm_tokens: Dict[str, int] = {}
@@ -1743,8 +1744,10 @@ def get_overview_query_timeline(
                     models.LlmRequestUsage.created_at >= start_naive,
                     models.LlmRequestUsage.created_at < end_excl_naive,
                 )
-                .all()
             )
+            if not is_tenant_admin:
+                llm_rows = llm_rows.filter(models.LlmRequestUsage.user_id == current_user.id)
+            llm_rows = llm_rows.all()
             for ts, toks in llm_rows:
                 if ts:
                     key = ts.strftime("%Y-%m-%d")
@@ -1756,7 +1759,7 @@ def get_overview_query_timeline(
     total_queries = 0
     for offset in range(span_days):
         day_str = (parsed_start + timedelta(days=offset)).strftime("%Y-%m-%d")
-        req_count = max(ql_counts.get(day_str, 0), msg_counts.get(day_str, 0))
+        req_count = ql_counts.get(day_str, 0)
         total_queries += req_count
         daily.append({
             "date": day_str,
@@ -1825,7 +1828,7 @@ def get_query_logs(
 
     items = []
     for log in logs_page:
-        db_name = log.database.name if log.database else "Database"
+        db_name = _query_log_source_label(log)
         items.append({
             "id": log.id,
             "userQuestion": log.natural_query or "",
@@ -1834,7 +1837,7 @@ def get_query_logs(
             "status": log.status or "success",
             "executionTime": f"{int(log.execution_time_ms or 0)}ms",
             "timestamp": log.created_at.strftime("%Y-%m-%d %H:%M:%S") if log.created_at else "",
-            "rows": log.rows_returned or 0,
+            "rows": log.rows_returned,
             "tokens": log.tokens_used or 0,
             "error": log.error_message
         })
@@ -1899,14 +1902,14 @@ def export_query_logs(
         buf.truncate(0)
 
         for log in q.order_by(models.QueryLog.created_at.desc()).yield_per(500):
-            db_name = log.database.name if log.database else "Database"
+            db_name = _query_log_source_label(log)
             writer.writerow([
                 log.id,
                 log.created_at.strftime("%Y-%m-%d %H:%M:%S") if log.created_at else "",
                 _sanitize_csv_cell(db_name),
                 _sanitize_csv_cell(log.status or "success"),
                 log.execution_time_ms or 0.0,
-                log.rows_returned or 0,
+                "" if log.rows_returned is None else log.rows_returned,
                 log.tokens_used or 0,
                 _sanitize_csv_cell(log.natural_query),
                 _sanitize_csv_cell(log.generated_sql),

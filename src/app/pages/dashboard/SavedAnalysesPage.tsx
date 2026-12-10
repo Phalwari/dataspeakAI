@@ -28,6 +28,116 @@ interface SavedAnalysis {
   updated_at: string;
 }
 
+interface SnapshotMetric {
+  name: string;
+  value: number | string | null;
+  unit?: string | null;
+}
+
+interface SnapshotResults {
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count?: number;
+  is_truncated?: boolean;
+}
+
+const COMPLETENESS_LABELS: Record<string, string> = {
+  complete: "Complete",
+  partial: "Partial — some parts failed",
+  failed: "Failed",
+  definition_only: "Definition only — nothing executable",
+};
+
+function formatSnapshotValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "number") {
+    return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
+  }
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+export function SnapshotView({ snapshot }: { snapshot: Record<string, unknown> }) {
+  const metrics = Array.isArray(snapshot.metrics) ? (snapshot.metrics as SnapshotMetric[]) : [];
+  const results = (snapshot.results && typeof snapshot.results === "object"
+    ? snapshot.results
+    : null) as SnapshotResults | null;
+  const completeness = String(snapshot.completeness || "");
+  const columns = results?.columns ?? [];
+  const rows = results?.rows ?? [];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap gap-2 text-xs text-slate-600">
+        {completeness && (
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+            {COMPLETENESS_LABELS[completeness] ?? completeness}
+          </span>
+        )}
+        {typeof snapshot.generated_at === "string" && (
+          <span>Generated {new Date(snapshot.generated_at).toLocaleString()}</span>
+        )}
+      </div>
+
+      {metrics.length > 0 && (
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          {metrics.map((m, i) => (
+            <div key={`${m.name}-${i}`} className="rounded-lg border border-slate-200 p-3">
+              <p className="text-xs text-slate-500">{m.name}</p>
+              <p className="text-lg font-semibold text-slate-900">
+                {formatSnapshotValue(m.value)}
+                {m.unit ? <span className="ml-1 text-xs font-normal text-slate-500">{m.unit}</span> : null}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {results && (
+        <div className="max-h-72 overflow-auto rounded-lg border border-slate-200">
+          <table className="w-full text-left text-xs">
+            <thead className="sticky top-0 bg-slate-50">
+              <tr>
+                {columns.map((col) => (
+                  <th key={col} className="px-3 py-2 font-medium text-slate-600">{col}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, i) => (
+                <tr key={i} className="border-t border-slate-100">
+                  {columns.map((col) => (
+                    <td key={col} className="px-3 py-1.5 text-slate-800">{formatSnapshotValue(row?.[col])}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="border-t border-slate-100 px-3 py-1.5 text-xs text-slate-500">
+            {results.row_count ?? rows.length} row{(results.row_count ?? rows.length) === 1 ? "" : "s"}
+            {results.is_truncated ? " (truncated)" : ""}
+          </p>
+        </div>
+      )}
+
+      {metrics.length === 0 && !results && (
+        <p className="text-sm text-slate-600">
+          {completeness === "definition_only"
+            ? "This analysis has no executable SQL query or metric yet, so the snapshot only records its definition."
+            : "This snapshot has no results."}
+        </p>
+      )}
+
+      <details className="rounded-lg border border-slate-200">
+        <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-slate-600">Raw snapshot JSON</summary>
+        <pre className="max-h-64 overflow-auto rounded-b-lg bg-slate-900 p-3 text-xs text-slate-100">
+          {JSON.stringify(snapshot, null, 2)}
+        </pre>
+      </details>
+    </div>
+  );
+}
+
 interface AnalysisRun {
   id: number;
   analysis_id: number;
@@ -651,11 +761,9 @@ export function SavedAnalysesPage() {
 
       {snapshotModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-lg rounded-xl bg-white p-6 space-y-4 shadow-xl">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl bg-white p-6 space-y-4 shadow-xl">
             <h2 className="text-lg font-semibold text-slate-900">Report Snapshot</h2>
-            <pre className="max-h-80 overflow-auto rounded-lg bg-slate-900 p-3 text-xs text-slate-100">
-              {JSON.stringify(snapshotModal, null, 2)}
-            </pre>
+            <SnapshotView snapshot={snapshotModal} />
             <div className="flex justify-end">
               <button
                 onClick={() => setSnapshotModal(null)}

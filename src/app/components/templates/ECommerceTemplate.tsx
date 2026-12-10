@@ -169,9 +169,9 @@ export const DataSpeakDashboard: React.FC<any> = ({
           const suffix = m.suffix ?? (m.format === 'percent' || /%$/.test(String(m.value || '')) ? '%' : '');
           let displayValue;
           if (hasActiveFilters && filteredRows.length > 0 && m.column) {
-            const computed = calculateMetric(filteredRows, m.column, m.aggregation, m.label);
+            const computed = computeKpiValue(filteredRows, m.column, m.aggregation, m.label, m.format);
             displayValue = (computed !== null && computed !== undefined && !isNaN(computed))
-              ? formatVal(computed, prefix, suffix)
+              ? (m.format === 'percent' ? `${Number(computed.toFixed(2))}%` : formatVal(computed, prefix, suffix))
               : (m.value || '—');
           } else {
             displayValue = m.value || formatVal(m.raw_value, prefix, suffix) || '—';
@@ -1388,6 +1388,24 @@ const calculateMetric = (rows, column, aggregation, label = '') => {
     default:
       return values.reduce((sum, v) => sum + v, 0);
   }
+};
+
+// Mirrors the backend compute_kpis rules: a 0/1 flag shown as a percent is averaged
+// (never summed), and a percent KPI over fractions (0.1425) is scaled to 14.25.
+export const computeKpiValue = (rows, column, aggregation, label = '', format = undefined) => {
+  if (!rows || rows.length === 0 || !column) return 0;
+  const colKey = findColKey(rows[0], column);
+  const values = rows.map(r => parseFloat(r[colKey])).filter(v => !isNaN(v));
+  let agg = aggregation?.toLowerCase();
+  const isPercent = format === 'percent';
+  if (isPercent && (!agg || agg === 'sum') && values.length > 0 && values.every(v => v === 0 || v === 1)) {
+    agg = 'mean';
+  }
+  const computed = calculateMetric(rows, column, agg, label);
+  if (isPercent && agg !== 'count' && values.length > 0 && values.every(v => v >= 0 && v <= 1)) {
+    return computed * 100;
+  }
+  return computed;
 };
 
 const formatVal = (val, prefix = '', suffix = '') => {

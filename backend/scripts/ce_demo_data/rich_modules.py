@@ -58,7 +58,123 @@ def _dialect_month_expr(col: str, db_type: str) -> str:
     return f"substr({col}, 1, 7)"
 
 
+def _pg_numeric_round(sql: str, db_type: str) -> str:
+    """Rewrite ``ROUND(x, n)`` to ``ROUND(CAST(x AS NUMERIC), n)`` for PostgreSQL.
+
+    PostgreSQL has no ``ROUND(double precision, integer)``; SUM/AVG over REAL
+    columns are double precision there, so the two-argument form fails. Other
+    dialects are returned unchanged.
+    """
+    if (db_type or "").lower() not in ("postgresql", "postgres"):
+        return sql
+    out: List[str] = []
+    i = 0
+    upper = sql.upper()
+    while True:
+        j = upper.find("ROUND(", i)
+        if j < 0:
+            out.append(sql[i:])
+            break
+        if j > 0 and (sql[j - 1].isalnum() or sql[j - 1] == "_"):
+            out.append(sql[i:j + 6])
+            i = j + 6
+            continue
+        start = j + 6
+        depth = 1
+        k = start
+        last_top_comma = -1
+        while k < len(sql) and depth:
+            ch = sql[k]
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+            elif ch == "," and depth == 1:
+                last_top_comma = k
+            k += 1
+        if depth or last_top_comma < 0:
+            out.append(sql[i:k])
+            i = k
+            continue
+        arg = sql[start:last_top_comma].strip()
+        places = sql[last_top_comma + 1:k - 1].strip()
+        arg = _pg_numeric_round(arg, db_type)
+        if not arg.upper().startswith("CAST("):
+            arg = f"CAST({arg} AS NUMERIC)"
+        out.append(sql[i:j] + f"ROUND({arg}, {places})")
+        i = k
+    return "".join(out)
+
+
+def _sql_table_column_refs(sql: Optional[str], db_type: str = "sqlite") -> List[Tuple[str, Optional[str]]]:
+    """Return ``(table, column)`` pairs a SELECT reads, in measure-first order.
+
+    Columns inside aggregate functions come first, then the rest; table aliases
+    are resolved and SELECT-list aliases (``ORDER BY month``) are ignored. A
+    query without column references yields ``(table, None)``. Fragments or
+    unparsable SQL yield ``[]``.
+    """
+    if not sql or not str(sql).strip():
+        return []
+    try:
+        import sqlglot
+        from sqlglot import exp
+    except Exception:
+        return []
+    dialect = {"postgresql": "postgres", "mysql": "mysql", "mariadb": "mysql"}.get((db_type or "").lower(), "sqlite")
+    try:
+        tree = sqlglot.parse_one(str(sql), read=dialect)
+    except Exception:
+        return []
+    if tree is None or not isinstance(tree, (exp.Select, exp.Union, exp.Subquery)) and tree.find(exp.Select) is None:
+        return []
+    tables = [t for t in tree.find_all(exp.Table) if t.name]
+    if not tables:
+        return []
+    alias_map: Dict[str, str] = {}
+    for t in tables:
+        alias_map[t.alias_or_name] = t.name
+        alias_map[t.name] = t.name
+    select_aliases = {a.alias for a in tree.find_all(exp.Alias) if a.alias}
+
+    def _resolve(col: Any, inside_aggregate: bool = False) -> Optional[Tuple[str, str]]:
+        name = col.name
+        if not name or name == "*":
+            return None
+        if col.table:
+            tbl = alias_map.get(col.table)
+            return (tbl, name) if tbl else None
+        # ``ORDER BY month`` names a SELECT alias, not a column; inside an
+        # aggregate (``SUM(mrr) AS mrr``) the name is the real column.
+        if name in select_aliases and not inside_aggregate:
+            return None
+        distinct_tables = {t.name for t in tables}
+        if len(distinct_tables) == 1:
+            return (next(iter(distinct_tables)), name)
+        return None
+
+    ordered: List[Tuple[str, Optional[str]]] = []
+    seen = set()
+    agg_cols = [c for agg in tree.find_all(exp.AggFunc) for c in agg.find_all(exp.Column)]
+    agg_ids = {id(c) for c in agg_cols}
+    for col in agg_cols + list(tree.find_all(exp.Column)):
+        ref = _resolve(col, inside_aggregate=id(col) in agg_ids)
+        if ref and ref not in seen:
+            seen.add(ref)
+            ordered.append(ref)
+    if not ordered:
+        ordered.append((tables[0].name, None))
+    return ordered
+
+
 def _glossary_specs(slug: str, db_type: str, summary: Dict[str, Any]) -> List[Dict[str, Any]]:
+    specs = _raw_glossary_specs(slug, db_type, summary)
+    for spec in specs:
+        spec["sql_expression"] = _pg_numeric_round(spec["sql_expression"], db_type)
+    return specs
+
+
+def _raw_glossary_specs(slug: str, db_type: str, summary: Dict[str, Any]) -> List[Dict[str, Any]]:
     if slug == "cloudpulse":
         m_inv = _dialect_month_expr("issued_at", db_type)
         return [
@@ -81,9 +197,9 @@ def _glossary_specs(slug: str, db_type: str, summary: Dict[str, Any]) -> List[Di
                 "sql_expression": "SELECT COUNT(*) AS sla_breaches FROM sla_incidents WHERE breached = 1",
             },
             {
-                "term": "EU SLA Breach Rate",
-                "definition": "Count of SLA breaches affecting organizations in the EU region.",
-                "synonyms": ["EU breaches", "European SLA incidents"],
+                "term": "EU SLA Breach Count",
+                "definition": "Count of breached SLA incidents for organizations in the EMEA region (the region code used for EU customers).",
+                "synonyms": ["EU breaches", "EMEA SLA breaches", "European SLA incidents"],
                 "sql_expression": "SELECT COUNT(*) AS eu_breaches FROM sla_incidents s JOIN organizations o ON s.org_id = o.id WHERE s.breached = 1 AND o.region = 'EMEA'",
             },
             {
@@ -201,79 +317,191 @@ def _glossary_specs(slug: str, db_type: str, summary: Dict[str, Any]) -> List[Di
     ]
 
 
-def _analysis_specs(slug: str, summary: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _analysis_specs(slug: str, summary: Dict[str, Any], db_type: str = "sqlite") -> List[Dict[str, Any]]:
+    """Saved analyses store *definitions* in ``parameters_json`` (executed on run):
+
+    * ``query_template`` / ``dashboard`` -> ``{"sql": "<SELECT ...>"}``
+    * ``metric_recipe`` -> ``{"metrics": [{"name", "target_ref": "table.col", "aggregation", "unit"}]}``
+
+    ``database_id`` is filled in with the primary connection id at seed time.
+    ``snapshot_json`` is only the seeded historical run output.
+    """
     t_sum = summary.get(slug, {})
     if slug == "cloudpulse":
+        m_sla = _dialect_month_expr("s.occurred_at", db_type)
+        m_inv = _dialect_month_expr("issued_at", db_type)
         return [
             {
                 "title": "Q3 EU SLA Breach & Latency Root-Cause",
-                "description": "Compares Q2 vs Q3 EU SLA breaches and correlates with regional latency spikes.",
+                "description": "Compares Q2 vs Q3 EU (EMEA) SLA breaches by month.",
                 "analysis_type": "query_template",
-                "parameters_json": {"region": "EU", "q2_breaches": t_sum.get("q2_eu_sla_breach_count", 0), "q3_breaches": t_sum.get("q3_eu_sla_breach_count", 0)},
+                "parameters_json": {
+                    "sql": (
+                        f"SELECT {m_sla} AS month, COUNT(*) AS emea_breaches FROM sla_incidents s "
+                        "JOIN organizations o ON s.org_id = o.id "
+                        f"WHERE s.breached = 1 AND o.region = 'EMEA' AND {m_sla} BETWEEN '2026-04' AND '2026-09' "
+                        f"GROUP BY {m_sla} ORDER BY month"
+                    ),
+                },
                 "snapshot_json": {"metric": "eu_sla_breaches", "q2": t_sum.get("q2_eu_sla_breach_count", 0), "q3": t_sum.get("q3_eu_sla_breach_count", 0)},
             },
             {
                 "title": "Enterprise Subscription MRR & Collection Health",
                 "description": "Tracks invoiced totals, settled payments, and refund leakage across tiers.",
                 "analysis_type": "metric_recipe",
-                "parameters_json": {"total_invoiced": t_sum.get("total_invoiced", 0), "paid_total": t_sum.get("paid_total", 0)},
+                "parameters_json": {
+                    "metrics": [
+                        {"name": "Total invoiced", "target_ref": "invoices.total_amount", "aggregation": "SUM", "unit": "USD"},
+                        {"name": "Total payments", "target_ref": "payments.amount", "aggregation": "SUM", "unit": "USD"},
+                        {"name": "Total refunds", "target_ref": "refunds.amount", "aggregation": "SUM", "unit": "USD"},
+                    ],
+                },
                 "snapshot_json": {"total_invoiced": t_sum.get("total_invoiced", 0), "total_refunds": t_sum.get("total_refunds", 0)},
             },
             {
                 "title": "Executive CloudPulse Revenue & Reliability Brief",
                 "description": "Board-ready synthesis of monthly recurring revenue and SLA incident trends.",
                 "analysis_type": "dashboard",
-                "parameters_json": {"org_count": t_sum.get("org_count", 0), "invoice_count": t_sum.get("invoice_count", 0)},
+                "parameters_json": {
+                    "sql": _pg_numeric_round(
+                        f"SELECT {m_inv} AS month, ROUND(SUM(total_amount), 2) AS invoiced FROM invoices GROUP BY {m_inv} ORDER BY month",
+                        db_type,
+                    ),
+                },
                 "snapshot_json": {"monthly_points": len(t_sum.get("monthly_revenue", []))},
             },
         ]
     if slug == "northstar":
+        m_ship = _dialect_month_expr("s.shipped_at", db_type)
+        m_ord = _dialect_month_expr("order_date", db_type)
         return [
             {
                 "title": "Q3 APAC Carrier Delay Spike Investigation",
-                "description": "Quantifies Q2 vs Q3 APAC shipment delay rate escalation by carrier and warehouse.",
+                "description": "Quantifies Q2 vs Q3 APAC shipment delay rate escalation by carrier.",
                 "analysis_type": "query_template",
-                "parameters_json": {"region": "APAC", "q2_delay_rate": t_sum.get("q2_apac_delay_rate", 0), "q3_delay_rate": t_sum.get("q3_apac_delay_rate", 0)},
+                "parameters_json": {
+                    "sql": _pg_numeric_round(
+                        f"SELECT {m_ship} AS month, s.carrier AS carrier, COUNT(*) AS shipments, "
+                        "ROUND(SUM(CASE WHEN s.delivery_status = 'DELAYED' THEN 1 ELSE 0 END) * 1.0 / NULLIF(COUNT(*), 0), 4) AS delay_rate "
+                        "FROM shipments s JOIN orders o ON s.order_id = o.id "
+                        f"WHERE o.region = 'APAC' AND {m_ship} BETWEEN '2026-04' AND '2026-09' "
+                        f"GROUP BY {m_ship}, s.carrier ORDER BY month, carrier",
+                        db_type,
+                    ),
+                },
                 "snapshot_json": {"q2_apac_delay_rate": t_sum.get("q2_apac_delay_rate", 0), "q3_apac_delay_rate": t_sum.get("q3_apac_delay_rate", 0)},
             },
             {
                 "title": "Order Revenue & Return Refund Exposure",
-                "description": "Tracks gross order revenue against return refund rates across product categories.",
+                "description": "Tracks gross order revenue against return refunds.",
                 "analysis_type": "metric_recipe",
-                "parameters_json": {"order_count": t_sum.get("order_count", 0), "return_count": t_sum.get("return_count", 0)},
+                "parameters_json": {
+                    "metrics": [
+                        {"name": "Gross order revenue", "target_ref": "orders.total_amount", "aggregation": "SUM", "unit": "USD"},
+                        {"name": "Return refunds", "target_ref": "returns.refund_amount", "aggregation": "SUM", "unit": "USD"},
+                    ],
+                },
                 "snapshot_json": {"total_order_revenue": t_sum.get("total_order_revenue", 0)},
             },
             {
                 "title": "NorthStar Regional Fulfillment Scorecard",
                 "description": "Executive fulfillment SLA and monthly order volume summary.",
                 "analysis_type": "dashboard",
-                "parameters_json": {"customer_count": t_sum.get("customer_count", 0), "shipment_count": t_sum.get("shipment_count", 0)},
+                "parameters_json": {
+                    "sql": _pg_numeric_round(
+                        f"SELECT {m_ord} AS month, COUNT(*) AS order_count, ROUND(SUM(total_amount), 2) AS revenue FROM orders GROUP BY {m_ord} ORDER BY month",
+                        db_type,
+                    ),
+                },
                 "snapshot_json": {"monthly_points": len(t_sum.get("monthly_orders", []))},
             },
         ]
+    m_shift = _dialect_month_expr("shift_date", db_type)
+    m_clm = _dialect_month_expr("submitted_at", db_type)
     return [
         {
             "title": "Q3 Boston & Cambridge Overtime vs Denial Surge",
-            "description": "Correlates Q3 staffing overtime spikes in Boston/Cambridge with claim denial volume.",
+            "description": "Monthly staffing overtime in the Boston and Cambridge clinics.",
             "analysis_type": "query_template",
-            "parameters_json": {"overtime_q3": t_sum.get("overtime_hours_boston_cambridge_q3", 0), "denial_rate": t_sum.get("denial_rate", 0)},
+            "parameters_json": {
+                "sql": _pg_numeric_round(
+                    f"SELECT {m_shift} AS month, ROUND(SUM(overtime_hours), 2) AS overtime_hours FROM staffing_shifts "
+                    f"WHERE clinic_id IN (1, 2) AND {m_shift} BETWEEN '2026-04' AND '2026-09' GROUP BY {m_shift} ORDER BY month",
+                    db_type,
+                ),
+            },
             "snapshot_json": {"overtime_q3": t_sum.get("overtime_hours_boston_cambridge_q3", 0), "denial_count": t_sum.get("denial_count", 0)},
         },
         {
             "title": "Payer Claim Denial & Appeal Recovery Recipe",
-            "description": "Monitors total billed vs denied claim dollars across commercial payers.",
+            "description": "Monitors total billed claim dollars across commercial payers.",
             "analysis_type": "metric_recipe",
-            "parameters_json": {"total_billed": t_sum.get("total_billed", 0), "denied_amount": t_sum.get("denied_amount", 0)},
+            "parameters_json": {
+                "metrics": [
+                    {"name": "Total billed", "target_ref": "claims.billed_amount", "aggregation": "SUM", "unit": "USD"},
+                    {"name": "Claims submitted", "target_ref": "claims.id", "aggregation": "COUNT"},
+                ],
+            },
             "snapshot_json": {"denial_rate": t_sum.get("denial_rate", 0)},
         },
         {
             "title": "MedVista Clinical Operations & Revenue Integrity",
             "description": "Executive clinic throughput, satisfaction, and billing integrity overview.",
             "analysis_type": "dashboard",
-            "parameters_json": {"clinic_count": t_sum.get("clinic_count", 0), "claim_count": t_sum.get("claim_count", 0)},
+            "parameters_json": {
+                "sql": _pg_numeric_round(
+                    f"SELECT {m_clm} AS month, ROUND(SUM(billed_amount), 2) AS billed, "
+                    f"ROUND(SUM(CASE WHEN status = 'DENIED' THEN billed_amount ELSE 0 END), 2) AS denied "
+                    f"FROM claims GROUP BY {m_clm} ORDER BY month",
+                    db_type,
+                ),
+            },
             "snapshot_json": {"monthly_points": len(t_sum.get("monthly_claims", []))},
         },
     ]
+
+
+def _ensure_metric_registry(db: Any, connection_id: int, analysis_specs: List[Dict[str, Any]]) -> int:
+    """Make sure every metric_recipe ``target_ref`` has a SchemaRegistry row.
+
+    MetricExecutor only runs metrics on tables/columns verified in SchemaRegistry.
+    Rows already written by the schema profiler are left untouched; missing ones
+    get a minimal entry (``id`` -> identifier, otherwise a numeric measure).
+    """
+    added = 0
+    for spec in analysis_specs:
+        params = spec.get("parameters_json") or {}
+        refs = [params] if params.get("target_ref") else []
+        refs += [m for m in params.get("metrics") or [] if isinstance(m, dict) and m.get("target_ref")]
+        for metric in refs:
+            table, _, column = str(metric["target_ref"]).partition(".")
+            if not table or not column or column in ("*", "all"):
+                continue
+            exists = (
+                db.query(models.SchemaRegistry)
+                .filter(
+                    models.SchemaRegistry.connection_id == connection_id,
+                    models.SchemaRegistry.table_name == table,
+                    models.SchemaRegistry.column_name == column,
+                )
+                .first()
+            )
+            if exists is not None:
+                continue
+            is_id = column == "id"
+            db.add(models.SchemaRegistry(
+                connection_id=connection_id,
+                table_name=table,
+                column_name=column,
+                data_type="INTEGER" if is_id else "NUMERIC",
+                semantic_type="ID" if is_id else "NUMERIC_MEASURE",
+                is_primary_key=is_id,
+                is_measure=not is_id,
+            ))
+            added += 1
+    if added:
+        db.flush()
+    return added
 
 
 def _alert_specs(slug: str, summary: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -284,7 +512,7 @@ def _alert_specs(slug: str, summary: Dict[str, Any]) -> List[Dict[str, Any]]:
         return [
             {
                 "name": "EU SLA Breach Spike (Q3 Anomaly)",
-                "term_match": "EU SLA Breach Rate",
+                "term_match": "EU SLA Breach Count",
                 "rule_type": "anomaly",
                 "comparison_op": "gt",
                 "threshold_value": max(10.0, q2_b * 1.5),
@@ -767,7 +995,10 @@ def seed_rich_tenant_modules(
     }
     created_analyses: List[models.SavedAnalysis] = []
     shared_ids = [u.id for u in user_map.values()]
-    for spec in _analysis_specs(slug, summary):
+    analysis_specs = _analysis_specs(slug, summary, primary_db_type)
+    if primary_conn is not None:
+        _ensure_metric_registry(db, primary_conn.id, analysis_specs)
+    for spec in analysis_specs:
         if spec["title"] in existing_analyses:
             created_analyses.append(existing_analyses[spec["title"]])
             continue
@@ -778,7 +1009,10 @@ def seed_rich_tenant_modules(
             description=spec["description"],
             analysis_type=spec["analysis_type"],
             source_id=primary_conn.id if primary_conn else None,
-            parameters_json=spec["parameters_json"],
+            parameters_json={
+                **spec["parameters_json"],
+                "database_id": primary_conn.id if primary_conn else None,
+            },
             version=1,
             visibility="shared",
             shared_with_user_ids_json=shared_ids,
@@ -976,9 +1210,13 @@ def seed_rich_tenant_modules(
                 counts["quality_rules"] += 1
 
         if db.query(models.SourceDependency).filter(models.SourceDependency.tenant_id == tenant.id).count() == 0:
-            dep_tables = qd_spec["dep_tables"]
-            for idx, term_obj in enumerate(list(term_map.values())[:3]):
-                t_name, c_name = dep_tables[idx % len(dep_tables)]
+            # M7: derive each dependency's table/column from the definition itself
+            # (sqlglot), never by position. Fragments with no table are skipped.
+            for term_obj in term_map.values():
+                refs = _sql_table_column_refs(term_obj.sql_expression, primary_db_type)
+                if not refs:
+                    continue
+                t_name, c_name = refs[0]
                 db.add(
                     models.SourceDependency(
                         tenant_id=tenant.id,
@@ -993,8 +1231,20 @@ def seed_rich_tenant_modules(
                     )
                 )
                 counts["source_dependencies"] += 1
-            for idx, analysis in enumerate(created_analyses[:2]):
-                t_name, c_name = dep_tables[idx % len(dep_tables)]
+            for analysis in created_analyses:
+                a_params = analysis.parameters_json if isinstance(analysis.parameters_json, dict) else {}
+                if a_params.get("sql"):
+                    refs = _sql_table_column_refs(a_params["sql"], primary_db_type)
+                else:
+                    refs = []
+                    for m in a_params.get("metrics") or []:
+                        ref = str((m or {}).get("target_ref") or "")
+                        if "." in ref:
+                            tbl, col = ref.split(".", 1)
+                            refs.append((tbl, None if col in ("*", "") else col))
+                if not refs:
+                    continue
+                t_name, c_name = refs[0]
                 db.add(
                     models.SourceDependency(
                         tenant_id=tenant.id,

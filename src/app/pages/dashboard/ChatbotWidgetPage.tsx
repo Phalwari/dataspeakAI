@@ -807,7 +807,7 @@ export function ChatbotWidgetPage() {
             </Badge>
           </div>
           <p className="text-sm text-muted-foreground mt-1">
-            Embed an ultra-lightweight (&lt;32 KB), non-invasive AI chatbot onto any website with strict origin allowlisting and multi-tenant security.
+            Embed a lightweight (about 15 KB gzipped), non-invasive AI chatbot onto any website with strict origin allowlisting and multi-tenant security.
           </p>
         </div>
 
@@ -968,7 +968,7 @@ export function ChatbotWidgetPage() {
                     </Badge>
                   </div>
                   <CardDescription className="text-xs">
-                    Paste this snippet before the closing <code>&lt;/body&gt;</code> tag on your website. It loads synchronously at under 12 KB gzipped.
+                    Paste this snippet before the closing <code>&lt;/body&gt;</code> tag on your website. It loads asynchronously and is about 15 KB gzipped.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -1575,6 +1575,10 @@ export function ChatbotWidgetPage() {
                   srcDoc={sandboxSrcDoc}
                   title="DataSpeakAI Standalone Chatbot Widget Preview"
                   className="w-full h-full border-none"
+                  // allow-same-origin is required here: without it the srcdoc frame has an
+                  // opaque origin, widget.js sends "Origin: null", and POST /api/widget/session
+                  // rejects it (origin must be on the key's allowlist). The frame only loads our
+                  // own template and widget.js, never tenant- or visitor-supplied HTML.
                   sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
                 />
               </div>

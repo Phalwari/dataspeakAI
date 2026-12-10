@@ -1,3 +1,4 @@
+import math
 import os
 import re
 import sys
@@ -5,6 +6,7 @@ import time
 import logging
 import requests
 import concurrent.futures
+from decimal import Decimal
 from typing import Tuple, Dict, Any, List, Optional
 from pydantic import BaseModel
 
@@ -101,7 +103,8 @@ def sync_database_catalog(db_conn: models.DatabaseConnection, db_session) -> Opt
         inspector = inspect(engine)
         table_names = inspector.get_table_names()
         
-        schema_name = db_conn.database or "public"
+        from services.erd_service import default_schema_for
+        schema_name = default_schema_for(db_conn)
         db_schema = db_session.query(models.DatabaseSchema).filter(
             models.DatabaseSchema.connection_id == db_conn.id,
             models.DatabaseSchema.schema_name == schema_name
@@ -601,8 +604,16 @@ def _make_json_serializable(val: Any) -> Any:
     """Helper to ensure all SQL result values are standard JSON serializable."""
     if val is None:
         return None
-    if isinstance(val, (int, float, str, bool)):
+    if isinstance(val, (bool, int, str)):
         return val
+    if isinstance(val, (float, Decimal)):
+        # SUM/AVG over REAL columns returns binary-float noise
+        # (52831.149999999994); 15 significant digits drop the noise without
+        # losing real precision. Non-finite values stay as text.
+        as_float = float(val)
+        if math.isfinite(as_float):
+            return float(f"{as_float:.15g}")
+        return str(val)
     return str(val)
 
 
@@ -697,16 +708,42 @@ def wrap_sql_with_limit(
     return f"SELECT * FROM ({sql_no_semi}) AS {alias} LIMIT {fetch_limit}"
 
 
+class SafeSqlExecutionError(RuntimeError):
+    """Execution failure carrying a safe error class name (never SQL text or row data).
+
+    Raised by ``execute_safe_sql(..., return_error_class=True)`` so internal callers
+    (alerts, schedulers) can record *why* a query failed, while chat users keep the
+    generic "Database execution failed" message.
+    """
+
+    def __init__(self, message: str, error_class: str):
+        super().__init__(message)
+        self.error_class = error_class
+
+
+def _safe_error_class(err: BaseException) -> str:
+    """Return ``Wrapper/DriverError`` class names for an exception (no message text)."""
+    names = [type(err).__name__]
+    orig = getattr(err, "orig", None)
+    if orig is not None and type(orig).__name__ not in names:
+        names.append(type(orig).__name__)
+    return "/".join(names)
+
+
 def execute_safe_sql(
     db_conn: models.DatabaseConnection,
     sql_query: str | SafeExecutionRequest,
     max_rows: int = 100,
-    timeout_ceiling: float = 12.0
+    timeout_ceiling: float = 12.0,
+    return_error_class: bool = False,
 ) -> Dict[str, Any]:
     """
     Validates, caps with outer LIMIT wrapper, and safely executes a read-only SQL query
     against the target database. Enforces statement timeout, read-only mode, and PII masking.
     Returns structured columns, rows, count, is_truncated flag, and execution time.
+
+    ``return_error_class=True`` (internal callers only) raises ``SafeSqlExecutionError``
+    whose message and ``error_class`` name the dialect error class, never SQL text.
     """
     if isinstance(sql_query, SafeExecutionRequest):
         req = sql_query
@@ -831,12 +868,18 @@ def execute_safe_sql(
                 "execution_time_ms": exec_time_ms
             }
         except SQLAlchemyError as db_err:
-            logger.error("Read-only SQL execution failed (%s)", type(db_err).__name__)
+            err_class = _safe_error_class(db_err)
+            logger.error("Read-only SQL execution failed (%s)", err_class)
+            if return_error_class:
+                raise SafeSqlExecutionError(f"Database execution failed ({err_class})", err_class) from None
             raise RuntimeError("Database execution failed") from None
         except Exception as e:
             if "guardrail" in str(e).lower():
                 raise
-            logger.error("Read-only SQL execution failed (%s)", type(e).__name__)
+            err_class = _safe_error_class(e)
+            logger.error("Read-only SQL execution failed (%s)", err_class)
+            if return_error_class:
+                raise SafeSqlExecutionError(f"Database execution failed ({err_class})", err_class) from None
             raise RuntimeError("Database execution failed") from None
 
     # Execute query within strict fail-safe execution watchdog
@@ -859,9 +902,12 @@ def execute_safe_sql(
         
         # Engines are shared across requests; disposing here can interrupt
         # unrelated work. Driver timeouts and cancellation handle this query.
-        raise RuntimeError(
+        timeout_msg = (
             f"Database execution timeout exceeded (10s dialect statement limit / {int(timeout_ceiling)}s watchdog for {db_type})"
         )
+        if return_error_class:
+            raise SafeSqlExecutionError(timeout_msg, "TimeoutError")
+        raise RuntimeError(timeout_msg)
 
 
 def _is_effectively_empty_result(exec_res: Dict[str, Any]) -> bool:

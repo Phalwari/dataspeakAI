@@ -12,6 +12,8 @@ from dependencies import get_current_user
 
 router = APIRouter(prefix="/api/evidence", tags=["Evidence Explorer"])
 
+NOT_CHECKED_STATUS = "not_checked"
+
 
 def _extract_grounding(msg: models.Message) -> Dict[str, Any]:
     """Return grounding payload from msg.grounding_data or metadata_json fallback."""
@@ -48,7 +50,9 @@ def _build_summary(
     sql_data = meta.get("sql_data")
     sql_agent = meta.get("sql_agent")
 
-    raw_status = grounding.get("status") or grounding.get("grounding_status")
+    # Answers that never went through grounding (conversational, guardrail refusals,
+    # older messages) are "not_checked", a real filterable status instead of "Unknown".
+    raw_status = grounding.get("status") or grounding.get("grounding_status") or NOT_CHECKED_STATUS
     raw_conf = grounding.get("confidence")
     if raw_conf is None:
         raw_conf = grounding.get("grounding_confidence")

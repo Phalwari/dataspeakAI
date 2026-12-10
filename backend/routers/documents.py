@@ -826,7 +826,43 @@ def get_document_chunks(
         models.DocumentChunk.document_id == document_id
     ).order_by(models.DocumentChunk.chunk_index).all()
     
-    return {"chunks": [schemas.DocumentChunkResponse.model_validate(c) for c in db_chunks]}
+    from ingestion.semantic_chunker import strip_ref_placeholders
+    chunks = []
+    for c in db_chunks:
+        item = schemas.DocumentChunkResponse.model_validate(c)
+        item.content = strip_ref_placeholders(item.content)
+        chunks.append(item)
+    return {"chunks": chunks}
+
+
+_TITLE_STOPWORDS = {
+    "the", "and", "for", "with", "what", "which", "who", "how", "are", "was", "were",
+    "our", "your", "from", "this", "that", "does", "did", "about", "into", "per", "pdf",
+    "docx", "txt", "md", "csv", "xlsx",
+}
+
+
+def _title_terms(text: str) -> set:
+    return {t for t in re.split(r"[^a-z0-9]+", (text or "").lower()) if len(t) >= 3 and t not in _TITLE_STOPWORDS}
+
+
+def _tie_break_by_title_overlap(query_text: str, results: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Order results with equal fused scores by query-term overlap with the document title/heading.
+
+    Only ties are reordered (scores are compared at 9 decimals); a higher score
+    always stays ahead. E.g. an "SLA" question puts the SLA Policy before another
+    document that reached the same RRF score.
+    """
+    q_terms = _title_terms(query_text)
+    if not q_terms or len(results) < 2:
+        return results
+
+    def _overlap(r: Dict[str, Any]) -> int:
+        meta = r.get("metadata") or {}
+        source = os.path.splitext(str(meta.get("source") or ""))[0]
+        return len(q_terms & (_title_terms(source) | _title_terms(str(meta.get("section_heading") or ""))))
+
+    return sorted(results, key=lambda r: (-round(float(r.get("score") or 0.0), 9), -_overlap(r)))
 
 @router.post("/search", response_model=schemas.SearchSynthesisResponse)
 def search_documents(
@@ -915,8 +951,8 @@ def search_documents(
                     if p_num and not (query.page_range[0] <= p_num <= query.page_range[1]):
                         continue
                         
-                from ingestion.semantic_chunker import strip_contextual_header
-                clean_content = meta.get("raw_content") or strip_contextual_header(doc.page_content)
+                from ingestion.semantic_chunker import strip_contextual_header, strip_ref_placeholders
+                clean_content = strip_ref_placeholders(meta.get("raw_content") or strip_contextual_header(doc.page_content))
                 dense_results.append({
                     "content": clean_content,
                     "metadata": meta,
@@ -926,6 +962,7 @@ def search_documents(
                 continue
 
         # 2. Sparse BM25 Search (reuse cached BM25IndexManager when available)
+        from ingestion.semantic_chunker import strip_ref_placeholders
         sparse_results = []
         if query.search_mode != "semantic":
             bm25_manager = cached_entry.bm25_manager
@@ -957,7 +994,7 @@ def search_documents(
                         if p_num and not (query.page_range[0] <= p_num <= query.page_range[1]):
                             continue
                     sparse_results.append({
-                        "content": chunk_obj.content,
+                        "content": strip_ref_placeholders(chunk_obj.content),
                         "metadata": meta,
                         "score": hit["score"]
                     })
@@ -969,6 +1006,8 @@ def search_documents(
 
         if query.re_rank and top_results:
             top_results = cross_encoder_rerank(query.query, top_results, top_k=top_k)
+
+        top_results = _tie_break_by_title_overlap(query.query, top_results)
 
         if not top_results:
             return {

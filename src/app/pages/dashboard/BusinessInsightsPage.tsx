@@ -18,9 +18,9 @@ import {
 import { API_BASE_URL } from '../../config/api';
 import { databaseConnectionsAPI } from '../../api/connections';
 import {
-  appliedFilterLabel, buildDrilldownRequest, buildPeriodComparison, dateRangeLabel, formatCompact,
-  formatValue, isScalarKpi, normalizeRecommendations, reasonLabel, selectTrendChart, sparklineFor,
-  splitCharts, splitKpis,
+  appliedFilterLabel, appliedFiltersOf, applyActiveFilters, buildDrilldownRequest, buildPeriodComparison,
+  dateRangeLabel, formatCompact, formatValue, isScalarKpi, llmErrorLabel, normalizeRecommendations,
+  reasonLabel, selectTrendChart, sparklineFor, splitCharts, splitKpis, unfilteredNote,
 } from './insightsDashboard';
 import { ConfirmActionDialog } from '../../components/ConfirmActionDialog';
 const API_URL = `${API_BASE_URL}/api`;
@@ -84,6 +84,8 @@ const CustomChartTooltip = ({ active, payload, label, format, seriesLabel, click
   return null;
 };
 
+type DimensionFilter = { column: string; label: string; value: string };
+
 export function BusinessInsightsPage() {
   const token = localStorage.getItem('token') || localStorage.getItem('access_token') || '';
   const { resolvedTheme } = useTheme();
@@ -108,7 +110,11 @@ export function BusinessInsightsPage() {
 
   // Calendar date presets ('all', '90d', '30d', '7d')
   const [preset, setPreset] = useState('all');
-  const [selectedDimensionFilter, setSelectedDimensionFilter] = useState<{ column: string; label: string; value: string } | null>(null);
+  // Active dimension filters (several can be combined; all are ANDed server-side).
+  const [selectedDimensionFilters, setSelectedDimensionFilters] = useState<DimensionFilter[]>([]);
+  // Filter options from the last *unfiltered* run, so choosing one value never
+  // shrinks the other dropdowns to what the filtered result happens to contain.
+  const [baseFilterOptions, setBaseFilterOptions] = useState<any[]>([]);
 
   // Interactive Features
   const [expandedKpi, setExpandedKpi] = useState<any>(null);
@@ -299,7 +305,8 @@ export function BusinessInsightsPage() {
     setError(null);
     setActiveTable('');
     setPreset('all');
-    setSelectedDimensionFilter(null);
+    setSelectedDimensionFilters([]);
+    setBaseFilterOptions([]);
     setExpandedKpi(null);
     setActiveTopPerformerCategory(0);
     setShowAllMetrics(false);
@@ -316,9 +323,12 @@ export function BusinessInsightsPage() {
   const runDatabaseAnalysis = async (
     connId = selectedConnection, tableChoice = activeTable,
     forceRefresh = false, requestedPreset = preset,
-    dimensionFilter: { column: string; value: string; label?: string } | null = selectedDimensionFilter,
+    dimensionFilters: DimensionFilter[] = selectedDimensionFilters,
   ) => {
     if (!connId) return;
+    const previousFilters = selectedDimensionFilters;
+    // Show the requested selection immediately; it is restored if the request fails.
+    setSelectedDimensionFilters(dimensionFilters);
     analysisAbortRef.current?.abort();
     const controller = new AbortController();
     analysisAbortRef.current = controller;
@@ -340,9 +350,12 @@ export function BusinessInsightsPage() {
         q.set('date_from', dateRange.from);
         q.set('date_to', dateRange.to);
       }
-      if (dimensionFilter?.column && dimensionFilter.value) {
-        q.set('filter_column', dimensionFilter.column);
-        q.set('filter_value', dimensionFilter.value);
+      const activeFilters = dimensionFilters.filter((f) => f.column && f.value);
+      if (activeFilters.length === 1) {
+        q.set('filter_column', activeFilters[0].column);
+        q.set('filter_value', activeFilters[0].value);
+      } else if (activeFilters.length > 1) {
+        q.set('filters', JSON.stringify(activeFilters.map((f) => ({ column: f.column, value: f.value }))));
       }
 
       const res = await fetch(`${API_URL}/insights/generate/${connId}${q.toString() ? `?${q}` : ''}`, {
@@ -365,19 +378,18 @@ export function BusinessInsightsPage() {
       setPipelineData(data);
       setPreset(requestedPreset);
       setActiveTable(tableChoice);
-      // The filter shown is the one the server applied, not the one we asked for.
-      if (data?.applied_filter_column && data?.applied_filter_value != null) {
-        const option = (data.dimension_filters || data.filters || []).find((f: any) => f?.column === data.applied_filter_column);
-        setSelectedDimensionFilter({
-          column: data.applied_filter_column,
-          label: option?.label
-            || (dimensionFilter?.column === data.applied_filter_column ? (dimensionFilter as any).label : undefined)
-            || (selectedDimensionFilter?.column === data.applied_filter_column ? selectedDimensionFilter.label : undefined)
-            || String(data.applied_filter_column).split('.').pop(),
-          value: String(data.applied_filter_value),
-        });
+      // The filters shown are the ones the server applied, not the ones we asked for.
+      const applied = appliedFiltersOf(data);
+      setSelectedDimensionFilters(applied.map((f) => ({
+        column: String(f.column),
+        label: dimensionFilters.find((d) => d.column === f.column)?.label || String(f.label || f.column),
+        value: String(f.value),
+      })));
+      const optionsOf = (payload: any) => (payload?.filters || []).filter((f: any) => f?.column && f?.options?.length > 0);
+      if (applied.length === 0) {
+        setBaseFilterOptions(optionsOf(data));
       } else {
-        setSelectedDimensionFilter(null);
+        setBaseFilterOptions((current) => (current.length > 0 ? current : optionsOf(data)));
       }
       setExpandedKpi(null);
       setActiveTopPerformerCategory(0);
@@ -386,6 +398,7 @@ export function BusinessInsightsPage() {
       }
     } catch (err: any) {
       if (!isCurrent() || err?.name === 'AbortError') return;
+      setSelectedDimensionFilters(previousFilters);
       const message = err?.message || 'Failed to analyze database';
       setError(message);
       if (hadDashboard) toast.error(`Could not refresh the dashboard: ${message}`);
@@ -401,7 +414,7 @@ export function BusinessInsightsPage() {
   // A table switch recomputes the server-side analysis for that scope.
   const handleSelectTableScope = (tbl: string) => {
     if (tbl !== activeTable && !loading) {
-      void runDatabaseAnalysis(selectedConnection, tbl, false, preset, null);
+      void runDatabaseAnalysis(selectedConnection, tbl, false, preset, []);
     }
   };
 
@@ -437,10 +450,7 @@ export function BusinessInsightsPage() {
 
   // label === null opens the chart's source table without a point filter.
   const handleOpenDrilldown = (chart: any, label: string | null, point?: any) => {
-    const applied = pipelineData?.applied_filter_column
-      ? { column: pipelineData.applied_filter_column, value: pipelineData.applied_filter_value }
-      : null;
-    const request = buildDrilldownRequest(chart, label, applied, point);
+    const request = buildDrilldownRequest(chart, label, appliedFiltersOf(pipelineData), point);
     if (!request) {
       toast.warning('This point combines several values, so there is no single set of records to open.');
       return;
@@ -453,7 +463,15 @@ export function BusinessInsightsPage() {
       toast.warning('This metric has no single source table to inspect.');
       return;
     }
-    void loadDrilldown(title, table, {}, 'All records');
+    // Records behind a KPI respect the dashboard filters on the same table; filters
+    // on other tables can't apply to a single-table preview and are named instead.
+    const applied = appliedFiltersOf(pipelineData);
+    const { filter, skipped } = applyActiveFilters(table, {}, applied);
+    const appliedHere = applied.filter((f) => !skipped.includes(f));
+    const label = appliedHere.length
+      ? appliedHere.map((f) => `${f.label}: ${f.value}`).join(' · ')
+      : 'All records';
+    void loadDrilldown(title, table, filter, `${label}${unfilteredNote(skipped)}`);
   };
 
   // Close drilldown on Escape key
@@ -530,6 +548,10 @@ export function BusinessInsightsPage() {
   const qualityWarnings: string[] = (pipelineData?.data_quality?.warnings || []).filter((w: any) => typeof w === 'string');
   const rangeLabel = dateRangeLabel(pipelineData);
   const filterLabel = appliedFilterLabel(pipelineData);
+  const filterOptions: any[] = useMemo(() => {
+    if (baseFilterOptions.length > 0) return baseFilterOptions;
+    return (pipelineData?.filters || []).filter((f: any) => f?.column && f?.options && f.options.length > 0);
+  }, [baseFilterOptions, pipelineData]);
 
   // Date presets only make sense when some metric or chart has a date column.
   const hasTimeSeriesData = useMemo(() => {
@@ -1083,7 +1105,9 @@ export function BusinessInsightsPage() {
                   </p>
                   <p style={{ fontSize: '12px', color: '#64748B', margin: '3px 0 0' }}>
                     {rangeLabel}
-                    {selectedDimensionFilter ? ` · Filter: ${selectedDimensionFilter.label}: ${selectedDimensionFilter.value}` : filterLabel ? ` · Filter: ${filterLabel}` : ''}
+                    {selectedDimensionFilters.length > 0
+                      ? ` · Filter: ${selectedDimensionFilters.map((f) => `${f.label}: ${f.value}`).join(' · ')}`
+                      : filterLabel ? ` · Filter: ${filterLabel}` : ''}
                     {loading ? ' · Updating analysis…' : ''}
                   </p>
                 </div>
@@ -1112,12 +1136,24 @@ export function BusinessInsightsPage() {
 
               <button
                 className="btn-primary"
-                onClick={() => navigate(`/connections?connection_id=${selectedConnection}&view=query`)}
+                onClick={() => navigate(`/dashboard/chat?database_id=${encodeURIComponent(String(selectedConnection))}&source=database`)}
               >
                 <MessageSquare size={14} /> Ask AI Analyst
               </button>
             </div>
           </div>
+
+          {loading && pipelineData && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="no-export"
+              style={{ position: 'fixed', top: '84px', left: '50%', transform: 'translateX(-50%)', zIndex: 60, display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '8px 16px', borderRadius: '999px', background: 'var(--card)', border: '1px solid var(--border)', boxShadow: '0 8px 24px rgba(0,0,0,0.15)', fontSize: '12.5px', fontWeight: 600, color: 'var(--foreground)' }}
+            >
+              <Loader2 size={14} className="animate-spin" style={{ color: 'var(--primary)' }} />
+              {selectedDimensionFilters.length > 0 ? 'Applying filters…' : 'Updating analysis…'}
+            </div>
+          )}
 
           {error && (
             <div role="alert" style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.25)', color: '#ef4444', borderRadius: '12px', padding: '12px 16px', marginBottom: '18px', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px' }}>
@@ -1127,7 +1163,7 @@ export function BusinessInsightsPage() {
           )}
 
           {/* Quick Date Presets & Filter Strip (ONLY shown if time-series data or multi-tables exist!) */}
-          {(hasTimeSeriesData || preset !== 'all' || selectedDimensionFilter || availableTables.length > 1 || (pipelineData?.filters && pipelineData.filters.some((f: any) => f.options && f.options.length > 0))) && (
+          {(hasTimeSeriesData || preset !== 'all' || selectedDimensionFilters.length > 0 || availableTables.length > 1 || filterOptions.length > 0) && (
             <div className="glass-card no-export" style={{ padding: '14px 18px', marginBottom: '20px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
                 {/* Only show Date Horizon if date/timeline column actually exists in data! */}
@@ -1177,32 +1213,34 @@ export function BusinessInsightsPage() {
               </div>
 
               {/* Dimensional Filters Row (Borough, Cuisine, etc.) */}
-              {(selectedDimensionFilter || (pipelineData?.filters || []).some((f: any) => f.column && f.options && f.options.length > 0)) && (
+              {(selectedDimensionFilters.length > 0 || filterOptions.length > 0) && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', paddingTop: '10px', borderTop: '1px solid var(--border-subtle)' }}>
                   <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-secondary)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                     <Filter size={13} style={{ verticalAlign: -1 }} /> Filter by:
                   </span>
-                  {(pipelineData?.filters || [])
-                    .filter((f: any) => f.column && f.options && f.options.length > 0)
+                  {filterOptions
                     .slice(0, 4)
                     .map((f: any) => {
-                      const isActive = selectedDimensionFilter?.column === f.column;
+                      const active = selectedDimensionFilters.find((d) => d.column === f.column);
+                      const isActive = Boolean(active);
                       return (
                         <div key={f.column} style={{ display: 'flex', alignItems: 'center' }}>
                           <select
-                            value={isActive ? selectedDimensionFilter.value : ''}
+                            value={active ? active.value : ''}
                             onChange={(e) => {
                               const val = e.target.value;
-                              const nextFilter = val
-                                ? { column: f.column, label: f.label, value: val }
-                                : null;
+                              // Combine with the other active filters; '' clears only this one.
+                              const others = selectedDimensionFilters.filter((d) => d.column !== f.column);
+                              const next = val
+                                ? [...others, { column: f.column, label: f.label || String(f.column).split('.').pop(), value: val }]
+                                : others;
                               if (!loading) {
                                 void runDatabaseAnalysis(
                                   selectedConnection,
                                   activeTable,
                                   false,
                                   preset,
-                                  nextFilter,
+                                  next,
                                 );
                               }
                             }}
@@ -1221,7 +1259,7 @@ export function BusinessInsightsPage() {
                             }}
                           >
                             <option value="">{f.label}: All</option>
-                            {f.options.map((opt: string) => (
+                            {(active && !f.options.includes(active.value) ? [active.value, ...f.options] : f.options).map((opt: string) => (
                               <option key={opt} value={opt}>{opt}</option>
                             ))}
                           </select>
@@ -1229,18 +1267,18 @@ export function BusinessInsightsPage() {
                       );
                     })}
 
-                  {selectedDimensionFilter && (
+                  {selectedDimensionFilters.length > 0 && (
                     <button
                       className="chip"
                       disabled={loading}
                       onClick={() => {
                         if (!loading) {
-                          void runDatabaseAnalysis(selectedConnection, activeTable, false, preset, null);
+                          void runDatabaseAnalysis(selectedConnection, activeTable, false, preset, []);
                         }
                       }}
                       style={{ color: '#ef4444', borderColor: 'rgba(239, 68, 68, 0.3)', padding: '4px 10px', fontSize: '11px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                     >
-                      <X size={12} /> Clear ({selectedDimensionFilter.value})
+                      <X size={12} /> Clear {selectedDimensionFilters.length > 1 ? `all (${selectedDimensionFilters.length})` : `(${selectedDimensionFilters[0].value})`}
                     </button>
                   )}
                 </div>
@@ -1262,7 +1300,7 @@ export function BusinessInsightsPage() {
                 <Sparkles size={16} color="#6C63FF" />
                 <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#6C63FF', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
                   {aiExecutive.source === 'deterministic_fallback'
-                    ? 'Auto-generated summary (AI unavailable)'
+                    ? `Auto-generated summary (AI unavailable${llmErrorLabel(aiExecutive.llm_error) ? `: ${llmErrorLabel(aiExecutive.llm_error)}` : ''})`
                     : aiExecutive.source === 'llm'
                       ? `Dual-Engine AI Executive Playbook (${aiExecutive.business_domain || 'Enterprise Business'})`
                       : 'Executive summary'}

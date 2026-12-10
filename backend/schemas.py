@@ -88,6 +88,12 @@ class UserCreate(UserBase):
     company_name: Optional[str] = None
     invite_token: Optional[str] = None
 
+
+# Tenant roles an Admin can assign (invite / role change). Keep in sync with
+# TENANT_INVITE_ROLES in src/app/pages/dashboard/SettingsPage.tsx and the
+# capability matrix in auth.ROLE_CAPABILITIES.
+TENANT_ASSIGNABLE_ROLES = ("Admin", "Developer", "Business Owner", "Analyst", "Viewer")
+
 class InviteCreate(BaseModel):
     email: EmailStr
     role: str = "Viewer"
@@ -98,7 +104,7 @@ class InviteCreate(BaseModel):
     def validate_role(cls, v):
         if not v:
             return "Viewer"
-        valid_roles = {"Admin", "Developer", "Business Owner", "Viewer"}
+        valid_roles = set(TENANT_ASSIGNABLE_ROLES)
         if v == "Team Member":
             return "Viewer"
         if v not in valid_roles:
@@ -114,7 +120,7 @@ class TenantMemberUpdate(BaseModel):
     @classmethod
     def validate_role(cls, v):
         if v is not None:
-            valid_roles = {"Admin", "Developer", "Business Owner", "Viewer"}
+            valid_roles = set(TENANT_ASSIGNABLE_ROLES)
             if v == "Team Member":
                 return "Viewer"
             if v not in valid_roles:

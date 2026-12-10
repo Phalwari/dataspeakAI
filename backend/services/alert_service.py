@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import logging
 import math
+import re
 from typing import Any, Dict, List, Optional, Tuple
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -18,6 +19,128 @@ logger = logging.getLogger(__name__)
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+# Reason codes recorded on a failed live alert evaluation (run.error_message prefix
+# and details_json["reason_code"]). Messages never contain SQL text or row data.
+ALERT_REASON_MESSAGES: Dict[str, str] = {
+    "guardrail": "The metric SQL was rejected by the read-only SQL guardrail.",
+    "fragment_sql": "The linked metric definition is an expression fragment, not a complete SELECT statement.",
+    "query_error": "The metric query failed on the source database.",
+    "timeout": "The metric query timed out on the source database.",
+    "non_numeric": "The metric query returned no numeric value.",
+    "no_rows": "The metric query returned no rows.",
+    "missing_definition": "The linked glossary term or KPI has no SQL definition.",
+    "connection_missing": "The linked database connection was not found.",
+}
+
+_SELECT_START_RE = re.compile(r"^\s*(\(\s*)*(select|with)\b", re.IGNORECASE)
+
+
+def _first_numeric_value(row: Any) -> Optional[float]:
+    """Return the first finite numeric value in a result row (dict or sequence)."""
+    cells = list(row.values()) if isinstance(row, dict) else list(row or [])
+    for val in cells:
+        if val is None or isinstance(val, bool):
+            continue
+        if isinstance(val, (int, float)):
+            num = float(val)
+        else:
+            try:
+                from decimal import Decimal
+                if isinstance(val, Decimal):
+                    num = float(val)
+                elif isinstance(val, str):
+                    num = float(val.strip().replace(",", ""))
+                else:
+                    continue
+            except (ValueError, TypeError, ArithmeticError):
+                continue
+        if math.isfinite(num):
+            return num
+    return None
+
+
+def _classify_exec_error(exc: BaseException) -> str:
+    error_class = getattr(exc, "error_class", "") or type(exc).__name__
+    lowered = f"{error_class} {exc}".lower()
+    if "guardrail" in lowered:
+        return "guardrail"
+    if "timeout" in lowered or "querycanceled" in lowered or "canceled" in lowered:
+        return "timeout"
+    return "query_error"
+
+
+def _evaluate_live_metric(db: Session, rule: models.AlertRule) -> Dict[str, Any]:
+    """Run the rule's linked glossary/KPI SQL and extract one numeric observation.
+
+    Returns ``{"value": float}`` on success or ``{"reason_code", "message", "error_class"}``.
+    Order: definition present -> complete SELECT (else ``fragment_sql``) -> read-only
+    guardrail (``guardrail``) -> execute (``query_error``/``timeout``) -> first numeric
+    column of the first row (``no_rows``/``non_numeric``).
+    """
+    conn = (
+        db.query(models.DatabaseConnection)
+        .filter(
+            models.DatabaseConnection.id == rule.connection_id,
+            models.DatabaseConnection.tenant_id == rule.tenant_id,
+        )
+        .first()
+    )
+    if conn is None:
+        return {"reason_code": "connection_missing"}
+
+    sql_expr = None
+    if rule.glossary_term_id:
+        term = (
+            db.query(models.GlossaryTerm)
+            .filter(models.GlossaryTerm.id == rule.glossary_term_id, models.GlossaryTerm.tenant_id == rule.tenant_id)
+            .first()
+        )
+        sql_expr = getattr(term, "sql_expression", None) if term else None
+    elif rule.kpi_id:
+        kpi = (
+            db.query(models.KpiDefinition)
+            .filter(models.KpiDefinition.id == rule.kpi_id, models.KpiDefinition.tenant_id == rule.tenant_id)
+            .first()
+        )
+        sql_expr = getattr(kpi, "sql_query", None) if kpi else None
+
+    sql_expr = (sql_expr or "").strip()
+    if not sql_expr:
+        return {"reason_code": "missing_definition"}
+
+    # Glossary terms may legitimately hold expression fragments (e.g. "SUM(mrr * 12)"
+    # or "breached = 1") used as LLM context; they carry no table, so they can't be
+    # evaluated as a standalone metric.
+    if (conn.db_type or "").lower() != "mongodb" and not _SELECT_START_RE.match(sql_expr):
+        return {"reason_code": "fragment_sql"}
+
+    from services.sql_engine import execute_safe_sql, validate_read_only_sql
+
+    if (conn.db_type or "").lower() != "mongodb":
+        try:
+            is_valid, _guard_reason = validate_read_only_sql(sql_expr, dialect=conn.db_type)
+        except Exception:
+            is_valid = False
+        if not is_valid:
+            return {"reason_code": "guardrail"}
+
+    try:
+        res = execute_safe_sql(conn, sql_expr, max_rows=5, return_error_class=True)
+    except Exception as exc:
+        code = _classify_exec_error(exc)
+        error_class = getattr(exc, "error_class", None) or type(exc).__name__
+        logger.warning("Alert live metric query failed (rule_id=%s, reason=%s, class=%s)", rule.id, code, error_class)
+        return {"reason_code": code, "error_class": error_class}
+
+    rows = res.get("rows") or []
+    if not rows:
+        return {"reason_code": "no_rows"}
+    value = _first_numeric_value(rows[0])
+    if value is None:
+        return {"reason_code": "non_numeric"}
+    return {"value": value}
 
 
 def evaluate_threshold(observed: float, comparison_op: str, threshold: Optional[float]) -> Tuple[bool, str]:
@@ -195,37 +318,21 @@ def evaluate_alert_rule(
         values = [float(observed_value)]
     elif not values and rule.connection_id and (rule.glossary_term_id or rule.kpi_id):
         # Attempt live metric evaluation from linked glossary term or KPI SQL
-        try:
-            conn = (
-                db.query(models.DatabaseConnection)
-                .filter(
-                    models.DatabaseConnection.id == rule.connection_id,
-                    models.DatabaseConnection.tenant_id == rule.tenant_id,
-                )
-                .first()
-            )
-            sql_expr = None
-            if rule.glossary_term_id:
-                term = db.query(models.GlossaryTerm).filter(models.GlossaryTerm.id == rule.glossary_term_id).first()
-                sql_expr = getattr(term, "sql_expression", None) if term else None
-            elif rule.kpi_id:
-                kpi = db.query(models.KpiDefinition).filter(models.KpiDefinition.id == rule.kpi_id).first()
-                sql_expr = getattr(kpi, "sql_query", None) if kpi else None
-            if conn and sql_expr:
-                from services.sql_engine import execute_safe_sql
-                res = execute_safe_sql(conn, sql_expr)
-                rows = res.get("rows") or []
-                if rows:
-                    first_val = next(iter(rows[0].values()), None) if isinstance(rows[0], dict) else rows[0][0]
-                    if first_val is not None:
-                        values = [float(first_val)]
-        except Exception as exc:
+        live = _evaluate_live_metric(db, rule)
+        if live.get("reason_code"):
+            reason_code = live["reason_code"]
             run = models.AlertEvaluationRun(
                 rule_id=rule.id,
                 tenant_id=rule.tenant_id,
                 status="source_unhealthy",
                 sample_count=0,
-                error_message=f"Live metric query failed: {exc}",
+                error_message=f"{reason_code}: {live.get('message') or ALERT_REASON_MESSAGES.get(reason_code, '')}".strip(),
+                details_json={
+                    "reason_code": reason_code,
+                    "reason": live.get("message") or ALERT_REASON_MESSAGES.get(reason_code),
+                    "error_class": live.get("error_class"),
+                    "preview_only": preview_only,
+                },
                 evaluated_at=now,
             )
             if not preview_only:
@@ -234,6 +341,8 @@ def evaluate_alert_rule(
                 db.commit()
                 db.refresh(run)
             return {"run": run, "event": None}
+        if live.get("value") is not None:
+            values = [float(live["value"])]
 
     if rule.rule_type == "anomaly":
         eval_res = evaluate_seasonal_anomaly(

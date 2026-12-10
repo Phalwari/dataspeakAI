@@ -21,7 +21,7 @@ from services.db_pipeline_service import (
     db_pipeline_service, _normalize_date_range, InsightConnectionNotFound, InvalidInsightScope,
 )
 from services.llm_scope import set_llm_scope
-from services.insights_engine import insights_engine
+from services.insights_engine import INSIGHT_CATEGORIES, insights_engine
 
 router = APIRouter(prefix="/api/insights", tags=["Database Insights"])
 logger = logging.getLogger(__name__)
@@ -226,7 +226,7 @@ def get_ai_insights(
     return schemas.AIInsightsOverviewResponse(
         summary=summary_stats,
         insights=[_serialize_insight(i) for i in insights_records],
-        available_categories=["All", "Revenue", "Performance", "Customer Success", "Operational"],
+        available_categories=["All", *INSIGHT_CATEGORIES],
         has_connected_sources=has_sources,
     )
 
@@ -357,15 +357,30 @@ def generate_database_insights(
     date_to: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
     filter_column: Optional[str] = Query(None, description="Validated dimension filter column"),
     filter_value: Optional[str] = Query(None, description="Exact dimension filter value"),
+    filters: Optional[str] = Query(
+        None,
+        max_length=8000,
+        description='JSON list of dimension filters, e.g. [{"column": "orders.region", "value": "EMEA"}]',
+    ),
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Generate 6-Layer Enterprise Database AI Insights for a connected database.
     Produces executive summary, KPI metrics, charts, anomaly flags, and strategic playbook.
+    Accepts one legacy ``filter_column``/``filter_value`` pair and/or a ``filters`` JSON list.
     """
     if not current_user.tenant_id:
         raise HTTPException(status_code=403, detail="User must belong to a tenant.")
+
+    parsed_filters = None
+    if isinstance(filters, str) and filters.strip():
+        try:
+            parsed_filters = json.loads(filters)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=422, detail="filters must be a JSON list of {column, value} objects") from None
+        if not isinstance(parsed_filters, list):
+            raise HTTPException(status_code=422, detail="filters must be a JSON list of {column, value} objects")
 
     date_from, date_to = _validated_dates(date_from, date_to)
     started = time.monotonic()
@@ -381,6 +396,7 @@ def generate_database_insights(
             date_to=date_to,
             filter_column=filter_column,
             filter_value=filter_value,
+            filters=parsed_filters,
             force_refresh=refresh,
         )
     except ValueError as error:

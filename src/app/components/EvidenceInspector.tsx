@@ -135,6 +135,12 @@ export function getGroundingBadgeStyle(status?: string | null) {
         className: "bg-slate-500/15 text-slate-400 border-slate-500/30",
         Icon: HelpCircle,
       };
+    case "not_checked":
+      return {
+        label: "Not Checked",
+        className: "bg-slate-500/15 text-slate-400 border-slate-500/30",
+        Icon: HelpCircle,
+      };
     default:
       return {
         label: status || "Unknown",
@@ -169,7 +175,7 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
       : "claims"
   );
 
-  const badge = getGroundingBadgeStyle(status);
+  const badge = getGroundingBadgeStyle(status || "not_checked");
   const BadgeIcon = badge.Icon;
 
   const executedSql =

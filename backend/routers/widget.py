@@ -105,6 +105,23 @@ def mask_pii_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return _unified_mask_pii_rows(rows)
 
 
+def _widget_rows_returned(route_type: str, structured_evidence: Optional[List[Dict[str, Any]]]) -> Any:
+    """Rows a widget answer returned: the SQL row count, or SQL NULL for document (RAG) answers.
+
+    ``null()`` rather than ``None`` because the column default (0) would otherwise apply.
+    """
+    if route_type != "sql":
+        from sqlalchemy import null
+
+        return null()
+    total = 0
+    for item in structured_evidence or []:
+        if isinstance(item, dict):
+            count = item.get("row_count")
+            total += int(count) if isinstance(count, int) else len(item.get("rows") or [])
+    return total
+
+
 def call_gemini_api(
     prompt: str,
     api_key: str = "",
@@ -1232,7 +1249,7 @@ def process_widget_chat(
                     status="success",
                     execution_time_ms=exec_duration_ms,
                     tokens_used=in_toks + out_toks,
-                    rows_returned=len(verified_citations) if route_type == "rag" else 1
+                    rows_returned=_widget_rows_returned(route_type, structured_evidence)
                 )
                 db.add(log_entry)
                 conv.updated_at = datetime.now(timezone.utc)
@@ -1247,6 +1264,7 @@ def process_widget_chat(
                     grounding_status=(grounding_data or {}).get("status"),
                     had_rag_evidence=bool(rag_hits),
                     bind=db.get_bind(),
+                    unverified_reason=(grounding_data or {}).get("unverified_reason"),
                 )
                 _safe_settle(
                     "completed",
@@ -1442,7 +1460,7 @@ def process_widget_chat(
             status="success",
             execution_time_ms=exec_duration_ms,
             tokens_used=in_toks + out_toks,
-            rows_returned=len(verified_citations) if route_type == "rag" else 1
+            rows_returned=_widget_rows_returned(route_type, structured_evidence)
         )
         db.add(log_entry)
         conv.updated_at = datetime.now(timezone.utc)
@@ -1457,6 +1475,7 @@ def process_widget_chat(
             grounding_status=(grounding_data or {}).get("status"),
             had_rag_evidence=bool(rag_hits),
             bind=db.get_bind(),
+            unverified_reason=(grounding_data or {}).get("unverified_reason"),
         )
         _safe_settle(
             "completed",

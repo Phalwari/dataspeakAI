@@ -11,8 +11,10 @@ using Google Gemini 2.5 Flash via llm_generation_service with multi-key rotation
 deterministic zero-hallucination fallback.
 """
 
+import copy
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
@@ -22,6 +24,81 @@ import models
 from services.llm_generation_service import generate
 
 logger = logging.getLogger("dataspeak.insights_engine")
+
+
+INSIGHT_CATEGORIES = ("Revenue", "Performance", "Customer Success", "Operational")
+_INTERNAL_ID_PATTERNS = (
+    (re.compile(r"\btenant\s*#?\s*\d+", re.IGNORECASE), "your workspace"),
+    (re.compile(r"\b(?:database|connection)\s*(?:id\s*)?#\s*\d+", re.IGNORECASE), "the database"),
+)
+
+
+def scrub_internal_ids(text: Any) -> str:
+    """Replace internal identifiers (``Tenant #21``) with user-facing wording."""
+    out = str(text or "")
+    for pattern, replacement in _INTERNAL_ID_PATTERNS:
+        def _sub(match: "re.Match[str]", _rep: str = replacement) -> str:
+            before = match.string[:match.start()].rstrip()
+            sentence_start = not before or before[-1] in ".!?:"
+            return _rep[0].upper() + _rep[1:] if sentence_start else _rep
+        out = pattern.sub(_sub, out)
+    return out
+
+
+def normalize_insight_category(value: Any) -> str:
+    """Map a category onto the allowed list (case-insensitive); unknown -> Operational."""
+    wanted = str(value or "").strip().lower()
+    for category in INSIGHT_CATEGORIES:
+        if category.lower() == wanted:
+            return category
+    return "Operational"
+
+
+def _count_connection_tables(conn: "models.DatabaseConnection", db: Session) -> int:
+    """Count introspected tables for a connection.
+
+    ``tables_metadata`` stores a failed discovery as ``{"error": "..."}``, so only
+    dict entries are tables (as in ``routers/connections.py``). Falls back to the
+    metadata catalog (``TableMetadata`` via ``DatabaseSchema``) and then to
+    ``SchemaRegistry``.
+    """
+    meta = conn.tables_metadata
+    if isinstance(meta, str):
+        try:
+            meta = json.loads(meta)
+        except (ValueError, TypeError):
+            meta = None
+    if isinstance(meta, dict):
+        count = sum(1 for value in meta.values() if isinstance(value, dict))
+        if count:
+            return count
+    elif isinstance(meta, list) and meta:
+        return len(meta)
+
+    catalog_count = (
+        db.query(func.count(func.distinct(models.TableMetadata.table_name)))
+        .join(models.DatabaseSchema, models.TableMetadata.schema_id == models.DatabaseSchema.id)
+        .filter(models.DatabaseSchema.connection_id == conn.id)
+        .scalar()
+    )
+    if catalog_count:
+        return int(catalog_count)
+
+    reg_count = db.query(models.SchemaRegistry).filter(
+        models.SchemaRegistry.connection_id == conn.id
+    ).with_entities(func.count(func.distinct(models.SchemaRegistry.table_name))).scalar()
+    return int(reg_count or 0)
+
+
+def _prompt_safe_telemetry(telemetry: Dict[str, Any]) -> Dict[str, Any]:
+    """Telemetry for the LLM prompt without tenant, database or connection ids."""
+    safe = copy.deepcopy(telemetry)
+    safe.pop("tenant_id", None)
+    safe.pop("database_id", None)
+    for conn in (safe.get("databases") or {}).get("connections", []) or []:
+        if isinstance(conn, dict):
+            conn.pop("id", None)
+    return safe
 
 
 def _safe_float(val: Any, default: float = 0.0) -> float:
@@ -101,16 +178,7 @@ class InsightsEngine:
         db_summaries = []
         total_tables = 0
         for conn in databases:
-            table_count = 0
-            if conn.tables_metadata and isinstance(conn.tables_metadata, list):
-                table_count = len(conn.tables_metadata)
-            elif conn.tables_metadata and isinstance(conn.tables_metadata, dict):
-                table_count = len(conn.tables_metadata.keys())
-            else:
-                reg_count = db.query(models.SchemaRegistry).filter(
-                    models.SchemaRegistry.connection_id == conn.id
-                ).with_entities(func.count(func.distinct(models.SchemaRegistry.table_name))).scalar()
-                table_count = int(reg_count or 0)
+            table_count = _count_connection_tables(conn, db)
 
             total_tables += table_count
             db_summaries.append({
@@ -124,8 +192,9 @@ class InsightsEngine:
         # 3. Documents / Knowledge Base Telemetry
         doc_query = db.query(models.Document).filter(models.Document.tenant_id == tenant_id)
         total_docs = doc_query.count()
-        ready_docs = doc_query.filter(models.Document.status == "ready").count()
-        failed_docs = doc_query.filter(models.Document.status == "failed").count()
+        # Documents are stored as "Completed"/"Processing"/"Failed": compare case-insensitively.
+        ready_docs = doc_query.filter(func.lower(models.Document.status).in_(["completed", "ready"])).count()
+        failed_docs = doc_query.filter(func.lower(models.Document.status) == "failed").count()
 
         return {
             "tenant_id": tenant_id,
@@ -226,7 +295,7 @@ class InsightsEngine:
             anomalies.append({
                 "rule": "EXCELLENT_SYSTEM_HEALTH",
                 "severity": "opportunity",
-                "category": "Revenue",
+                "category": "Performance",
                 "metric": "100% Query Success Rate",
                 "detail": f"All {queries['total']} queries executed cleanly. Ideal time to scale widget traffic and embed public chatbots."
             })
@@ -249,10 +318,10 @@ class InsightsEngine:
 
         prompt = f"""
 You are an elite Business Intelligence and Database Anomaly Specialist for the DataSpeakAI SaaS platform.
-Analyze the following verified telemetry and detected anomalies for tenant #{telemetry['tenant_id']}:
+Analyze the following verified telemetry and detected anomalies for this customer workspace:
 
 TELEMETRY DATA:
-{json.dumps(telemetry, indent=2)}
+{json.dumps(_prompt_safe_telemetry(telemetry), indent=2)}
 
 DETECTED STATISTICAL ANOMALIES:
 {json.dumps(deterministic_anomalies, indent=2)}
@@ -260,9 +329,10 @@ DETECTED STATISTICAL ANOMALIES:
 Synthesize 3 to 6 high-value, structured executive insights and actionable recommendations.
 Adhere strictly to:
 1. Real Data Only: Never fabricate numbers. Ground every observation in the telemetry provided above.
-2. Categories: Distribute appropriately across "Revenue", "Performance", "Customer Success", and "Operational".
+2. Categories: Use only "Revenue", "Performance", "Customer Success", or "Operational". Use "Revenue" ONLY for insights about monetary metrics (sales, billing, revenue amounts); query health, latency, schemas and documents are "Performance" or "Operational".
 3. Severities: Classify accurately as "critical", "warning", "alert", or "opportunity".
 4. Actionable Recommendations: Every insight must provide 1 to 2 clear, concrete action steps with priority ("high", "medium", "low"), action_type ("navigate_logs", "navigate_databases", "navigate_analytics", "general"), and relative action_url (e.g. "/dashboard/logs", "/dashboard/databases", "/dashboard/analytics", "/dashboard/knowledge-base").
+5. Privacy: Never mention internal identifiers (tenant, workspace, database or connection ids/numbers). Refer to "your workspace" or to databases by name.
 
 Format the output strictly as a JSON array of objects with this schema:
 [
@@ -308,6 +378,9 @@ Return ONLY raw JSON. Do NOT wrap in markdown formatting or explanation text.
                 for item in parsed:
                     if isinstance(item, dict) and "title" in item and "summary" in item:
                         item["database_id"] = database_id
+                        item["title"] = scrub_internal_ids(item.get("title"))
+                        item["summary"] = scrub_internal_ids(item.get("summary"))
+                        item["category"] = normalize_insight_category(item.get("category"))
                         valid_items.append(item)
                 if valid_items:
                     return valid_items
@@ -478,10 +551,10 @@ Return ONLY raw JSON. Do NOT wrap in markdown formatting or explanation text.
             insight = models.GeneratedInsight(
                 tenant_id=tenant_id,
                 database_id=data.get("database_id") or database_id,
-                title=str(data.get("title", "AI Business Insight"))[:255],
-                category=str(data.get("category", "Operational"))[:100],
+                title=scrub_internal_ids(data.get("title", "AI Business Insight"))[:255],
+                category=normalize_insight_category(data.get("category", "Operational")),
                 severity=str(data.get("severity", "opportunity")).lower()[:50],
-                summary=str(data.get("summary", "")),
+                summary=scrub_internal_ids(data.get("summary", "")),
                 impact_score=_safe_float(data.get("impact_score"), 0.0),
                 confidence_score=_safe_float(data.get("confidence_score"), 1.0),
                 status="active"
@@ -496,7 +569,7 @@ Return ONLY raw JSON. Do NOT wrap in markdown formatting or explanation text.
                         continue
                     rec = models.Recommendation(
                         insight_id=insight.id,
-                        action_step=str(rec_data.get("action_step", "")),
+                        action_step=scrub_internal_ids(rec_data.get("action_step", "")),
                         priority=str(rec_data.get("priority", "medium")).lower()[:20],
                         action_type=str(rec_data.get("action_type", "general"))[:50],
                         action_url=str(rec_data.get("action_url", ""))[:255] if rec_data.get("action_url") else None,

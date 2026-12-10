@@ -17,6 +17,7 @@ from services.insights.mongo import (
 )
 from services.insights.planner import (
     MetricSpec, build_metric_plan, classify_catalog_roles, humanize, parent_paths,
+    period_is_partial,
 )
 from services.insights.profiling import PROFILE_VERSION, ProfileSet, profile_catalog
 from services.insights.relationships import Relationship, infer_relationships
@@ -81,6 +82,31 @@ def _label(metric: MetricSpec) -> str:
     if metric.kind == "breakdown":
         return f"{metric.measure or 'Rows'} by {metric.dimension}"
     return "Metric"
+
+
+def _active_filter_pairs(
+    filter_column: str | None, filter_value: Any, extra_filters: tuple[tuple[str, Any], ...] = (),
+) -> list[tuple[str, Any]]:
+    pairs: list[tuple[str, Any]] = []
+    if filter_column:
+        pairs.append((filter_column, filter_value))
+    pairs.extend((str(column), value) for column, value in extra_filters if column)
+    return pairs
+
+
+def filter_suffix(pairs: list[tuple[str, Any]]) -> str:
+    """Human label for active dimension filters, e.g. ``(Region: EMEA, Tier: Gold)``."""
+    if not pairs:
+        return ""
+    parts = [f"{humanize(str(column).rsplit('.', 1)[-1])}: {value}" for column, value in pairs]
+    return f" ({', '.join(parts)})"
+
+
+def _trend_partial(grain: str | None, data: list[dict[str, Any]], date_to_excl: str | None, planned: bool) -> bool:
+    """Partial only if the last plotted period is the current one or cut by date_to."""
+    if not data:
+        return bool(planned)
+    return period_is_partial(grain or "month", data[-1].get("name"), date_to_excl=date_to_excl)
 
 
 _REASON_MESSAGES = {
@@ -155,10 +181,24 @@ def _metric_payload(metric: MetricSpec, result: Any) -> dict[str, Any]:
     }
 
 
-def _chart_payload(metric: MetricSpec, chart: Any, result: Any) -> dict[str, Any]:
+def _chart_payload(
+    metric: MetricSpec, chart: Any, result: Any, date_to_excl: str | None = None,
+) -> dict[str, Any]:
     points = result.value if isinstance(result.value, list) else []
     is_trend = metric.kind == "trend"
     measure_label = metric.measure_label or ("Rows" if metric.measure is None else humanize(metric.measure))
+    data = [
+        {
+            "name": _public_value(point.get("category")),
+            "value": _public_value(point.get("value")),
+            **({"is_other": True} if point.get("is_other") else {}),
+        }
+        for point in points
+    ]
+    partial = (
+        _trend_partial(metric.grain, data, date_to_excl, bool(getattr(chart, "partial_last_period", False)))
+        if is_trend else False
+    )
     return {
         "id": metric.id,
         "title": _label(metric) if metric.kind not in {"trend", "breakdown"} or not metric.label else metric.label,
@@ -166,14 +206,7 @@ def _chart_payload(metric: MetricSpec, chart: Any, result: Any) -> dict[str, Any
         "kind": metric.kind,
         "xKey": "name",
         "yKey": "value",
-        "data": [
-            {
-                "name": _public_value(point.get("category")),
-                "value": _public_value(point.get("value")),
-                **({"is_other": True} if point.get("is_other") else {}),
-            }
-            for point in points
-        ],
+        "data": data,
         "status": result.status,
         "reason": result.reason,
         "table": metric.table,
@@ -188,8 +221,19 @@ def _chart_payload(metric: MetricSpec, chart: Any, result: Any) -> dict[str, Any
         "grain": metric.grain,
         "x_label": (metric.grain or "period").title() if is_trend else (metric.dimension_label or humanize(metric.dimension)),
         "y_label": measure_label,
-        "partial_last_period": bool(getattr(chart, "partial_last_period", False)),
+        "partial_last_period": partial,
     }
+
+
+def _all_filter_joins(
+    metric: MetricSpec, filter_columns: list[str], relationships: tuple[Relationship, ...],
+) -> tuple[Any, ...]:
+    joins: list[Any] = []
+    for column in filter_columns:
+        for step in _filter_joins(metric, column, relationships):
+            if step not in joins:
+                joins.append(step)
+    return tuple(joins)
 
 
 def _filter_joins(
@@ -305,8 +349,13 @@ def execute_prepared_sql_plan(
     selected_table: str | None = None,
     filter_column: str | None = None,
     filter_value: str | None = None,
+    extra_filters: tuple[tuple[str, Any], ...] = (),
 ) -> dict[str, Any]:
-    """Execute a prepared plan; headline KPIs and charts run before detail metrics."""
+    """Execute a prepared plan; headline KPIs and charts run before detail metrics.
+
+    ``extra_filters`` adds more ``(column, value)`` filters ANDed with the first one.
+    KPI labels name the active filters so a filtered number never reads as a total.
+    """
     catalog, profiles, plan, deadline = (
         prepared.catalog, prepared.profiles, prepared.plan, prepared.deadline,
     )
@@ -316,6 +365,8 @@ def execute_prepared_sql_plan(
     warnings = list(profiles.warnings) + list(plan.warnings)
     chart_ids = {chart.id: chart for chart in plan.charts}
     relationships = getattr(plan, "relationships", ()) or ()
+    active_pairs = _active_filter_pairs(filter_column, filter_value, tuple(extra_filters))
+    filter_columns = [column for column, _ in active_pairs]
     filter_skipped = 0
     for metric in plan.metrics:
         if metric.status != "available":
@@ -327,7 +378,8 @@ def execute_prepared_sql_plan(
                 compiled = compile_metric(
                     metric, catalog, date_from=date_from, date_to_excl=date_to_excl,
                     filter_column=filter_column, filter_value=filter_value,
-                    filter_joins=_filter_joins(metric, filter_column, relationships),
+                    filter_joins=_all_filter_joins(metric, filter_columns, relationships),
+                    extra_filters=tuple(extra_filters),
                 )
                 result = execute_metric(connection, compiled, deadline=deadline)
             except UnsupportedDialectError:
@@ -344,7 +396,7 @@ def execute_prepared_sql_plan(
             warnings.append(_result_warning(_label(metric), result.reason))
         chart = chart_ids.get(metric.id)
         if chart is not None:
-            payload = _chart_payload(metric, chart, result)
+            payload = _chart_payload(metric, chart, result, date_to_excl=date_to_excl)
             if result.status == "available" and metric.kind == "trend" and len(payload["data"]) < 2:
                 unavailable_charts.append({
                     "id": payload["id"], "title": payload["title"],
@@ -363,7 +415,11 @@ def execute_prepared_sql_plan(
         )
 
     metrics = [_metric_payload(metric, results[metric.id]) for metric in plan.metrics if metric.id not in chart_ids]
+    suffix = filter_suffix(active_pairs)
     for metric in metrics:
+        if suffix and metric["status"] in {"available", "zero"}:
+            metric["label"] = f"{metric['label']}{suffix}"
+            metric["filtered"] = True
         # No row carries a delivered status: say so in the metric list, not as an empty headline card.
         if metric["semantic"] == "net_revenue" and metric["status"] != "available" and metric["tier"] == "headline":
             metric["tier"] = "detail"
@@ -454,8 +510,20 @@ def execute_prepared_mongo_plan(
     selected_collection: str | None = None,
     filter_column: str | None = None,
     filter_value: str | None = None,
+    extra_filters: tuple[tuple[str, Any], ...] = (),
 ) -> dict[str, Any]:
     catalog, plan, deadline = prepared.catalog, prepared.plan, prepared.deadline
+    active_pairs = _active_filter_pairs(filter_column, filter_value, tuple(extra_filters))
+
+    def mongo_filter_path(column: str | None, collection: str) -> str | None:
+        if not column:
+            return None
+        if column.startswith(f"{collection}."):
+            return column.split(".", 1)[1]
+        if "." not in column:
+            return column
+        return None
+
     metrics: list[dict[str, Any]] = []
     charts: list[dict[str, Any]] = []
     warnings = list(plan.warnings)
@@ -499,18 +567,20 @@ def execute_prepared_mongo_plan(
         elif time.monotonic() >= deadline:
             result = MongoMetricResult(metric.id, "unavailable", "budget_exceeded")
         else:
-            filter_path = None
-            if filter_column:
-                if filter_column.startswith(f"{metric.collection}."):
-                    filter_path = filter_column.split(".", 1)[1]
-                elif "." not in filter_column:
-                    filter_path = filter_column
-            result = execute_mongo_metric(
-                database[metric.collection], metric, date_from=date_from,
-                date_to_excl=date_to_excl, deadline=deadline,
-                filter_path=filter_path,
-                filter_value=filter_value,
-            )
+            paths = [(mongo_filter_path(column, metric.collection), value) for column, value in active_pairs]
+            if any(path is None for path, _ in paths):
+                # A filter on another collection cannot apply here; never show an
+                # unfiltered number under a filter label.
+                result = MongoMetricResult(metric.id, "unavailable", "filter_not_applicable")
+            else:
+                first_path, first_value = paths[0] if paths else (None, None)
+                result = execute_mongo_metric(
+                    database[metric.collection], metric, date_from=date_from,
+                    date_to_excl=date_to_excl, deadline=deadline,
+                    filter_path=first_path,
+                    filter_value=first_value,
+                    extra_filters=tuple(paths[1:]),
+                )
         tier = getattr(metric, "tier", "detail")
         is_chart = metric.kind in {"trend", "breakdown"}
         if result.status in {"error", "unavailable"} and result.reason and (tier == "headline" or is_chart):
@@ -523,7 +593,7 @@ def execute_prepared_mongo_plan(
         elif getattr(metric, "label", None):
             label = metric.label
         elif metric.kind == "count":
-            label = f"Document count: {metric.collection}"
+            label = f"Total {humanize(metric.collection).casefold()}"
         else:
             label = f"{metric.kind.title()}: {metric.measure}"
         if is_chart:
@@ -553,9 +623,11 @@ def execute_prepared_mongo_plan(
                     "semantic": metric.semantic, "grain": "month" if metric.kind == "trend" else None,
                     "x_label": "Month" if metric.kind == "trend" else humanize(metric.dimension),
                     "y_label": "Revenue" if metric.semantic == "revenue" else (
-                        "Documents" if metric.aggregation_kind == "count" else humanize(metric.measure)
+                        (humanize(metric.collection) or "Documents") if metric.aggregation_kind == "count" else humanize(metric.measure)
                     ),
-                    "partial_last_period": False,
+                    "partial_last_period": (
+                        _trend_partial("month", data, date_to_excl, False) if metric.kind == "trend" else False
+                    ),
                 })
             else:
                 unavailable_charts.append({
@@ -574,6 +646,8 @@ def execute_prepared_mongo_plan(
         formatted = _format_metric_value(raw_value, metric.semantic, value_format)
         if metric.semantic == "net_revenue" and result.status != "available":
             tier = "detail"
+        if active_pairs and result.status in {"available", "zero"}:
+            label = f"{label}{filter_suffix(active_pairs)}"
         metrics.append({
             "id": metric.id, "kind": metric.kind, "label": label, "value": formatted, "raw_value": raw_value,
             "status": result.status, "reason": result.reason,

@@ -28,6 +28,7 @@ from services.erd_service import (
     ReflectedColumn,
     ReflectedRelationship,
     ERD_MAX_TABLES,
+    default_schema_for,
 )
 
 logger = logging.getLogger("dataspeak.erd_router")
@@ -138,7 +139,7 @@ def get_database_erd(
             if refresh:
                 record_refresh_cooldown(tenant_id, id)
         except Exception as sync_err:
-            logger.error(f"[ERD Catalog Sync Error] {sync_err}")
+            logger.error("[ERD Catalog Sync Error] %s", type(sync_err).__name__)
             db.rollback()
 
         # Build output structure from reflected result
@@ -148,7 +149,7 @@ def get_database_erd(
         erd_data = {
             "database_id": db_conn.id,
             "dialect": db_type,
-            "schema": schema or db_conn.database or "public",
+            "schema": schema or default_schema_for(db_conn),
             "last_sync": models.utc_now(),
             "source": "live",
             "tables": tables_list,

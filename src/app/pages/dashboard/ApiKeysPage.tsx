@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { Link } from "react-router";
 import { API_BASE_URL } from "../../config/api";
 import { toast } from "sonner";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
@@ -466,7 +467,12 @@ export function ApiKeysPage() {
           <div>
             <h4 className="font-medium mb-2">Rate Limits</h4>
             <p className="text-sm text-muted-foreground">
-              Starter plan: 10,000 requests/month • Pro plan: Unlimited requests
+              API requests count toward your plan&apos;s monthly query quota. See your current
+              plan limits and usage on the{" "}
+              <Link to="/dashboard/billing" className="text-primary underline-offset-2 hover:underline">
+                Billing
+              </Link>{" "}
+              page.
             </p>
           </div>
         </CardContent>

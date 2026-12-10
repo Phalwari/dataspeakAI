@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 import logging
-from typing import Any, Callable, Dict, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -14,6 +14,158 @@ from services.billing_service import BudgetExceededError
 from services.email_service import send_email
 
 logger = logging.getLogger(__name__)
+
+SNAPSHOT_MAX_ROWS = 100
+
+
+def _safe_failure(exc: BaseException) -> str:
+    """Failure text without SQL or row data: guardrail reasons, else the error class."""
+    error_class = getattr(exc, "error_class", None)
+    if error_class:
+        return str(error_class)
+    if isinstance(exc, ValueError):
+        return str(exc)[:300]
+    return type(exc).__name__
+
+
+def _resolve_snapshot_connection(
+    db: Session, analysis: models.SavedAnalysis, params: Dict[str, Any]
+) -> Optional[models.DatabaseConnection]:
+    database_id = params.get("database_id") or analysis.source_id
+    try:
+        database_id = int(database_id) if database_id is not None else None
+    except (TypeError, ValueError):
+        return None
+    if database_id is None:
+        return None
+    return (
+        db.query(models.DatabaseConnection)
+        .filter(
+            models.DatabaseConnection.id == database_id,
+            models.DatabaseConnection.tenant_id == analysis.tenant_id,
+        )
+        .first()
+    )
+
+
+def _metric_specs(params: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """A metric recipe is one ``target_ref`` or a ``metrics`` list of them."""
+    specs = [m for m in (params.get("metrics") or []) if isinstance(m, dict) and m.get("target_ref")]
+    if params.get("target_ref"):
+        specs.insert(0, params)
+    return specs
+
+
+def _run_metric(db: Session, conn: models.DatabaseConnection, analysis: models.SavedAnalysis, spec: Dict[str, Any]):
+    from services.metric_executor import MetricExecutor, MetricFilter, MetricRequest
+
+    filters = [
+        MetricFilter(column=f["column"], operator=f.get("operator", "="), value=f.get("value"))
+        for f in (spec.get("filters") or [])
+        if isinstance(f, dict) and f.get("column")
+    ]
+    aggregation = str(spec.get("aggregation") or "SUM")
+    request = MetricRequest(
+        connection_id=conn.id,
+        target_ref=str(spec["target_ref"]),
+        aggregation=aggregation,
+        dimension_ref=spec.get("dimension_ref"),
+        filters=filters or None,
+        tenant_id=analysis.tenant_id,
+        unit=spec.get("unit"),
+    )
+    return MetricExecutor.execute(request, conn, db)
+
+
+def build_analysis_snapshot(
+    db: Session,
+    analysis: models.SavedAnalysis,
+    now: Optional[datetime] = None,
+) -> Tuple[Dict[str, Any], Optional[str]]:
+    """Execute a saved analysis definition and return ``(snapshot, failure_reason)``.
+
+    ``parameters_json`` contract:
+      * ``{"sql": "...", "database_id": N}`` -> read-only ``execute_safe_sql``;
+        stored as ``results = {columns, rows, row_count, is_truncated}``.
+      * ``{"target_ref": "table.col", "aggregation": "SUM", "database_id": N}``
+        (or ``metrics: [...]`` of those) -> ``MetricExecutor``; stored as
+        ``metrics = [{name, value, unit}]`` (dimension breakdowns go to ``results``).
+    ``database_id`` falls back to ``analysis.source_id``. ``completeness`` is
+    ``complete``, ``partial`` (some parts failed), ``failed`` (nothing ran) or
+    ``definition_only`` (nothing executable). ``failure_reason`` is set when any
+    part failed; it never contains SQL text or row data.
+    """
+    now = now or datetime.now(timezone.utc)
+    params = analysis.parameters_json if isinstance(analysis.parameters_json, dict) else {}
+    snapshot: Dict[str, Any] = {
+        "analysis_id": analysis.id,
+        "analysis_version": analysis.version,
+        "analysis_type": analysis.analysis_type,
+        "source_id": analysis.source_id,
+        "parameters": params,
+        "generated_at": now.isoformat(),
+        "completeness": "definition_only",
+        "evidence_links": [f"/dashboard/evidence?source_id={analysis.source_id}"] if analysis.source_id else [],
+    }
+
+    from dependencies import is_tenant_suspended
+    if is_tenant_suspended(db, analysis.tenant_id):
+        return snapshot, "tenant_suspended"
+
+    sql = params.get("sql") if isinstance(params.get("sql"), str) and params.get("sql").strip() else None
+    metric_specs = _metric_specs(params)
+    if not sql and not metric_specs:
+        return snapshot, None
+
+    conn = _resolve_snapshot_connection(db, analysis, params)
+    if conn is None:
+        snapshot["completeness"] = "failed"
+        return snapshot, "source_connection_not_found"
+    snapshot["database_id"] = conn.id
+
+    failures: List[str] = []
+    succeeded = 0
+    if sql:
+        from services.sql_engine import execute_safe_sql
+        try:
+            res = execute_safe_sql(conn, sql, max_rows=SNAPSHOT_MAX_ROWS)
+            snapshot["results"] = {
+                "columns": res.get("columns", []),
+                "rows": res.get("rows", []),
+                "row_count": res.get("row_count", 0),
+                "is_truncated": bool(res.get("is_truncated", False)),
+            }
+            succeeded += 1
+        except Exception as exc:
+            failures.append(f"query_error: {_safe_failure(exc)}")
+
+    if metric_specs:
+        metrics: List[Dict[str, Any]] = []
+        for spec in metric_specs:
+            name = spec.get("name") or f"{str(spec.get('aggregation') or 'SUM').upper()} of {spec['target_ref']}"
+            try:
+                result = _run_metric(db, conn, analysis, spec)
+            except Exception as exc:
+                failures.append(f"metric_error ({name}): {_safe_failure(exc)}")
+                continue
+            succeeded += 1
+            if result.is_scalar:
+                metrics.append({"name": name, "value": result.value, "unit": spec.get("unit")})
+            else:
+                rows = result.data or []
+                snapshot.setdefault("results", {
+                    "columns": ["dimension", "value"],
+                    "rows": rows,
+                    "row_count": len(rows),
+                    "is_truncated": False,
+                })
+        snapshot["metrics"] = metrics
+
+    if failures:
+        snapshot["completeness"] = "partial" if succeeded else "failed"
+        return snapshot, "; ".join(failures)[:1000]
+    snapshot["completeness"] = "complete"
+    return snapshot, None
 
 
 def execute_scheduled_run(
@@ -115,16 +267,7 @@ def execute_scheduled_run(
         db.refresh(run)
         return run
 
-    snapshot = {
-        "analysis_id": analysis.id,
-        "analysis_version": analysis.version,
-        "analysis_type": analysis.analysis_type,
-        "source_id": analysis.source_id,
-        "filters": analysis.parameters_json or {},
-        "generated_at": now.isoformat(),
-        "completeness": "complete",
-        "evidence_links": [f"/dashboard/evidence?source_id={analysis.source_id}"] if analysis.source_id else [],
-    }
+    snapshot, failure_reason = build_analysis_snapshot(db, analysis, now)
     if budget_eval.get("decision") == "downgrade":
         snapshot["budget_decision"] = "downgrade"
         snapshot["downgraded_provider"] = budget_eval.get("downgrade_provider")
@@ -134,10 +277,11 @@ def execute_scheduled_run(
         schedule_id=schedule.id,
         tenant_id=analysis.tenant_id,
         run_key=run_key,
-        status="completed",
+        status="failed" if snapshot.get("completeness") == "failed" else "completed",
         snapshot_json=snapshot,
+        failure_reason=failure_reason,
         started_at=now,
-        completed_at=now,
+        completed_at=datetime.now(timezone.utc),
         expires_at=now + timedelta(days=schedule.retention_days),
     )
     db.add(run)
@@ -158,13 +302,25 @@ def execute_scheduled_run(
             )
             .all()
         )
+        run_failed = run.status == "failed"
         for user in verified_users:
             send_email(
                 to=user.email,
-                subject=f"Scheduled Report: {analysis.title}",
+                subject=(
+                    f"Scheduled Report failed: {analysis.title}"
+                    if run_failed
+                    else f"Scheduled Report: {analysis.title}"
+                ),
                 text_body=(
-                    f"Your scheduled analysis '{analysis.title}' (v{analysis.version}) completed at {now.isoformat()}.\n"
-                    f"Sign in to DataSpeakAI to view the authenticated report snapshot."
+                    (
+                        f"Your scheduled analysis '{analysis.title}' (v{analysis.version}) could not be run at {now.isoformat()}.\n"
+                        f"Sign in to DataSpeakAI to see the reason and rerun it."
+                    )
+                    if run_failed
+                    else (
+                        f"Your scheduled analysis '{analysis.title}' (v{analysis.version}) completed at {now.isoformat()}.\n"
+                        f"Sign in to DataSpeakAI to view the authenticated report snapshot."
+                    )
                 ),
             )
 

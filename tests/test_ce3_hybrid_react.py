@@ -994,11 +994,19 @@ def test_sse_steps_dual_grounding_grounds_sql_and_rag(isolated_db, tmp_path: Pat
     )
 
     captured_chunks = []
+    captured_structured = []
     orig_verify = citation_service.verify_grounding
 
-    def spy_verify_grounding(response_text, retrieved_chunks, embedding_model=None):
+    def spy_verify_grounding(response_text="", retrieved_chunks=None, embedding_model=None, structured_evidence=None, **kwargs):
         captured_chunks.extend(retrieved_chunks or [])
-        return orig_verify(response_text=response_text, retrieved_chunks=retrieved_chunks, embedding_model=embedding_model)
+        captured_structured.extend(structured_evidence or [])
+        return orig_verify(
+            response_text=response_text,
+            retrieved_chunks=retrieved_chunks,
+            embedding_model=embedding_model,
+            structured_evidence=structured_evidence,
+            **kwargs,
+        )
 
     monkeypatch.setattr(citation_service, "verify_grounding", spy_verify_grounding)
 
@@ -1010,8 +1018,15 @@ def test_sse_steps_dual_grounding_grounds_sql_and_rag(isolated_db, tmp_path: Pat
     resp = chat_endpoint(req=req, background_tasks=None, request=fake_request, current_user=user, db=isolated_db)
 
     assert resp.query_type == "hybrid"
-    assert any((c.get("metadata") or {}).get("content_type") == "sql_result" for c in captured_chunks)
-    assert any("425000" in (c.get("content") or "") for c in captured_chunks)
+    # SQL rows are verified as structured evidence (numeric matching against the
+    # real rows), not flattened into a text chunk next to the RAG passages.
+    assert captured_structured, "hybrid SQL rows must reach verify_grounding as structured_evidence"
+    assert any(
+        str(row.get("revenue")) == "425000"
+        for item in captured_structured
+        for row in (item.get("rows") or [])
+        if isinstance(row, dict)
+    )
 
     msg = isolated_db.query(models.Message).filter(models.Message.id == resp.message_id).first()
     assert msg is not None

@@ -11,7 +11,8 @@ from sqlalchemy.orm import Session
 import models
 import schemas
 from database import get_db
-from dependencies import get_current_user
+from dependencies import assert_query_quota_available, get_current_user
+from services.analysis_scheduler import build_analysis_snapshot
 
 
 router = APIRouter(prefix="/api/analyses", tags=["analyses"])
@@ -196,26 +197,19 @@ def rerun_saved_analysis(
     db: Session = Depends(get_db),
 ):
     analysis = _get_accessible_analysis(db, current_user, analysis_id)
+    assert_query_quota_available(db, analysis.tenant_id)
     now = datetime.now(timezone.utc)
-    snapshot = {
-        "analysis_id": analysis.id,
-        "analysis_version": analysis.version,
-        "analysis_type": analysis.analysis_type,
-        "source_id": analysis.source_id,
-        "filters": analysis.parameters_json or {},
-        "generated_at": now.isoformat(),
-        "completeness": "complete",
-        "evidence_links": [f"/dashboard/evidence?source_id={analysis.source_id}"] if analysis.source_id else [],
-    }
+    snapshot, failure_reason = build_analysis_snapshot(db, analysis, now)
     run = models.AnalysisRun(
         analysis_id=analysis.id,
         schedule_id=None,
         tenant_id=analysis.tenant_id,
         run_key=f"manual-{analysis.id}-{uuid.uuid4().hex}",
-        status="completed",
+        status="failed" if snapshot.get("completeness") == "failed" else "completed",
         snapshot_json=snapshot,
+        failure_reason=failure_reason,
         started_at=now,
-        completed_at=now,
+        completed_at=datetime.now(timezone.utc),
         expires_at=now + timedelta(days=90),
     )
     db.add(run)

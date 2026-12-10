@@ -145,13 +145,14 @@ export function selectTrendChart(charts: any[]): any | null {
 
 /**
  * Latest complete period vs the one before, the prior pair, and the latest vs the
- * average of the three periods before it. A partial last period is dropped, and a
- * zero baseline gives no percentage instead of a fake 0%.
+ * average of the three periods before it. A partial last period (still running,
+ * or cut short by the date range) is always dropped, so it is never compared
+ * against a full period; a zero baseline gives no percentage instead of a fake 0%.
  */
 export function buildPeriodComparison(chart: any | null): PeriodRow[] {
   if (!chart) return [];
   let points = (chart.data || []).filter((p: any) => finite(p?.value) !== null);
-  const partial = Boolean(chart.partial_last_period) && points.length > 2;
+  const partial = Boolean(chart.partial_last_period) && points.length > 0;
   if (partial) points = points.slice(0, -1);
   if (points.length < 2) return [];
   const name = chart.y_label || chart.title || 'Value';
@@ -193,6 +194,65 @@ export interface DrilldownRequest {
   filterLabel: string;
 }
 
+export interface AppliedFilter {
+  column?: string | null;
+  value?: string | null;
+  label?: string | null;
+}
+
+/** Every dimension filter the server applied (``applied_filters`` or the legacy single pair). */
+export function appliedFiltersOf(payload: any): AppliedFilter[] {
+  const list = Array.isArray(payload?.applied_filters) ? payload.applied_filters : null;
+  const raw: AppliedFilter[] = list && list.length
+    ? list
+    : payload?.applied_filter_column && payload?.applied_filter_value != null
+      ? [{ column: payload.applied_filter_column, value: payload.applied_filter_value }]
+      : [];
+  const options: any[] = payload?.dimension_filters || payload?.filters || [];
+  return raw
+    .filter((f) => f && f.column && f.value != null && f.value !== '')
+    .map((f) => ({
+      column: String(f.column),
+      value: String(f.value),
+      label: options.find((o) => o?.column === f.column)?.label || String(f.column).split('.').pop() || String(f.column),
+    }));
+}
+
+/**
+ * Add the active dashboard filters that live on ``table`` to a drilldown filter.
+ * Filters on other tables cannot be applied to a single-table preview; they are
+ * returned so the caller can label the records as unfiltered by them.
+ */
+export function applyActiveFilters(
+  table: string,
+  filter: Record<string, string>,
+  applied: AppliedFilter | AppliedFilter[] | null | undefined,
+): { filter: Record<string, string>; skipped: AppliedFilter[] } {
+  const list = Array.isArray(applied) ? applied : applied ? [applied] : [];
+  const out = { ...filter };
+  const skipped: AppliedFilter[] = [];
+  for (const f of list) {
+    const column = f?.column;
+    if (!column || f?.value == null) continue;
+    const dot = column.indexOf('.');
+    const filterTable = dot >= 0 ? column.slice(0, dot) : table;
+    const filterColumn = dot >= 0 ? column.slice(dot + 1) : column;
+    if (filterTable === table) {
+      if (!(filterColumn in out)) out[filterColumn] = String(f.value);
+    } else {
+      skipped.push(f);
+    }
+  }
+  return { filter: out, skipped };
+}
+
+/** " (not filtered by Region)" for active filters a drilldown could not apply. */
+export function unfilteredNote(skipped: AppliedFilter[]): string {
+  if (!skipped.length) return '';
+  const names = skipped.map((f) => f.label || String(f.column || '').split('.').pop());
+  return ` (not filtered by ${names.join(', ')})`;
+}
+
 const MONTH = /^\d{4}-\d{2}$/;
 
 /**
@@ -203,7 +263,7 @@ const MONTH = /^\d{4}-\d{2}$/;
 export function buildDrilldownRequest(
   chart: any,
   label: string | null,
-  appliedFilter?: { column?: string | null; value?: string | null } | null,
+  appliedFilter?: AppliedFilter | AppliedFilter[] | null,
   point?: any,
 ): DrilldownRequest | null {
   if (!chart) return null;
@@ -228,12 +288,10 @@ export function buildDrilldownRequest(
   }
   if (!table) return null;
 
-  const column = appliedFilter?.column;
-  if (column && appliedFilter?.value != null && column.includes('.')) {
-    const [filterTable, filterColumn] = [column.slice(0, column.indexOf('.')), column.slice(column.indexOf('.') + 1)];
-    if (filterTable === table && !(filterColumn in filter)) filter[filterColumn] = String(appliedFilter.value);
-  }
-  return { table, filter, filterLabel };
+  const qualified = (Array.isArray(appliedFilter) ? appliedFilter : appliedFilter ? [appliedFilter] : [])
+    .filter((f) => f?.column && String(f.column).includes('.'));
+  const merged = applyActiveFilters(table, filter, qualified);
+  return { table, filter: merged.filter, filterLabel: `${filterLabel}${unfilteredNote(merged.skipped)}` };
 }
 
 // ---------------------------------------------------------------------------
@@ -266,15 +324,26 @@ export function dateRangeLabel(payload: any): string {
   return 'All dates';
 }
 
-/** The filter the server actually applied, labelled from its own filter options. */
+/** The filter(s) the server actually applied, labelled from its own filter options. */
 export function appliedFilterLabel(payload: any): string | null {
-  const column = payload?.applied_filter_column;
-  const value = payload?.applied_filter_value;
-  if (!column || value == null || value === '') return null;
-  const options: any[] = payload?.dimension_filters || payload?.filters || [];
-  const option = options.find((f) => f?.column === column);
-  const name = option?.label || String(column).split('.').pop();
-  return `${name}: ${value}`;
+  const applied = appliedFiltersOf(payload);
+  if (!applied.length) return null;
+  return applied.map((f) => `${f.label}: ${f.value}`).join(' · ');
+}
+
+/** Short reason shown next to "AI unavailable" for an ``llm_error`` category. */
+export function llmErrorLabel(category: unknown): string | null {
+  if (typeof category !== 'string' || !category.trim()) return null;
+  const known: Record<string, string> = {
+    Timeout: 'timed out',
+    Quota: 'AI quota or rate limit reached',
+    InvalidResponse: 'unreadable AI response',
+    ProviderError: 'AI provider error',
+  };
+  if (known[category]) return known[category];
+  // CamelCase category -> "camel case" words; never echo anything long.
+  const words = category.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim().toLowerCase();
+  return words.length <= 40 ? words : 'error';
 }
 
 export interface Recommendation {

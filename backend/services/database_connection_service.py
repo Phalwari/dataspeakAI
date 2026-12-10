@@ -182,14 +182,24 @@ class DatabaseConnectionService:
         return column
     
     @staticmethod
+    def _clean_float(val: float) -> float:
+        """Trim binary-float noise (52831.149999999994 -> 52831.15) to 12 significant digits."""
+        import math
+        if not math.isfinite(val):
+            return val
+        return float(f"{val:.12g}")
+
+    @staticmethod
     def _serialize_value(val: Any) -> Any:
         from decimal import Decimal
         import datetime as dt
         import uuid as uuid_mod
-        if val is None or isinstance(val, (int, float, bool, str)):
+        if isinstance(val, float):
+            return DatabaseConnectionService._clean_float(val)
+        if val is None or isinstance(val, (int, bool, str)):
             return val
         if isinstance(val, Decimal):
-            return float(val)
+            return DatabaseConnectionService._clean_float(float(val))
         if isinstance(val, (dt.datetime, dt.date)):
             return val.isoformat()
         if isinstance(val, uuid_mod.UUID):

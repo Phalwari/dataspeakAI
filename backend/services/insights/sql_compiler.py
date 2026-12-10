@@ -137,8 +137,14 @@ def compile_metric(
     filter_column: str | None = None,
     filter_value: str | None = None,
     filter_joins: tuple[JoinSpec, ...] = (),
+    extra_filters: tuple[tuple[str, str | None], ...] = (),
 ) -> CompiledMetric:
-    """Compile only known metric kinds, catalog identifiers, and bound date values."""
+    """Compile only known metric kinds, catalog identifiers, and bound date values.
+
+    ``filter_column``/``filter_value`` is the first dimension filter; ``extra_filters``
+    adds more ``(column, value)`` equality filters, all ANDed. A metric that cannot
+    reach every filter's table returns ``filter_not_applicable``.
+    """
     if metric.status != "available":
         return CompiledMetric(metric.id, metric.kind, None, {}, metric.status, metric.reason)
     if catalog.dialect not in {"sqlite", "postgresql", "mysql", "mariadb"}:
@@ -168,10 +174,14 @@ def compile_metric(
             predicates.append(f"{date_sql} < :date_to_excl")
             params["date_to_excl"] = date_to_excl
 
+    active_filters: list[tuple[str, str | None]] = []
     if filter_column is not None:
-        filter_parts = filter_column.split(".", 1)
+        active_filters.append((filter_column, filter_value))
+    active_filters.extend((str(column), value) for column, value in extra_filters if column)
+    for index, (active_column, active_value) in enumerate(active_filters):
+        filter_parts = active_column.split(".", 1)
         filter_table_name = filter_parts[0] if len(filter_parts) == 2 else metric.table
-        filter_name = filter_parts[1] if len(filter_parts) == 2 else filter_column
+        filter_name = filter_parts[1] if len(filter_parts) == 2 else active_column
         if filter_table_name not in reached:
             # Applying the filter would need a join this metric cannot make safely;
             # an unfiltered number shown under a filter label would be wrong.
@@ -180,8 +190,9 @@ def compile_metric(
         if not any(column.name == filter_name for column in filter_table.columns):
             return CompiledMetric(metric.id, metric.kind, None, {}, "unavailable", "filter_not_applicable")
         filter_sql = _qualified(filter_table, filter_name, catalog)
-        predicates.append(f"{cast_text(filter_sql, catalog.dialect)} = :dimension_value")
-        params["dimension_value"] = None if filter_value is None else str(filter_value)
+        param_name = "dimension_value" if index == 0 else f"dimension_value_{index}"
+        predicates.append(f"{cast_text(filter_sql, catalog.dialect)} = :{param_name}")
+        params[param_name] = None if active_value is None else str(active_value)
 
     if metric.kind == "trend":
         if not metric.date_column:

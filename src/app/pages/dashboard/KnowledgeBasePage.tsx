@@ -53,6 +53,18 @@ import {
 import { ScrollArea } from "../../components/ui/scroll-area";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 
+const DOCUMENT_POLL_INTERVAL_MS = 5000;
+const IN_PROGRESS_STATUSES = new Set(["processing", "pending", "queued", "uploading"]);
+
+/** True while a document is still being ingested (status compared case-insensitively). */
+export function isDocumentInProgress(doc: { status?: unknown } | null | undefined): boolean {
+  return IN_PROGRESS_STATUSES.has(String(doc?.status ?? "").trim().toLowerCase());
+}
+
+export function hasDocumentsInProgress(docs: Array<{ status?: unknown }> | null | undefined): boolean {
+  return Array.isArray(docs) && docs.some(isDocumentInProgress);
+}
+
 export function KnowledgeBasePage() {
   const outletCtx = useOutletContext<DashboardOutletContext | undefined>();
   const currentUser = outletCtx?.currentUser ?? getStoredUser();
@@ -138,28 +150,6 @@ export function KnowledgeBasePage() {
         const data = await response.json();
         setDocuments(data);
       }
-
-      // Check published status against active widget key (Admin / Developer only)
-      if (canManageKeys(currentUser)) {
-        const keysRes = await fetch(`${API_BASE_URL}/api/keys/widget`, {
-          headers: { "Authorization": `Bearer ${token}` }
-        });
-        if (keysRes.ok) {
-          const keys = await keysRes.json();
-          if (keys && keys.length > 0) {
-            const pubRes = await fetch(`${API_BASE_URL}/api/keys/widget/${keys[0].id}/documents`, {
-              headers: { "Authorization": `Bearer ${token}` }
-            });
-            if (pubRes.ok) {
-              const pubData = await pubRes.json();
-              const ids = Array.isArray(pubData)
-                ? pubData.map((d: any) => (typeof d === "number" ? d : d.id))
-                : (pubData?.published_document_ids || []);
-              setPublishedDocIds(ids);
-            }
-          }
-        }
-      }
     } catch (error) {
       console.error("Failed to fetch documents:", error);
     } finally {
@@ -167,12 +157,49 @@ export function KnowledgeBasePage() {
     }
   };
 
+  // Published status against the active widget key (Admin / Developer only).
+  // Loaded once per visit; it does not change while documents are processing.
+  const fetchPublishedDocuments = async () => {
+    const token = localStorage.getItem("token");
+    if (!token || !canManageKeys(currentUser)) return;
+    try {
+      const keysRes = await fetch(`${API_BASE_URL}/api/keys/widget`, {
+        headers: { "Authorization": `Bearer ${token}` }
+      });
+      if (!keysRes.ok) return;
+      const keys = await keysRes.json();
+      if (!keys || keys.length === 0) return;
+      const pubRes = await fetch(`${API_BASE_URL}/api/keys/widget/${keys[0].id}/documents`, {
+        headers: { "Authorization": `Bearer ${token}` }
+      });
+      if (pubRes.ok) {
+        const pubData = await pubRes.json();
+        const ids = Array.isArray(pubData)
+          ? pubData.map((d: any) => (typeof d === "number" ? d : d.id))
+          : (pubData?.published_document_ids || []);
+        setPublishedDocIds(ids);
+      }
+    } catch (error) {
+      console.error("Failed to fetch published documents:", error);
+    }
+  };
+
   useEffect(() => {
     fetchDocuments();
-    // Poll for status updates
-    const interval = setInterval(fetchDocuments, 5000);
-    return () => clearInterval(interval);
   }, []);
+
+  const userCanManageKeys = canManageKeys(currentUser);
+  useEffect(() => {
+    if (userCanManageKeys) fetchPublishedDocuments();
+  }, [userCanManageKeys]);
+
+  // M5: poll only while some document is still being ingested.
+  const anyInProgress = hasDocumentsInProgress(documents);
+  useEffect(() => {
+    if (!anyInProgress) return;
+    const interval = setInterval(fetchDocuments, DOCUMENT_POLL_INTERVAL_MS);
+    return () => clearInterval(interval);
+  }, [anyInProgress]);
 
   const handleDelete = async () => {
     if (!docToDelete) return;
@@ -294,7 +321,7 @@ export function KnowledgeBasePage() {
   };
 
   const renderStatusCell = (doc: any) => {
-    if (doc.status === "Processing") {
+    if (isDocumentInProgress(doc)) {
       const percent = Math.round((doc.progress || 0) * 100);
       const step = doc.progress_step || "processing";
       return (

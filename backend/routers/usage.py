@@ -40,6 +40,8 @@ def get_usage_ledger(
     if period is not None and period.strip() and not _PERIOD_PATTERN.match(period.strip()):
         raise HTTPException(status_code=422, detail="period must be in YYYY-MM format")
 
+    # Members see their own entries plus organization-level ones with no member
+    # (widget visitors, schedules), so the items agree with the tenant-wide summary.
     scoped_user_id = None if auth.can_manage_tenant(current_user) else current_user.id
     return usage_ledger_service.get_usage_ledger(
         db=db,
@@ -49,6 +51,7 @@ def get_usage_ledger(
         user_id=scoped_user_id,
         limit=limit,
         offset=offset,
+        include_tenant_level=scoped_user_id is not None,
     )
 
 
