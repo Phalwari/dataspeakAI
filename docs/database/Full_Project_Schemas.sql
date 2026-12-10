@@ -29,10 +29,13 @@ CREATE TABLE users (
     email VARCHAR(255) UNIQUE NOT NULL,
     hashed_password VARCHAR(255) NOT NULL,
     full_name VARCHAR(255),
+    platform_role VARCHAR(24),
     is_verified BOOLEAN DEFAULT FALSE,
     is_active BOOLEAN DEFAULT TRUE,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE INDEX ix_users_platform_role ON users(platform_role);
 
 CREATE TABLE roles (
     id SERIAL PRIMARY KEY,
