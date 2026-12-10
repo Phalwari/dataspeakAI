@@ -569,7 +569,7 @@
   border-color: color-mix(in srgb, var(--destructive) 38%, var(--border)) !important;
 }
 
-.dark .premium-page [data-state="active"]:not([role="switch"]):not([role="checkbox"]):not([role="radio"]) {
+.dark .premium-page [role="tab"][data-state="active"] {
   background-color: var(--segment) !important;
   color: var(--foreground) !important;
 }
@@ -975,6 +975,32 @@
 .avatar-gradient {
   background: linear-gradient(135deg, var(--primary), var(--violet));
   color: var(--primary-foreground);
+}
+
+/* Chatbot widget page: hero glow and the always-dark code surface. */
+.widget-hero-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(60% 120% at 100% 0%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 60%),
+    radial-gradient(40% 90% at 0% 100%, color-mix(in srgb, var(--violet) 9%, transparent), transparent 65%);
+}
+/* Above 1360px the preview gets 500px so the widget shows its desktop panel (it goes full-screen at <=480px). */
+@media (min-width: 1360px) {
+  .widget-layout {
+    grid-template-columns: minmax(0, 1fr) 500px;
+  }
+  .widget-layout > .widget-layout-main,
+  .widget-layout > .widget-layout-preview {
+    grid-column: auto;
+  }
+}
+.code-surface {
+  background: #070A1A;
+  color: #D7DCF5;
+  border: 1px solid #1C2245;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 3%);
 }
 
 .cosmic-nebula {

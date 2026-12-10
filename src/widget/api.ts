@@ -203,6 +203,25 @@ export async function ensureActiveWidgetSession(
 /**
  * Fetches public-safe branding configuration from /api/widget/config.
  */
+/**
+ * Final widget branding: built-in defaults < saved server branding < values set
+ * explicitly on the script tag or passed to DataSpeakAI.init().
+ * Empty or missing server values never replace a default.
+ */
+export function mergeWidgetConfig(
+  base: WidgetConfig,
+  server: Partial<WidgetConfig>,
+  explicit: Partial<WidgetConfig>
+): WidgetConfig {
+  const merged: WidgetConfig = { ...base };
+  for (const [key, value] of Object.entries(server) as [keyof WidgetConfig, unknown][]) {
+    if (value !== undefined && value !== null && value !== '') {
+      (merged as unknown as Record<string, unknown>)[key] = value;
+    }
+  }
+  return { ...merged, ...explicit };
+}
+
 export async function fetchWidgetConfig(
   apiBase: string,
   publicKey: string

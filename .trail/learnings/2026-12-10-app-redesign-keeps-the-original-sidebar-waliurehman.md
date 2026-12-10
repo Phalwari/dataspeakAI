@@ -3,7 +3,7 @@ title: "App redesign keeps the original sidebar and page content, theme only"
 author: Waliurehman
 date: 2026-12-10
 branch: chore/sync-main-2026-12-10
-cost: { minutes: 94, tokens: 878212 }
+cost: { minutes: 119, tokens: 1066496 }
 id: l-a62d382f
 scope: repo
 status: active
@@ -24,7 +24,17 @@ touches:
 ## Decided
 - The Calm Cosmic app redesign keeps the original six-group sidebar (Workspace, Data Sources, Insights, Quality & Ops, Platform, System) with every page listed, the original header (breadcrumb, Quick jump, org chip, role badge, theme toggle, bell, avatar menu) and every page's existing content. Only colours, fonts, tokens and layout styling change. The user asked for this after seeing a 7-hub sidebar with tab bars.
 - In the code: `src/app/components/shell/navigation.ts` (`navigationGroups`, `findBreadcrumb`) feeds the sidebar, breadcrumb and Quick jump palette in `DashboardLayout.tsx`; active item styling is `.nav-item-active` in `src/styles/theme.css`.
+- Widget branding precedence is built-in defaults < saved server branding (`/api/widget/config`) < attributes on the embed script tag or `DataSpeakAI.init()`. The old `config.themeColor || serverCfg.themeColor` always kept the default, so saved colour, title and greeting never showed on any site.
+- The widget auto-scroll moves only its own message list. `scrollIntoView` also scrolls every scrollable ancestor, including the customer's page and the dashboard `<main>`, on first render.
+- The dashboard preview column is 500px wide above 1360px, because the widget switches to its full-screen mobile layout at a viewport of 480px or less; a narrower frame never shows the real desktop panel.
+- In the code: `mergeWidgetConfig` in `src/widget/api.ts`, used by `initWidget` in `src/widget/index.ts`; `WidgetApp` re-adopts `initialConfig` on prop change; `.widget-layout` in `src/styles/theme.css`. `PUT /api/chatbot-config` must assign every field it accepts (it was dropping `widget_title` and `sound_enabled`).
+
 ## Tried and ruled out
 - Seven hub items plus `HubTabs`/`PageHeader` tab bars and rewritten page content (e.g. dropping the Overview donut or subscription card): rejected by the user. Restyle pages by swapping colour utilities for tokens; do not remove cards, sections or copy.
+- Tailwind arbitrary breakpoint `min-[1360px]:grid-cols-[...]` on the page grid: the class was not generated, so the layout stayed 7/5. A named CSS rule with a media query is used instead.
+
 ## Watch out
 - Landing and auth stay forced-dark (`dark cosmic` root class); the app is light by default with the dark toggle.
+- After changing `src/widget/*`, run `npm run build:widget`: the preview and customer sites load the built `public/widget.js` served by the backend, not the source.
+- Playwright `addInitScript` also runs inside the sandboxed preview iframe (no `allow-same-origin`), so a bare `localStorage` call there throws SecurityError. Wrap it in try/catch, or it looks like a widget bug.
+- `.dark .premium-page [data-state="active"]` matched tab panels as well as tab buttons; keep theme rules for active tabs scoped to `[role="tab"]`.

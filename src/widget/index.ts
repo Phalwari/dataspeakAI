@@ -1,5 +1,5 @@
 import { h, render } from 'preact';
-import { WidgetConfig, fetchWidgetConfig, parsePreviewSession, setPreviewSession } from './api';
+import { WidgetConfig, fetchWidgetConfig, parsePreviewSession, setPreviewSession, mergeWidgetConfig } from './api';
 import { createWidgetHost } from './host';
 import { WidgetApp } from './ui/WidgetApp';
 
@@ -9,7 +9,9 @@ import { WidgetApp } from './ui/WidgetApp';
  */
 const currentScript = (document.currentScript as HTMLScriptElement) || null;
 
-function parseScriptConfig(): WidgetConfig {
+/** The defaults plus a record of which values the script tag set explicitly. */
+function parseScriptConfig(): { config: WidgetConfig; explicit: Partial<WidgetConfig> } {
+  const explicit: Partial<WidgetConfig> = {};
   let publicKey = '';
   let apiBase = window.location.origin;
   let themeColor = '#3b82f6';
@@ -36,37 +38,45 @@ function parseScriptConfig(): WidgetConfig {
 
     if (currentScript.getAttribute('data-theme')) {
       themeColor = currentScript.getAttribute('data-theme')!;
+      explicit.themeColor = themeColor;
     }
     if (currentScript.getAttribute('data-title')) {
       widgetTitle = currentScript.getAttribute('data-title')!;
+      explicit.widgetTitle = widgetTitle;
     }
     if (currentScript.getAttribute('data-position')) {
       position = currentScript.getAttribute('data-position')!;
+      explicit.position = position;
     }
     if (currentScript.getAttribute('data-welcome')) {
       greetingMessage = currentScript.getAttribute('data-welcome')!;
+      explicit.greetingMessage = greetingMessage;
     }
   }
 
   return {
-    publicKey,
-    apiBase,
-    themeColor,
-    widgetTitle,
-    greetingMessage,
-    position,
-    welcomeDelay,
-    soundEnabled,
+    config: {
+      publicKey,
+      apiBase,
+      themeColor,
+      widgetTitle,
+      greetingMessage,
+      position,
+      welcomeDelay,
+      soundEnabled,
+    },
+    explicit,
   };
 }
 
 // Top-level bootstrap
 export function initWidget(overrideConfig?: Partial<WidgetConfig>) {
-  const baseConfig = parseScriptConfig();
+  const { config: baseConfig, explicit } = parseScriptConfig();
   const config: WidgetConfig = {
     ...baseConfig,
     ...overrideConfig,
   };
+  const explicitConfig: Partial<WidgetConfig> = { ...explicit, ...overrideConfig };
 
   if (!config.publicKey) {
     console.warn('[DataSpeakAI] Missing data-key on widget script. Widget initialization aborted.');
@@ -89,14 +99,13 @@ export function initWidget(overrideConfig?: Partial<WidgetConfig>) {
   // Mount UI immediately
   render(h(WidgetApp, { initialConfig: config }), hostInstance.mountContainer);
 
-  // Asynchronously enrich with server branding config
+  // Asynchronously apply the saved server branding (colour, position, title,
+  // greeting, delay, sound); script-tag attributes still take precedence.
   fetchWidgetConfig(config.apiBase, config.publicKey)
     .then((serverCfg) => {
-      if (serverCfg.themeColor || serverCfg.position) {
-        const updatedTheme = config.themeColor || serverCfg.themeColor || '#3b82f6';
-        const updatedPos = config.position || serverCfg.position || 'bottom-right';
-        hostInstance.updateStyles(updatedTheme, updatedPos);
-      }
+      const merged = mergeWidgetConfig(config, serverCfg, explicitConfig);
+      hostInstance.updateStyles(merged.themeColor, merged.position);
+      render(h(WidgetApp, { initialConfig: merged }), hostInstance.mountContainer);
     })
     .catch(() => {
       // Offline / network failure graceful fallback
