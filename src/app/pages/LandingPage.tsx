@@ -143,6 +143,8 @@ export function LandingPage() {
   const reduced = useReducedMotion();
   const [paused, setPaused] = useState(false);
   const [menu, setMenu] = useState(false);
+  // The floating header widens and turns frosted once the page leaves the top.
+  const [scrolled, setScrolled] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const exchangeStarted = useRef(false);
   const pointer = useRef(createPointerState());
@@ -194,6 +196,13 @@ export function LandingPage() {
   }, [navigate]);
 
   useEffect(() => {
+    const update = () => setScrolled(window.scrollY > 24);
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    return () => window.removeEventListener('scroll', update);
+  }, []);
+
+  useEffect(() => {
     if (!menu) return;
     const close = (event: KeyboardEvent) => { if (event.key === 'Escape') { setMenu(false); document.getElementById('landing-menu-toggle')?.focus(); } };
     window.addEventListener('keydown', close);
@@ -231,7 +240,7 @@ export function LandingPage() {
         <section className="lx-hero" onMouseMove={stopMotion ? undefined : onHeroMove}>
           <HyperspaceCanvas still={stopMotion} pointer={pointer} />
 
-          <header className="lx-header">
+          <header className={`lx-header${scrolled ? ' is-scrolled' : ''}${menu ? ' is-menu' : ''}`}>
             <Link to="/" className="lx-brand" aria-label="DataSpeakAI home"><span className="lx-orb" aria-hidden="true" />DataSpeakAI</Link>
             <nav id="landing-navigation" className={`lx-nav${menu ? ' is-open' : ''}`} aria-label="Main">
               {NAV.map(([label, id]) => <a key={id} href={`#${id}`} onClick={() => setMenu(false)}>{label}</a>)}

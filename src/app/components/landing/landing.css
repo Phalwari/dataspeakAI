@@ -133,10 +133,24 @@
 .lx-ghost:hover { border-color: var(--lx-cyan); color: var(--lx-cyan); }
 
 /* ---------- header ---------- */
+/* Floating pill pinned to the top. At the top of the page it is narrower and quiet;
+   once scrolled it widens and turns frosted (is-scrolled). */
 .lx-header {
-  position: relative; z-index: 20; max-width: 1280px; margin: 0 auto; padding: 24px 40px;
+  position: fixed; top: 16px; left: 50%; z-index: 40; translate: -50% 0;
+  width: min(1180px, calc(100% - 32px)); min-height: 64px; padding: 8px 10px 8px 24px;
   display: flex; align-items: center; gap: 24px;
+  border: 1px solid rgba(120, 140, 220, 0.16); border-radius: 9999px;
+  background: rgba(6, 8, 22, 0.45); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  transition: width 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), background 0.3s, border-color 0.3s, box-shadow 0.3s, border-radius 0.3s;
 }
+.lx-header.is-scrolled {
+  width: min(1440px, calc(100% - 32px));
+  background: rgba(8, 11, 28, 0.78); border-color: rgba(61, 245, 255, 0.18);
+  backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+}
+.lx-header.is-menu { border-radius: 24px; background: rgba(8, 11, 28, 0.96); }
+.lx section[id] { scroll-margin-top: 104px; }
 .lx-brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 20px; color: var(--lx-ink); }
 .lx-orb {
   width: 24px; height: 24px; border-radius: 50%; flex: none;
@@ -149,14 +163,14 @@
 .lx-login { font-size: 14px; color: var(--lx-ink); }
 .lx-login:hover { color: var(--lx-cyan); }
 .lx-signup {
-  height: 44px; padding: 0 18px; border: 1px solid var(--lx-cyan); color: var(--lx-cyan) !important;
+  height: 46px; padding: 0 20px; border-radius: 9999px; border: 1px solid var(--lx-cyan); color: var(--lx-cyan) !important;
   display: flex; align-items: center; font-size: 13px;
   box-shadow: 0 0 20px rgba(61, 245, 255, 0.25), inset 0 0 20px rgba(61, 245, 255, 0.1);
 }
 .lx-signup:hover { background: rgba(61, 245, 255, 0.12); }
 .lx-menu-btn {
   display: none; width: 44px; height: 44px; align-items: center; justify-content: center;
-  border: 1px solid #2a3060; background: transparent; color: var(--lx-ink); cursor: pointer;
+  border: 1px solid #2a3060; border-radius: 9999px; background: transparent; color: var(--lx-ink); cursor: pointer;
 }
 
 /* ---------- hero ---------- */
@@ -164,7 +178,7 @@
 .lx-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .lx-hero-copy {
   position: relative; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 22px;
-  padding: 110px 40px 150px; text-align: center;
+  padding: 200px 40px 150px; text-align: center;
 }
 .lx-hero h1 {
   font-size: clamp(54px, 7.5vw, 108px); line-height: 0.92; font-weight: 700; letter-spacing: -0.05em; perspective: 600px;
@@ -488,10 +502,10 @@
   .lx-site-widget { right: 18px; }
 }
 @media (max-width: 900px) {
-  .lx-header { padding: 18px 20px; flex-wrap: wrap; }
+  .lx-header { padding: 8px 8px 8px 18px; flex-wrap: wrap; gap: 12px; }
   .lx-header .lx-brand { margin-right: auto; }
   .lx-menu-btn { display: inline-flex; }
-  .lx-nav { display: none; order: 10; flex-basis: 100%; flex-direction: column; gap: 0; padding: 8px 0; border-top: 1px solid var(--lx-line); }
+  .lx-nav { display: none; order: 10; flex-basis: 100%; flex-direction: column; gap: 0; padding: 8px 10px 10px 0; border-top: 1px solid var(--lx-line); }
   .lx-nav.is-open { display: flex; }
   .lx-nav a { padding: 12px 0; font-size: 16px; }
   .lx-section { padding: 48px 20px 80px; }
@@ -505,7 +519,7 @@
   .lx-footer-top, .lx-footer-bottom { padding-left: 20px; padding-right: 20px; }
 }
 @media (max-width: 720px) {
-  .lx-hero-copy { padding: 56px 20px 96px; }
+  .lx-hero-copy { padding: 132px 20px 96px; }
   .lx-hero-lead { font-size: 17px; }
   .lx-orbit-stage { transform: scale(0.5); }
   .lx-orbit-wrap { height: 250px; }
@@ -567,6 +581,7 @@
 .lx[data-still='true'] .lx-scanv { display: none; }
 .lx[data-still='true'] .lx-site-art i,
 .lx[data-still='true'] .lx-site-turn { animation: none; }
+.lx[data-still='true'] .lx-header,
 .lx[data-still='true'] .lx-feat,
 .lx[data-still='true'] .lx-feat svg { transition: none; }
 .lx[data-still='true'] .lx-feat:hover { transform: none; }

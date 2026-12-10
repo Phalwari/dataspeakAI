@@ -3,7 +3,7 @@ title: "App redesign keeps the original sidebar and page content, theme only"
 author: Waliurehman
 date: 2026-12-10
 branch: chore/sync-main-2026-12-10
-cost: { minutes: 187, tokens: 1602021 }
+cost: { minutes: 196, tokens: 1668640 }
 id: l-a62d382f
 scope: repo
 status: active
@@ -53,6 +53,8 @@ touches:
 - This replaces the first port, which had a small preview on the left, the dark snippet block on the right and brand pills under it. The user rejected that in favour of main's layout. This supersedes the earlier note on this branch that the copy-template button was intentionally left out.
 - Sizes, colours and spacing come straight from main's LandingPage.css (`lp-widget-*`, `lp-website*`, `lp-embed-footer`), renamed to `lx-wsec`/`lx-wdemo-*`/`lx-site-*`.
 - One deliberate difference: the launcher stays visible while the chat is closed. On main it was hidden in installed mode, which left no way to reopen the chat.
+- The landing header is a fixed, rounded floating bar. It is narrower at the top of the page and widens and turns frosted after 24px of scroll (`is-scrolled`, set by a passive scroll listener). This copies the EdFleet site header the user pointed to (2026-12-11).
+- It is `position: fixed`, not sticky. The header lives inside `.lx-hero`, which has `overflow: hidden` for the starfield canvas, so sticky would stop at the end of the hero. Taking the header out of the hero would break the hero's pointer parallax wrapper.
 
 ## Tried and ruled out
 - Seven hub items plus `HubTabs`/`PageHeader` tab bars and rewritten page content (e.g. dropping the Overview donut or subscription card): rejected by the user. Restyle pages by swapping colour utilities for tokens; do not remove cards, sections or copy.
@@ -80,3 +82,7 @@ In the code: src/app/pages/LandingPage.tsx (ORBIT_STREAMS, ORBIT_TAGS, #connect)
 - Keep the band light even though the rest of the landing page is dark: that is what the user asked for. Do not re-theme it to cosmic tokens.
 
 In the code: src/app/components/landing/WidgetPreview.tsx, src/app/components/landing/landing.css (.lx-wsec, .lx-wdemo-*, .lx-site-*), src/app/pages/LandingPage.tsx (#widget).
+- Because the bar is out of flow, the hero copy carries the space it used to take: `.lx-hero-copy` has 200px top padding on desktop and 132px on phones. Every `section[id]` needs `scroll-margin-top` so menu links don't land under the bar.
+- Do not put a transform or filter on an ancestor of the header (`.lx`, `.lx-hero`). That would turn `fixed` into "fixed to that ancestor" and the bar would scroll away.
+
+In the code: src/app/pages/LandingPage.tsx (scrolled state, header className), src/app/components/landing/landing.css (.lx-header, .is-scrolled, .is-menu, .lx section[id]).
