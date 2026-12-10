@@ -264,40 +264,6 @@ class UserDatabaseAccessResponse(BaseModel):
     class Config:
         from_attributes = True
 
-class ApiKeyCreate(BaseModel):
-    name: str
-    description: Optional[str] = None
-
-class ApiKeyCreateResponse(BaseModel):
-    id: int
-    name: str
-    description: Optional[str] = None
-    key: str
-    key_prefix: str
-    status: str
-    total_requests: int = 0
-    created_at: datetime
-
-    class Config:
-        from_attributes = True
-
-class ApiKeyResponse(BaseModel):
-    id: int
-    name: str
-    description: Optional[str] = None
-    key: str
-    key_prefix: Optional[str] = None
-    status: str
-    total_requests: int
-    last_used_at: Optional[datetime] = None
-    created_at: datetime
-
-    class Config:
-        from_attributes = True
-
-
-
-
 class WidgetKeyCreate(BaseModel):
     name: str = "Default Widget Key"
     allowed_origins: List[str]
@@ -395,7 +361,8 @@ class ChatbotConfigBase(BaseModel):
     theme_color: str
     widget_title: str
     greeting_message: str
-    position: str
+    # No longer edited from the dashboard (the live preview is dragged instead); kept for stored configs.
+    position: Optional[str] = None
     welcome_delay: int
     max_history: int
     sound_enabled: bool

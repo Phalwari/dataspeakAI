@@ -71,7 +71,6 @@ export function ChatbotWidgetPage() {
   const [greetingMessage, setGreetingMessage] = useState(
     "Hi! I'm your AI assistant. Ask me anything about your data."
   );
-  const [position, setPosition] = useState<"bottom-right" | "bottom-left">("bottom-right");
   const [welcomeDelay, setWelcomeDelay] = useState(3);
   const [maxHistory, setMaxHistory] = useState(10);
   const [widgetTitle, setWidgetTitle] = useState("AI Assistant");
@@ -192,7 +191,6 @@ export function ChatbotWidgetPage() {
         const cfg = await configRes.json();
         setThemeColor(cfg.theme_color || "#3b82f6");
         setGreetingMessage(cfg.greeting_message || "Hi! I'm your AI assistant. Ask me anything about your data.");
-        setPosition((cfg.position as any) || "bottom-right");
         setWelcomeDelay(cfg.welcome_delay ?? 3);
         setMaxHistory(cfg.max_history ?? 10);
         setWidgetTitle(cfg.widget_title || "AI Assistant");
@@ -442,7 +440,6 @@ export function ChatbotWidgetPage() {
         body: JSON.stringify({
           theme_color: themeColor,
           greeting_message: greetingMessage,
-          position,
           welcome_delay: welcomeDelay,
           max_history: maxHistory,
           widget_title: widgetTitle,
@@ -800,6 +797,8 @@ export function ChatbotWidgetPage() {
   ];
 
   const tabStatus = (tab: string) => {
+    // Until the key, origins and documents load, every step would read "not done", so show nothing.
+    if (isLoading) return null;
     const step = setupSteps.find((s) => s.tab === tab);
     if (!step) return null;
     return (
@@ -814,7 +813,7 @@ export function ChatbotWidgetPage() {
       </>
     );
   };
-  const tabHint = (tab: string) => setupSteps.find((s) => s.tab === tab)?.hint;
+  const tabHint = (tab: string) => (isLoading ? undefined : setupSteps.find((s) => s.tab === tab)?.hint);
 
   // Sandbox HTML for the Real /widget.js Live Preview
   const sandboxSrcDoc = useMemo(() => {
@@ -868,6 +867,23 @@ export function ChatbotWidgetPage() {
             <Lock className="w-3.5 h-3.5" />
             Read-Only View
           </Badge>
+        ) : isLoading ? (
+          // Placeholder in the key panel's shape while the key loads, so "Generate Publishable Key" never flashes.
+          <div
+            role="status"
+            aria-label="Loading publishable key"
+            className="flex items-center gap-2 bg-background/70 border border-border rounded-[14px] p-2.5 shrink-0"
+          >
+            <div className="h-6 w-16 rounded-full bg-muted animate-pulse" />
+            <div className="flex flex-col items-end gap-1.5 mr-1">
+              <div className="h-2.5 w-24 rounded bg-muted animate-pulse" />
+              <div className="h-3 w-36 rounded bg-muted animate-pulse" />
+            </div>
+            <div className="h-8 w-8 rounded-md bg-muted animate-pulse" />
+            <div className="h-8 w-20 rounded-md bg-muted animate-pulse" />
+            <div className="hidden sm:block h-8 w-32 rounded-md bg-muted animate-pulse" />
+            <div className="hidden sm:block h-8 w-20 rounded-md bg-muted animate-pulse" />
+          </div>
         ) : widgetKey ? (
           <div className="flex flex-wrap items-center gap-2 bg-background/70 backdrop-blur border border-border rounded-[14px] p-2.5 shrink-0">
             <div className="flex items-center gap-2 mr-1">
@@ -960,7 +976,7 @@ export function ChatbotWidgetPage() {
       )}
 
       {/* Warning Banner: Allowlist is Empty */}
-      {userCanManageKeys && originsList.length === 0 && (
+      {userCanManageKeys && !isLoading && originsList.length === 0 && (
         <div className="p-4 bg-warning/10 border border-warning/30 rounded-[14px] flex items-start gap-3 text-foreground animate-in fade-in">
           <AlertTriangle className="w-5 h-5 text-warning shrink-0 mt-0.5" />
           <div className="flex-1 text-sm">
@@ -1464,7 +1480,7 @@ export function ChatbotWidgetPage() {
                 <CardHeader className="pb-3">
                   <CardTitle className="text-base font-semibold">Branding & Interaction</CardTitle>
                   <CardDescription className="text-xs">
-                    Customize your chatbot's launcher color, greeting, position, and conversation behavior.
+                    Customize your chatbot's launcher color, greeting, and conversation behavior.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -1488,33 +1504,6 @@ export function ChatbotWidgetPage() {
                         disabled={!userCanManageKeys}
                         className="font-mono text-xs flex-1"
                       />
-                    </div>
-                  </div>
-
-                  {/* Position */}
-                  <div className="space-y-2">
-                    <Label className="text-xs font-semibold">Widget Position</Label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <Button
-                        type="button"
-                        variant={position === "bottom-right" ? "default" : "outline"}
-                        size="sm"
-                        disabled={!userCanManageKeys}
-                        onClick={() => setPosition("bottom-right")}
-                        className="text-xs"
-                      >
-                        Bottom Right
-                      </Button>
-                      <Button
-                        type="button"
-                        variant={position === "bottom-left" ? "default" : "outline"}
-                        size="sm"
-                        disabled={!userCanManageKeys}
-                        onClick={() => setPosition("bottom-left")}
-                        className="text-xs"
-                      >
-                        Bottom Left
-                      </Button>
                     </div>
                   </div>
 

@@ -3,7 +3,7 @@ title: "App redesign keeps the original sidebar and page content, theme only"
 author: Waliurehman
 date: 2026-12-10
 branch: chore/sync-main-2026-12-10
-cost: { minutes: 139, tokens: 1255155 }
+cost: { minutes: 160, tokens: 1402203 }
 id: l-a62d382f
 scope: repo
 status: active
@@ -37,6 +37,10 @@ touches:
 - In the code: `FloatingWidgetPreview` and `PREVIEW_BRIDGE_SCRIPT` in `src/app/pages/dashboard/FloatingWidgetPreview.tsx`; the preview script tag sets `data-position="bottom-right"`.
 - The user wanted to drag the preview launcher and the open chat (by its header) anywhere, with the chat opening into free space. The dashboard owns all geometry (`layoutFor`, `placementFor` in `src/app/pages/dashboard/FloatingWidgetPreview.tsx`) and sends the frame a `layout` message; the srcdoc bridge writes it into the widget's shadow root as a style, so widget.js itself is unchanged.
 - Drag positions are absolute screen coordinates (`screenX/screenY`). The frame reports them while the pointer is over it; once a drag starts the dashboard also lays a full-page overlay and tracks the pointer itself. Both give the same answer, so nothing is double counted.
+- The user asked to remove the API Keys feature from the frontend and backend (2026-12-11). The dashboard page, its nav item and the secret-key endpoints are gone. `/dashboard/api-keys` redirects to `/dashboard/chatbot` so old links still land somewhere.
+- The `X-API-Key` dependency was removed with it because no route ever depended on it: the "external API" it authenticated never existed. Only tests called it.
+- The `api_keys` table and `ApiKey` model are kept on purpose. Dropping them needs a data-destroying migration, and platform revoke-keys and tenant resource counts still read legacy rows.
+- The widget Position control was removed from the Appearance tab, because the live preview is now dragged anywhere. `position` stays optional on the config so stored values survive. Sites can still set `data-position` on the script tag.
 
 ## Tried and ruled out
 - Seven hub items plus `HubTabs`/`PageHeader` tab bars and rewritten page content (e.g. dropping the Overview donut or subscription card): rejected by the user. Restyle pages by swapping colour utilities for tokens; do not remove cards, sections or copy.
@@ -53,3 +57,7 @@ touches:
 - Set `color-scheme: normal` on the iframe: in dark mode a mismatched color scheme makes the browser paint an opaque backdrop behind the transparent frame.
 - The frame shrinks only after the panel's close animation (about 280ms), or the closing panel is clipped.
 - The frame padding (`PAD`) must contain the panel and launcher shadows; the preview overrides the panel shadow to a tighter one, or a faint clipped rectangle shows around the open chat.
+- `/api/keys` is still the router prefix for every widget key route (`/api/keys/widget*`, including preview-session). Removing the secret keys must never take the router or that prefix with it.
+- Do not bring back the suspended-tenant check for API keys in AGENTS.md §4.12 unless a real `X-API-Key` route is added again. If one is, it must call `assert_tenant_active()` and `assert_query_quota_available()`.
+
+In the code: backend/routers/api_keys.py (widget routes only now), backend/dependencies.py, backend/schemas.py (ChatbotConfigBase.position optional), backend/routers/chatbot_config.py, src/app/routes.ts (api-keys redirect), src/app/components/shell/navigation.ts, src/app/pages/dashboard/ChatbotWidgetPage.tsx.

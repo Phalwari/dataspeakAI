@@ -97,7 +97,7 @@ Content-Security-Policy:
 ```
 
 ### 4.1 Publishable Key vs. Secret Key
-* **Secret API Keys (`sk_live_...`):** For backend-to-backend API integrations. Must never be exposed to browser clients.
+* **Secret API Keys:** Removed (2026-12-11). The dashboard API Keys page and its `/api/keys` secret-key endpoints are gone; only publishable widget keys remain.
 * **Publishable Widget Keys (`pk_live_...`):** Designed for public frontend distribution. Bound to an origin allowlist and HMAC session tokens.
 
 ### 4.2 Origin Allowlisting

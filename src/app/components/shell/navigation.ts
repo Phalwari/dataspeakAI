@@ -11,7 +11,6 @@ import {
   FileText,
   Gauge,
   GitMerge,
-  Key,
   KeyRound,
   LayoutDashboard,
   Lightbulb,
@@ -76,7 +75,6 @@ export const navigationGroups: NavSection[] = [
     items: [
       { name: "Chatbot Widget", href: "/dashboard/chatbot", icon: MessageSquareCode },
       { name: "Voice Support", href: "/dashboard/voice-support", icon: PhoneCall },
-      { name: "API Keys", href: "/dashboard/api-keys", icon: Key },
       { name: "AI Credentials", href: "/dashboard/ai-credentials", icon: Sparkles },
     ],
   },

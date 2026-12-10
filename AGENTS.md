@@ -169,7 +169,6 @@ src/
             ├── AlertsPage.tsx         # KPI alert rules & events [LIVE API]
             ├── MonitoringPage.tsx     # Schema drift & data-quality monitoring [LIVE API]
             ├── JoinsPage.tsx          # Governed cross-table join policies [LIVE API]
-            ├── ApiKeysPage.tsx        # API key & widget key management [LIVE API]
             ├── AICredentialsPage.tsx  # AI Credentials: system vs own keys, BYOK keys & usage [LIVE API]
             ├── ChatbotWidgetPage.tsx  # Chatbot customization & VoiceConfig [LIVE API]
             ├── VoiceSupportPage.tsx   # Voice call transcripts & live escalation inbox [LIVE API]
@@ -340,7 +339,7 @@ backend/
 
 ### 4.12 FE-0 Tenant Suspension Kill-Switch & Scheduler Hooks
 
-* **Kill-switch:** `assert_tenant_active(db, tenant_id)` (`backend/dependencies.py`) raises `403 {"code": "TENANT_SUSPENDED"}` when `Tenant.status == "suspended"`. It is enforced in `get_current_user` (platform admins bypass so they can manage/reactivate tenants), `get_authenticated_api_key`, widget `/session` + `process_widget_chat` (covers `/api/widget/chat` and `/api/chat/widget`), and the self-authenticating `file_insights` SSE stream. Any new route that decodes its own JWT or widget token must call it too.
+* **Kill-switch:** `assert_tenant_active(db, tenant_id)` (`backend/dependencies.py`) raises `403 {"code": "TENANT_SUSPENDED"}` when `Tenant.status == "suspended"`. It is enforced in `get_current_user` (platform admins bypass so they can manage/reactivate tenants), widget `/session` + `process_widget_chat` (covers `/api/widget/chat` and `/api/chat/widget`), and the self-authenticating `file_insights` SSE stream. Any new route that decodes its own JWT or widget token must call it too.
 * **Background jobs:** `execute_scheduled_run` and `evaluate_alert_rule` return early for suspended tenants (no SQL, LLM, events, or email).
 * **Celery Beat:** `celery_app.conf.beat_schedule` polls `dispatch_due_analysis_schedules` (`BEAT_ANALYSIS_POLL_SECONDS`, default 60s), `dispatch_due_alert_evaluations` (`BEAT_ALERT_POLL_SECONDS`, default 300s; only rules bound to a connection + glossary term/KPI), and a daily `cleanup_expired_analysis_runs`. Run with `celery -A celery_app beat` from `backend/`.
 * **Alert email:** Non-preview triggered `AlertEvent`s email verified, active same-tenant recipients via `email_service.send_email`; delivery failures are logged and never roll back event persistence.

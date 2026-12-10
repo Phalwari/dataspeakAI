@@ -17,6 +17,11 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Removed — secret API Keys feature and the widget position setting (2026-12-11)
+- **Removed:** the dashboard **API Keys** page (`ApiKeysPage.tsx`), its sidebar item, and the secret-key endpoints `GET/POST /api/keys`, `PUT /api/keys/{id}/revoke`, `DELETE /api/keys/{id}` with their schemas (`ApiKeyCreate`, `ApiKeyCreateResponse`, `ApiKeyResponse`). The unused `X-API-Key` dependency `get_authenticated_api_key` is gone too: no route ever used it. `/dashboard/api-keys` now redirects to the Chatbot Widget page. Widget publishable-key routes under `/api/keys/widget*` are unchanged. The `api_keys` table and `ApiKey` model stay (no data-destroying migration); platform revoke-keys still revokes any legacy rows.
+- **Removed:** the **Widget Position** control from the Chatbot Widget Appearance tab, now that the live preview is dragged anywhere. `ChatbotConfigBase.position` is optional and `PUT /api/chatbot-config` keeps the stored value when it is omitted; embed snippets can still pass `data-position`.
+- **Fixed:** a flash on refresh in the Chatbot Widget header. While the key loaded, the page briefly showed "Generate Publishable Key", the empty-allowlist warning and "not done" tab status; it now shows a placeholder in the key panel's shape and hides the warning and tab status until data arrives.
+
 ### Fixed & Changed — Chatbot Widget page and saved widget branding (2026-12-11)
 - **Fixed:** saved widget branding never reached the widget. `src/widget/index.ts` merged `config.themeColor || serverCfg.themeColor`, so the built-in default always won, and the saved title and greeting were fetched then dropped. New `mergeWidgetConfig()` (`src/widget/api.ts`) applies defaults < saved server branding < script-tag attributes, and `WidgetApp` adopts it after mount (the greeting refreshes until the visitor starts chatting). Test: `src/widget/__tests__/mergeWidgetConfig.test.ts`.
 - **Fixed:** `PUT /api/chatbot-config` (`backend/routers/chatbot_config.py`) silently dropped `widget_title` and `sound_enabled`. Test: `tests/test_widget_branding_saved.py`.
