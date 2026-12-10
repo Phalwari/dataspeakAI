@@ -423,3 +423,196 @@ def test_platform_role_rbac_and_workspace_isolation(isolated_app, isolated_db):
         assert staff_user.platform_role == expected_role
 
 
+def test_signup_and_github_create_14_day_trial_subscription(isolated_app, isolated_db, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    monkeypatch.setattr("routers.users.send_otp_email", lambda *args, **kwargs: None)
+
+    reg_res = isolated_app.post(
+        "/api/auth/register",
+        json={
+            "email": "founder@trialco.com",
+            "password": "StrongPassword123!",
+            "full_name": "Trial Founder",
+            "company_name": "TrialCo",
+        },
+    )
+    assert reg_res.status_code == 200, reg_res.text
+    reg_body = reg_res.json()
+    tenant_id = reg_body["tenant_id"]
+    assert tenant_id is not None
+
+    reg_user = isolated_db.query(models.User).filter(models.User.email == "founder@trialco.com").first()
+    assert reg_user is not None
+    assert reg_user.platform_role is None
+    assert reg_user.is_platform_admin is False
+
+    sub = isolated_db.query(models.Subscription).filter(models.Subscription.tenant_id == tenant_id).first()
+    assert sub is not None
+    assert sub.status == "trialing"
+    assert sub.plan_tier == "free"
+    assert sub.plan_version == 1
+    assert sub.currency == "usd"
+    assert sub.unit_amount_minor == 0
+    assert sub.current_period_end is not None
+    end_utc = (
+        sub.current_period_end.replace(tzinfo=timezone.utc)
+        if sub.current_period_end.tzinfo is None
+        else sub.current_period_end.astimezone(timezone.utc)
+    )
+    delta = end_utc - datetime.now(timezone.utc)
+    assert timedelta(days=13, hours=23) <= delta <= timedelta(days=14, minutes=5)
+
+    # Mocked first-time GitHub OAuth login creates a 14-day trialing subscription
+    monkeypatch.setenv("GITHUB_CLIENT_ID", "test-gh-client-id")
+    monkeypatch.setenv("GITHUB_CLIENT_SECRET", "test-gh-client-secret")
+
+    def fake_post(url, *args, **kwargs):
+        return SimpleNamespace(json=lambda: {"access_token": "gho_test_token"})
+
+    def fake_get(url, *args, **kwargs):
+        if url == "https://api.github.com/user":
+            return SimpleNamespace(
+                json=lambda: {
+                    "name": "GitHub Founder",
+                    "login": "ghfounder",
+                    "email": "ghfounder@trialco.com",
+                }
+            )
+        return SimpleNamespace(json=lambda: [])
+
+    monkeypatch.setattr("routers.users.sync_requests.post", fake_post)
+    monkeypatch.setattr("routers.users.sync_requests.get", fake_get)
+
+    gh_res = isolated_app.post("/api/auth/github-login", json={"code": "mock-gh-code"})
+    assert gh_res.status_code == 200, gh_res.text
+    gh_user = isolated_db.query(models.User).filter(models.User.email == "ghfounder@trialco.com").first()
+    assert gh_user is not None
+    assert gh_user.tenant_id is not None
+    assert gh_user.platform_role is None
+    assert gh_user.is_platform_admin is False
+
+    gh_sub = isolated_db.query(models.Subscription).filter(models.Subscription.tenant_id == gh_user.tenant_id).first()
+    assert gh_sub is not None
+    assert gh_sub.status == "trialing"
+    assert gh_sub.plan_tier == "free"
+    assert gh_sub.current_period_end is not None
+
+
+def test_change_password_returns_fresh_token_valid_after_version_bump(isolated_app, isolated_db):
+    import auth
+
+    operator = models.User(
+        email="support-op@dataspeak.ai",
+        hashed_password=auth.get_password_hash("OldPassword123!"),
+        full_name="Support Operator",
+        role="Platform Support",
+        is_platform_admin=False,
+        platform_role="support",
+        is_active=True,
+        is_verified=True,
+        tenant_id=None,
+        token_version=1,
+    )
+    isolated_db.add(operator)
+    isolated_db.commit()
+    isolated_db.refresh(operator)
+
+    old_token = auth.create_access_token(
+        {"sub": operator.email, "tv": operator.token_version, "tenant_id": operator.tenant_id}
+    )
+
+    me_before = isolated_app.get("/api/auth/me", headers={"Authorization": f"Bearer {old_token}"})
+    assert me_before.status_code == 200
+
+    chg_res = isolated_app.post(
+        "/api/auth/change-password",
+        headers={"Authorization": f"Bearer {old_token}"},
+        json={"current_password": "OldPassword123!", "new_password": "NewPassword456!"},
+    )
+    assert chg_res.status_code == 200, chg_res.text
+    chg_body = chg_res.json()
+    assert chg_body["message"] == "Password updated successfully"
+    assert chg_body["token_type"] == "bearer"
+    new_token = chg_body.get("access_token")
+    assert new_token
+    assert new_token != old_token
+
+    me_new = isolated_app.get("/api/auth/me", headers={"Authorization": f"Bearer {new_token}"})
+    assert me_new.status_code == 200
+
+    me_old = isolated_app.get("/api/auth/me", headers={"Authorization": f"Bearer {old_token}"})
+    assert me_old.status_code == 401
+
+
+def test_seed_superadmin_detaches_and_cleans_legacy_tenant(isolated_db_engine, monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+    import auth
+    import scripts.seed_admin as sa
+
+    TestSession = sessionmaker(autocommit=False, autoflush=False, bind=isolated_db_engine)
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ENABLE_DEV_STARTUP_DDL", "false")
+    monkeypatch.setattr(sa, "SessionLocal", TestSession)
+    monkeypatch.setattr(sa, "engine", isolated_db_engine)
+
+    custom_hash = auth.get_password_hash("CustomAdminSecret99!")
+    with TestSession() as db:
+        legacy = models.Tenant(name="DataSpeak Enterprise", plan="Starter")
+        db.add(legacy)
+        db.flush()
+        legacy_id = legacy.id
+        admin_user = models.User(
+            email=sa.DEFAULT_ADMIN_EMAIL,
+            full_name="Legacy Superadmin",
+            hashed_password=custom_hash,
+            role="Admin",
+            is_platform_admin=True,
+            is_active=True,
+            is_verified=True,
+            tenant_id=legacy_id,
+        )
+        db.add(admin_user)
+        db.add(models.ChatbotConfig(tenant_id=legacy_id, widget_title="Legacy Bot"))
+        db.add(models.TenantSettings(tenant_id=legacy_id, theme_mode="light"))
+        db.commit()
+
+    seeded_admin = sa.seed_superadmin()
+    assert seeded_admin.hashed_password == custom_hash
+    assert seeded_admin.tenant_id is None
+    assert seeded_admin.platform_role == "superadmin"
+
+    with TestSession() as db:
+        assert db.query(models.Tenant).filter_by(name="DataSpeak Enterprise").first() is None
+        sup = db.query(models.User).filter_by(email=sa.DEFAULT_SUPPORT_EMAIL).first()
+        assert sup is not None
+        assert sup.tenant_id is None
+        assert sup.platform_role == "support"
+        assert sup.is_platform_admin is False
+
+        # Re-create non-empty "DataSpeak Enterprise" with a remaining customer user: must NOT be deleted
+        busy_legacy = models.Tenant(name="DataSpeak Enterprise", plan="Starter")
+        db.add(busy_legacy)
+        db.flush()
+        db.add(
+            models.User(
+                email="customer@legacy-ent.com",
+                full_name="Customer User",
+                hashed_password="hashed",
+                role="Admin",
+                is_platform_admin=False,
+                is_active=True,
+                is_verified=True,
+                tenant_id=busy_legacy.id,
+            )
+        )
+        db.commit()
+
+    sa.seed_superadmin()
+    with TestSession() as db:
+        assert db.query(models.Tenant).filter_by(name="DataSpeak Enterprise").first() is not None
+
+
+
+
