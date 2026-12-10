@@ -72,7 +72,9 @@ export function AuditLogTable({ page, loading, tenantNames, onPageChange }: Audi
                 </Badge>
               </TableCell>
               <TableCell className="text-sm text-foreground">
-                {item.target_tenant_id ? tenantNames[item.target_tenant_id] ?? `#${item.target_tenant_id}` : "—"}
+                {item.target_tenant_id != null
+                  ? tenantNames[item.target_tenant_id] ?? `#${item.target_tenant_id}`
+                  : "Platform Team"}
               </TableCell>
               <TableCell className="max-w-[260px] text-sm text-foreground">{item.reason}</TableCell>
               <TableCell className="max-w-[240px] text-xs text-muted-foreground">{summarizeMetadata(item.metadata_json)}</TableCell>

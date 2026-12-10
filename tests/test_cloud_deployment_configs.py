@@ -235,6 +235,7 @@ def test_cicd_deploy_backend_uses_lightsail_ssh_and_health_check():
         'APP_DIR="${LIGHTSAIL_APP_DIR:-~/dataspeakAI}"',
         "git fetch --tags",
         "docker-compose.prod.yml",
+        "bash deploy/backup_db.sh </dev/null",
         "/health/ready",
     ):
         assert token in steps_text, f"deploy-backend job must reference {token}"
@@ -360,6 +361,7 @@ def test_docker_compose_prod_forwards_fe3_fe4_env_vars():
 
     for var in (
         "CONNECTORS_SHOPIFY_ENABLED",
+        "BACKEND_PUBLIC_URL",
         "SHOPIFY_API_KEY",
         "SHOPIFY_API_SECRET",
         "SHOPIFY_API_VERSION",

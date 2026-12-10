@@ -24,6 +24,64 @@ export interface TenantItem {
   period_tokens?: number;
   period_cost_usd?: number;
   quota_source?: string;
+  subscription_status?: string | null;
+  cancel_at_period_end?: boolean;
+  current_period_end?: string | null;
+  widgets_count?: number;
+  voice_enabled?: boolean;
+  connectors_count?: number;
+  billing_attention_30d?: boolean;
+}
+
+export type TenantFilterKey =
+  | "all"
+  | "trialing"
+  | "billing_attention"
+  | "near_limit"
+  | "suspended_cancelled";
+
+export interface PlatformOverview {
+  tenants: {
+    total: number;
+    active: number;
+    trialing: number;
+    suspended: number;
+  };
+  capabilities: {
+    total_enabled: number;
+    databases: number;
+    widgets: number;
+    voice_configs: number;
+    connectors: number;
+  };
+  new_this_month: { count: number };
+  billing_attention_30d: { count: number };
+  near_quota_limit: { count: number };
+  operational_alerts: {
+    total: number;
+    llm_keys_in_cooldown: number;
+    failed_connector_syncs: number;
+  };
+  suspended_or_cancelled: {
+    total: number;
+    suspended: number;
+    cancelled: number;
+  };
+}
+
+export interface PlatformTeamMember {
+  id: number;
+  email: string;
+  full_name: string | null;
+  platform_role: "superadmin" | "support";
+  is_active: boolean;
+  created_at: string | null;
+}
+
+export interface PlatformTeamCreateResponse {
+  member: PlatformTeamMember;
+  temporary_password: string | null;
+  email_sent: boolean;
 }
 
 export interface TenantLimits {
@@ -91,7 +149,12 @@ export type PlatformAdminAction =
   | "tenant.reactivate"
   | "tenant.quota_override"
   | "tenant.revoke_keys"
-  | "tenant.rebuild_index";
+  | "tenant.rebuild_index"
+  | "team.member_created"
+  | "team.role_updated"
+  | "team.deactivated"
+  | "team.reactivated"
+  | "team.password_reset";
 
 export const ADMIN_ACTIONS: PlatformAdminAction[] = [
   "tenant.suspend",
@@ -99,6 +162,11 @@ export const ADMIN_ACTIONS: PlatformAdminAction[] = [
   "tenant.quota_override",
   "tenant.revoke_keys",
   "tenant.rebuild_index",
+  "team.member_created",
+  "team.role_updated",
+  "team.deactivated",
+  "team.reactivated",
+  "team.password_reset",
 ];
 
 export interface AuditLogItem {
@@ -138,6 +206,11 @@ export const ACTION_LABELS: Record<PlatformAdminAction, string> = {
   "tenant.quota_override": "Quota override",
   "tenant.revoke_keys": "Revoke all keys",
   "tenant.rebuild_index": "Rebuild index",
+  "team.member_created": "Team member created",
+  "team.role_updated": "Team role updated",
+  "team.deactivated": "Team member deactivated",
+  "team.reactivated": "Team member reactivated",
+  "team.password_reset": "Team password reset",
 };
 
 /** Same rule as the backend `AdminActionRequest` validator. */

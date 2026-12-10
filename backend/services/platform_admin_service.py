@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 import models
@@ -23,6 +23,12 @@ TELEMETRY_SERIES_DAYS = 30
 
 def _utc_now_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _as_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def _month_start(now: datetime) -> datetime:
@@ -57,6 +63,83 @@ def effective_limits(db: Session, tenant_id: int) -> Dict[str, Any]:
         limits["max_databases"] = override.max_databases
         limits["quota_source"] = "override"
     return limits
+
+
+def effective_limits_by_tenant(
+    db: Session,
+    tenants: Sequence[models.Tenant],
+    *,
+    subs_by_tenant: Optional[Dict[int, models.Subscription]] = None,
+) -> Dict[int, Dict[str, Any]]:
+    """Batch-resolve effective plan + override limits for ``tenants`` without per-tenant N+1 queries."""
+    if not tenants:
+        return {}
+
+    from services import billing_service
+
+    tenant_ids = [t.id for t in tenants]
+    subs = subs_by_tenant if subs_by_tenant is not None else latest_subscriptions_by_tenant(db)
+    overrides_by_tenant: Dict[int, models.TenantQuotaOverride] = {
+        int(o.tenant_id): o
+        for o in db.query(models.TenantQuotaOverride)
+        .filter(models.TenantQuotaOverride.tenant_id.in_(tenant_ids))
+        .all()
+    }
+    rate_limits_by_tenant: Dict[Tuple[int, str], int] = {}
+    for rl in (
+        db.query(models.RateLimit)
+        .filter(
+            models.RateLimit.tenant_id.in_(tenant_ids),
+            models.RateLimit.endpoint_group.in_(("monthly_billable_units", "monthly_tokens")),
+        )
+        .order_by(models.RateLimit.id.desc())
+        .all()
+    ):
+        if rl.tenant_id is not None and rl.max_requests_per_min is not None:
+            rate_limits_by_tenant.setdefault(
+                (int(rl.tenant_id), str(rl.endpoint_group)),
+                max(0, int(rl.max_requests_per_min)),
+            )
+
+    result: Dict[int, Dict[str, Any]] = {}
+    for t in tenants:
+        sub = subs.get(t.id)
+        if sub is not None:
+            effective_tier = billing_service._effective_tier_for_subscription(sub)
+            if sub.stripe_id or sub.stripe_customer_id or (sub.last_event_created or 0) > 0:
+                quota_source = "subscription"
+            else:
+                quota_source = "plan_policy" if getattr(t, "plan", None) else "default"
+        else:
+            effective_tier = billing_service.normalize_plan_tier(getattr(t, "plan", None))
+            quota_source = "plan_policy" if getattr(t, "plan", None) else "default"
+
+        spec = billing_service.PLAN_CATALOG[effective_tier]
+        limits: Dict[str, Any] = {
+            "plan": spec["display_name"],
+            "token_limit": int(spec["monthly_tokens"]),
+            "billable_units_limit": int(spec["monthly_billable_units"]),
+            "monthly_query_limit": None,
+            "monthly_voice_minutes_limit": None,
+            "max_databases": None,
+            "quota_source": quota_source,
+        }
+        if (t.id, "monthly_billable_units") in rate_limits_by_tenant:
+            limits["billable_units_limit"] = rate_limits_by_tenant[(t.id, "monthly_billable_units")]
+            limits["quota_source"] = "plan_policy"
+        if (t.id, "monthly_tokens") in rate_limits_by_tenant:
+            limits["token_limit"] = rate_limits_by_tenant[(t.id, "monthly_tokens")]
+            limits["quota_source"] = "plan_policy"
+
+        override = overrides_by_tenant.get(t.id)
+        if override is not None:
+            limits["monthly_query_limit"] = override.monthly_query_limit
+            limits["monthly_voice_minutes_limit"] = override.monthly_voice_minutes_limit
+            limits["max_databases"] = override.max_databases
+            limits["quota_source"] = "override"
+        result[t.id] = limits
+
+    return result
 
 
 def period_usage_by_tenant(
@@ -230,3 +313,196 @@ def record_audit(
     )
     db.add(entry)
     return entry
+
+
+def latest_subscriptions_by_tenant(db: Session) -> Dict[int, models.Subscription]:
+    """Return the latest Subscription row per tenant_id in one query (no N+1)."""
+    latest: Dict[int, models.Subscription] = {}
+    rows = (
+        db.query(models.Subscription)
+        .order_by(models.Subscription.id.desc())
+        .all()
+    )
+    for sub in rows:
+        if sub.tenant_id not in latest:
+            latest[int(sub.tenant_id)] = sub
+    return latest
+
+
+def capability_counts_by_tenant(db: Session) -> Dict[str, Dict[int, int]]:
+    """Grouped counts of enabled widgets, voice configs, and active connectors per tenant."""
+    return {
+        "widgets": _grouped_count(db, models.WidgetKey.tenant_id, models.WidgetKey.enabled.is_(True)),
+        "voice_configs": _grouped_count(db, models.VoiceConfig.tenant_id, models.VoiceConfig.enabled.is_(True)),
+        "connectors": _grouped_count(
+            db,
+            models.ConnectorInstallation.tenant_id,
+            models.ConnectorInstallation.status == "active",
+        ),
+    }
+
+
+def failed_connector_syncs_count(db: Session) -> int:
+    """Count active ConnectorInstallations whose latest ConnectorSyncRun has status == 'failed'."""
+    active_ids = [
+        int(row[0])
+        for row in db.query(models.ConnectorInstallation.id)
+        .filter(models.ConnectorInstallation.status == "active")
+        .all()
+    ]
+    if not active_ids:
+        return 0
+    latest_status: Dict[int, str] = {}
+    runs = (
+        db.query(models.ConnectorSyncRun.installation_id, models.ConnectorSyncRun.status)
+        .filter(models.ConnectorSyncRun.installation_id.in_(active_ids))
+        .order_by(models.ConnectorSyncRun.started_at.desc(), models.ConnectorSyncRun.id.desc())
+        .all()
+    )
+    for inst_id, run_status in runs:
+        latest_status.setdefault(int(inst_id), run_status)
+    return sum(1 for st in latest_status.values() if st == "failed")
+
+
+def is_billing_attention_30d(
+    tenant_status: str,
+    sub: Optional[models.Subscription],
+    now: datetime,
+) -> bool:
+    """True for active tenants whose subscription is past_due, cancelling, or ending/trialing within 30d."""
+    if tenant_status != "active" or sub is None:
+        return False
+    if sub.status in ("past_due", "unpaid") or bool(sub.cancel_at_period_end):
+        return True
+    if sub.current_period_end is None:
+        return False
+    now_utc = _as_utc(now)
+    period_end_utc = _as_utc(sub.current_period_end)
+    horizon_utc = now_utc + timedelta(days=30)
+    if sub.status == "trialing":
+        return period_end_utc <= horizon_utc
+    return now_utc <= period_end_utc <= horizon_utc
+
+
+def platform_overview(db: Session, now: Optional[datetime] = None) -> Dict[str, Any]:
+    """Return the 7-card platform console overview aggregates (privacy-safe counts only)."""
+    from services.llm_metrics import llm_metrics
+
+    ref_now = _as_utc(now) if now is not None else datetime.now(timezone.utc)
+    month_start_utc = _as_utc(_month_start(ref_now.replace(tzinfo=None)))
+
+    tenants = db.query(models.Tenant).all()
+    tenant_ids = [t.id for t in tenants]
+    subs_by_tenant = latest_subscriptions_by_tenant(db)
+    counts = tenant_resource_counts(db)
+    caps = capability_counts_by_tenant(db)
+    period_usage = period_usage_by_tenant(db, tenant_ids) if tenant_ids else {}
+    limits_by_tenant = effective_limits_by_tenant(db, tenants, subs_by_tenant=subs_by_tenant)
+
+    active_count = 0
+    trialing_count = 0
+    suspended_count = 0
+    new_this_month_count = 0
+    billing_attention_count = 0
+    near_quota_count = 0
+    cancelled_count = 0
+    suspended_or_cancelled_count = 0
+
+    for t in tenants:
+        t_status = getattr(t, "status", None) or "active"
+        sub = subs_by_tenant.get(t.id)
+
+        if t_status == "suspended":
+            suspended_count += 1
+        elif sub is not None and sub.status == "trialing":
+            trialing_count += 1
+        elif t_status == "active":
+            active_count += 1
+
+        if t.created_at is not None and _as_utc(t.created_at) >= month_start_utc:
+            new_this_month_count += 1
+
+        if is_billing_attention_30d(t_status, sub, ref_now):
+            billing_attention_count += 1
+
+        limits = limits_by_tenant[t.id]
+        usage = period_usage.get(t.id, {"tokens": 0, "billable_units": 0, "cost_usd": 0.0})
+        period_queries = counts["period_queries"].get(t.id, 0)
+        if t_status == "active" and usage_percent(limits, period_queries, usage["billable_units"]) >= 90:
+            near_quota_count += 1
+
+        is_cancelled = sub is not None and sub.status in ("canceled", "cancelled")
+        if is_cancelled:
+            cancelled_count += 1
+        if t_status == "suspended" or is_cancelled:
+            suspended_or_cancelled_count += 1
+
+    databases_total = sum(counts["databases"].values())
+    widgets_total = sum(caps["widgets"].values())
+    voice_total = sum(caps["voice_configs"].values())
+    connectors_total = sum(caps["connectors"].values())
+
+    metrics_summary = llm_metrics.get_summary()
+    keys_in_cooldown = int((metrics_summary.get("keys") or {}).get("in_cooldown") or 0)
+    failed_syncs = failed_connector_syncs_count(db)
+
+    return {
+        "tenants": {
+            "total": len(tenants),
+            "active": active_count,
+            "trialing": trialing_count,
+            "suspended": suspended_count,
+        },
+        "capabilities": {
+            "total_enabled": databases_total + widgets_total + voice_total + connectors_total,
+            "databases": databases_total,
+            "widgets": widgets_total,
+            "voice_configs": voice_total,
+            "connectors": connectors_total,
+        },
+        "new_this_month": {"count": new_this_month_count},
+        "billing_attention_30d": {"count": billing_attention_count},
+        "near_quota_limit": {"count": near_quota_count},
+        "operational_alerts": {
+            "total": keys_in_cooldown + failed_syncs,
+            "llm_keys_in_cooldown": keys_in_cooldown,
+            "failed_connector_syncs": failed_syncs,
+        },
+        "suspended_or_cancelled": {
+            "total": suspended_or_cancelled_count,
+            "suspended": suspended_count,
+            "cancelled": cancelled_count,
+        },
+    }
+
+
+def _platform_staff_filter():
+    return or_(
+        models.User.platform_role.in_(("superadmin", "support")),
+        and_(models.User.platform_role.is_(None), models.User.is_platform_admin.is_(True)),
+    )
+
+
+def count_active_superadmins(db: Session) -> int:
+    """Return the number of active platform superadmin accounts."""
+    return (
+        db.query(models.User)
+        .filter(
+            models.User.is_active.isnot(False),
+            or_(
+                models.User.platform_role == "superadmin",
+                and_(models.User.platform_role.is_(None), models.User.is_platform_admin.is_(True)),
+            ),
+        )
+        .count()
+    )
+
+
+def list_platform_team(db: Session) -> List[models.User]:
+    """List all platform staff accounts (superadmin and support, active or deactivated)."""
+    return (
+        db.query(models.User)
+        .filter(_platform_staff_filter())
+        .order_by(models.User.created_at.asc(), models.User.id.asc())
+        .all()
+    )

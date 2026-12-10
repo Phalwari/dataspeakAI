@@ -327,9 +327,34 @@ def test_sec07_origin_url_validation():
 # ==============================================================================
 def test_sec08_revoke_key_endpoint_and_disabled_state():
     db = SessionLocal()
+    created_tenant = None
+    created_user = None
     try:
-        user = db.query(models.User).filter(models.User.email == "admin@dataspeak.ai").first()
-        assert user is not None
+        user = (
+            db.query(models.User)
+            .filter(models.User.tenant_id.isnot(None), models.User.role == "Admin")
+            .first()
+        )
+        if user is None:
+            import auth as auth_mod
+
+            created_tenant = models.Tenant(name="SEC08 Widget Tenant")
+            db.add(created_tenant)
+            db.flush()
+            created_user = models.User(
+                email="sec08-admin@acme-test.local",
+                full_name="SEC08 Tenant Admin",
+                hashed_password=auth_mod.get_password_hash("Sec08AdminPass!123"),
+                tenant_id=created_tenant.id,
+                role="Admin",
+                is_active=True,
+                is_verified=True,
+            )
+            db.add(created_user)
+            db.commit()
+            db.refresh(created_user)
+            user = created_user
+        assert user is not None and user.tenant_id is not None
 
         # Create active test key
         wkey = models.WidgetKey(
@@ -344,7 +369,13 @@ def test_sec08_revoke_key_endpoint_and_disabled_state():
         db.refresh(wkey)
 
         from auth import create_access_token
-        auth_token = create_access_token(data={"sub": user.email, "tenant_id": user.tenant_id})
+        auth_token = create_access_token(
+            data={
+                "sub": user.email,
+                "tenant_id": user.tenant_id,
+                "tv": getattr(user, "token_version", 1),
+            }
+        )
 
         # Call PUT /api/keys/widget/{id}/revoke
         response = client.put(
@@ -410,6 +441,10 @@ def test_sec08_revoke_key_endpoint_and_disabled_state():
 
         # Cleanup
         db.delete(qlog)
+        if created_user is not None:
+            db.delete(created_user)
+        if created_tenant is not None:
+            db.delete(created_tenant)
         db.commit()
     finally:
         db.close()

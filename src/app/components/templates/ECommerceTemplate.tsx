@@ -1,57 +1,69 @@
 // @ts-nocheck
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { useTheme as useNextTheme } from 'next-themes';
 import {
   BarChart, Bar, LineChart, Line, AreaChart, Area,
-  XAxis, YAxis, CartesianGrid, Tooltip, 
+  XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, PieChart, Pie, Cell,
-  ScatterChart, Scatter
+  ScatterChart, Scatter, LabelList
 } from 'recharts';
 
 import {
-  BarChart2, Brain, Sparkles, CheckCircle,
-  TrendingUp, TrendingDown, Minus, AlertTriangle,
-  PieChart as PieChartIcon, Grid, Activity,
-  LayoutGrid, Filter, Database, Check, RefreshCw,
-  Moon, Download, ArrowLeft
+  BarChart2, Brain, Sparkles, TrendingUp, TrendingDown, Minus, AlertTriangle, AlertCircle,
+  PieChart as PieChartIcon, Grid, Activity, LayoutGrid, Filter, Database, Check, RefreshCw,
+  Download, ArrowLeft, X, ChevronDown, ChevronUp, DollarSign, Percent, Hash, Lightbulb,
+  Rows3, Columns3, Table2, ShieldAlert
 } from 'lucide-react';
+import { Button } from '../ui/button';
+import {
+  chartSeries, categoryColor, MAX_CATEGORY_COLORS, DIVERGING_POSITIVE, DIVERGING_NEGATIVE, humanizeColumn, formatAxisTick,
+  formatCompactNumber, summarizeModel, columnProfileRows, insightItems, foldCategories, isNumericCell
+} from '../../pages/dashboard/csvAnalytics';
+
 const useTheme = () => {
   const { resolvedTheme, setTheme } = useNextTheme();
   const darkMode = resolvedTheme === 'dark';
   return { darkMode, toggleTheme: () => setTheme(darkMode ? 'light' : 'dark') };
 };
 
-const DATASPEAK_THEME = {
-  bg: '#f8fafc',
-  glass: '#ffffff',
-  glassBorder: '#e2e8f0',
-  primary: '#6c47ff',
-  primaryLight: '#9b7dff',
-  secondary: '#00c2cb',
-  secondaryLight: '#5eead4',
-  warning: '#f59e0b',
-  warningLight: '#fbbf24',
-  danger: '#e24b4a',
-  dangerLight: '#f87171',
-  success: '#10b981',
-  successLight: '#34d399',
-  textPrimary: '#0f172a',
-  textSecondary: '#64748b',
-  textMuted: '#94a3b8',
-  gridColor: '#e2e8f0',
-  tooltipBg: '#ffffff',
-  tooltipBorder: '#e2e8f0',
-  borderRadius: '16px',
-  chartRadius: 6
+// Used by the sample-data helpers at the bottom of this file.
+const CHART_COLORS = ['#4F46E5', '#0D9488', '#D97706', '#DB2777'];
+const VISIBLE_FILTERS = 4;
+const TONE_STYLE = {
+  critical: { icon: AlertTriangle, label: 'High impact', text: 'text-red-600 dark:text-red-400', bg: 'bg-red-500/[0.07]', border: 'border-red-500' },
+  warning: { icon: AlertCircle, label: 'Watch', text: 'text-amber-600 dark:text-amber-400', bg: 'bg-amber-500/[0.07]', border: 'border-amber-500' },
+  info: { icon: Lightbulb, label: 'Finding', text: 'text-primary', bg: 'bg-primary/[0.06]', border: 'border-primary' },
 };
 
-const CHART_COLORS = ['#6c47ff','#00c2cb','#f59e0b','#e24b4a','#10b981','#9b7dff','#5eead4','#fbbf24'];
+function SectionTitle({ icon: Icon, title, meta = null, action = null }) {
+  return (
+    <div className="flex items-center justify-between gap-3 mb-4">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <span className="csv-icon size-9">
+          <Icon className="size-4" />
+        </span>
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-foreground truncate">{title}</h2>
+          {meta && <p className="text-xs text-muted-foreground truncate">{meta}</p>}
+        </div>
+      </div>
+      {action}
+    </div>
+  );
+}
 
-const KPI_GLOW_COLORS = ['#6c47ff', '#00c2cb', '#6c47ff', '#f59e0b', '#e24b4a'];
+function MetaChip({ icon: Icon, children, title = undefined }) {
+  return (
+    <span title={title} className="csv-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-white">
+      <Icon className="size-3.5" />
+      {children}
+    </span>
+  );
+}
 
-export const DataSpeakDashboard: React.FC<any> = ({ 
-  mlData, 
+export const DataSpeakDashboard: React.FC<any> = ({
+  mlData,
   usingSampleData,
   templateName = "Manufacturing QC Dashboard",
   onBack,
@@ -62,9 +74,23 @@ export const DataSpeakDashboard: React.FC<any> = ({
   backText = ''
 }) => {
   const { darkMode } = useTheme();
+  const series = chartSeries(darkMode);
   const [selectedFilters, setSelectedFilters] = useState({});
   const [showRowsCount, setShowRowsCount] = useState(10);
   const [activeDropdownCol, setActiveDropdownCol] = useState(null);
+  const [showAllFilters, setShowAllFilters] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
+  const filterBarRef = useRef(null);
+
+  // Close an open filter menu on any click outside the filter bar.
+  useEffect(() => {
+    if (!activeDropdownCol) return undefined;
+    const onDown = (e) => {
+      if (filterBarRef.current && !filterBarRef.current.contains(e.target)) setActiveDropdownCol(null);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [activeDropdownCol]);
 
   // Detect template type from templateName
   const templateType = useMemo(() => {
@@ -91,10 +117,12 @@ export const DataSpeakDashboard: React.FC<any> = ({
     if (mlData?.filters && Array.isArray(mlData.filters) && mlData.filters.length > 0) {
       return mlData.filters.map(f => (typeof f === 'string' ? f : f.column || f.name)).filter(Boolean);
     }
-    if (!usingSampleData && mlData?.df_stats?.columns) {
+    if (!usingSampleData) {
+      // Real data only: never show template filters for columns the file does not have.
+      if (!mlData?.df_stats?.columns) return [];
       return mlData.df_stats.columns.filter(col => {
         const stats = mlData.df_stats.column_stats?.[col];
-        return stats?.type === 'categorical' && 
+        return stats?.type === 'categorical' &&
                stats?.unique_count <= 50 &&
                stats?.unique_count >= 2;
       });
@@ -114,7 +142,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
     if (matchedFilter && Array.isArray(matchedFilter.options) && matchedFilter.options.length > 0) {
       return matchedFilter.options.map(opt => typeof opt === 'object' ? (opt.value ?? opt.label) : opt);
     }
-    const vals = rawRows.map(r => r[col]).filter(v => v !== undefined && v !== null);
+    const vals = rawRows.map(r => r[col]).filter(v => v !== undefined && v !== null && v !== '');
     return Array.from(new Set(vals)).slice(0, 30);
   };
 
@@ -128,20 +156,25 @@ export const DataSpeakDashboard: React.FC<any> = ({
     });
   }, [rawRows, selectedFilters]);
 
+  const activeFilterCount = Object.keys(selectedFilters).length;
+
   // KPIs calculation — completely dynamic, displays ALL KPIs computed from data
   const kpis = useMemo(() => {
     if (!usingSampleData) {
       if (mlData?.key_metrics && mlData.key_metrics.length > 0) {
         return mlData.key_metrics.map(m => {
           const hasActiveFilters = Object.keys(selectedFilters).length > 0;
+          // The pipeline sends `format` ("currency" / "percent"), not a prefix or suffix.
+          const prefix = m.prefix ?? (m.format === 'currency' ? '$' : '');
+          const suffix = m.suffix ?? (m.format === 'percent' || /%$/.test(String(m.value || '')) ? '%' : '');
           let displayValue;
           if (hasActiveFilters && filteredRows.length > 0 && m.column) {
             const computed = calculateMetric(filteredRows, m.column, m.aggregation, m.label);
             displayValue = (computed !== null && computed !== undefined && !isNaN(computed))
-              ? formatVal(computed, m.prefix, m.suffix)
+              ? formatVal(computed, prefix, suffix)
               : (m.value || '—');
           } else {
-            displayValue = m.value || formatVal(m.raw_value, m.prefix, m.suffix) || '—';
+            displayValue = m.value || formatVal(m.raw_value, prefix, suffix) || '—';
           }
           const trendDir = m.trend_direction || (m.trend_pct != null ? (m.trend_pct >= 0 ? 'up' : 'down') : null);
           const trendText = m.trend_pct != null
@@ -152,7 +185,8 @@ export const DataSpeakDashboard: React.FC<any> = ({
             value: displayValue,
             trend: trendDir,
             trendText: trendText,
-            color: m.icon_type === 'danger' ? '#e24b4a' : m.icon_type === 'success' ? '#10b981' : m.icon_type === 'warning' ? '#f59e0b' : '#6c47ff'
+            format: m.format,
+            column: m.column,
           };
         });
       }
@@ -165,8 +199,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
   const charts = useMemo(() => {
     if (!usingSampleData) {
       if (mlData?.charts && mlData.charts.length > 0) {
-        return mlData.charts.map((c, i) => {
-          const color = c.color || CHART_COLORS[i % CHART_COLORS.length];
+        return mlData.charts.map((c) => {
           const sampleRow = filteredRows[0] || rawRows[0];
 
           if (c.type === 'scatter') {
@@ -190,8 +223,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
             return {
               ...c,
               data: sampled,
-              subtitle: `${pairs.length.toLocaleString()} points (${filteredRows.length.toLocaleString()} rows)`,
-              color
+              meta: `${sampled.length.toLocaleString()} of ${pairs.length.toLocaleString()} points plotted`,
             };
           }
 
@@ -202,15 +234,14 @@ export const DataSpeakDashboard: React.FC<any> = ({
             return {
               ...c,
               data: [{ value: Number(avg.toFixed(2)) }],
-              subtitle: `Avg ${c.y_column || ''} (${filteredRows.length.toLocaleString()} rows)`,
-              color
+              meta: `Average of ${humanizeColumn(c.y_column || c.column)} across ${filteredRows.length.toLocaleString()} rows`,
             };
           }
 
           if (c.type === 'heatmap') {
             const cols = c.columns || [];
             if (cols.length < 2 || filteredRows.length === 0) {
-              return { ...c, color };
+              return { ...c };
             }
             const realCols = cols.map(col => findColKey(sampleRow, col));
             const heatData = [];
@@ -233,8 +264,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
             return {
               ...c,
               data: heatData,
-              subtitle: `Correlation (${filteredRows.length.toLocaleString()} rows)`,
-              color
+              meta: `Pearson correlation across ${filteredRows.length.toLocaleString()} rows`,
             };
           }
 
@@ -246,11 +276,13 @@ export const DataSpeakDashboard: React.FC<any> = ({
           } else {
             finalData = computeChartData(filteredRows, c.x_column, c.y_column, c.aggregation, c.type);
           }
+          const axes = c.x_column && c.y_column
+            ? `${humanizeColumn(c.y_column)} by ${humanizeColumn(c.x_column)}`
+            : null;
           return {
             ...c,
             data: finalData,
-            subtitle: c.subtitle || `${c.aggregation || 'sum'} of ${c.y_column || ''} by ${c.x_column || ''}`,
-            color
+            meta: axes,
           };
         });
       }
@@ -261,20 +293,21 @@ export const DataSpeakDashboard: React.FC<any> = ({
 
   // AI Insights
   const insights = useMemo(() => {
-    if (!usingSampleData) {
-      if (mlData?.ml_insights?.key_findings && mlData.ml_insights.key_findings.length > 0) {
-        return mlData.ml_insights.key_findings;
-      }
-      if (mlData?.insights && Array.isArray(mlData.insights) && mlData.insights.length > 0) {
-        return mlData.insights.map(item => typeof item === 'string' ? item : `${item.title ? item.title + ': ' : ''}${item.description || item.finding || ''}`);
-      }
-      if (mlData?.executive_summary?.strategic_insights && Array.isArray(mlData.executive_summary.strategic_insights)) {
-        return mlData.executive_summary.strategic_insights.map(s => `${s.title}: ${s.finding}`);
-      }
-      return []; // Honest empty state
-    }
-    return getSampleInsights(templateType);
+    if (usingSampleData) return getSampleInsights(templateType).map(text => ({ text, tone: 'info' }));
+    return insightItems(mlData);
   }, [mlData, usingSampleData, templateType]);
+
+  const targetColumn = mlData?.problem_info?.target_column || mlData?.strategy?.target_column || null;
+  const model = useMemo(
+    () => (isDatabase ? null : summarizeModel(mlData?.automl_results, targetColumn)),
+    [mlData, isDatabase, targetColumn]
+  );
+  const profileRows = useMemo(() => columnProfileRows(mlData?.df_stats), [mlData]);
+  const totalRows = Number(mlData?.df_stats?.total_rows) || filteredRows.length;
+  const totalCols = Number(mlData?.df_stats?.total_columns) || Object.keys(rawRows[0] || {}).length;
+  const domain = mlData?.strategy?.domain;
+  const context = mlData?.strategy?.business_context || mlData?.problem_info?.business_question || null;
+  const previewCols = Object.keys(rawRows[0] || {});
 
   const handleFilterClick = (col, val) => {
     setSelectedFilters(prev => {
@@ -298,9 +331,8 @@ export const DataSpeakDashboard: React.FC<any> = ({
     const chartCard = document.getElementById(`chart-card-${chartIndex}`);
     if (!chartCard) return;
 
-    const svgElement = chartCard.querySelector('svg');
+    const svgElement = chartCard.querySelector('.recharts-wrapper svg, svg.recharts-surface');
     if (!svgElement) {
-      alert("Chart graphic element not found for download.");
       return;
     }
 
@@ -317,7 +349,7 @@ export const DataSpeakDashboard: React.FC<any> = ({
       const ctx = canvas.getContext('2d');
 
       // Background matches current theme
-      ctx.fillStyle = darkMode ? '#0b0d19' : '#ffffff';
+      ctx.fillStyle = darkMode ? '#121A2B' : '#ffffff';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
       const img = new Image();
@@ -348,22 +380,19 @@ export const DataSpeakDashboard: React.FC<any> = ({
     const container = document.getElementById('full-dashboard-container');
     if (!container) return;
 
+    const actionBtns = container.querySelectorAll('[data-export-hide]');
     try {
       // Hide buttons temporarily for clean capture
-      const actionBtns = container.querySelectorAll('.status-pills button, .download-chart-btn, .filter-btn, .back-btn');
-      actionBtns.forEach(btn => { btn.style.opacity = '0'; });
+      actionBtns.forEach(btn => { btn.style.visibility = 'hidden'; });
 
       const { default: html2canvas } = await import('html2canvas');
       const canvas = await html2canvas(container, {
-        backgroundColor: darkMode ? '#06070f' : '#ffffff',
+        backgroundColor: darkMode ? '#090D17' : '#F2F4FB',
         scale: 2, // Crisp High-DPI export
         useCORS: true,
         logging: false,
         allowTaint: true
       });
-
-      // Restore buttons
-      actionBtns.forEach(btn => { btn.style.opacity = '1'; });
 
       const image = canvas.toDataURL('image/png');
       const link = document.createElement('a');
@@ -376,511 +405,547 @@ export const DataSpeakDashboard: React.FC<any> = ({
       console.error("Dashboard screenshot error:", err);
       // Fallback to print
       window.print();
+    } finally {
+      actionBtns.forEach(btn => { btn.style.visibility = ''; });
     }
   };
 
-  // eslint-disable-next-line no-unused-vars
-  const handleExportAllChartsZip = () => {
-    charts.forEach((c, idx) => {
-      setTimeout(() => {
-        handleDownloadChart(idx, c.title);
-      }, idx * 300);
-    });
+  // Two charts per row; a heatmap takes a full row, and so does a last chart left alone.
+  const halfWidthCharts = charts.filter(c => c.type !== 'heatmap');
+  const visibleFilterCols = showAllFilters ? filterCols : filterCols.slice(0, VISIBLE_FILTERS);
+  const hiddenFilterCount = Math.max(0, filterCols.length - VISIBLE_FILTERS);
+
+  // Accents for each section; chart cards take the colour of their own chart.
+  const accent = {
+    filters: series[0],
+    insights: series[5],
+    model: series[1],
+    preview: series[4],
+    profile: series[2],
   };
+  const rawScore = Number(mlData?.automl_results?.best_model?.score);
+  const scoreRing = model && Number.isFinite(rawScore) && rawScore >= 0 && rawScore <= 1 ? rawScore : null;
 
   return (
-    <div id="full-dashboard-container" style={{ background: 'var(--bg)', color: 'var(--text-primary)', minHeight: '100vh', fontFamily: "'Inter', 'Segoe UI', sans-serif", padding: '20px', transition: 'background-color 0.3s ease, color 0.3s ease' }}>
-      {/* Dynamic CSS Styling Inject matching dashboard-scaled.html */}
+    <div id="full-dashboard-container" className="csv-dashboard text-foreground">
       <style dangerouslySetInnerHTML={{ __html: `
-        .glass {
-          background: var(--card);
-          border: 1px solid var(--border);
-          backdrop-filter: blur(20px);
-          border-radius: 16px;
-          box-shadow: var(--shadow-card);
-          transition: background-color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+        .csv-dashboard .csv-chart-grid {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 1.25rem;
         }
-        .header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 12px; }
-        .header-left { display: flex; align-items: center; gap: 12px; }
-        .back-btn {
-          background: var(--card);
-          color: var(--text-secondary);
-          border: 1px solid var(--border);
-          border-radius: 10px;
-          padding: 8px 14px;
-          font-size: 12px;
-          font-weight: 600;
-          cursor: pointer;
-          display: flex;
-          align-items: center;
-          gap: 6px;
-          box-shadow: var(--shadow-card);
-          transition: all 0.2s ease;
-          font-family: inherit;
+        .csv-dashboard .csv-chart-grid > .span-full { grid-column: 1 / -1; }
+        .csv-dashboard .csv-kpi-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+          gap: 0.875rem;
         }
-        .back-btn:hover {
-          background: var(--hover-bg);
-          color: var(--primary);
-          border-color: var(--primary);
-          transform: translateX(-2px);
+        .csv-dashboard .csv-split {
+          display: grid;
+          grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+          gap: 1.25rem;
         }
-        .logo-badge {
-          width: 42px; height: 42px; border-radius: 12px;
-          background: linear-gradient(135deg,#6c47ff,#00c2cb);
-          display: flex; align-items: center; justify-content: center;
-          box-shadow: 0 8px 24px -6px rgba(108,71,255,0.5);
+        .csv-dashboard .csv-table th { position: sticky; top: 0; z-index: 1; background: var(--csv-card); }
+        .csv-dashboard .csv-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--accent) 3%, transparent); }
+        .csv-dashboard .csv-table tbody tr:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+        .csv-dashboard .csv-heat { border-collapse: separate; border-spacing: 3px; }
+        @media (max-width: 1100px) {
+          .csv-dashboard .csv-split { grid-template-columns: minmax(0, 1fr); }
         }
-        .h-title { font-size: 17px; font-weight: 700; margin: 0; color: var(--text-primary); }
-        .h-sub { font-size: 12px; color: var(--text-secondary); margin: 2px 0 0; }
-        .status-pills { display: flex; gap: 8px; flex-wrap: wrap; }
-        .pill {
-          font-size: 11px; font-weight: 600; padding: 6px 14px; border-radius: 999px;
-          display: flex; align-items: center; gap: 6px;
+        @media (max-width: 860px) {
+          .csv-dashboard .csv-chart-grid { grid-template-columns: minmax(0, 1fr); }
         }
-        .pill.success { background: rgba(16,185,129,0.12); color: #10B981; border: 1px solid rgba(16,185,129,0.25); }
-        .pill.accent { background: rgba(108,71,255,0.12); color: var(--primary); border: 1px solid rgba(108,71,255,0.25); }
-        
-        .filters { display: flex; gap: 8px; align-items: center; margin-bottom: 24px; flex-wrap: wrap; }
-        .filters-label { font-size: 12px; color: var(--text-secondary); display: flex; align-items: center; gap: 6px; margin-right: 4px; }
-        .filter-btn {
-          font-size: 12px; padding: 7px 16px; border-radius: 10px; cursor: pointer;
-          background: var(--card); color: var(--text-secondary); border: 1px solid var(--border);
-          font-family: inherit; transition: all 0.15s;
-          box-shadow: var(--shadow-card);
-        }
-        .filter-btn:hover {
-          background: var(--hover-bg);
-          border-color: var(--primary);
-          color: var(--text-primary);
-        }
-        .filter-btn.active {
-          background: rgba(108,71,255,0.12);
-          color: var(--primary); border: 1px solid var(--primary);
-          font-weight: 600;
-        }
-        .filter-dd-item {
-          padding: 8px 12px; font-size: 12px; color: var(--text-primary); cursor: pointer;
-          display: flex; justify-content: space-between; align-items: center; transition: background 0.15s;
-        }
-        .filter-dd-item:hover {
-          background: var(--hover-bg);
-        }
-
-        .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 20px; }
-        .kpi-card { padding: 20px; position: relative; overflow: hidden; }
-        .kpi-glow {
-          position: absolute; top: -30%; right: -20%; width: 140px; height: 140px; border-radius: 50%;
-          filter: blur(40px); opacity: 0.18; pointer-events: none;
-        }
-        .kpi-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
-        .kpi-icon {
-          width: 34px; height: 34px; border-radius: 10px; display: flex; align-items: center; justify-content: center; color: #fff;
-        }
-        .kpi-label { font-size: 11px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
-        .kpi-value { font-size: 30px; font-weight: 700; letter-spacing: -0.01em; color: var(--text-primary); }
-        .kpi-unit { font-size: 14px; color: var(--text-secondary); font-weight: 500; }
-        .kpi-trend { font-size: 12px; margin-top: 8px; display: flex; align-items: center; gap: 4px; font-weight: 600; }
-
-        .dynamic-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; margin-bottom: 14px; }
-        .chart-card { padding: 20px; }
-        .chart-card.span-2 { grid-column: span 2; }
-
-        .gauge-wrap { display: flex; align-items: center; justify-content: center; padding: 10px 0 4px; }
-        .gauge-value { font-size: 26px; font-weight: 700; }
-        .gauge-caption { font-size: 11px; color: var(--text-secondary); text-align: center; margin-top: 4px; }
-
-        .tree-grid { display: flex; flex-wrap: wrap; gap: 3px; height: 170px; }
-        .tree-cell { border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; justify-content: flex-end; min-width: 60px; overflow: hidden; }
-        .tree-name { font-size: 10px; color: rgba(255,255,255,0.9); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
-        .tree-pct { font-size: 13px; font-weight: 700; color: #fff; }
-
-        .heat-table { width: 100%; border-collapse: separate; border-spacing: 3px; font-size: 10px; }
-        .heat-table th { padding: 4px 6px; color: var(--text-secondary); font-weight: 600; text-align: center; text-transform: none; letter-spacing: 0; }
-        .heat-table th:first-child { text-align: left; }
-        .heat-cell { padding: 8px; text-align: center; border-radius: 6px; font-size: 10px; font-weight: 600; }
-        .heat-row-label { padding: 4px 6px; color: var(--text-secondary); font-weight: 600; white-space: nowrap; }
-
-        .chart-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-        .chart-icon-badge {
-          width: 26px; height: 26px; border-radius: 8px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;
-        }
-        .chart-title { font-size: 13px; font-weight: 700; color: var(--text-primary); }
-        .chart-sub { font-size: 11px; color: var(--text-secondary); margin: 2px 0 12px 34px; }
-        .legend-chip { font-size: 10px; color: var(--text-secondary); display: flex; align-items: center; gap: 5px; font-weight: 500; }
-        .legend-dot { width: 8px; height: 8px; border-radius: 3px; display: inline-block; }
-
-        .insight-card { padding: 20px; margin-bottom: 14px; }
-        .insight-row { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--border); }
-        .insight-row:last-child { border-bottom: none; padding-bottom: 0; }
-        .insight-dot-wrap {
-          width: 22px; height: 22px; border-radius: 7px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 1px;
-        }
-        .insight-text { font-size: 13px; color: var(--text-primary); line-height: 1.5; }
-
-        .table-card { overflow: hidden; }
-        .table-head { padding: 16px 20px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
-        .table-title { font-size: 13px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px; }
-        .table-meta { font-size: 11px; color: var(--text-secondary); }
-        table { width: 100%; border-collapse: collapse; font-size: 12px; }
-        th { padding: 10px 20px; text-align: right; color: var(--text-secondary); font-weight: 600; font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; }
-        th:first-child { text-align: left; }
-        td { padding: 10px 20px; text-align: right; color: var(--text-primary); }
-        td:first-child { text-align: left; font-weight: 700; color: var(--primary); }
-        tbody tr { border-bottom: 1px solid var(--border); }
-        tbody tr:hover { background: var(--hover-bg); }
-        .total-row td { font-weight: 700; color: var(--text-primary); border-top: 2px solid var(--border); }
-        .total-row td:first-child { color: var(--text-primary); }
-        @media (max-width: 960px) {
-          .chart-card.span-2 { grid-column: span 1; }
-          .dynamic-grid { grid-template-columns: 1fr; }
-          .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
-        }
-
         @media print {
-          body { background: var(--bg) !important; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
-          .status-pills button, .filters, .download-chart-btn, .filter-btn, .back-btn, nav, [class*="sidebar"], [id*="sidebar"] { display: none !important; }
-          #full-dashboard-container { position: absolute !important; left: 0 !important; top: 0 !important; width: 100% !important; z-index: 99999 !important; background: var(--bg) !important; }
-          .header, .glass, .chart-card, .table-card { break-inside: avoid; page-break-inside: avoid; }
+          body { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+          [data-export-hide], nav, [class*="sidebar"], [id*="sidebar"] { display: none !important; }
+          #full-dashboard-container { position: absolute !important; left: 0 !important; top: 0 !important; width: 100% !important; z-index: 99999 !important; }
+          .csv-dashboard .csv-card { break-inside: avoid; page-break-inside: avoid; }
         }
       ` }} />
 
-      <div style={{ maxWidth: '1440px', margin: '0 auto', width: '100%' }}>
-        
-        {/* SECTION 1: HEADER */}
-        <div className="header">
-          <div className="header-left">
-            {onBack && (
-              <button
-                onClick={onBack}
-                className="back-btn"
-                title={backText || (isDatabase ? "Back to Databases" : "Back to Datasets")}
-              >
-                <ArrowLeft size={14} /> {backText || (isDatabase ? "Back to Databases" : "Back to Datasets")}
+      <div className="mx-auto w-full max-w-[1440px] space-y-6">
+
+        {/* SECTION 1: GRADIENT HERO WITH KEY METRICS */}
+        <header className="csv-hero">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+            <div className="min-w-0 space-y-2.5">
+              {onBack && (
+                <button
+                  type="button"
+                  data-export-hide
+                  onClick={onBack}
+                  className="csv-hero-muted inline-flex items-center gap-1.5 text-xs font-medium transition-colors hover:text-white"
+                >
+                  <ArrowLeft className="size-3.5" />
+                  {backText || (isDatabase ? 'Back to databases' : 'All datasets')}
+                </button>
+              )}
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="truncate text-2xl font-semibold tracking-tight text-white sm:text-[28px]" title={templateName}>
+                  {templateName}
+                </h1>
+                {domain && (
+                  <span className="csv-glass rounded-full px-3 py-0.5 text-xs font-semibold capitalize text-white">
+                    {String(domain).replace(/_/g, ' ')}
+                  </span>
+                )}
+              </div>
+              {context && <p className="csv-hero-muted max-w-3xl text-sm leading-relaxed">{context}</p>}
+              <div className="flex flex-wrap gap-2 pt-1">
+                <MetaChip icon={Rows3}>
+                  {totalRows.toLocaleString()} {isDatabase ? 'records analyzed' : 'rows'}
+                </MetaChip>
+                {totalCols > 0 && <MetaChip icon={Columns3}>{totalCols} columns</MetaChip>}
+                <MetaChip icon={BarChart2}>{charts.length} charts</MetaChip>
+                {isDatabase && <MetaChip icon={Database}>Deterministic pipeline</MetaChip>}
+                {model && (
+                  <MetaChip icon={Brain} title={`${model.metricLabel}${model.holdout ? ' on held-out rows' : ' on validation rows'}`}>
+                    {model.name} · {model.scoreText}
+                  </MetaChip>
+                )}
+              </div>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2" data-export-hide>
+              {onRefresh && (
+                <button type="button" className="csv-glass-btn" onClick={onRefresh} title="Run the analysis again on the current file">
+                  <RefreshCw className="size-3.5" /> Re-run analysis
+                </button>
+              )}
+              <button type="button" className="csv-solid-btn" onClick={handleDownloadDashboardPNG} title="Download the whole dashboard as a PNG image">
+                <Download className="size-3.5" /> Download
               </button>
-            )}
-            <div className="logo-badge"><BarChart2 size={20} color="#fff" /></div>
-            <div>
-              <p className="h-title">DataSpeakAI</p>
-              <p className="h-sub">{templateName}</p>
             </div>
           </div>
-          <div className="status-pills">
-            <span className="pill success"><CheckCircle size={12} /> {(mlData?.df_stats?.total_rows || filteredRows.length).toLocaleString()} {isDatabase ? "records analyzed" : "rows loaded"}</span>
-            {isDatabase ? (
-              <span className="pill accent"><Database size={12} /> Deterministic Pipeline (Phase 2C)</span>
-            ) : mlData?.automl_results?.best_model?.model ? (() => {
-              const best = mlData.automl_results.best_model;
-              const metricName = best.metric || (mlData.automl_results.problem_type === 'regression' ? 'R² Score' : mlData.automl_results.problem_type === 'clustering' ? 'Silhouette' : 'Accuracy');
-              let scoreText = 'N/A';
-              if (typeof best.score === 'number') {
-                if (metricName === 'R² Score' || best.r2_score !== undefined) {
-                  scoreText = `R²: ${best.score.toFixed(2)}`;
-                } else if (metricName === 'Silhouette' || best.silhouette_score !== undefined) {
-                  scoreText = `Silhouette: ${best.score.toFixed(2)}`;
-                } else {
-                  scoreText = `${(best.score * 100).toFixed(1)}%`;
-                }
-              }
-              const tooltipTitle = best.f1_score !== undefined
-                ? `Holdout Test Accuracy: ${(best.score * 100).toFixed(1)}% | Weighted F1: ${(best.f1_score * 100).toFixed(1)}%`
-                : best.mae !== undefined
-                ? `Holdout Test R²: ${best.score?.toFixed(2)} | MAE: ${best.mae}`
-                : undefined;
-              return (
-                <span className="pill accent" title={tooltipTitle}>
-                  <Brain size={12} /> {best.model} · {scoreText}
-                  {best.f1_score !== undefined && (
-                    <span style={{ opacity: 0.85, marginLeft: '4px' }}>
-                      (F1: {(best.f1_score * 100).toFixed(1)}%)
-                    </span>
-                  )}
-                </span>
-              );
-            })() : null}
-            {mlData?.automl_results?.class_imbalance_detected && (
-              <span
-                className="pill warning"
-                style={{ background: 'rgba(239,68,68,0.15)', color: '#f87171', border: '1px solid rgba(239,68,68,0.3)' }}
-                title={mlData.automl_results.class_imbalance_warning || `Severe class imbalance detected (>85% majority). Baseline: ${mlData.automl_results.majority_baseline ? (mlData.automl_results.majority_baseline * 100).toFixed(1) + '%' : 'N/A'}`}
-              >
-                <AlertTriangle size={12} /> Class Imbalance ({mlData.automl_results.majority_baseline ? `Baseline ${(mlData.automl_results.majority_baseline * 100).toFixed(0)}%` : 'Warning'})
-              </span>
-            )}
-            {mlData?.automl_results?.insufficient_data && (
-              <span
-                className="pill"
-                style={{ background: 'rgba(148,163,184,0.15)', color: '#94a3b8', border: '1px solid rgba(148,163,184,0.3)' }}
-                title="Dataset has fewer than 20 rows. Model training omitted to prevent false confidence."
-              >
-                <AlertTriangle size={12} /> Small Dataset (&lt;20 rows)
-              </span>
-            )}
-            <span className="pill" style={{ background: 'rgba(245,158,11,0.12)', color: '#FBBF24', border: '1px solid rgba(245,158,11,0.3)' }}><Sparkles size={12} /> AI selected {charts.length} charts</span>
-            {onRefresh && (
-              <button
-                onClick={onRefresh}
-                title="Re-run AI analysis with fresh data"
-                style={{ background: 'rgba(108,71,255,0.12)', color: '#9b7dff', border: '1px solid rgba(108,71,255,0.3)', borderRadius: '999px', padding: '6px 14px', fontSize: '11px', fontWeight: 600, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '5px', fontFamily: 'inherit' }}
-              >
-                <RefreshCw size={11} /> Re-run Analysis
-              </button>
-            )}
-            <button
-              onClick={handleDownloadDashboardPNG}
-              title="Download full dashboard screenshot as PNG image"
-              style={{
-                background: 'linear-gradient(135deg, #6c47ff, #00c2cb)',
-                color: '#fff',
-                border: 'none',
-                borderRadius: '999px',
-                padding: '6px 14px',
-                fontSize: '11px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                fontFamily: 'inherit',
-                boxShadow: '0 4px 12px rgba(108,71,255,0.3)',
-                transition: 'all 0.2s ease'
-              }}
-            >
-              <Download size={12} /> Download Dashboard
-            </button>
-          </div>
-        </div>
+
+          {kpis.length > 0 ? (
+            <div className="csv-kpi-grid mt-6">
+              {kpis.map((k, idx) => {
+                const isUp = k.trend === 'up' || k.trend === 'positive';
+                const isDown = k.trend === 'down' || k.trend === 'negative';
+                const KpiIcon = k.format === 'currency' ? DollarSign : k.format === 'percent' || /%$/.test(String(k.value)) ? Percent : Hash;
+                return (
+                  <div className="csv-glass rounded-2xl p-4" key={idx}>
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="csv-hero-muted text-xs font-medium leading-snug">{k.label}</span>
+                      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-white/20 text-white">
+                        <KpiIcon className="size-3.5" />
+                      </span>
+                    </div>
+                    <div className="mt-2 text-[26px] font-semibold leading-tight tracking-tight text-white tabular-nums">
+                      {k.value}
+                    </div>
+                    {k.trendText ? (
+                      <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-xs font-medium text-white">
+                        {isUp ? <TrendingUp className="size-3.5" /> : isDown ? <TrendingDown className="size-3.5" /> : <Minus className="size-3.5" />}
+                        {k.trendText}
+                      </div>
+                    ) : k.column ? (
+                      <div className="csv-hero-faint mt-1.5 truncate text-xs" title={k.column}>
+                        {humanizeColumn(k.column)}
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="csv-glass csv-hero-muted mt-6 rounded-2xl p-4 text-center text-sm">
+              This file has no numeric columns to summarise as key metrics.
+            </p>
+          )}
+        </header>
 
         {/* SECTION 2: FILTER BAR */}
         {filterCols.length > 0 && (
-          <div className="filters">
-            <span className="filters-label"><Filter size={12} /> Filters</span>
-            {filterCols.map(col => {
-              const selectedVal = selectedFilters[col];
-              const isOpen = activeDropdownCol === col;
-              return (
-                <div key={col} style={{ position: 'relative' }}>
-                  <button
-                    onClick={() => setActiveDropdownCol(isOpen ? null : col)}
-                    className={`filter-btn ${selectedVal ? 'active' : ''}`}
-                  >
-                    {col} · {selectedVal || 'All'}
-                  </button>
-                  <AnimatePresence>
-                    {isOpen && (
-                      <motion.div
-                        initial={{ opacity: 0, y: 4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: 4 }}
-                        style={{
-                          position: 'absolute', top: '100%', left: 0, marginTop: '6px',
-                          background: 'var(--card-elevated, var(--card))', border: '1px solid var(--border)',
-                          borderRadius: '10px', boxShadow: 'var(--shadow-lg)',
-                          zIndex: 999, width: '180px', maxHeight: '200px', overflowY: 'auto', padding: '6px 0'
-                        }}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => handleFilterClick(col, null)}
-                          className="filter-dd-item w-full text-left"
-                        >
-                          All
-                          {!selectedVal && <Check size={12} color="#00c2cb" />}
-                        </button>
-                        {getFilterOptions(col).map(val => (
-                          <button
-                            type="button"
-                            key={val}
-                            onClick={() => handleFilterClick(col, val)}
-                            className="filter-dd-item w-full text-left"
-                          >
-                            {val}
-                            {String(selectedVal) === String(val) && <Check size={12} color="#00c2cb" />}
-                          </button>
-                        ))}
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              );
-            })}
-            <div style={{ marginLeft: 'auto' }}>
-              <button className="filter-btn" onClick={handleResetFilters}>
-                <RefreshCw size={11} style={{ marginRight: '4px', verticalAlign: 'middle' }} /> Reset
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* SECTION 3: KPI CARDS */}
-        {kpis.length > 0 ? (
-          <div className="kpi-grid">
-            {kpis.map((k, idx) => {
-              const glowColor = KPI_GLOW_COLORS[idx % KPI_GLOW_COLORS.length];
-              const isUp = k.trend === 'up' || k.trend === 'positive';
-              const isDown = k.trend === 'down' || k.trend === 'negative';
-              const splitVal = String(k.value).split(/(?=[a-zA-Z%]+)/);
-              const valueNumber = splitVal[0] || '';
-              const valueUnit = splitVal.slice(1).join('') || '';
-
-              return (
-                <div className="glass kpi-card" key={idx}>
-                  <div className="kpi-glow" style={{ background: glowColor }} />
-                  <div className="kpi-top">
-                    <span className="kpi-label">{k.label}</span>
-                    <div className="kpi-icon" style={{ background: `linear-gradient(135deg, ${glowColor}, ${glowColor}cc)` }}>
-                      <Activity size={16} />
-                    </div>
-                  </div>
-                  <div className="kpi-value">
-                    {valueNumber}
-                    {valueUnit && <span className="kpi-unit">{valueUnit}</span>}
-                  </div>
-                  {k.trendText ? (
-                    <div
-                      className="kpi-trend"
-                      style={{ color: isUp ? '#10b981' : isDown ? '#ef4444' : '#f59e0b' }}
+          <div ref={filterBarRef} className="csv-card px-4 py-3" style={{ '--accent': accent.filters }} data-export-hide>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="mr-1 inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                <span className="csv-icon size-6 rounded-md"><Filter className="size-3.5" /></span> Filters
+                {activeFilterCount > 0 && (
+                  <span className="rounded-full bg-primary px-1.5 text-[10px] leading-4 text-primary-foreground">{activeFilterCount}</span>
+                )}
+              </span>
+              {visibleFilterCols.map(col => {
+                const selectedVal = selectedFilters[col];
+                const isOpen = activeDropdownCol === col;
+                return (
+                  <div key={col} className="relative">
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      aria-haspopup="listbox"
+                      onClick={() => setActiveDropdownCol(isOpen ? null : col)}
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs transition-colors ${
+                        selectedVal
+                          ? 'border-primary bg-primary/10 font-medium text-primary'
+                          : 'border-border bg-background/60 text-muted-foreground hover:border-primary/40 hover:text-foreground'
+                      }`}
                     >
-                      {isUp ? <TrendingUp size={12} /> : isDown ? <TrendingDown size={12} /> : <Minus size={12} />}
-                      {k.trendText}
-                    </div>
-                  ) : null}
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="glass" style={{ padding: '20px', textAlign: 'center', color: '#64748B', fontSize: '13px', marginBottom: '14px', borderRadius: '16px' }}>
-            Not enough numeric data found to generate KPI metrics.
-          </div>
-        )}
-
-        {/* SECTION 4: CHARTS GRID */}
-        {charts.length > 0 && charts.length <= 2 && (
-          <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '10px', padding: '0 4px' }}>
-            Showing all available charts generated for this dataset structure.
-          </div>
-        )}
-        {charts.length > 0 ? (
-          <div className="dynamic-grid">
-            {charts.map((c, i) => {
-              const color = c.color || CHART_COLORS[i % CHART_COLORS.length];
-              const Icon = getChartIcon(c.type);
-              const isSpan2 = c.type === 'heatmap';
-
-              return (
-                <div key={i} id={`chart-card-${i}`} className={`glass chart-card ${isSpan2 ? 'span-2' : ''}`}>
-                  <div className="chart-head">
-                    <div className="chart-icon-badge" style={{ background: `linear-gradient(135deg, ${color}, ${color}cc)` }}>
-                      <Icon size={13} color="#fff" />
-                    </div>
-                    <span className="chart-title">{c.title}</span>
+                      <span className="max-w-[140px] truncate">{humanizeColumn(col)}</span>
+                      <span className="text-muted-foreground/70">·</span>
+                      <span className="max-w-[120px] truncate font-medium">{selectedVal || 'All'}</span>
+                      <ChevronDown className="size-3.5 opacity-70" />
+                    </button>
+                    <AnimatePresence>
+                      {isOpen && (
+                        <motion.div
+                          initial={{ opacity: 0, y: 4 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: 4 }}
+                          role="listbox"
+                          className="absolute left-0 top-full z-50 mt-1.5 max-h-64 w-56 overflow-y-auto rounded-xl border border-border bg-popover p-1 shadow-lg"
+                        >
+                          {[null, ...getFilterOptions(col)].map(val => {
+                            const selected = val === null ? !selectedVal : String(selectedVal) === String(val);
+                            return (
+                              <button
+                                type="button"
+                                role="option"
+                                aria-selected={selected}
+                                key={val === null ? '__all__' : String(val)}
+                                onClick={() => handleFilterClick(col, val)}
+                                className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-foreground hover:bg-muted"
+                              >
+                                <span className="truncate">{val === null ? 'All values' : String(val)}</span>
+                                {selected && <Check className="size-3.5 text-primary" />}
+                              </button>
+                            );
+                          })}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   </div>
-                  <div className="chart-sub">{c.subtitle || `${c.y_column} by ${c.x_column}`}</div>
-                  <div style={{ position: 'relative', height: isSpan2 ? '280px' : '240px' }}>
-                    {renderRecharts(c, color, filteredRows)}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="glass" style={{ padding: '24px', textAlign: 'center', color: '#64748B', fontSize: '13px', marginBottom: '14px', borderRadius: '16px' }}>
-            No visual charts planned for this dataset layout.
-          </div>
-        )}
-
-        {/* SECTION 5: AI INSIGHTS */}
-        <div className="glass insight-card">
-          <div className="chart-head" style={{ marginBottom: '8px' }}>
-            <div className="chart-icon-badge" style={{ background: 'linear-gradient(135deg, #6c47ff, #00c2cb)' }}>
-              <Sparkles size={13} color="#fff" />
+                );
+              })}
+              {hiddenFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllFilters(v => !v)}
+                  className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-primary hover:bg-primary/10"
+                >
+                  {showAllFilters ? <>Fewer filters <ChevronUp className="size-3.5" /></> : <>+{hiddenFilterCount} more filters <ChevronDown className="size-3.5" /></>}
+                </button>
+              )}
+              {activeFilterCount > 0 && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="size-3.5" /> Clear filters
+                </button>
+              )}
             </div>
-            <span className="chart-title">AI insights</span>
+            {activeFilterCount > 0 && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                Showing {filteredRows.length.toLocaleString()} of {rawRows.length.toLocaleString()} loaded rows. Cards and charts are recalculated for these rows.
+              </p>
+            )}
           </div>
+        )}
 
-          {insights.length > 0 ? (
-            insights.map((ins, idx) => {
-              const rowColor = CHART_COLORS[idx % CHART_COLORS.length];
-              const RotateIcon = [AlertTriangle, Moon, TrendingUp][idx % 3];
+        {/* SECTION 3: AI INSIGHTS + MODEL */}
+        <div className={model ? 'csv-split' : ''}>
+          <section className="csv-card csv-accent-top p-5 sm:p-6" style={{ '--accent': accent.insights }}>
+            <SectionTitle icon={Sparkles} title="AI insights" meta={insights.length ? `${insights.length} findings from your data` : null} />
+            {insights.length > 0 ? (
+              <ol className="space-y-2.5">
+                {insights.map((ins, idx) => {
+                  const tone = TONE_STYLE[ins.tone] || TONE_STYLE.info;
+                  const ToneIcon = tone.icon;
+                  return (
+                    <li key={idx} className={`flex gap-3 rounded-xl border-l-[3px] ${tone.border} ${tone.bg} p-3.5`}>
+                      <span className={`inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-background/70 ${tone.text}`}>
+                        <ToneIcon className="size-3.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <span className={`text-[11px] font-semibold uppercase tracking-wide ${tone.text}`}>
+                          {tone.label}
+                        </span>
+                        <p className="mt-0.5 text-sm leading-relaxed text-foreground">{ins.text}</p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : (
+              <p className="py-3 text-sm text-muted-foreground">No AI insights were generated for this file yet.</p>
+            )}
+          </section>
 
-              return (
-                <div className="insight-row" key={idx}>
-                  <div className="insight-dot-wrap" style={{ background: `${rowColor}26` }}>
-                    <RotateIcon size={11} color={rowColor} />
-                  </div>
-                  <div className="insight-text">{ins}</div>
+          {model && (
+            <section className="csv-card csv-accent-top p-5 sm:p-6" style={{ '--accent': accent.model }}>
+              <SectionTitle
+                icon={Brain}
+                title="Predictive model"
+                meta={`${model.metricLabel}${model.holdout ? ' on held-out rows' : ' on validation rows'}`}
+              />
+              <div className="flex items-center gap-4 rounded-2xl p-4" style={{ background: `linear-gradient(135deg, color-mix(in srgb, ${accent.model} 14%, transparent), color-mix(in srgb, ${series[0]} 10%, transparent))` }}>
+                {scoreRing != null && (
+                  <svg width="76" height="76" viewBox="0 0 76 76" role="img" aria-label={`Score ${model.scoreText}`} className="shrink-0">
+                    <defs>
+                      <linearGradient id="csv-score-ring" x1="0" y1="0" x2="1" y2="1">
+                        <stop offset="0%" stopColor={accent.model} />
+                        <stop offset="100%" stopColor={series[0]} />
+                      </linearGradient>
+                    </defs>
+                    <circle cx="38" cy="38" r="31" fill="none" stroke="var(--muted)" strokeWidth="8" />
+                    <circle cx="38" cy="38" r="31" fill="none" stroke="url(#csv-score-ring)" strokeWidth="8" strokeLinecap="round"
+                      strokeDasharray={2 * Math.PI * 31} strokeDashoffset={2 * Math.PI * 31 * (1 - scoreRing)} transform="rotate(-90 38 38)" />
+                    <text x="38" y="42" textAnchor="middle" fontSize="13" fontWeight="600" fill="var(--foreground)">
+                      {model.problemType === 'regression' || model.problemType === 'clustering' ? scoreRing.toFixed(2) : `${Math.round(scoreRing * 100)}%`}
+                    </text>
+                  </svg>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs text-muted-foreground">Best model</p>
+                  <p className="truncate text-base font-semibold text-foreground">{model.name}</p>
                 </div>
-              );
-            })
-          ) : (
-            <div style={{ color: '#64748B', fontSize: '13px', padding: '12px 0' }}>
-              No specific AI insights generated for this dataset yet.
-            </div>
+                <p className="text-2xl font-semibold tabular-nums text-foreground">{model.scoreText}</p>
+              </div>
+
+              {(model.leakageSuspected || model.imbalanceWarning || model.insufficientData) && (
+                <div className="mt-3 space-y-2">
+                  {model.leakageSuspected && (
+                    <p className="flex gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+                      <ShieldAlert className="mt-0.5 size-3.5 shrink-0" />
+                      <span>A near-perfect score often means one column already contains the answer (for example a total built from other columns). Check the top drivers before relying on predictions.</span>
+                    </p>
+                  )}
+                  {model.imbalanceWarning && (
+                    <p className="flex gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2.5 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" /> <span>{model.imbalanceWarning}</span>
+                    </p>
+                  )}
+                  {model.insufficientData && (
+                    <p className="flex gap-2 rounded-lg border border-border bg-muted/60 p-2.5 text-xs text-muted-foreground">
+                      <AlertCircle className="mt-0.5 size-3.5 shrink-0" /> <span>Fewer than 20 rows, so the model result is not reliable.</span>
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {model.details.length > 0 && (
+                <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3">
+                  {model.details.map(d => (
+                    <div key={d.label} className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">{d.label}</dt>
+                      <dd className="truncate text-sm font-medium text-foreground" title={d.value}>{d.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+
+              {model.features.length > 0 && (
+                <div className="mt-5">
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Top drivers</p>
+                  <ul className="space-y-2.5">
+                    {model.features.map(f => (
+                      <li key={f.name} className="grid grid-cols-[minmax(0,9rem)_1fr] items-center gap-3">
+                        <span className="truncate text-xs text-foreground" title={f.name}>{f.name}</span>
+                        <span className="h-2.5 rounded-full bg-muted">
+                          <span className="block h-2.5 rounded-full" style={{ width: `${Math.max(4, f.share * 100)}%`, background: `linear-gradient(90deg, ${series[0]}, ${accent.model})` }} />
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-2 text-[11px] text-muted-foreground">Relative importance, longest bar = strongest driver.</p>
+                </div>
+              )}
+
+              {model.compared.length > 1 && (
+                <div className="mt-5">
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Models compared</p>
+                  <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border">
+                    {model.compared.map(m => (
+                      <li key={m.name} className={`flex items-center justify-between px-3 py-2 text-xs ${m.best ? 'bg-primary/5' : ''}`}>
+                        <span className={m.best ? 'font-semibold text-foreground' : 'text-muted-foreground'}>
+                          {m.name}{m.best && <span className="ml-1.5 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">Selected</span>}
+                        </span>
+                        <span className="tabular-nums text-foreground">{m.scoreText}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
           )}
         </div>
 
-        {/* SECTION 6: DATA PREVIEW TABLE (Hidden when showPreviewTable is false) */}
+        {/* SECTION 4: CHARTS GRID */}
+        {charts.length > 0 ? (
+          <div className="csv-chart-grid">
+            {charts.map((c, i) => {
+              const Icon = getChartIcon(c.type);
+              const isFull = c.type === 'heatmap' || (halfWidthCharts.length % 2 === 1 && c === halfWidthCharts[halfWidthCharts.length - 1]);
+              const narrative = c.subtitle && c.subtitle !== c.meta ? c.subtitle : null;
+              const multi = usesCategoryColors(c);
+              const chartColor = multi || c.type === 'heatmap' ? series[0] : series[i % series.length];
+              return (
+                <section key={i} id={`chart-card-${i}`} className={`csv-card csv-accent-top csv-hoverable flex flex-col p-5 sm:p-6 ${isFull ? 'span-full' : ''}`} style={{ '--accent': chartColor }}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-start gap-3">
+                      <span className="csv-icon-solid size-9">
+                        <Icon className="size-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-semibold text-foreground">{c.title}</h3>
+                        {c.meta && <p className="text-xs text-muted-foreground">{c.meta}</p>}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-export-hide
+                      onClick={() => handleDownloadChart(i, c.title)}
+                      title="Download this chart as PNG"
+                      aria-label={`Download chart ${c.title}`}
+                      className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
+                    >
+                      <Download className="size-4" />
+                    </button>
+                  </div>
+                  {narrative && <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{narrative}</p>}
+                  <div className="relative mt-4" style={{ height: c.type === 'heatmap' ? 'auto' : '290px' }}>
+                    {renderRecharts(c, { series, darkMode, filteredRows, color: chartColor, multi, uid: `c${i}` })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="csv-card p-6 text-center text-sm text-muted-foreground">
+            No charts could be planned for the columns in this file.
+          </div>
+        )}
+
+        {/* SECTION 5: DATA PREVIEW TABLE */}
         {showPreviewTable && (
-          <div className="glass table-card">
-            <div className="table-head">
-              <span className="table-title">
-                <Database size={14} color="#64748B" style={{ verticalAlign: 'middle', marginRight: '6px' }} />
-                {templateType === 'manufacturing' ? 'Machine × defect type cross-tab' : 'Data Preview'}
-              </span>
-              <span className="table-meta">
-                {filteredRows.length.toLocaleString()} total rows · {Object.keys(rawRows[0] || {}).length} columns
-              </span>
+          <section className="csv-card csv-accent-top overflow-hidden" style={{ '--accent': accent.preview }}>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <span className="csv-icon size-8"><Table2 className="size-4" /></span>
+                <div>
+                  <h2 className="text-sm font-semibold text-foreground">Data preview</h2>
+                  <p className="text-xs text-muted-foreground">
+                    Showing {Math.min(showRowsCount, filteredRows.length).toLocaleString()} of {filteredRows.length.toLocaleString()} loaded rows · {previewCols.length} columns
+                    {totalRows > rawRows.length ? ` · ${totalRows.toLocaleString()} rows in the file` : ''}
+                  </p>
+                </div>
+              </div>
             </div>
             {rawRows.length > 0 ? (
               <>
-                <div style={{ overflowX: 'auto' }}>
-                  <table>
+                <div className="max-h-[520px] overflow-auto">
+                  <table className="csv-table w-full border-collapse text-xs">
                     <thead>
-                      <tr>
-                        {Object.keys(rawRows[0] || {}).map((col, idx) => (
-                          <th key={col} style={{ textAlign: idx === 0 ? 'left' : 'right' }}>{col}</th>
-                        ))}
+                      <tr className="border-b border-border">
+                        {previewCols.map((col) => {
+                          const numeric = isNumericCell(rawRows[0]?.[col]);
+                          return (
+                            <th
+                              key={col}
+                              title={humanizeColumn(col)}
+                              className={`whitespace-nowrap px-4 py-2.5 text-[11px] font-semibold text-muted-foreground ${numeric ? 'text-right' : 'text-left'}`}
+                            >
+                              {col}
+                            </th>
+                          );
+                        })}
                       </tr>
                     </thead>
                     <tbody>
                       {filteredRows.slice(0, showRowsCount).map((row, idx) => (
-                        <tr key={idx}>
-                          {Object.keys(row).map((col, cIdx) => (
-                            <td key={col} style={{ textAlign: cIdx === 0 ? 'left' : 'right' }}>
-                              {typeof row[col] === 'number' ? row[col].toLocaleString() : String(row[col])}
-                            </td>
-                          ))}
+                        <tr key={idx} className="border-b border-border/60">
+                          {previewCols.map((col) => {
+                            const v = row[col];
+                            const empty = v === null || v === undefined || v === '' || v === 'null';
+                            const numeric = isNumericCell(v);
+                            return (
+                              <td
+                                key={col}
+                                title={empty ? undefined : String(v)}
+                                className={`max-w-[220px] truncate whitespace-nowrap px-4 py-2.5 ${numeric ? 'text-right tabular-nums' : 'text-left'} ${empty ? 'text-muted-foreground/60' : 'text-foreground'}`}
+                              >
+                                {empty ? '—' : numeric ? v.toLocaleString() : String(v)}
+                              </td>
+                            );
+                          })}
                         </tr>
                       ))}
-                      {/* Dynamic Totals Row for Cross-Tab or Data representation */}
-                      <tr className="total-row">
-                        <td>Total</td>
-                        {Object.keys(rawRows[0] || {}).slice(1).map(col => {
-                          const totalSum = filteredRows.reduce((acc, r) => acc + (parseFloat(r[col]) || 0), 0);
-                          return <td key={col}>{totalSum.toLocaleString()}</td>;
-                        })}
-                      </tr>
                     </tbody>
                   </table>
                 </div>
-
                 {filteredRows.length > showRowsCount && (
-                  <div style={{ textAlign: 'center', padding: '14px 20px' }}>
-                    <button
-                      className="filter-btn"
-                      onClick={() => setShowRowsCount(prev => prev + 15)}
-                    >
-                      Show More Rows
-                    </button>
+                  <div className="flex justify-center border-t border-border p-3" data-export-hide>
+                    <Button variant="outline" size="sm" className="rounded-full" onClick={() => setShowRowsCount(prev => prev + 25)}>
+                      Show 25 more rows
+                    </Button>
                   </div>
                 )}
               </>
             ) : (
-              <div style={{ padding: '24px', textAlign: 'center', color: '#64748B', fontSize: '13px' }}>
-                No preview data available for this dataset.
+              <div className="p-6 text-center text-sm text-muted-foreground">No preview rows are available for this file.</div>
+            )}
+          </section>
+        )}
+
+        {/* SECTION 6: COLUMN PROFILE */}
+        {profileRows.length > 0 && (
+          <section className="csv-card" style={{ '--accent': accent.profile }}>
+            <button
+              type="button"
+              onClick={() => setShowProfile(v => !v)}
+              aria-expanded={showProfile}
+              className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left"
+            >
+              <span className="flex items-center gap-2.5">
+                <span className="csv-icon size-8"><Columns3 className="size-4" /></span>
+                <span>
+                  <span className="block text-sm font-semibold text-foreground">Column profile</span>
+                  <span className="block text-xs text-muted-foreground">
+                    Type, missing values and distinct values for all {profileRows.length} columns
+                  </span>
+                </span>
+              </span>
+              {showProfile ? <ChevronUp className="size-4 text-muted-foreground" /> : <ChevronDown className="size-4 text-muted-foreground" />}
+            </button>
+            {showProfile && (
+              <div className="overflow-x-auto border-t border-border">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-left text-[11px] font-semibold text-muted-foreground">
+                      <th className="px-5 py-2.5">Column</th>
+                      <th className="px-4 py-2.5">Type</th>
+                      <th className="px-4 py-2.5">Missing</th>
+                      <th className="px-5 py-2.5 text-right">Distinct values</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {profileRows.map(p => (
+                      <tr key={p.name} className="border-b border-border/60 last:border-0">
+                        <td className="px-5 py-2.5">
+                          <span className="font-medium text-foreground">{p.label}</span>
+                          <span className="ml-2 font-mono text-[11px] text-muted-foreground">{p.name}</span>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] capitalize text-muted-foreground">{p.type}</span>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span className="flex items-center gap-2">
+                            <span className="h-1.5 w-20 rounded-full bg-muted">
+                              <span className="block h-1.5 rounded-full" style={{ width: `${Math.min(100, p.missingPct)}%`, background: p.missingPct > 20 ? '#D97706' : series[1] }} />
+                            </span>
+                            <span className="tabular-nums text-muted-foreground">{p.missingPct.toFixed(1)}%</span>
+                          </span>
+                        </td>
+                        <td className="px-5 py-2.5 text-right tabular-nums text-foreground">{p.unique == null ? '—' : p.unique.toLocaleString()}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
-          </div>
+          </section>
         )}
 
       </div>
@@ -910,262 +975,241 @@ const getChartIcon = (type) => {
   }
 };
 
-const renderRecharts = (c, color, filteredRows = []) => {
-  const data = c.data || [];
+const AXIS_TICK = { fontSize: 11, fill: 'var(--muted-foreground)' };
+const TEMPORAL_COLUMN = /date|time|month|year|day|week|period|quarter/i;
 
-  if (data.length === 0) {
+/** Time axes keep one hue: colour per bar only makes sense for unordered categories. */
+const looksTemporal = (c) => {
+  if (TEMPORAL_COLUMN.test(String(c.x_column || c.x_field || ''))) return true;
+  const names = (c.data || []).map(d => String(d?.name ?? ''));
+  return names.length > 0 && names.every(n => /^\d{4}[-/]\d{1,2}/.test(n));
+};
+
+/** True when each category gets its own hue (few, unordered categories, or part-to-whole charts). */
+const usesCategoryColors = (c) => {
+  const n = (c.data || []).length;
+  if (c.type === 'donut' || c.type === 'pie' || c.type === 'treemap') return true;
+  if (c.type !== 'bar' && c.type !== 'horizontal_bar' && c.type !== undefined) return false;
+  return n >= 2 && n <= MAX_CATEGORY_COLORS && !looksTemporal(c);
+};
+
+function ChartTooltip({ active, payload, label, xName, yName, swatch = null }) {
+  if (!active || !payload || !payload.length) return null;
+  return (
+    <div className="min-w-[160px] rounded-xl border border-border bg-popover/95 px-3 py-2 shadow-lg backdrop-blur">
+      <p className="text-[11px] text-muted-foreground">{xName}</p>
+      <p className="text-xs font-semibold text-foreground">{formatAxisTick(label ?? payload[0]?.payload?.name, 40)}</p>
+      {payload.map((p, idx) => (
+        <p key={idx} className="mt-1 flex items-center gap-1.5 text-xs text-foreground">
+          <span className="inline-block size-2.5 rounded-full" style={{ background: p.payload?.__color || swatch || p.color }} />
+          <span className="text-muted-foreground">{yName}:</span>
+          <span className="font-semibold tabular-nums">{typeof p.value === 'number' ? p.value.toLocaleString(undefined, { maximumFractionDigits: 2 }) : p.value}</span>
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/** Top-to-bottom gradient for a bar (or left-to-right for horizontal bars). */
+function BarGradient({ id, color, horizontal = false }) {
+  return (
+    <linearGradient id={id} x1="0" y1={horizontal ? '0' : '0'} x2={horizontal ? '1' : '0'} y2={horizontal ? '0' : '1'}>
+      <stop offset="0%" stopColor={color} stopOpacity={horizontal ? 0.6 : 1} />
+      <stop offset="100%" stopColor={color} stopOpacity={horizontal ? 1 : 0.6} />
+    </linearGradient>
+  );
+}
+
+const renderRecharts = (c, { series, darkMode, filteredRows = [], color = series[0], multi = false, uid = 'c' }) => {
+  const rawData = c.data || [];
+
+  if (rawData.length === 0) {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#64748B', fontSize: '11px' }}>
-        No data matches the selected filters
+      <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
+        No rows match the selected filters
       </div>
     );
   }
 
-  const xColName = (c.x_column || c.x_field || (c.type === 'line' || c.type === 'area' ? 'Timeline / Period' : 'Dimension')).replace(/_/g, ' ');
-  const yColName = (c.y_column || c.y_field || c.metric_col || 'Metric Value').replace(/_/g, ' ');
-
-  const CustomTooltip = ({ active, payload, label }) => {
-    if (active && payload && payload.length) {
-      return (
-        <div style={{
-          backgroundColor: 'var(--tooltip-bg, var(--card))',
-          border: '1px solid var(--border)',
-          borderRadius: '10px', padding: '10px 14px',
-          boxShadow: 'var(--shadow-md)',
-          minWidth: '150px'
-        }}>
-          <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '11px', fontWeight: 600 }}>
-            {xColName}: <span style={{ color: 'var(--text-primary)', fontWeight: 700 }}>{label}</span>
-          </p>
-          {payload.map((p, idx) => (
-            <p key={idx} style={{ color: p.color || color, margin: '4px 0 0 0', fontSize: '12px', fontWeight: 700 }}>
-              {yColName}: {typeof p.value === 'number' ? (p.value >= 1000 ? p.value.toLocaleString() : p.value.toFixed(2)) : p.value}
-            </p>
-          ))}
-        </div>
-      );
-    }
-    return null;
-  };
+  const xName = humanizeColumn(c.x_column || c.x_field || (c.type === 'line' || c.type === 'area' ? 'Period' : 'Category'));
+  const yName = humanizeColumn(c.y_column || c.y_field || c.metric_col || 'Value');
+  const grid = <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" strokeOpacity={0.8} />;
+  const gid = `csv-${uid}`;
 
   switch (c.type) {
     case 'line':
+    case 'area': {
+      const data = rawData;
       return (
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={data} margin={{ top: 15, right: 20, left: 15, bottom: 25 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid, var(--border))" opacity={0.6} />
-            <XAxis
-              dataKey="name"
-              tick={{ fontSize: 10.5, fill: 'var(--chart-text, #64748B)' }}
-              axisLine={{ stroke: 'var(--border)' }}
-              tickLine={false}
-              label={{ value: xColName, position: 'insideBottom', offset: -16, fill: 'var(--text-secondary)', fontSize: 10.5, fontWeight: 700 }}
-            />
-            <YAxis
-              tickFormatter={v => formatVal(v)}
-              width={52}
-              tick={{ fontSize: 10.5, fill: 'var(--chart-text, #64748B)' }}
-              axisLine={{ stroke: 'var(--border)' }}
-              tickLine={false}
-              label={{ value: yColName, angle: -90, position: 'insideLeft', offset: -4, fill: 'var(--text-secondary)', fontSize: 10.5, fontWeight: 700, style: { textAnchor: 'middle' } }}
-            />
-            <Tooltip content={<CustomTooltip />} />
-            <Line type="monotone" dataKey="value" stroke={color} strokeWidth={2.5} dot={{ r: 3, fill: color }} activeDot={{ r: 6 }} />
-          </LineChart>
-        </ResponsiveContainer>
-      );
-
-    case 'area':
-      return (
-        <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={data} margin={{ top: 15, right: 20, left: 15, bottom: 25 }}>
+          <AreaChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 4 }}>
             <defs>
-              <linearGradient id={`grad-${c.id}`} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor={color} stopOpacity={0.25} />
-                <stop offset="95%" stopColor={color} stopOpacity={0} />
+              <linearGradient id={`${gid}-area`} x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor={color} stopOpacity={darkMode ? 0.45 : 0.32} />
+                <stop offset="100%" stopColor={color} stopOpacity={0} />
               </linearGradient>
             </defs>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid, var(--border))" opacity={0.6} />
-            <XAxis
-              dataKey="name"
-              tick={{ fontSize: 10.5, fill: 'var(--chart-text, #64748B)' }}
-              axisLine={{ stroke: 'var(--border)' }}
-              tickLine={false}
-              label={{ value: xColName, position: 'insideBottom', offset: -16, fill: 'var(--text-secondary)', fontSize: 10.5, fontWeight: 700 }}
+            {grid}
+            <XAxis dataKey="name" tick={AXIS_TICK} tickFormatter={v => formatAxisTick(v, 12)} axisLine={{ stroke: 'var(--border)' }} tickLine={false} minTickGap={24} />
+            <YAxis tickFormatter={v => formatCompactNumber(v)} width={56} tick={AXIS_TICK} axisLine={false} tickLine={false} />
+            <Tooltip cursor={{ stroke: color, strokeOpacity: 0.5, strokeDasharray: '3 3' }} content={<ChartTooltip xName={xName} yName={yName} swatch={color} />} />
+            <Area
+              type="monotone"
+              dataKey="value"
+              stroke={color}
+              strokeWidth={c.type === 'line' ? 2.5 : 2}
+              fill={`url(#${gid}-area)`}
+              dot={false}
+              activeDot={{ r: 5, fill: color, stroke: 'var(--csv-card, var(--card))', strokeWidth: 2 }}
             />
-            <YAxis
-              tickFormatter={v => formatVal(v)}
-              width={52}
-              tick={{ fontSize: 10.5, fill: 'var(--chart-text, #64748B)' }}
-              axisLine={{ stroke: 'var(--border)' }}
-              tickLine={false}
-              label={{ value: yColName, angle: -90, position: 'insideLeft', offset: -4, fill: 'var(--text-secondary)', fontSize: 10.5, fontWeight: 700, style: { textAnchor: 'middle' } }}
-            />
-            <Tooltip content={<CustomTooltip />} />
-            <Area type="monotone" dataKey="value" stroke={color} strokeWidth={2.5} fillOpacity={1} fill={`url(#grad-${c.id})`} dot={{ r: 3, fill: color }} activeDot={{ r: 6 }} />
           </AreaChart>
         </ResponsiveContainer>
       );
+    }
 
-    case 'horizontal_bar':
+    case 'horizontal_bar': {
+      const data = rawData.map((d, i) => ({ ...d, __color: multi ? categoryColor(series, i, d.name) : color }));
       return (
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} layout="vertical" margin={{ top: 15, right: 20, left: 15, bottom: 25 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid, var(--border))" opacity={0.6} />
-            <XAxis
-              type="number"
-              tickFormatter={v => formatVal(v)}
-              tick={{ fontSize: 10.5, fill: 'var(--chart-text, #64748B)' }}
-              axisLine={{ stroke: 'var(--border)' }}
-              tickLine={false}
-              label={{ value: yColName, position: 'insideBottom', offset: -16, fill: 'var(--text-secondary)', fontSize: 10.5, fontWeight: 700 }}
-            />
-            <YAxis
-              dataKey="name"
-              type="category"
-              tick={{ fontSize: 10.5, fill: 'var(--chart-text, #64748B)' }}
-              axisLine={{ stroke: 'var(--border)' }}
-              tickLine={false}
-              width={85}
-            />
-            <Tooltip content={<CustomTooltip />} />
-            <Bar dataKey="value" fill={color} radius={[0, 6, 6, 0]} barSize={14} />
+          <BarChart data={data} layout="vertical" margin={{ top: 4, right: 40, left: 4, bottom: 4 }} barCategoryGap="24%">
+            <defs>
+              {data.map((d, i) => <BarGradient key={i} id={`${gid}-h${i}`} color={d.__color} horizontal />)}
+            </defs>
+            <CartesianGrid horizontal={false} stroke="var(--border)" strokeDasharray="3 4" strokeOpacity={0.8} />
+            <XAxis type="number" tickFormatter={v => formatCompactNumber(v)} tick={AXIS_TICK} axisLine={false} tickLine={false} />
+            <YAxis dataKey="name" type="category" tick={AXIS_TICK} tickFormatter={v => formatAxisTick(v, 20)} axisLine={false} tickLine={false} width={140} interval={0} />
+            <Tooltip cursor={{ fill: 'var(--muted)', opacity: 0.5 }} content={<ChartTooltip xName={xName} yName={yName} />} />
+            <Bar dataKey="value" radius={[0, 8, 8, 0]} maxBarSize={24} background={{ fill: 'var(--muted)', fillOpacity: 0.45, radius: 8 }}>
+              {data.map((d, i) => <Cell key={i} fill={`url(#${gid}-h${i})`} />)}
+              {data.length <= 12 && (
+                <LabelList dataKey="value" position="right" formatter={v => formatCompactNumber(v)} style={{ fontSize: 11, fill: 'var(--muted-foreground)', fontWeight: 600 }} />
+              )}
+            </Bar>
           </BarChart>
         </ResponsiveContainer>
       );
+    }
 
     case 'donut':
-    case 'pie':
+    case 'pie': {
+      const slices = foldCategories(rawData, MAX_CATEGORY_COLORS).map((s, i) => ({ ...s, __color: categoryColor(series, i, s.name) }));
+      const total = slices.reduce((sum, d) => sum + d.value, 0);
       return (
-        <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-          <div style={{ height: '120px', width: '100%' }}>
+        <div className="grid h-full grid-cols-1 items-center gap-5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="relative h-[240px]">
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
-                <Pie
-                  data={data}
-                  cx="50%"
-                  cy="50%"
-                  innerRadius="70%"
-                  outerRadius="90%"
-                  paddingAngle={3}
-                  dataKey="value"
-                >
-                  {data.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
+                <defs>
+                  {slices.map((s, i) => (
+                    <linearGradient key={i} id={`${gid}-p${i}`} x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor={s.__color} stopOpacity={1} />
+                      <stop offset="100%" stopColor={s.__color} stopOpacity={0.72} />
+                    </linearGradient>
+                  ))}
+                </defs>
+                <Pie data={slices} cx="50%" cy="50%" innerRadius="56%" outerRadius="94%" paddingAngle={2} cornerRadius={6} dataKey="value" stroke="var(--csv-card, var(--card))" strokeWidth={2}>
+                  {slices.map((s, index) => (
+                    <Cell key={`cell-${index}`} fill={`url(#${gid}-p${index})`} />
                   ))}
                 </Pie>
-                <Tooltip content={<CustomTooltip />} />
+                <Tooltip content={<ChartTooltip xName={xName} yName={yName} />} />
               </PieChart>
             </ResponsiveContainer>
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+              <span className="text-xl font-semibold tabular-nums text-foreground">{formatCompactNumber(total)}</span>
+              <span className="text-[11px] text-muted-foreground">Total</span>
+            </div>
           </div>
-          <div style={{
-            display: 'flex', flexWrap: 'wrap', gap: '6px 12px', justifyContent: 'center',
-            marginTop: '8px', maxHeight: '45px', overflowY: 'auto'
-          }}>
-            {data.slice(0, 4).map((entry, index) => {
-              const total = data.reduce((sum, d) => sum + (d.value || 0), 0);
-              const pct = total > 0 ? ((entry.value / total) * 100).toFixed(1) : '0';
+          <ul className="space-y-2.5">
+            {slices.map((entry) => {
+              const pct = total > 0 ? (entry.value / total) * 100 : 0;
               return (
-                <span className="legend-chip" key={index}>
-                  <span className="legend-dot" style={{ background: CHART_COLORS[index % CHART_COLORS.length] }}></span>
-                  {entry.name} {pct}%
-                </span>
+                <li key={entry.name} className="text-xs">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span className="size-2.5 shrink-0 rounded-full" style={{ background: entry.__color }} />
+                      <span className="truncate text-foreground" title={entry.name}>{entry.name}</span>
+                    </span>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">
+                      <span className="font-semibold text-foreground">{pct.toFixed(1)}%</span> · {formatCompactNumber(entry.value)}
+                    </span>
+                  </div>
+                  <span className="mt-1 block h-1 rounded-full bg-muted">
+                    <span className="block h-1 rounded-full" style={{ width: `${Math.max(2, pct)}%`, background: entry.__color }} />
+                  </span>
+                </li>
               );
             })}
-          </div>
+          </ul>
         </div>
       );
+    }
 
     case 'scatter': {
-      const formattedScatterData = data.map(d => ({
+      const points = rawData.map(d => ({
         x: d.x !== undefined ? d.x : (typeof d.name === 'number' ? d.name : parseFloat(d.name) || 0),
         y: d.y !== undefined ? d.y : (typeof d.value === 'number' ? d.value : parseFloat(d.value) || 0),
-        label: d.name || `${c.x_column || 'X'}: ${d.x}, ${c.y_column || 'Y'}: ${d.y}`
       }));
-
-      const ScatterTooltip = ({ active, payload }) => {
-        if (active && payload && payload.length) {
-          const pt = payload[0].payload;
-          return (
-            <div style={{
-              backgroundColor: 'var(--tooltip-bg, var(--card))',
-              border: '1px solid var(--border)',
-              borderRadius: '10px', padding: '8px 12px',
-              boxShadow: 'var(--shadow-md)'
-            }}>
-              <p style={{ color: 'var(--text-primary)', margin: 0, fontWeight: 700, fontSize: '11px' }}>
-                {pt.label || `${c.x_column || 'X'}: ${pt.x}, ${c.y_column || 'Y'}: ${pt.y}`}
-              </p>
-              <p style={{ color: 'var(--text-secondary)', margin: '3px 0 0 0', fontSize: '11px', fontWeight: 600 }}>
-                {c.x_column || 'X'}: {typeof pt.x === 'number' ? pt.x.toLocaleString() : pt.x}
-              </p>
-              <p style={{ color: color, margin: '3px 0 0 0', fontSize: '11px', fontWeight: 600 }}>
-                {c.y_column || 'Y'}: {typeof pt.y === 'number' ? pt.y.toLocaleString() : pt.y}
-              </p>
-            </div>
-          );
-        }
-        return null;
+      const scatterX = humanizeColumn(c.x_column || 'X');
+      const scatterY = humanizeColumn(c.y_column || 'Y');
+      const ScatterTip = ({ active, payload }) => {
+        if (!active || !payload || !payload.length) return null;
+        const pt = payload[0].payload;
+        return (
+          <div className="rounded-xl border border-border bg-popover/95 px-3 py-2 text-xs shadow-lg backdrop-blur">
+            <p className="text-muted-foreground">{scatterX}: <span className="font-semibold text-foreground tabular-nums">{Number(pt.x).toLocaleString()}</span></p>
+            <p className="text-muted-foreground">{scatterY}: <span className="font-semibold text-foreground tabular-nums">{Number(pt.y).toLocaleString()}</span></p>
+          </div>
+        );
       };
-
       return (
         <ResponsiveContainer width="100%" height="100%">
-          <ScatterChart key={`scatter-${formattedScatterData.length}-${data.length}`} margin={{ top: 10, right: 15, left: -10, bottom: 0 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid, var(--border))" />
-            <XAxis type="number" dataKey="x" name={c.x_column || "X"} tick={{ fontSize: 10, fill: 'var(--chart-text, #64748B)' }} axisLine={false} tickLine={false} domain={['auto', 'auto']} />
-            <YAxis type="number" dataKey="y" name={c.y_column || "Y"} tick={{ fontSize: 10, fill: 'var(--chart-text, #64748B)' }} axisLine={false} tickLine={false} domain={['auto', 'auto']} />
-            <Tooltip content={<ScatterTooltip />} />
-            <Scatter data={formattedScatterData} fill={color} shape="circle" opacity={0.75} />
+          <ScatterChart margin={{ top: 8, right: 12, left: 0, bottom: 18 }}>
+            <CartesianGrid stroke="var(--border)" strokeDasharray="3 4" strokeOpacity={0.8} />
+            <XAxis type="number" dataKey="x" name={scatterX} tick={AXIS_TICK} tickFormatter={v => formatCompactNumber(v)} axisLine={{ stroke: 'var(--border)' }} tickLine={false} domain={['auto', 'auto']}
+              label={{ value: scatterX, position: 'insideBottom', offset: -12, fill: 'var(--muted-foreground)', fontSize: 11 }} />
+            <YAxis type="number" dataKey="y" name={scatterY} tick={AXIS_TICK} tickFormatter={v => formatCompactNumber(v)} axisLine={false} tickLine={false} width={56} domain={['auto', 'auto']} />
+            <Tooltip cursor={{ strokeDasharray: '3 3', stroke: 'var(--muted-foreground)' }} content={<ScatterTip />} />
+            <Scatter data={points} fill={color} fillOpacity={0.6} stroke="var(--csv-card, var(--card))" strokeWidth={1.5} />
           </ScatterChart>
         </ResponsiveContainer>
       );
     }
 
     case 'gauge': {
-      const val = data[0]?.value || 0;
-      const target = 100;
-      const pct = Math.min(Math.max((val / target) * 100, 0), 100);
-
+      const val = Number(rawData[0]?.value) || 0;
+      const pct = Math.min(Math.max(val, 0), 100);
       return (
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%' }}>
-          <div className="gauge-wrap">
-            <svg width="180" height="100" viewBox="0 0 180 100">
-              <path d="M 20 90 A 70 70 0 0 1 160 90" fill="none" stroke="var(--border)" strokeWidth="14" strokeLinecap="round"/>
-              <path
-                d="M 20 90 A 70 70 0 0 1 160 90"
-                fill="none"
-                stroke={color}
-                strokeWidth="14"
-                strokeLinecap="round"
-                strokeDasharray="220"
-                strokeDashoffset={220 - (220 * pct * 0.5) / 100}
-                style={{ transition: 'stroke-dashoffset 0.6s ease' }}
-              />
-            </svg>
-          </div>
-          <div className="gauge-value" style={{ textAlign: 'center', color: '#00c2cb', marginTop: '-35px' }}>{val.toFixed(1)}%</div>
-          <div className="gauge-caption" style={{ color: 'var(--text-secondary)' }}>Target: 80% · Industry avg: 68%</div>
+        <div className="flex h-full flex-col items-center justify-center">
+          <svg width="220" height="122" viewBox="0 0 180 100" role="img" aria-label={`${pct.toFixed(1)}%`}>
+            <defs>
+              <linearGradient id={`${gid}-gauge`} x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stopColor={series[1]} />
+                <stop offset="100%" stopColor={color} />
+              </linearGradient>
+            </defs>
+            <path d="M 20 90 A 70 70 0 0 1 160 90" fill="none" stroke="var(--muted)" strokeWidth="14" strokeLinecap="round" />
+            <path d="M 20 90 A 70 70 0 0 1 160 90" fill="none" stroke={`url(#${gid}-gauge)`} strokeWidth="14" strokeLinecap="round"
+              strokeDasharray="220" strokeDashoffset={220 - (220 * pct) / 100} style={{ transition: 'stroke-dashoffset 0.6s ease' }} />
+          </svg>
+          <div className="-mt-9 text-3xl font-semibold tabular-nums text-foreground">{val.toFixed(1)}%</div>
         </div>
       );
     }
 
     case 'treemap': {
-      const total = data.reduce((sum, d) => sum + (d.value || 0), 0);
+      const slices = foldCategories(rawData, MAX_CATEGORY_COLORS);
+      const total = slices.reduce((sum, d) => sum + d.value, 0) || 1;
       return (
-        <div className="tree-grid">
-          {data.slice(0, 5).map((item, idx) => {
-            const widthPct = total > 0 ? Math.max((item.value / total) * 100, 10) : 20;
+        <div className="flex h-full gap-1.5">
+          {slices.map((item, idx) => {
+            const tile = categoryColor(series, idx, item.name);
             return (
-              <div
-                key={idx}
-                className="tree-cell"
-                style={{
-                  background: CHART_COLORS[idx % CHART_COLORS.length],
-                  width: `${widthPct - 2}%`
-                }}
-              >
-                <div className="tree-name">{item.name}</div>
-                <div className="tree-pct">{((item.value / (total || 1)) * 100).toFixed(0)}%</div>
+              <div key={item.name} className="flex min-w-[60px] flex-col justify-end overflow-hidden rounded-xl p-3"
+                title={`${item.name}: ${item.value.toLocaleString()}`}
+                style={{ background: `linear-gradient(160deg, ${tile}, color-mix(in srgb, ${tile} 70%, #0F172A))`, flexGrow: Math.max(item.value / total, 0.08) }}>
+                <span className="truncate text-[11px] font-medium text-white/90">{item.name}</span>
+                <span className="text-base font-semibold text-white">{((item.value / total) * 100).toFixed(0)}%</span>
               </div>
             );
           })}
@@ -1205,76 +1249,101 @@ const renderRecharts = (c, color, filteredRows = []) => {
 
       if (columns.length === 0 || heatData.length === 0) {
         return (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: 'var(--text-secondary)', fontSize: '11px' }}>
+          <div className="flex h-40 items-center justify-center text-xs text-muted-foreground">
             No correlation data available
           </div>
         );
       }
 
-      // Build a lookup: value at (row, col)
       const valueMap = {};
       heatData.forEach(d => {
         valueMap[`${d.x}|${d.y}`] = d.value;
       });
+      const pos = darkMode ? DIVERGING_POSITIVE.dark : DIVERGING_POSITIVE.light;
+      const neg = darkMode ? DIVERGING_NEGATIVE.dark : DIVERGING_NEGATIVE.light;
 
       return (
-        <div className="w-full h-full overflow-x-auto">
-        <table className="heat-table" style={{ width: '100%', height: '100%' }}>
-          <thead>
-            <tr>
-              <th></th>
-              {columns.map(h => <th key={h}>{h}</th>)}
-            </tr>
-          </thead>
-          <tbody>
-            {columns.map((rowCol, idx) => (
-              <tr key={idx}>
-                <td className="heat-row-label">{rowCol}</td>
-                {columns.map((colCol, vIdx) => {
-                  const v = valueMap[`${rowCol}|${colCol}`] ?? 0;
-                  const alpha = Math.abs(v) * 0.85;
-                  const bg = `rgba(108,71,255,${alpha})`;
-                  const textColor = alpha > 0.45 ? '#fff' : 'var(--text-secondary)';
-                  return (
-                    <td key={vIdx} className="heat-cell" style={{ background: bg, color: textColor }}>
-                      {typeof v === 'number' ? v.toFixed(2) : v}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <div>
+          <div className="overflow-x-auto">
+            <table className="csv-heat w-full text-[11px]">
+              <thead>
+                <tr>
+                  <th />
+                  {columns.map(h => (
+                    <th key={h} className="px-1 pb-1.5 text-center font-medium text-muted-foreground" title={humanizeColumn(h)}>
+                      <span className="mx-auto block max-w-[110px] truncate">{humanizeColumn(h)}</span>
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {columns.map((rowCol, idx) => (
+                  <tr key={idx}>
+                    <td className="whitespace-nowrap pr-3 text-right font-medium text-muted-foreground" title={rowCol}>{humanizeColumn(rowCol)}</td>
+                    {columns.map((colCol, vIdx) => {
+                      const v = Number(valueMap[`${rowCol}|${colCol}`] ?? 0);
+                      const strength = Math.min(1, Math.abs(v));
+                      const hue = v >= 0 ? pos : neg;
+                      const bg = `color-mix(in srgb, ${hue} ${Math.round(strength * 88)}%, var(--muted))`;
+                      return (
+                        <td key={vIdx} className="h-11 min-w-[64px] rounded-lg text-center font-semibold tabular-nums"
+                          style={{ background: bg, color: strength > 0.5 ? '#fff' : 'var(--foreground)' }}
+                          title={`${humanizeColumn(rowCol)} × ${humanizeColumn(colCol)}: ${v.toFixed(2)}`}>
+                          {v.toFixed(2)}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-3 flex items-center justify-end gap-2 text-[11px] text-muted-foreground">
+            <span>−1</span>
+            <span className="h-2 w-40 rounded-full" style={{ background: `linear-gradient(90deg, ${neg}, var(--muted), ${pos})` }} />
+            <span>+1</span>
+            <span className="ml-2">Negative · none · positive correlation</span>
+          </div>
         </div>
       );
     }
 
     case 'bar':
-    default:
+    default: {
+      const data = rawData.map((d, i) => ({ ...d, __color: multi ? categoryColor(series, i, d.name) : color }));
+      const manyCategories = data.length > 6;
       return (
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} margin={{ top: 15, right: 20, left: 15, bottom: 25 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid, var(--border))" opacity={0.6} />
+          <BarChart data={data} margin={{ top: 22, right: 12, left: 0, bottom: manyCategories ? 36 : 4 }} barCategoryGap={manyCategories ? '18%' : '28%'}>
+            <defs>
+              {multi
+                ? data.map((d, i) => <BarGradient key={i} id={`${gid}-b${i}`} color={d.__color} />)
+                : <BarGradient id={`${gid}-b`} color={color} />}
+            </defs>
+            {grid}
             <XAxis
               dataKey="name"
-              tick={{ fontSize: 10.5, fill: 'var(--chart-text, #64748B)' }}
+              tick={AXIS_TICK}
+              tickFormatter={v => formatAxisTick(v, manyCategories ? 12 : 16)}
               axisLine={{ stroke: 'var(--border)' }}
               tickLine={false}
-              label={{ value: xColName, position: 'insideBottom', offset: -16, fill: 'var(--text-secondary)', fontSize: 10.5, fontWeight: 700 }}
+              interval={manyCategories && data.length > 14 ? 'preserveStartEnd' : 0}
+              angle={manyCategories ? -30 : 0}
+              textAnchor={manyCategories ? 'end' : 'middle'}
+              height={manyCategories ? 56 : 30}
             />
-            <YAxis
-              tickFormatter={v => formatVal(v)}
-              width={52}
-              tick={{ fontSize: 10.5, fill: 'var(--chart-text, #64748B)' }}
-              axisLine={{ stroke: 'var(--border)' }}
-              tickLine={false}
-              label={{ value: yColName, angle: -90, position: 'insideLeft', offset: -4, fill: 'var(--text-secondary)', fontSize: 10.5, fontWeight: 700, style: { textAnchor: 'middle' } }}
-            />
-            <Tooltip content={<CustomTooltip />} />
-            <Bar dataKey="value" fill={color} radius={[6, 6, 0, 0]} barSize={16} />
+            <YAxis tickFormatter={v => formatCompactNumber(v)} width={56} tick={AXIS_TICK} axisLine={false} tickLine={false} />
+            <Tooltip cursor={{ fill: 'var(--muted)', opacity: 0.5 }} content={<ChartTooltip xName={xName} yName={yName} />} />
+            <Bar dataKey="value" radius={[8, 8, 2, 2]} maxBarSize={52} fill={`url(#${gid}-b)`}>
+              {multi && data.map((d, i) => <Cell key={i} fill={`url(#${gid}-b${i})`} />)}
+              {!manyCategories && (
+                <LabelList dataKey="value" position="top" formatter={v => formatCompactNumber(v)} style={{ fontSize: 11, fill: 'var(--muted-foreground)', fontWeight: 600 }} />
+              )}
+            </Bar>
           </BarChart>
         </ResponsiveContainer>
       );
+    }
   }
 };
 

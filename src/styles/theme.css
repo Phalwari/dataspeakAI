@@ -735,3 +735,205 @@
   box-shadow: 0 4px 16px rgba(124, 58, 237, 0.22);
   transform: translateY(-1px);
 }
+
+/* ------------------------------------------------------------------ */
+/* CSV Analytics: gradient hero, tinted canvas, accent-bordered cards  */
+/* ------------------------------------------------------------------ */
+.csv-canvas {
+  --csv-canvas: #F2F4FB;
+  --csv-card: #FFFFFF;
+  --csv-card-border: #E3E6F2;
+  --csv-hero: linear-gradient(118deg, #4338CA 0%, #6D28D9 46%, #0F766E 100%);
+  --csv-hero-shadow: 0 24px 48px -28px rgb(67 56 202 / 55%);
+  --csv-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+  background:
+    radial-gradient(1100px 460px at 0% -8%, rgb(99 102 241 / 13%), transparent 62%),
+    radial-gradient(900px 420px at 100% 0%, rgb(20 184 166 / 10%), transparent 60%),
+    var(--csv-canvas);
+}
+
+.dark .csv-canvas {
+  --csv-canvas: #090D17;
+  --csv-card: #121A2B;
+  --csv-card-border: #222C44;
+  --csv-hero: linear-gradient(118deg, #312E81 0%, #4C1D95 48%, #115E59 100%);
+  --csv-hero-shadow: 0 24px 48px -26px rgb(0 0 0 / 70%);
+  --csv-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+  background:
+    radial-gradient(1100px 460px at 0% -8%, rgb(99 102 241 / 16%), transparent 62%),
+    radial-gradient(900px 420px at 100% 0%, rgb(20 184 166 / 10%), transparent 60%),
+    var(--csv-canvas);
+}
+
+.csv-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 1.5rem;
+  background: var(--csv-hero);
+  box-shadow: var(--csv-hero-shadow);
+  color: #FFFFFF;
+  padding: 1.5rem;
+}
+.csv-hero::before,
+.csv-hero::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  border-radius: 9999px;
+  filter: blur(56px);
+  pointer-events: none;
+}
+.csv-hero::before { width: 340px; height: 340px; right: -80px; top: -140px; background: rgb(244 114 182 / 38%); }
+.csv-hero::after { width: 300px; height: 300px; left: 30%; bottom: -200px; background: rgb(45 212 191 / 32%); }
+@media (min-width: 640px) { .csv-hero { padding: 1.75rem 2rem; } }
+
+.csv-hero .csv-hero-muted { color: rgb(255 255 255 / 78%); }
+.csv-hero .csv-hero-faint { color: rgb(255 255 255 / 64%); }
+
+.csv-glass {
+  background: rgb(255 255 255 / 12%);
+  border: 1px solid rgb(255 255 255 / 20%);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.csv-glass-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 2.25rem;
+  padding: 0 0.875rem;
+  border-radius: 0.75rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #FFFFFF;
+  background: rgb(255 255 255 / 14%);
+  border: 1px solid rgb(255 255 255 / 26%);
+  transition: background-color 160ms ease, transform 160ms ease;
+}
+.csv-glass-btn:hover { background: rgb(255 255 255 / 22%); }
+.csv-glass-btn:focus-visible { outline: 2px solid #FFFFFF; outline-offset: 2px; }
+.csv-solid-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 2.25rem;
+  padding: 0 0.95rem;
+  border-radius: 0.75rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: #3730A3;
+  background: #FFFFFF;
+  box-shadow: 0 6px 18px -8px rgb(15 23 42 / 45%);
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+.csv-solid-btn:hover { transform: translateY(-1px); box-shadow: 0 10px 22px -10px rgb(15 23 42 / 55%); }
+.csv-solid-btn:focus-visible { outline: 2px solid #FFFFFF; outline-offset: 2px; }
+.csv-solid-btn:disabled { opacity: 0.7; transform: none; cursor: progress; }
+
+/* Cards sit on the tinted canvas with a thin accent border and a soft glow in that accent. */
+.csv-card {
+  --accent: #6366F1;
+  position: relative;
+  background: var(--csv-card);
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--csv-card-border));
+  border-radius: 1.125rem;
+  box-shadow:
+    var(--csv-shadow),
+    0 14px 32px -22px color-mix(in srgb, var(--accent) 60%, transparent);
+  transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
+}
+.csv-card.csv-accent-top::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  border-radius: 1.125rem 1.125rem 0 0;
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 0%, transparent) 85%);
+}
+.csv-card.csv-hoverable:hover {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--csv-card-border));
+  box-shadow:
+    var(--csv-shadow),
+    0 18px 38px -20px color-mix(in srgb, var(--accent) 70%, transparent);
+}
+.csv-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.75rem;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+.csv-icon-solid {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.875rem;
+  color: #FFFFFF;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 62%, #0F172A));
+  box-shadow: 0 8px 18px -10px var(--accent);
+}
+.dark .csv-icon { background: color-mix(in srgb, var(--accent) 22%, transparent); color: color-mix(in srgb, var(--accent) 55%, #FFFFFF); }
+
+/* Full-page drop target shown while a file is dragged over the CSV page. */
+.csv-drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+  background: rgb(30 27 75 / 55%);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.csv-drop-target {
+  width: min(560px, 100%);
+  border-radius: 1.5rem;
+  border: 2px dashed rgb(255 255 255 / 70%);
+  background: var(--csv-hero, linear-gradient(118deg, #4338CA, #6D28D9 46%, #0F766E));
+  color: #FFFFFF;
+  padding: 3rem 2rem;
+  text-align: center;
+  box-shadow: 0 30px 60px -20px rgb(0 0 0 / 50%);
+}
+/* Plain classes, not bg-white/N utilities: the dark premium-page rules repaint those. */
+.csv-tile { background: rgb(255 255 255 / 8%); }
+.csv-tile-icon { background: rgb(255 255 255 / 15%); }
+/* ==========================================================================
+   Platform Operator Console Scoped Theme (.platform-console)
+   Distinct Teal / Emerald operator accent over Direction B adaptive surfaces
+   ========================================================================== */
+.platform-console {
+  --primary: #0D9488;
+  --primary-foreground: #FFFFFF;
+  --accent: #F0FDFA;
+  --accent-foreground: #0F766E;
+  --ring: #0D9488;
+  --chart-1: #0D9488;
+}
+
+.dark .platform-console {
+  --background: #070B0E;
+  --card: #0E151B;
+  --popover: #141E26;
+  --primary: #2DD4BF;
+  --primary-foreground: #070B0E;
+  --secondary: #141E26;
+  --muted: #141E26;
+  --accent: rgba(45, 212, 191, 0.14);
+  --accent-foreground: #5EEAD4;
+  --border: #1E293B;
+  --input: #1E293B;
+  --input-background: #0A1015;
+  --ring: #2DD4BF;
+  --chart-1: #2DD4BF;
+  --bg: var(--background);
+  --card-elevated: var(--popover);
+  --border-subtle: var(--border);
+  --hover-card: var(--popover);
+}
