@@ -3,7 +3,7 @@ title: "Quota overrides apply only where set, and every dashboard chat (RAG incl
 author: Waliurehman
 date: 2026-12-10
 branch: fix/qa-report-2026-12-10
-cost: { minutes: 55, tokens: 388287 }
+cost: { minutes: 57, tokens: 407608 }
 id: l-f7762471
 scope: repo
 status: active
@@ -29,6 +29,9 @@ touches:
 - Since 2026-12-10 every completed dashboard chat (SQL, RAG and hybrid) writes exactly one query-log row and one settled ledger entry (1 billable unit, tokens measured from the LLM usage rows). Overview, the 90-day timeline, Usage and Billing were disagreeing because RAG chats were never logged or metered.
 - Run local end-to-end checks against a throwaway database: set DATABASE_URL to a SQLite file outside the repo and start the seed script and uvicorn from that folder (PYTHONPATH=backend, --app-dir backend). Storage paths (vector_store/, data/sqlite_dbs/) are relative to the working directory, so nothing is written into the repo or over the developer's own app.db indexes.
 - Seed with --data-dir pointing at <that folder>/data/sqlite_dbs. SQLite connections are only allowed under data/sqlite_dbs relative to the working directory, so any other data dir makes every SQL feature fail with "Database connection unavailable or unsupported dialect".
+- The dashboard widget preview iframe has no allow-same-origin (allow-scripts plus allow-same-origin cancels the sandbox, and Chrome warns about it). The frame therefore has an opaque origin and sends "Origin: null".
+- The authenticated dashboard mints a 30-minute preview session for it, only for key managers of the owning tenant. The token carries preview: true and is bound to origin "null". Widget chat, widget config and voice accept it only from that origin.
+- The public visitor handshake is unchanged: it still rejects a null origin, and visitor tokens never get the exemption.
 
 ## Watch out
 - Dashboard RAG chats now count toward the monthly query limit and billable units. Before 2026-12-10 only SQL answers did.
@@ -41,6 +44,18 @@ In the code: backend/services/usage_ledger_service.py (enforce_query_override, e
 - The Playwright MCP browser profile can stay locked by a Chrome left over from an earlier session; a headless playwright-core script with its own temporary profile (channel "chrome") works without touching it.
 
 In the code: backend/services/connection_factory.py (DEFAULT_SQLITE_ROOT = Path("data/sqlite_dbs").resolve()), backend/scripts/seed_enterprise_tenants.py (--mode local --profile rich --data-dir), backend/database.py (DATABASE_URL; load_dotenv does not override an exported value).
+- Every route that re-checks a session token's origin against the key allowlist must use the claim-aware helper. Calling the plain allowlist check breaks the preview with a 403.
+- Inside the sandboxed frame, localStorage and sessionStorage throw SecurityError. The widget keeps the preview session in memory only, and every storage call must stay in try/catch.
+- A preview session cannot renew itself. After 30 minutes the widget asks the user to click Reload, which mints a new one.
+
+In the code:
+- backend/services/widget_session_service.py: is_session_origin_allowed, PREVIEW_ORIGIN, PREVIEW_SESSION_MINUTES, create_widget_session_token(preview=True)
+- backend/routers/api_keys.py: POST /api/keys/widget/{id}/preview-session
+- backend/routers/widget.py (get_widget_config, process_widget_chat) and backend/routers/voice.py (_validate_widget_request, websocket) use the helper
+- src/widget/api.ts (parsePreviewSession, setPreviewSession), src/widget/index.ts (data-preview-session), src/app/pages/dashboard/ChatbotWidgetPage.tsx
+- tests/test_qa_2026_12_10_widget_preview.py
 
 ## Tried and ruled out
 - Seeding with --data-dir <folder>/data: ERD still works (it reads the catalog), but chat SQL, alerts and saved-analysis runs all fail, which looks like a regression and isn't one.
+- Accepting "null" in the public handshake or in a key's allowlist: any page can produce a null origin (sandboxed iframes, data: URLs), so every allowlist would be bypassed.
+- Loading the preview from the API's /embed/ page: that needs the API origin and the dashboard origin on the customer's allowlist, so the preview would break for most keys.
