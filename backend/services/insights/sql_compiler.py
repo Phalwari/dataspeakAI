@@ -83,7 +83,27 @@ def _date_sql(table: Table, column_name: str, catalog: Catalog) -> str:
     return expression
 
 
-def _from_clause(metric: MetricSpec, catalog: Catalog, extra_joins: tuple[JoinSpec, ...] = ()) -> tuple[str, set[str]]:
+def _needed_steps(steps: list[JoinSpec], needed: set[str]) -> list[JoinSpec]:
+    """Keep only the join steps on a path to a table the query reads.
+
+    A plain total needs no join to the table that holds the date column; on remote
+    databases that join can cost more than the whole query budget.
+    """
+    wanted = set(needed)
+    kept: list[JoinSpec] = []
+    for step in reversed(steps):
+        if step.join_table in wanted:
+            kept.append(step)
+            wanted.add(step.from_table)
+    return list(reversed(kept))
+
+
+def _from_clause(
+    metric: MetricSpec,
+    catalog: Catalog,
+    extra_joins: tuple[JoinSpec, ...] = (),
+    needed: set[str] | None = None,
+) -> tuple[str, set[str]]:
     base = _table(catalog, metric.table)
     clause = _qualified(base, None, catalog)
     reached = {base.name}
@@ -91,6 +111,8 @@ def _from_clause(metric: MetricSpec, catalog: Catalog, extra_joins: tuple[JoinSp
     for step in (*metric.joins, *extra_joins):
         if step not in steps:
             steps.append(step)
+    if needed is not None:
+        steps = _needed_steps(steps, needed)
     for step in steps:
         if step.join_table in reached:
             continue
@@ -104,7 +126,10 @@ def _from_clause(metric: MetricSpec, catalog: Catalog, extra_joins: tuple[JoinSp
         ]
         clause += f" JOIN {_qualified(right, None, catalog)} ON {' AND '.join(conditions)}"
         reached.add(right.name)
-    for referenced in (metric.dimension_table, metric.date_table, metric.status_table):
+    referenced_tables = (metric.dimension_table, metric.date_table, metric.status_table)
+    if needed is not None:
+        referenced_tables = tuple(name for name in referenced_tables if name in needed)
+    for referenced in referenced_tables:
         if referenced and referenced not in reached:
             raise MetricPlanValidationError("Dimension table is not reached by the declared relationship path")
     return clause, reached
@@ -153,7 +178,17 @@ def compile_metric(
     except (TypeError, ValueError):
         return CompiledMetric(metric.id, metric.kind, None, {}, "error", "invalid_date")
     table = _table(catalog, metric.table)
-    from_clause, reached = _from_clause(metric, catalog, filter_joins)
+    needed: set[str] = {metric.table}
+    if metric.date_table and (date_from or date_to_excl or metric.kind == "trend"):
+        needed.add(metric.date_table)
+    if metric.kind == "breakdown" and metric.dimension_table:
+        needed.add(metric.dimension_table)
+    if metric.status_values and metric.status_table:
+        needed.add(metric.status_table)
+    if filter_column is not None:
+        filter_parts = filter_column.split(".", 1)
+        needed.add(filter_parts[0] if len(filter_parts) == 2 else metric.table)
+    from_clause, reached = _from_clause(metric, catalog, filter_joins, needed)
     date_table = _table(catalog, metric.date_table or metric.table)
     params: dict[str, Any] = {}
     predicates: list[str] = []

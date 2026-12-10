@@ -123,6 +123,14 @@ def test_camel_case_names_are_split_into_words():
     ("rating", "REAL", ColumnProfile(10, 0, 0, 5, 0.5, 1.0, 0.0), "attribute", None),
     ("temperature_reading", "REAL", ColumnProfile(10, 0, 0, 10, 1.0, 1.0, 0.0), "attribute", None),
     ("weight_kg", "REAL", ColumnProfile(10, 0, 0, 10, 1.0, 1.0, 0.0), "additive_measure", "not_revenue"),
+    # "total" is a modifier: a match count is not revenue, TotalDue is.
+    ("total_matches", "INTEGER", ColumnProfile(10, 0, 0, 9, 0.9, 1.0, 0.0), "additive_measure", "not_revenue"),
+    ("TotalDue", "NUMERIC", ColumnProfile(10, 0, 0, 9, 0.9, 1.0, 0.0), "additive_measure", "revenue"),
+    # No sampled values (profiling budget reached): names alone must not create sums.
+    ("taxId", "INT", ColumnProfile(0, 0, 0, 0, 0.0, 0.0, 0.0), "identifier", None),
+    ("id", "INT", ColumnProfile(0, 0, 0, 0, 0.0, 0.0, 0.0), "identifier", None),
+    ("status", "INT", ColumnProfile(0, 0, 0, 0, 0.0, 0.0, 0.0), "attribute", None),
+    ("browserExists", "TINYINT", ColumnProfile(0, 0, 0, 0, 0.0, 0.0, 0.0), "attribute", None),
 ])
 def test_role_rules_for_real_world_column_names(name, declared, profile, role, extra):
     result = classify_column(Column(name, declared, True), profile)
@@ -131,6 +139,64 @@ def test_role_rules_for_real_world_column_names(name, declared, profile, role, e
         assert result.revenue_candidate
     elif extra == "not_revenue":
         assert not result.revenue_candidate
+
+
+def test_glued_lifecycle_date_names_rank_below_event_dates():
+    from services.insights.roles import date_preference
+    assert date_preference("lastupdated") == 0
+    assert date_preference("datemodified") == 0
+    assert date_preference("released") == 2
+    assert date_preference("createdAt") == 2
+
+
+def test_tables_that_cannot_be_read_get_no_metrics(tmp_path):
+    from services.insights.profiling import ProfileSet, TableProfile
+    path = tmp_path / "two_tables.db"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE sales (id INTEGER PRIMARY KEY, amount NUMERIC, created_at TEXT)")
+        db.execute("CREATE TABLE broken (id INTEGER PRIMARY KEY, amount NUMERIC)")
+        db.executemany("INSERT INTO sales (amount, created_at) VALUES (?, ?)", [(10, "2025-01-05"), (20, "2025-02-05")])
+    engine = create_engine(f"sqlite:///{path}")
+    with engine.connect() as connection:
+        prepared = prepare_sql_plan(connection, time_budget_seconds=30)
+    # The catalog lists `broken`, but its sample query failed (missing storage engine, revoked grant).
+    tables = dict(prepared.profiles.tables)
+    tables["broken"] = TableProfile(0, False, {}, profile_error=True)
+    profiles = ProfileSet(prepared.profiles.catalog_version, prepared.profiles.sample_size, tables, ())
+    plan = build_metric_plan(prepared.catalog, profiles)
+    assert not any(metric.table == "broken" for metric in plan.metrics)
+    assert any("1 table(s) could not be read" in warning for warning in plan.warnings)
+    # A table the profiler never reached (time budget) is left out while sampled tables exist:
+    # names alone picked unreadable tables on remote databases.
+    tables["broken"] = TableProfile(0, False, {}, profile_error=True, budget_exceeded=True)
+    plan = build_metric_plan(prepared.catalog, ProfileSet(prepared.profiles.catalog_version, prepared.profiles.sample_size, tables, ()))
+    assert not any(metric.table == "broken" for metric in plan.metrics)
+    assert any("not profiled in time" in warning for warning in plan.warnings)
+    # ...but when nothing was sampled, it is still planned from names alone.
+    only_unsampled = {name: TableProfile(0, False, {}, profile_error=True, budget_exceeded=True) for name in tables}
+    plan = build_metric_plan(prepared.catalog, ProfileSet(prepared.profiles.catalog_version, prepared.profiles.sample_size, only_unsampled, ()))
+    assert any(metric.table == "broken" for metric in plan.metrics)
+
+
+def test_catalog_reads_columns_from_information_schema_when_reflection_is_refused(monkeypatch):
+    from services.insights import catalog as catalog_module
+    engine = create_engine("sqlite://")
+    with engine.connect() as connection:
+        connection.exec_driver_sql("CREATE TABLE orders (id INTEGER PRIMARY KEY, total NUMERIC)")
+        inspector_type = type(catalog_module.inspect(connection))
+
+        def refused(*args, **kwargs):
+            raise PermissionError("permission denied for table pg_collation")
+
+        monkeypatch.setattr(inspector_type, "get_multi_columns", refused)
+        monkeypatch.setattr(inspector_type, "get_columns", refused)
+        monkeypatch.setattr(catalog_module, "_information_schema_columns", lambda bind, dialect, schema, names: {
+            "orders": [{"name": "id", "type": "INTEGER", "nullable": False}, {"name": "total", "type": "NUMERIC", "nullable": True}],
+        })
+        catalog = catalog_module.discover_sql_catalog(connection)
+    orders = catalog.table("orders")
+    assert orders is not None and [column.name for column in orders.columns] == ["id", "total"]
+    assert orders.primary_key == ("id",) and catalog.skipped_tables == 0
 
 
 def test_business_date_outranks_required_and_shipped_dates(tmp_path):
@@ -510,3 +576,80 @@ def test_preview_rejects_operator_keys_unknown_columns_and_caps_rows(tmp_path, m
     assert injected["status"] == 400
     with pytest.raises(Exception):
         schemas.TablePreviewRequest(table_name="Orders", limit=10_000)
+
+
+def test_tables_too_large_to_aggregate_live_are_left_out_of_all_tables(tmp_path):
+    import dataclasses
+    from services.insights import planner as planner_module
+    path = tmp_path / "huge.db"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE sales (id INTEGER PRIMARY KEY, amount NUMERIC, created_at TEXT)")
+        db.execute("CREATE TABLE readings (id INTEGER PRIMARY KEY, amount NUMERIC, created_at TEXT)")
+        for table in ("sales", "readings"):
+            db.executemany(
+                f"INSERT INTO {table} (amount, created_at) VALUES (?, ?)",
+                [(10, "2025-01-05"), (20, "2025-02-05")],
+            )
+    engine = create_engine(f"sqlite:///{path}")
+    with engine.connect() as connection:
+        prepared = prepare_sql_plan(connection, time_budget_seconds=30)
+    huge = planner_module.LARGE_TABLE_ROWS + 1
+    tables = tuple(
+        dataclasses.replace(table, row_estimate=huge) if table.name == "readings" else table
+        for table in prepared.catalog.tables
+    )
+    catalog = dataclasses.replace(prepared.catalog, tables=tables)
+    plan = build_metric_plan(catalog, prepared.profiles)
+    assert not any(metric.table == "readings" for metric in plan.metrics)
+    assert any("very large table(s)" in warning for warning in plan.warnings)
+    # Selecting the huge table explicitly still analyses it.
+    plan = build_metric_plan(catalog, prepared.profiles, selected_table="readings")
+    assert any(metric.table == "readings" for metric in plan.metrics)
+
+
+def test_plain_totals_do_not_join_the_table_that_holds_the_date(tmp_path):
+    from services.insights.sql_compiler import compile_metric
+    path = tmp_path / "lines.db"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, order_date TEXT)")
+        db.execute(
+            "CREATE TABLE order_items (id INTEGER PRIMARY KEY, order_id INTEGER REFERENCES orders(id), "
+            "quantity INTEGER, unit_price NUMERIC)"
+        )
+        db.executemany("INSERT INTO orders (order_date) VALUES (?)", [("2025-01-05",), ("2025-02-05",)])
+        db.executemany(
+            "INSERT INTO order_items (order_id, quantity, unit_price) VALUES (?, ?, ?)",
+            [(1, 2, 5), (2, 1, 7)],
+        )
+    engine = create_engine(f"sqlite:///{path}")
+    with engine.connect() as connection:
+        prepared = prepare_sql_plan(connection, time_budget_seconds=30)
+    joined = [
+        metric for metric in prepared.plan.metrics
+        if metric.table == "order_items" and metric.date_table == "orders" and metric.kind in {"count", "sum"}
+        and metric.status == "available"
+    ]
+    assert joined, "expected a line-item total dated through orders"
+    metric = joined[0]
+    assert " JOIN " not in compile_metric(metric, prepared.catalog).sql
+    filtered = compile_metric(metric, prepared.catalog, date_from="2025-01-01", date_to_excl="2025-02-01")
+    assert " JOIN " in filtered.sql
+
+
+def test_mongo_ratings_are_averaged_and_nested_fields_keep_their_parent_in_the_label():
+    movies = [
+        {
+            "_id": i, "genre": ["Drama", "Comedy"][i % 2], "runtime": 90 + i,
+            "imdb": {"rating": 5 + i % 4, "votes": 100 * (i % 6)},
+            "tomatoes": {"viewer": {"rating": 3 + i % 2}},
+            "released": dt.datetime(2014, 1 + i % 12, 1),
+        }
+        for i in range(40)
+    ]
+    plan = build_mongo_plan(discover_mongo_catalog(_MongoDatabase({"movies": _MongoCollection(movies)})))
+    summed = {metric.measure for metric in plan.metrics if metric.kind == "sum"}
+    assert not summed & {"imdb.rating", "tomatoes.viewer.rating", "runtime"}
+    assert "imdb.votes" in summed
+    labels = [metric.label for metric in plan.metrics if metric.kind in {"sum", "avg"} and metric.label]
+    assert "Average imdb rating" in labels and "Average viewer rating" in labels
+    assert len(labels) == len(set(labels))

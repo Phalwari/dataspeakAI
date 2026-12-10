@@ -7,8 +7,11 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import inspect, text
+from sqlalchemy import bindparam, inspect, text
+from sqlalchemy.engine.reflection import ObjectKind
 from sqlalchemy.exc import SQLAlchemyError
+
+from services.insights.budget import savepoint_guard
 
 
 @dataclass(frozen=True)
@@ -105,13 +108,93 @@ def _row_estimate(bind: Any, dialect: str, schema: str | None, table_name: str) 
         return None
 
 
+def _bulk_row_estimates(bind: Any, dialect: str, schema: str | None) -> dict[str, int]:
+    """One catalog query for every table's engine-maintained row estimate."""
+    if dialect == "postgresql":
+        statement = text(
+            "SELECT c.relname, c.reltuples::bigint "
+            "FROM pg_class AS c JOIN pg_namespace AS n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = COALESCE(:schema_name, current_schema()) AND c.relkind IN ('r', 'p', 'm')"
+        )
+    elif dialect in {"mysql", "mariadb"}:
+        statement = text(
+            "SELECT table_name, table_rows FROM information_schema.tables "
+            "WHERE table_schema = COALESCE(:schema_name, DATABASE()) AND table_type = 'BASE TABLE'"
+        )
+    else:
+        return {}
+    try:
+        with savepoint_guard(bind):
+            rows = bind.execute(statement, {"schema_name": schema}).all()
+    except (SQLAlchemyError, TypeError, ValueError):
+        return {}
+    estimates: dict[str, int] = {}
+    for name, value in rows:
+        try:
+            estimate = int(value)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if estimate >= 0:  # Postgres reports -1 for tables never analysed.
+            estimates[str(name)] = estimate
+    return estimates
+
+
+def _information_schema_columns(
+    bind: Any, dialect: str, schema: str | None, names: list[str],
+) -> dict[str, list[dict[str, Any]]]:
+    """Column names and types from information_schema, which any reader may query.
+
+    Some read-only roles cannot read the system tables SQLAlchemy joins for
+    reflection (a public Postgres server denies pg_collation), so every table
+    looks unreadable; information_schema still lists the columns they can select.
+    """
+    if dialect == "postgresql":
+        current = "current_schema()"
+    elif dialect in {"mysql", "mariadb"}:
+        current = "DATABASE()"
+    else:
+        return {}
+    statement = text(
+        "SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns "
+        f"WHERE table_schema = COALESCE(:schema_name, {current}) AND table_name IN :names "
+        "ORDER BY table_name, ordinal_position"
+    ).bindparams(bindparam("names", expanding=True))
+    try:
+        with savepoint_guard(bind):
+            rows = bind.execute(statement, {"schema_name": schema, "names": names}).all()
+    except SQLAlchemyError:
+        return {}
+    columns: dict[str, list[dict[str, Any]]] = {}
+    for table_name, column_name, data_type, is_nullable in rows:
+        columns.setdefault(str(table_name), []).append({
+            "name": str(column_name),
+            "type": str(data_type or "UNKNOWN").upper(),
+            "nullable": str(is_nullable).upper() != "NO",
+        })
+    return columns
+
+
+def _bulk_reflect(inspector: Any, bind: Any, method: str, schema: str | None, names: list[str]) -> dict[str, Any] | None:
+    """get_multi_* for the chosen tables in one call, or None when the role cannot read it."""
+    try:
+        with savepoint_guard(bind):
+            found = getattr(inspector, method)(schema=schema, filter_names=names, kind=ObjectKind.ANY)
+    except Exception:
+        return None
+    return {str(key[1] if isinstance(key, tuple) else key): value for key, value in found.items()}
+
+
 def discover_sql_catalog(
     bind: Any,
     *,
     schema: str | None = None,
     max_tables: int = 100,
 ) -> Catalog:
-    """Discover tables, views, declared types, PKs and FKs without selecting row values."""
+    """Discover tables, views, declared types, PKs and FKs without selecting row values.
+
+    Metadata is read in bulk (a handful of queries, not several per table), and each
+    read runs in its own savepoint so one refused query cannot abort the rest.
+    """
     if max_tables < 1:
         raise ValueError("max_tables must be positive")
     inspector = inspect(bind)
@@ -123,21 +206,40 @@ def discover_sql_catalog(
         view_names = set()
     all_names = sorted(table_names | view_names, key=lambda value: (value.casefold(), value))
     truncated = len(all_names) > max_tables
+    estimates = _bulk_row_estimates(bind, dialect, schema)
+    if truncated:
+        # Too many objects: keep base tables over views, then the largest tables,
+        # instead of whichever names come first alphabetically.
+        ranked = sorted(
+            all_names,
+            key=lambda value: (value in view_names, -estimates.get(value, 0), value.casefold(), value),
+        )
+        selected = sorted(ranked[:max_tables], key=lambda value: (value.casefold(), value))
+    else:
+        selected = all_names
+
+    bulk_columns = _bulk_reflect(inspector, bind, "get_multi_columns", schema, selected)
+    if bulk_columns is None:
+        bulk_columns = _information_schema_columns(bind, dialect, schema, selected) or None
+    bulk_pks = _bulk_reflect(inspector, bind, "get_multi_pk_constraint", schema, selected) or {}
+    bulk_fks = _bulk_reflect(inspector, bind, "get_multi_foreign_keys", schema, selected) or {}
+
     tables: list[Table] = []
     skipped = 0
-
-    for name in all_names[:max_tables]:
-        try:
-            raw_columns = inspector.get_columns(name, schema=schema)
-        except Exception:
+    for name in selected:
+        raw_columns = (bulk_columns or {}).get(name)
+        if not raw_columns:
+            try:
+                with savepoint_guard(bind):
+                    raw_columns = inspector.get_columns(name, schema=schema)
+            except Exception:
+                raw_columns = None
+        if not raw_columns:
             # One unreadable table (missing storage engine, revoked grant) must not
             # make the whole catalog unusable; it is skipped without driver text.
             skipped += 1
             continue
-        try:
-            pk_info = inspector.get_pk_constraint(name, schema=schema) or {}
-        except Exception:
-            pk_info = {}
+        pk_info = bulk_pks.get(name) or {}
         pk_names = tuple(pk_info.get("constrained_columns") or ())
         pk_positions = {column_name: index + 1 for index, column_name in enumerate(pk_names)}
         columns = tuple(
@@ -150,11 +252,7 @@ def discover_sql_catalog(
             for item in raw_columns
         )
         foreign_keys: list[ForeignKey] = []
-        try:
-            raw_foreign_keys = inspector.get_foreign_keys(name, schema=schema) or ()
-        except Exception:
-            raw_foreign_keys = ()
-        for item in raw_foreign_keys:
+        for item in bulk_fks.get(name) or ():
             local = tuple(str(value) for value in (item.get("constrained_columns") or ()))
             remote = tuple(str(value) for value in (item.get("referred_columns") or ()))
             remote_table = item.get("referred_table")
@@ -171,7 +269,7 @@ def discover_sql_catalog(
             columns=columns,
             primary_key=pk_names,
             foreign_keys=tuple(foreign_keys),
-            row_estimate=_row_estimate(bind, dialect, schema, str(name)),
+            row_estimate=estimates.get(str(name)) if estimates else _row_estimate(bind, dialect, schema, str(name)),
         ))
 
     normalized_tables = tuple(tables)

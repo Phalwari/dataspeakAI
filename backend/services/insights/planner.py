@@ -286,6 +286,10 @@ def _profile(profiles: ProfileSet, table: str, column: str | None) -> ColumnProf
     return table_profile.columns.get(column)
 
 
+# Tables above this catalog row estimate are left out of the "All tables" scope.
+LARGE_TABLE_ROWS = 10_000_000
+
+
 def _table_rows(profiles: ProfileSet, table: Table) -> int | None:
     table_profile = profiles.tables.get(table.name)
     if table_profile is not None and not table_profile.profile_error:
@@ -502,8 +506,15 @@ def build_metric_plan(
     relationship_edges = relationships if relationships is not None else declared_relationships(catalog)
     if catalog.truncated:
         warnings.append("Catalog table limit reached")
-    if getattr(catalog, "skipped_tables", 0):
-        warnings.append(f"{catalog.skipped_tables} table(s) could not be read and were skipped")
+    # A table whose sample query failed (missing storage engine, revoked grant) is
+    # listed by the catalog but cannot be read, so every metric on it would fail.
+    unreadable = {
+        name for name, profile in profiles.tables.items()
+        if getattr(profile, "profile_error", False) and not getattr(profile, "budget_exceeded", False)
+    }
+    skipped_count = getattr(catalog, "skipped_tables", 0) + len(unreadable)
+    if skipped_count:
+        warnings.append(f"{skipped_count} table(s) could not be read and were skipped")
 
     if selected_table:
         analysis_tables = [table for table in catalog.tables if table.name == selected_table]
@@ -512,7 +523,32 @@ def build_metric_plan(
         analysis_tables = [
             table for table in catalog.tables
             if table.kind != "view" and not table.name.casefold().startswith("sqlite_")
+            and table.name not in unreadable
         ]
+        # A table the profiler never reached (time budget) may be unreadable and has
+        # only name evidence; when other tables were sampled, plan from those.
+        sampled = [
+            table for table in analysis_tables
+            if (profile := profiles.tables.get(table.name)) is not None and profile.sampled_rows > 0
+        ]
+        if sampled and len(sampled) < len(analysis_tables):
+            warnings.append(
+                f"{len(analysis_tables) - len(sampled)} table(s) were not profiled in time and were left out"
+            )
+            analysis_tables = sampled
+        # A live dashboard cannot aggregate tens of millions of rows within the query
+        # budget, so every metric on such a table ends as budget_exceeded. Plan from the
+        # smaller tables; a huge table can still be analysed by picking it in the table filter.
+        manageable = [
+            table for table in analysis_tables
+            if table.row_estimate is None or table.row_estimate <= LARGE_TABLE_ROWS
+        ]
+        if manageable and len(manageable) < len(analysis_tables):
+            warnings.append(
+                f"{len(analysis_tables) - len(manageable)} very large table(s) (over "
+                f"{LARGE_TABLE_ROWS // 1_000_000}M rows) were left out; pick one in the table filter to analyse it"
+            )
+            analysis_tables = manageable
 
     used_ids: set[str] = set()
 

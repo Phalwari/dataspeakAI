@@ -46,6 +46,11 @@ _NON_REVENUE_TERMS = {
 _KEY_TOKENS = {"id", "key", "uuid", "guid", "ref", "oid"}
 _COUNT_LAST_TOKENS = {"orders", "count", "items", "units", "qty", "quantity", "visits", "users", "customers"}
 _NON_ADDITIVE_TERMS = {"rate", "ratio", "percent", "percentage", "pct", "quantity", "qty", "unit_price"}
+# Scores, ratings and durations are averaged; their sum means nothing.
+_AVERAGE_ONLY_TERMS = {
+    "score", "scores", "rating", "ratings", "rank", "ranking", "level", "grade", "meter",
+    "metacritic", "stars", "age", "year", "runtime", "duration", "latitude", "longitude", "lat", "lon", "lng",
+}
 
 
 @dataclass(frozen=True)
@@ -307,6 +312,15 @@ def _humanize(path: str) -> str:
     return words[:1].upper() + words[1:] if words else path
 
 
+def _field_label(path: str) -> str:
+    """Name a nested field by its parent too, so imdb.rating and tomatoes.viewer.rating differ."""
+    parts = [part for part in path.replace("[]", "").split(".") if part]
+    if len(parts) < 2:
+        return _humanize(path)
+    words = " ".join(normalize_name(part).replace("_", " ") for part in parts[-2:])
+    return words[:1].upper() + words[1:]
+
+
 def _best_date(fields: list[MongoFieldProfile]) -> MongoFieldProfile | None:
     """Business event dates (createdAt, orderDate) beat audit timestamps (updatedAt)."""
     if not fields:
@@ -390,7 +404,10 @@ def build_mongo_plan(catalog: MongoCatalog) -> MongoPlan:
         ))
         for field in numeric_fields[:10]:
             field_tokens = set(_leaf_tokens(field.path))
-            additive = not bool(field_tokens & _NON_ADDITIVE_TERMS) and "price" not in field_tokens
+            additive = (
+                not bool(field_tokens & (_NON_ADDITIVE_TERMS | _AVERAGE_ONLY_TERMS))
+                and "price" not in field_tokens
+            )
             dated = {
                 "date_path": date_field.path if date_field else None,
                 "date_types": date_field.bson_types if date_field else (),
@@ -398,25 +415,25 @@ def build_mongo_plan(catalog: MongoCatalog) -> MongoPlan:
             if additive:
                 metrics.append(MongoMetricSpec(
                     f"sum_{collection.name}_{field.path}", "sum", collection.name,
-                    field.path, **dated, label=f"Total {_humanize(field.path).casefold()}",
+                    field.path, **dated, label=f"Total {_field_label(field.path).casefold()}",
                 ))
             metrics.append(MongoMetricSpec(
                 f"avg_{collection.name}_{field.path}", "avg", collection.name,
-                field.path, **dated, label=f"Average {_humanize(field.path).casefold()}",
+                field.path, **dated, label=f"Average {_field_label(field.path).casefold()}",
             ))
             if date_field:
                 charts.append(MongoMetricSpec(
                     f"trend_{collection.name}_{field.path}", "trend", collection.name,
                     field.path, **dated,
                     aggregation_kind="sum" if additive else "avg",
-                    label=f"{'Total' if additive else 'Average'} {_humanize(field.path).casefold()} by month",
+                    label=f"{'Total' if additive else 'Average'} {_field_label(field.path).casefold()} by month",
                 ))
             for dimension in categorical_fields[:3]:
                 charts.append(MongoMetricSpec(
                     f"breakdown_{collection.name}_{dimension.path}_{field.path}", "breakdown",
                     collection.name, field.path, dimension=dimension.path, **dated,
                     aggregation_kind="sum" if additive else "avg",
-                    label=f"{'Total' if additive else 'Average'} {_humanize(field.path).casefold()} by {_humanize(dimension.path).casefold()}",
+                    label=f"{'Total' if additive else 'Average'} {_field_label(field.path).casefold()} by {_humanize(dimension.path).casefold()}",
                 ))
         identifier_evidence = any(
             _key_or_code(field.path) or (
