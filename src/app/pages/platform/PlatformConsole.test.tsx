@@ -2,10 +2,14 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import "@testing-library/jest-dom/vitest";
 import React from "react";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router";
 import { ThemeProvider } from "next-themes";
 import { PlatformLayout } from "../../components/PlatformLayout";
+import { PlatformOverviewPage } from "./PlatformOverviewPage";
+import { PlatformTenantsPage } from "./PlatformTenantsPage";
+import { PlatformTelemetryPage } from "./PlatformTelemetryPage";
+import { PlatformAuditPage } from "./PlatformAuditPage";
 
 vi.mock("sonner", () => ({
   toast: {
@@ -139,5 +143,445 @@ describe("PlatformLayout shell & permission boundary", () => {
 
     expect(screen.getByText(/Platform Permission Boundary/i)).toBeInTheDocument();
     expect(screen.queryByTestId("platform-outlet")).not.toBeInTheDocument();
+  });
+});
+
+function renderPlatformRoutes(initialPath: string) {
+  return render(
+    <ThemeProvider attribute="class" defaultTheme="light" enableSystem={false}>
+      <MemoryRouter initialEntries={[initialPath]}>
+        <Routes>
+          <Route path="/platform" element={<PlatformLayout />}>
+            <Route index element={<PlatformOverviewPage />} />
+            <Route path="tenants" element={<PlatformTenantsPage />} />
+            <Route path="telemetry" element={<PlatformTelemetryPage />} />
+            <Route path="audit" element={<PlatformAuditPage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </ThemeProvider>
+  );
+}
+
+const SUPERADMIN_ME = {
+  id: 1,
+  email: "admin@dataspeak.ai",
+  full_name: "Root Operator",
+  role: "Admin",
+  is_platform_admin: true,
+  platform_role: "superadmin",
+};
+
+const SUPPORT_ME = {
+  id: 10,
+  email: "support@dataspeak.ai",
+  full_name: "Sam Support",
+  role: "Member",
+  is_platform_admin: false,
+  platform_role: "support",
+};
+
+const SAMPLE_OVERVIEW = {
+  tenants: { total: 12, active: 9, trialing: 2, suspended: 1 },
+  capabilities: { total_enabled: 27, databases: 14, widgets: 6, voice_configs: 3, connectors: 4 },
+  new_this_month: { count: 3 },
+  billing_attention_30d: { count: 2 },
+  near_quota_limit: { count: 1 },
+  operational_alerts: { total: 2, llm_keys_in_cooldown: 1, failed_connector_syncs: 1 },
+  suspended_or_cancelled: { total: 2, suspended: 1, cancelled: 1 },
+};
+
+const SAMPLE_TENANTS = [
+  {
+    id: 1,
+    company: "Acme Corp",
+    email: "owner@acme.com",
+    plan: "Pro",
+    queries: 500,
+    databases: 2,
+    users_count: 5,
+    status: "active",
+    joined: "Nov 01, 2026",
+    usage: 95,
+    subscription_status: "active",
+    cancel_at_period_end: false,
+    current_period_end: "2026-12-20T00:00:00Z",
+    widgets_count: 1,
+    voice_enabled: true,
+    connectors_count: 2,
+    billing_attention_30d: false,
+  },
+  {
+    id: 2,
+    company: "Beta Labs",
+    email: "ops@betalabs.io",
+    plan: "Starter",
+    queries: 40,
+    databases: 1,
+    users_count: 2,
+    status: "active",
+    joined: "Dec 02, 2026",
+    usage: 25,
+    subscription_status: "trialing",
+    cancel_at_period_end: true,
+    current_period_end: "2026-12-25T00:00:00Z",
+    widgets_count: 0,
+    voice_enabled: false,
+    connectors_count: 0,
+    billing_attention_30d: true,
+  },
+  {
+    id: 3,
+    company: "Gamma Suspended",
+    email: "admin@gamma.co",
+    plan: "Enterprise",
+    queries: 1000,
+    databases: 4,
+    users_count: 10,
+    status: "suspended",
+    joined: "Oct 10, 2026",
+    usage: 10,
+    subscription_status: "canceled",
+    cancel_at_period_end: false,
+    current_period_end: null,
+    widgets_count: 2,
+    voice_enabled: false,
+    connectors_count: 1,
+    billing_attention_30d: false,
+  },
+];
+
+const SAMPLE_TENANT_DETAIL = {
+  id: 1,
+  company: "Acme Corp",
+  status: "active",
+  suspended_at: null,
+  suspended_reason: null,
+  created_at: "2026-11-01T00:00:00Z",
+  billing_period: "2026-12",
+  limits: {
+    plan: "Pro",
+    token_limit: 1000000,
+    billable_units_limit: 1000,
+    monthly_query_limit: 5000,
+    monthly_voice_minutes_limit: 120,
+    max_databases: 10,
+    quota_source: "plan",
+  },
+  period_usage: { tokens: 250000, billable_units: 950, cost_usd: 1.25, queries: 500 },
+  usage_percent: 95,
+  counts: {
+    users: 5,
+    databases: 2,
+    documents: 12,
+    active_api_keys: 2,
+    enabled_widget_keys: 1,
+    total_queries: 500,
+  },
+};
+
+function installResizeObserverMock() {
+  if (typeof globalThis.ResizeObserver === "undefined") {
+    globalThis.ResizeObserver = class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  }
+}
+
+describe("PlatformOverviewPage", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("token", "test-platform-token");
+    installResizeObserverMock();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("renders all 7 live cards from GET /api/admin/overview with working links and zero Simulated text", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/auth/me")) {
+        return new Response(JSON.stringify(SUPERADMIN_ME), { status: 200 });
+      }
+      if (url.endsWith("/api/admin/overview")) {
+        return new Response(JSON.stringify(SAMPLE_OVERVIEW), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderPlatformRoutes("/platform");
+
+    await waitFor(() => {
+      expect(screen.getByText("Capabilities enabled")).toBeInTheDocument();
+    });
+
+    expect(screen.getByText("Every organization on DataSpeak at a glance.")).toBeInTheDocument();
+
+    for (const heading of [
+      "Capabilities enabled",
+      "New this month",
+      "Billing attention in 30d",
+      "Near quota limit",
+      "Operational health alerts",
+      "Suspended & cancelled",
+    ]) {
+      expect(screen.getByText(heading)).toBeInTheDocument();
+    }
+    expect(screen.getAllByText("Tenants").length).toBeGreaterThanOrEqual(1);
+
+    expect(screen.queryByText(/Simulated/i)).not.toBeInTheDocument();
+
+    const hrefs = screen
+      .getAllByRole("link", { name: /^View( all)?$/i })
+      .map((el) => el.getAttribute("href"));
+
+    expect(hrefs).toContain("/platform/tenants");
+    expect(hrefs).toContain("/platform/tenants?filter=billing_attention");
+    expect(hrefs).toContain("/platform/tenants?filter=near_limit");
+    expect(hrefs).toContain("/platform/telemetry");
+    expect(hrefs).toContain("/platform/tenants?filter=suspended_cancelled");
+  });
+});
+
+describe("PlatformTenantsPage", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("token", "test-platform-token");
+    installResizeObserverMock();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  function mockTenantsFetch(me: typeof SUPERADMIN_ME | typeof SUPPORT_ME) {
+    return vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/auth/me")) {
+        return new Response(JSON.stringify(me), { status: 200 });
+      }
+      if (url.endsWith("/api/admin/tenants")) {
+        return new Response(JSON.stringify(SAMPLE_TENANTS), { status: 200 });
+      }
+      if (url.endsWith("/api/admin/tenants/1")) {
+        return new Response(JSON.stringify(SAMPLE_TENANT_DETAIL), { status: 200 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+  }
+
+  it("applies URL ?filter=near_limit, billing_attention, suspended_cancelled, and trialing filters", async () => {
+    mockTenantsFetch(SUPERADMIN_ME);
+    renderPlatformRoutes("/platform/tenants?filter=near_limit");
+
+    await waitFor(() => {
+      expect(screen.getByText("Acme Corp")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Beta Labs")).not.toBeInTheDocument();
+    expect(screen.queryByText("Gamma Suspended")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Billing attention/i }));
+    expect(screen.getByText("Beta Labs")).toBeInTheDocument();
+    expect(screen.queryByText("Acme Corp")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Suspended & cancelled/i }));
+    expect(screen.getByText("Gamma Suspended")).toBeInTheDocument();
+    expect(screen.queryByText("Beta Labs")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Trialing/i }));
+    expect(screen.getByText("Beta Labs")).toBeInTheDocument();
+    expect(screen.queryByText("Gamma Suspended")).not.toBeInTheDocument();
+  });
+
+  it("shows only Rebuild Index to Support in TenantDetailSheet", async () => {
+    mockTenantsFetch(SUPPORT_ME);
+    renderPlatformRoutes("/platform/tenants");
+
+    await waitFor(() => {
+      expect(screen.getByText("Acme Corp")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Acme Corp"));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Rebuild index/i })).toBeInTheDocument();
+    });
+    expect(screen.queryByRole("button", { name: /^Suspend$/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Quota override/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Revoke all keys/i })).not.toBeInTheDocument();
+  });
+
+  it("shows all superadmin actions to Superadmin in TenantDetailSheet", async () => {
+    mockTenantsFetch(SUPERADMIN_ME);
+    renderPlatformRoutes("/platform/tenants");
+
+    await waitFor(() => {
+      expect(screen.getByText("Acme Corp")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByText("Acme Corp"));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /^Suspend$/i })).toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: /Quota override/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Revoke all keys/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Rebuild index/i })).toBeInTheDocument();
+  });
+});
+
+describe("PlatformTelemetryPage", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("token", "test-platform-token");
+    installResizeObserverMock();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("renders live LlmTelemetryPanel, system health, and Global Platform Activity Curve", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/auth/me")) {
+        return new Response(JSON.stringify(SUPERADMIN_ME), { status: 200 });
+      }
+      if (url.endsWith("/api/admin/stats")) {
+        return new Response(
+          JSON.stringify({
+            total_tenants: 12,
+            total_users: 48,
+            total_queries: 1200,
+            active_databases: 14,
+            document_count: 85,
+            platform_stats: [],
+            platform_activity: [{ date: "2026-12-09", name: "Dec 9", queries: 42 }],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/admin/system-health")) {
+        return new Response(
+          JSON.stringify({
+            status: "healthy",
+            active_db_pools: 4,
+            profiling_queue: { queued: 0, running: 0 },
+            cached_dashboards_count: 7,
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/admin/llm-telemetry")) {
+        return new Response(
+          JSON.stringify({
+            gateway: {
+              total_requests: 320,
+              total_tokens: { total: 45000, input: 30000, output: 15000 },
+              latency_ms: { p50: 180, p95: 420 },
+              ttft_ms: { p50: 90, p95: 210 },
+              error_count: 1,
+              error_rate: 0.003,
+              errors_by_status: {},
+              requests_by_tier: { standard: 320 },
+              requests_by_provider: { gemini: 320 },
+              keys: { total_tracked: 2, active: 2, in_cooldown: 0, details: [] },
+            },
+            daily_usage: [{ date: "2026-12-09", tokens: 45000, cost_usd: 0.12 }],
+            period_cost_usd: 0.12,
+            period_tokens: 45000,
+            billing_period: "2026-12",
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderPlatformRoutes("/platform/telemetry");
+
+    await waitFor(() => {
+      expect(screen.getByTestId("llm-telemetry-panel")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Global Platform Activity Curve")).toBeInTheDocument();
+    expect(screen.getByText("Service Health & Pool Metrics")).toBeInTheDocument();
+    expect(screen.getByText("4 active")).toBeInTheDocument();
+    expect(screen.getByText("7 cached")).toBeInTheDocument();
+  });
+});
+
+describe("PlatformAuditPage", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    localStorage.setItem("token", "test-platform-token");
+    installResizeObserverMock();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("renders AuditLogTable including team.* actions with Platform Team target fallback", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/auth/me")) {
+        return new Response(JSON.stringify(SUPERADMIN_ME), { status: 200 });
+      }
+      if (url.endsWith("/api/admin/tenants")) {
+        return new Response(JSON.stringify(SAMPLE_TENANTS), { status: 200 });
+      }
+      if (url.includes("/api/admin/audit-logs")) {
+        return new Response(
+          JSON.stringify({
+            total: 2,
+            limit: 25,
+            offset: 0,
+            items: [
+              {
+                id: 1,
+                actor_user_id: 1,
+                actor_email: "admin@dataspeak.ai",
+                action: "team.member_created",
+                target_tenant_id: null,
+                target_resource: "user:10",
+                reason: "Onboarded support engineer",
+                metadata_json: { platform_role: "support" },
+                created_at: "2026-12-10T07:00:00Z",
+              },
+              {
+                id: 2,
+                actor_user_id: 1,
+                actor_email: "admin@dataspeak.ai",
+                action: "tenant.suspend",
+                target_tenant_id: 1,
+                target_resource: "tenant:1",
+                reason: "Abuse investigation",
+                metadata_json: null,
+                created_at: "2026-12-10T06:00:00Z",
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderPlatformRoutes("/platform/audit");
+
+    await waitFor(() => {
+      expect(screen.getByText("Onboarded support engineer")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Platform Team")).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Acme Corp" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: "Team member created" })).toBeInTheDocument();
   });
 });
