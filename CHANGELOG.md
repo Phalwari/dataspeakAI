@@ -17,6 +17,24 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Changed — Smoother landing page scrolling; CSV cards and Knowledge Base table fixes (2026-12-11)
+- **Landing scroll performance.** While scrolling, the page now only animates what is on screen. Median frame time on a full-page scroll, on an Intel UHD 620 laptop under load, dropped from 33–50 ms to 16.7 ms (60 fps). Changes:
+  - Sections that are off screen get `data-off="true"` from an IntersectionObserver, which pauses their CSS animations and SVG packet animations (`LandingPage.tsx`, `landing.css`).
+  - The section reveal no longer runs on every scroll frame (`animation-timeline: view()` with a scale). Each section now fades up once, when it first comes into view, using `data-in`. Sections are never hidden without the script, or when motion is paused or reduced.
+  - Repainting animations were swapped for compositor-only ones:
+    - the planet atmosphere and step highlights now fade a glow layer's opacity instead of animating `box-shadow`;
+    - the step pulse bar moves with `transform` instead of `left`;
+    - the CTA glow is steady, and the sheen still moves;
+    - the connect-stream dashes are static, and the packets carry the motion.
+  - Other changes:
+    - Nebulas drop their 100px `blur()` filter.
+    - The star layers are one viewport-sized fixed layer instead of the full page height.
+    - The header blur is lighter (12px, no saturate).
+  - The chat typewriter (40 ms ticks) and the widget demo's brand and conversation timers stop while off screen (`useInView.ts`, `ChatDemo.tsx`, `WidgetPreview.tsx`).
+  - In-page links scroll smoothly while motion is on.
+- **CSV cards:** the accent line on top of dataset cards and CSV dashboard chart cards now follows the card's rounded corners instead of sticking out past them (`.csv-accent-top` in `theme.css`). Dataset cards show a real file logo: a CSV file icon (`public/assets/logos/csv.svg`), or the Excel logo for `.xlsx` files.
+- **Knowledge Base:** the documents table fits its card instead of showing a sideways scrollbar. Long file names truncate (full name on hover), and the Embeddings column is hidden below `xl` (still in View Details) (`KnowledgeBasePage.tsx`).
+
 ### Changed — Landing page: planet in "Everything connects", old website preview in the widget section (2026-12-11)
 - The ringed planet with its source labels and data streams moved out of the bottom of the hero, where it was cut off below the fold, into the `#connect` section. It replaces the DATASPEAK hub and its six source cards. The hero now ends at the call-to-action buttons, followed by the tickers. Screen readers get the full source list as text (`src/app/pages/LandingPage.tsx`).
 - The landing header is now a floating rounded bar pinned 16px from the top. At the top of the page it is narrower and lightly blurred. Once the page scrolls past 24px it widens (1180px to 1440px) and turns frosted, with a stronger blur, a cyan-tinted edge and a shadow. The open phone menu is solid. In-page links stop below the bar (`scroll-margin-top`), and the width change has no transition when motion is paused or reduced (`LandingPage.tsx`, `landing.css`).

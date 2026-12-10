@@ -559,8 +559,13 @@ export function CsvAnalyticsPage() {
                       className="csv-card csv-accent-top csv-hoverable group flex h-full cursor-pointer flex-col p-5 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <div className="flex items-start gap-3">
-                        <span className="csv-icon-solid size-11">
-                          <FileSpreadsheet className="size-5" />
+                        <span className="csv-file-logo size-11" aria-hidden="true">
+                          <img
+                            src={fileTypeOf(ds) === 'XLSX' ? '/assets/logos/microsoft-excel.svg' : '/assets/logos/csv.svg'}
+                            alt=""
+                            width={28}
+                            height={28}
+                          />
                         </span>
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-[15px] font-semibold text-foreground" title={ds.name}>{ds.name}</p>

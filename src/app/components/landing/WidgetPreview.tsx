@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useInView } from './useInView';
 import { ArrowRight, ArrowUpRight, Check, Code2, FileText, Globe2, MessageSquareCode, ShieldCheck, Sparkles, X } from 'lucide-react';
 
 /**
@@ -30,16 +31,19 @@ export function WidgetPreview({ still, embedTemplate }: { still: boolean; embedT
   const [copyError, setCopyError] = useState(false);
   const messagesRef = useRef<HTMLDivElement>(null);
   const current = BRANDS[brand];
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inView = useInView(rootRef);
 
-  // Rotate the sample brand, and play the conversation, unless motion is paused.
+  // Rotate the sample brand, and play the conversation, unless motion is paused
+  // or the demo is off screen.
   useEffect(() => {
-    if (still) return;
+    if (still || !inView) return;
     const timer = window.setInterval(() => setBrand((b) => (b + 1) % BRANDS.length), 4200);
     return () => window.clearInterval(timer);
-  }, [still]);
+  }, [still, inView]);
 
   useEffect(() => {
-    if (still || !open) return;
+    if (still || !open || !inView) return;
     const timer = window.setInterval(() => {
       setTurns((list) => {
         const next = (list[list.length - 1] + 1) % TURNS.length;
@@ -47,7 +51,7 @@ export function WidgetPreview({ still, embedTemplate }: { still: boolean; embedT
       });
     }, 4600);
     return () => window.clearInterval(timer);
-  }, [still, open]);
+  }, [still, open, inView]);
 
   // Scroll only the message list, never the page.
   useEffect(() => {
@@ -67,7 +71,7 @@ export function WidgetPreview({ still, embedTemplate }: { still: boolean; embedT
   };
 
   return (
-    <div className="lx-wdemo" style={{ '--site-brand': current.color, '--site-tint': current.tint } as CSSProperties}>
+    <div ref={rootRef} className="lx-wdemo" style={{ '--site-brand': current.color, '--site-tint': current.tint } as CSSProperties}>
       <div className="lx-wdemo-controls">
         <span className="lx-wdemo-over">01 / MAKE IT YOURS</span>
         <div role="group" aria-label="Sample website brand">

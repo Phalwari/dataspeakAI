@@ -148,6 +148,7 @@ export function LandingPage() {
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const exchangeStarted = useRef(false);
   const pointer = useRef(createPointerState());
+  const rootRef = useRef<HTMLDivElement>(null);
   const stopMotion = paused || !!reduced;
 
   useEffect(() => {
@@ -202,6 +203,41 @@ export function LandingPage() {
     return () => window.removeEventListener('scroll', update);
   }, []);
 
+  // Pause every animation in a section while it is out of view (CSS via
+  // data-off, SMIL packets via pauseAnimations), so scrolling only has to
+  // animate what is on screen.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const off = !entry.isIntersecting;
+        entry.target.setAttribute('data-off', String(off));
+        entry.target.querySelectorAll('svg').forEach((svg) => {
+          if (off) svg.pauseAnimations?.();
+          else svg.unpauseAnimations?.();
+        });
+      }
+    }, { rootMargin: '200px 0px' });
+    root.querySelectorAll('main > section, footer').forEach((el) => io.observe(el));
+
+    // One-shot reveal: each section fades up the first time it comes into view.
+    const reveal = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.setAttribute('data-in', 'true');
+        reveal.unobserve(entry.target);
+      }
+    }, { rootMargin: '0px 0px -8% 0px' });
+    root.querySelectorAll('.lx-reveal').forEach((el) => reveal.observe(el));
+    root.setAttribute('data-reveal', 'on');
+
+    return () => {
+      io.disconnect();
+      reveal.disconnect();
+    };
+  }, []);
+
   useEffect(() => {
     if (!menu) return;
     const close = (event: KeyboardEvent) => { if (event.key === 'Escape') { setMenu(false); document.getElementById('landing-menu-toggle')?.focus(); } };
@@ -218,7 +254,7 @@ export function LandingPage() {
 
   return (
     <MotionConfig reducedMotion={stopMotion ? 'always' : 'user'}>
-      <div className="lx dark cosmic" data-still={stopMotion}>
+      <div ref={rootRef} className="lx dark cosmic" data-still={stopMotion}>
         <a className="lx-skip" href="#content">Skip to content</a>
         {isLoggingIn && (
           <div className="lx-login-overlay" role="status"><Loader2 className="animate-spin" size={18} /> Completing secure login…</div>

@@ -460,7 +460,7 @@ export function KnowledgeBasePage() {
                 <TableHead>Upload Date</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Size</TableHead>
-                <TableHead>Embeddings</TableHead>
+                <TableHead className="hidden xl:table-cell">Embeddings</TableHead>
                 <TableHead className="w-12"></TableHead>
               </TableRow>
             </TableHeader>
@@ -476,23 +476,25 @@ export function KnowledgeBasePage() {
               ) : (
                 filteredDocuments.map((doc) => (
                 <TableRow key={doc.id}>
-                  <TableCell className="font-medium">
-                    <div>
-                      <div className="flex items-center gap-2">
+                  {/* w-full + max-w-0: the name column takes the space left over and
+                      truncates, so the table fits its card instead of scrolling sideways. */}
+                  <TableCell className="font-medium w-full max-w-0">
+                    <div className="min-w-0">
+                      <div className="flex min-w-0 items-center gap-2">
                         <FileText className="w-4 h-4 text-muted-foreground shrink-0" />
-                        <span className="truncate max-w-xs">{doc.name}</span>
+                        <span className="min-w-0 truncate" title={doc.name}>{doc.name}</span>
                         {publishedDocIds.includes(doc.id) ? (
-                          <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-primary/10 text-primary border-primary/30">
+                          <Badge variant="outline" className="shrink-0 text-[10px] py-0 px-1.5 bg-primary/10 text-primary border-primary/30">
                             Widget Published
                           </Badge>
                         ) : (
-                          <Badge variant="outline" className="text-[10px] py-0 px-1.5 bg-muted text-muted-foreground border-border">
+                          <Badge variant="outline" className="shrink-0 text-[10px] py-0 px-1.5 bg-muted text-muted-foreground border-border">
                             Private
                           </Badge>
                         )}
                       </div>
                       {doc.status === "Failed" && doc.error_message && (
-                        <p className="text-xs text-red-500 font-normal mt-0.5 max-w-xs truncate" title={doc.error_message}>
+                        <p className="text-xs text-red-500 font-normal mt-0.5 truncate" title={doc.error_message}>
                           Error: {doc.error_message}
                         </p>
                       )}
@@ -508,7 +510,7 @@ export function KnowledgeBasePage() {
                   <TableCell className="text-muted-foreground">
                     {(doc.size / 1024).toFixed(1)} KB
                   </TableCell>
-                  <TableCell className="text-muted-foreground">
+                  <TableCell className="hidden xl:table-cell text-muted-foreground">
                     {(doc.embeddings_count || 0).toLocaleString()}
                   </TableCell>
                   <TableCell>

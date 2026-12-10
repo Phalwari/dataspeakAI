@@ -772,13 +772,16 @@
     0 14px 32px -22px color-mix(in srgb, var(--accent) 60%, transparent);
   transition: border-color 180ms ease, box-shadow 180ms ease, transform 180ms ease;
 }
+/* Accent line along the top edge. The layer takes the card's own outline
+   (inset -1px over the border, radius inherited) and paints a 3px strip, so
+   the rounded corners clip the line instead of it poking past them. */
 .csv-card.csv-accent-top::before {
   content: "";
   position: absolute;
-  inset: 0 0 auto 0;
-  height: 3px;
-  border-radius: 1.125rem 1.125rem 0 0;
-  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 0%, transparent) 85%);
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 0%, transparent) 85%) top / 100% 3px no-repeat;
 }
 .csv-card.csv-hoverable:hover {
   border-color: color-mix(in srgb, var(--accent) 42%, var(--csv-card-border));
@@ -794,6 +797,16 @@
   border-radius: 0.75rem;
   color: var(--accent);
   background: color-mix(in srgb, var(--accent) 13%, transparent);
+}
+/* File-type logo tile on dataset cards (CSV file icon or the Excel logo). */
+.csv-file-logo {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.875rem;
+  background: #F4F6FB;
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .csv-icon-solid {
   display: inline-flex;

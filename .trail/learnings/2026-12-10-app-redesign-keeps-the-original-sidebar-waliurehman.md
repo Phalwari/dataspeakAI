@@ -3,7 +3,7 @@ title: "App redesign keeps the original sidebar and page content, theme only"
 author: Waliurehman
 date: 2026-12-10
 branch: chore/sync-main-2026-12-10
-cost: { minutes: 196, tokens: 1668640 }
+cost: { minutes: 227, tokens: 1892425 }
 id: l-a62d382f
 scope: repo
 status: active
@@ -55,11 +55,16 @@ touches:
 - One deliberate difference: the launcher stays visible while the chat is closed. On main it was hidden in installed mode, which left no way to reopen the chat.
 - The landing header is a fixed, rounded floating bar. It is narrower at the top of the page and widens and turns frosted after 24px of scroll (`is-scrolled`, set by a passive scroll listener). This copies the EdFleet site header the user pointed to (2026-12-11).
 - It is `position: fixed`, not sticky. The header lives inside `.lx-hero`, which has `overflow: hidden` for the starfield canvas, so sticky would stop at the end of the hero. Taking the header out of the hero would break the hero's pointer parallax wrapper.
+- The landing page pauses everything off screen: an IntersectionObserver in LandingPage sets data-off on each section (CSS animation-play-state paused, svg.pauseAnimations for SMIL packets), and demo timers stop via useInView. Before this, ~40 infinite animations plus a 40 ms React typewriter ran all over the page, and scroll frames took 33-50 ms on an Intel UHD 620.
+- Section reveal is one-shot (data-in set once, CSS transition), not animation-timeline: view(). The scroll-linked reveal with scale re-rasterised whole sections every scroll frame and was the biggest single cost.
+- Infinite animations animate only opacity or transform. Glows pulse by fading a pseudo-element that carries the box-shadow; the pulse bar moves with translateX.
 
 ## Tried and ruled out
 - Seven hub items plus `HubTabs`/`PageHeader` tab bars and rewritten page content (e.g. dropping the Overview donut or subscription card): rejected by the user. Restyle pages by swapping colour utilities for tokens; do not remove cards, sections or copy.
 - Tailwind arbitrary breakpoint `min-[1360px]:grid-cols-[...]` on the page grid: the class was not generated, so the layout stayed 7/5. A named CSS rule with a media query is used instead.
 - Sending only deltas from the frame and relying on `setPointerCapture` inside the iframe: Chrome stops delivering pointer events to the small frame once the pointer leaves it, so a fast drag moved about 50px and stopped.
+- Observing comets and nebulas for off-screen pausing: they move by transform, so one that slides out sideways reads as not intersecting and would freeze there. They are cheap compositor layers once the blur filter is gone, so they keep running.
+- Measuring with Playwright mouse.wheel alone: each synthetic wheel event shows a long frame even on fast pages. Compare in-page scrollBy rAF loops and a reduced-motion floor instead; the machine (OneDrive at 100% CPU) makes single runs noisy.
 
 ## Watch out
 - Landing and auth stay forced-dark (`dark cosmic` root class); the app is light by default with the dark toggle.
@@ -86,3 +91,5 @@ In the code: src/app/components/landing/WidgetPreview.tsx, src/app/components/la
 - Do not put a transform or filter on an ancestor of the header (`.lx`, `.lx-hero`). That would turn `fixed` into "fixed to that ancestor" and the bar would scroll away.
 
 In the code: src/app/pages/LandingPage.tsx (scrolled state, header className), src/app/components/landing/landing.css (.lx-header, .is-scrolled, .is-menu, .lx section[id]).
+- In-file: src/app/pages/LandingPage.tsx (off-screen and reveal observers), src/app/components/landing/landing.css (off-screen pause rules, reveal, lx-step::after, lx-planet-wrap::before), src/app/components/landing/useInView.ts.
+- A new infinite animation that changes box-shadow, filter, background-position, stroke-dashoffset or left/top repaints every frame; use an opacity or transform layer instead.

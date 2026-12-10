@@ -1,4 +1,5 @@
-import { useEffect, useReducer } from 'react';
+import { useEffect, useReducer, useRef } from 'react';
+import { useInView } from './useInView';
 
 type Mode = 'sql' | 'docs' | 'hybrid';
 
@@ -64,14 +65,19 @@ export function ChatDemo({ still }: { still: boolean }) {
     mode: 'sql', ch: still ? DONE : THINK_TICKS, wait: 0, picked: false,
   });
 
+  // The typewriter ticks every 40 ms, so it only runs while the demo is on screen.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inView = useInView(rootRef);
+
   useEffect(() => {
     if (still) {
       dispatch({ type: 'still' });
       return;
     }
+    if (!inView) return;
     const id = window.setInterval(() => dispatch({ type: 'tick' }), TICK_MS);
     return () => window.clearInterval(id);
-  }, [still]);
+  }, [still, inView]);
 
   const pick = (next: Mode) => dispatch({ type: 'pick', mode: next, still });
 
@@ -83,7 +89,7 @@ export function ChatDemo({ still }: { still: boolean }) {
   const status = thinking ? 'THINKING' : typing ? 'ANSWERING' : picked || still ? 'DONE' : 'AUTO-DEMO';
 
   return (
-    <div className="lx-chat">
+    <div ref={rootRef} className="lx-chat">
       <div className="lx-chat-bar" role="group" aria-label="Answer mode">
         {ORDER.map((m) => (
           <button key={m} type="button" className="lx-chat-tab lx-mono" aria-pressed={m === mode} onClick={() => pick(m)}>
