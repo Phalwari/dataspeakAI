@@ -17,6 +17,10 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Changed — Landing page: planet in "Everything connects", old website preview in the widget section (2026-12-11)
+- The ringed planet with its source labels and data streams moved out of the bottom of the hero, where it was cut off below the fold, into the `#connect` section. It replaces the DATASPEAK hub and its six source cards. The hero now ends at the call-to-action buttons, followed by the tickers. Screen readers get the full source list as text (`src/app/pages/LandingPage.tsx`).
+- The `#widget` section's plain mock browser is replaced by the pre-redesign sample-website preview: Atlas / Forma / Orbit brands, the installed assistant playing a sourced conversation, and a close/launcher toggle. It is ported as `src/app/components/landing/WidgetPreview.tsx`, with scoped `lx-site-*` styles in `landing.css`. Brand rotation and the conversation stop while motion is paused or reduced, and only the message list scrolls, never the page.
+
 ### Removed — secret API Keys feature and the widget position setting (2026-12-11)
 - **Removed:** the dashboard **API Keys** page (`ApiKeysPage.tsx`), its sidebar item, and the secret-key endpoints `GET/POST /api/keys`, `PUT /api/keys/{id}/revoke`, `DELETE /api/keys/{id}` with their schemas (`ApiKeyCreate`, `ApiKeyCreateResponse`, `ApiKeyResponse`). The unused `X-API-Key` dependency `get_authenticated_api_key` is gone too: no route ever used it. `/dashboard/api-keys` now redirects to the Chatbot Widget page. Widget publishable-key routes under `/api/keys/widget*` are unchanged. The `api_keys` table and `ApiKey` model stay (no data-destroying migration); platform revoke-keys still revokes any legacy rows.
 - **Removed:** the **Widget Position** control from the Chatbot Widget Appearance tab, now that the live preview is dragged anywhere. `ChatbotConfigBase.position` is optional and `PUT /api/chatbot-config` keeps the stored value when it is omitted; embed snippets can still pass `data-position`.

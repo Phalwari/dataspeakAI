@@ -3,7 +3,7 @@ title: "App redesign keeps the original sidebar and page content, theme only"
 author: Waliurehman
 date: 2026-12-10
 branch: chore/sync-main-2026-12-10
-cost: { minutes: 160, tokens: 1402203 }
+cost: { minutes: 171, tokens: 1547144 }
 id: l-a62d382f
 scope: repo
 status: active
@@ -41,6 +41,9 @@ touches:
 - The `X-API-Key` dependency was removed with it because no route ever depended on it: the "external API" it authenticated never existed. Only tests called it.
 - The `api_keys` table and `ApiKey` model are kept on purpose. Dropping them needs a data-destroying migration, and platform revoke-keys and tenant resource counts still read legacy rows.
 - The widget Position control was removed from the Appearance tab, because the live preview is now dragged anywhere. `position` stays optional on the config so stored values survive. Sites can still set `data-position` on the script tag.
+- The user asked to replace the "Everything connects" hub (DATASPEAK orb + six source cards) with the ringed planet scene, and to bring back the pre-redesign Atlas/Forma/Orbit sample-website preview in the widget section (2026-12-11).
+- The planet was moved out of the hero, not copied. Copying would show it twice, and in the hero it was half cut off below the fold at 1440x900. The hero now ends at its call-to-action buttons.
+- The old preview's "Copy embed template" button was not brought back, because the snippet with its Copy button sits right beside it. Brand pills replace it.
 
 ## Tried and ruled out
 - Seven hub items plus `HubTabs`/`PageHeader` tab bars and rewritten page content (e.g. dropping the Overview donut or subscription card): rejected by the user. Restyle pages by swapping colour utilities for tokens; do not remove cards, sections or copy.
@@ -61,3 +64,7 @@ touches:
 - Do not bring back the suspended-tenant check for API keys in AGENTS.md §4.12 unless a real `X-API-Key` route is added again. If one is, it must call `assert_tenant_active()` and `assert_query_quota_available()`.
 
 In the code: backend/routers/api_keys.py (widget routes only now), backend/dependencies.py, backend/schemas.py (ChatbotConfigBase.position optional), backend/routers/chatbot_config.py, src/app/routes.ts (api-keys redirect), src/app/components/shell/navigation.ts, src/app/pages/dashboard/ChatbotWidgetPage.tsx.
+- The orbit stage is a fixed 1240px scene placed with top/left offsets and scaled per breakpoint with transform-origin 50% 0. `.lx-orbit-wrap` heights at each breakpoint must be updated by hand when the offset or scale changes. Do not put overflow:hidden on the wrapper: it clips the MYSQL and CSV · EXCEL labels. The page root already clips sideways overflow.
+- Screenshots of sections below the hero can come out blank or offset. The `.lx-reveal` scroll-timeline animation is one cause: emulate reduced motion first. Another is a browser zoom other than 100%: take fullPage screenshots with a clip, scaling the coordinates by the page zoom.
+
+In the code: src/app/pages/LandingPage.tsx (ORBIT_STREAMS, ORBIT_TAGS, #connect), src/app/components/landing/WidgetPreview.tsx, src/app/components/landing/landing.css (.lx-orbit-wrap, .lx-site-*).

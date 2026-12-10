@@ -9,6 +9,7 @@ import { canAccessPlatformConsole, setStoredUser, type PermissionUser } from '..
 import { HyperspaceCanvas, createPointerState } from '../components/landing/HyperspaceCanvas';
 import { ChatDemo } from '../components/landing/ChatDemo';
 import { InsightKpis, InsightsCity } from '../components/landing/InsightsCity';
+import { WidgetPreview } from '../components/landing/WidgetPreview';
 import '../components/landing/landing.css';
 
 const NAV = [
@@ -32,8 +33,8 @@ const faqs = [
   ['Can I verify the AI’s answers?', 'Review the generated query, the underlying rows and document citations where available. Important decisions still deserve your review.'],
 ] as const;
 
-/** Hero data streams: [path, stroke]. All converge on the planet at (620,360). */
-const HERO_STREAMS: [string, string][] = [
+/** Planet data streams in the #connect section: [path, stroke]. All converge on the planet at (620,360). */
+const ORBIT_STREAMS: [string, string][] = [
   ['M70 130 C 380 130, 440 360, 620 360', '#3DF5FF'],
   ['M40 320 C 320 320, 440 370, 620 360', '#9D5CFF'],
   ['M130 500 C 380 500, 460 370, 620 360', '#3DF5FF'],
@@ -41,17 +42,9 @@ const HERO_STREAMS: [string, string][] = [
   ['M1200 320 C 920 320, 800 370, 620 360', '#3DF5FF'],
   ['M1110 500 C 860 500, 780 370, 620 360', '#9D5CFF'],
 ];
-const HUB_STREAMS: [string, string][] = [
-  ['M130 70 C 350 70, 390 230, 540 230', '#3DF5FF'],
-  ['M130 230 L 540 230', '#9D5CFF'],
-  ['M130 390 C 350 390, 390 230, 540 230', '#3DF5FF'],
-  ['M950 70 C 730 70, 690 230, 540 230', '#9D5CFF'],
-  ['M950 230 L 540 230', '#3DF5FF'],
-  ['M950 390 C 730 390, 690 230, 540 230', '#9D5CFF'],
-];
 const PACKET_BEGIN = ['-0.0s', '-0.4s', '-0.7s', '-1.1s', '-1.5s', '-1.9s'];
 
-const HERO_TAGS: [string, React.CSSProperties][] = [
+const ORBIT_TAGS: [string, React.CSSProperties][] = [
   ['POSTGRESQL', { left: 30, top: 108 }],
   ['MYSQL', { left: 0, top: 298 }],
   ['MONGODB', { left: 90, top: 478 }],
@@ -61,15 +54,6 @@ const HERO_TAGS: [string, React.CSSProperties][] = [
 ];
 
 const ICON = { fill: 'none', strokeWidth: 1.6, viewBox: '0 0 24 24', 'aria-hidden': true } as const;
-
-const HUB_NODES: { side: 'l' | 'r'; top: number; delay: number; title: string; note: string; stroke: string; icon: ReactNode }[] = [
-  { side: 'l', top: 44, delay: 0, title: 'PostgreSQL', note: 'Schema + ERD', stroke: '#3DF5FF', icon: <><ellipse cx="12" cy="5.5" rx="7" ry="2.5" /><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5" /></> },
-  { side: 'l', top: 204, delay: -2, title: 'MySQL · SQLite', note: 'Read-only queries', stroke: '#9D5CFF', icon: <><ellipse cx="12" cy="5.5" rx="7" ry="2.5" /><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13" /></> },
-  { side: 'l', top: 364, delay: -4, title: 'MongoDB · Firebase', note: 'Documents profiled', stroke: '#3DF5FF', icon: <path d="M12 3c3 3 4 6 4 9s-1 6-4 9c-3-3-4-6-4-9s1-6 4-9zM12 3v18" /> },
-  { side: 'r', top: 44, delay: -1, title: 'CSV · Excel', note: 'Instant analytics', stroke: '#9D5CFF', icon: <><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M4 10h16M4 15h16M10 4v16" /></> },
-  { side: 'r', top: 204, delay: -3, title: 'PDFs & documents', note: 'Text, tables and charts read', stroke: '#3DF5FF', icon: <><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5M9 13h7M9 17h5" /></> },
-  { side: 'r', top: 364, delay: -5, title: 'Shopify', note: 'Store data, connected', stroke: '#9D5CFF', icon: <path d="M5 8h14l-1.5 12h-11zM9 8a3 3 0 016 0" /> },
-];
 
 const FEATURES: { title: string; body: string; stroke: string; icon: ReactNode }[] = [
   { title: 'Plain words to SQL', body: 'Ask naturally. Get a safe, read-only query with timeouts and preview limits built in.', stroke: '#3DF5FF', icon: <><path d="M4 6h16M4 12h10M4 18h7" /><path d="M17 15l4 3-4 3" /></> },
@@ -306,38 +290,6 @@ export function LandingPage() {
             </div>
           </div>
 
-          <div className="lx-orbit-stage" aria-hidden="true">
-            <svg width="1240" height="560" viewBox="0 0 1240 560">
-              <Streams paths={HERO_STREAMS} className="lx-stream" dur="2.2s" still={stopMotion} />
-            </svg>
-            <div className="lx-planet-wrap">
-              <div className="lx-sys">
-                <div className="lx-rings" />
-                <div className="lx-ringsheen" />
-                <div className="lx-planet">
-                  <div className="lx-surface" />
-                  <div className="lx-planet-light" />
-                  <div className="lx-planet-rim" />
-                </div>
-                <div className="lx-orbit lx-oa">
-                  <div style={{ border: '1px solid rgba(61,245,255,.25)' }}>
-                    <span style={{ left: '50%', top: -11, width: 22, height: 22, background: 'radial-gradient(circle at 35% 30%, #F4F1E8, #9A968C 55%, #2A2825)' }} />
-                  </div>
-                </div>
-                <div className="lx-orbit lx-oc">
-                  <div style={{ border: '1px solid rgba(255,255,255,.08)' }}>
-                    <span style={{ right: '12%', top: '10%', width: 12, height: 12, background: 'radial-gradient(circle at 35% 30%, #DDEBFF, #6F86B8 55%, #121A30)' }} />
-                  </div>
-                </div>
-                <div className="lx-orbit lx-ob">
-                  <div style={{ border: '1px dashed rgba(157,92,255,.35)' }}>
-                    <span style={{ left: -8, top: '50%', width: 16, height: 16, background: 'radial-gradient(circle at 35% 30%, #FFE3C4, #C9734A 55%, #3A1A10)' }} />
-                  </div>
-                </div>
-              </div>
-            </div>
-            {HERO_TAGS.map(([label, pos]) => <span key={label} className="lx-source-tag lx-mono" style={pos}>{label}</span>)}
-          </div>
         </section>
 
         <div className="lx-tickers lx-mono" aria-hidden="true">
@@ -351,23 +303,40 @@ export function LandingPage() {
             <h2 className="lx-h2 lx-h2-xl">Everything connects.<br /><span className="lx-shim">Then everything clicks.</span></h2>
             <p className="lx-lead" style={{ maxWidth: 620 }}>From your first spreadsheet to your business database. Bring the knowledge — DataSpeakAI pulls it into one gravitational field and helps you find the answers.</p>
           </div>
-          <div className="lx-hub">
-            <svg aria-hidden="true" width="100%" height="460" viewBox="0 0 1080 460" preserveAspectRatio="none">
-              <Streams paths={HUB_STREAMS} className="lx-flow" dur="2.6s" still={stopMotion} />
-            </svg>
-            <div className="lx-core" aria-hidden="true">
-              <span className="lx-core-ring" />
-              <span className="lx-core-ring lx-core-ring-2" />
-              <span className="lx-ping" />
-              <span className="lx-ping" style={{ animationDelay: '-1.4s' }} />
-              <div className="lx-core-orb"><span className="lx-mono">DATASPEAK</span></div>
-            </div>
-            {HUB_NODES.map((n) => (
-              <div key={n.title} className={`lx-node lx-node-${n.side} lx-float`} style={{ top: n.top, animationDelay: `${n.delay}s` }}>
-                <svg width="22" height="22" stroke={n.stroke} {...ICON}>{n.icon}</svg>
-                <span><b>{n.title}</b><small>{n.note}</small></span>
+          <p className="sr-only">Connects to PostgreSQL, MySQL, SQLite, MongoDB, Firebase, CSV and Excel files, PDFs and documents, and Shopify.</p>
+          <div className="lx-orbit-wrap">
+            <div className="lx-orbit-stage" aria-hidden="true">
+              <svg width="1240" height="560" viewBox="0 0 1240 560">
+                <Streams paths={ORBIT_STREAMS} className="lx-stream" dur="2.2s" still={stopMotion} />
+              </svg>
+              <div className="lx-planet-wrap">
+                <div className="lx-sys">
+                  <div className="lx-rings" />
+                  <div className="lx-ringsheen" />
+                  <div className="lx-planet">
+                    <div className="lx-surface" />
+                    <div className="lx-planet-light" />
+                    <div className="lx-planet-rim" />
+                  </div>
+                  <div className="lx-orbit lx-oa">
+                    <div style={{ border: '1px solid rgba(61,245,255,.25)' }}>
+                      <span style={{ left: '50%', top: -11, width: 22, height: 22, background: 'radial-gradient(circle at 35% 30%, #F4F1E8, #9A968C 55%, #2A2825)' }} />
+                    </div>
+                  </div>
+                  <div className="lx-orbit lx-oc">
+                    <div style={{ border: '1px solid rgba(255,255,255,.08)' }}>
+                      <span style={{ right: '12%', top: '10%', width: 12, height: 12, background: 'radial-gradient(circle at 35% 30%, #DDEBFF, #6F86B8 55%, #121A30)' }} />
+                    </div>
+                  </div>
+                  <div className="lx-orbit lx-ob">
+                    <div style={{ border: '1px dashed rgba(157,92,255,.35)' }}>
+                      <span style={{ left: -8, top: '50%', width: 16, height: 16, background: 'radial-gradient(circle at 35% 30%, #FFE3C4, #C9734A 55%, #3A1A10)' }} />
+                    </div>
+                  </div>
+                </div>
               </div>
-            ))}
+              {ORBIT_TAGS.map(([label, pos]) => <span key={label} className="lx-source-tag lx-mono" style={pos}>{label}</span>)}
+            </div>
           </div>
         </section>
 
@@ -409,23 +378,7 @@ export function LandingPage() {
         </section>
 
         <section id="widget" className="lx-section lx-split lx-widget lx-reveal">
-          <div className="lx-widget-stage" aria-hidden="true">
-            <div className="lx-browser">
-              <div className="lx-browser-bar"><span /><span /><span /><span className="lx-mono">your-website.com</span></div>
-              <div className="lx-browser-body"><span /><span style={{ width: '85%' }} /><span style={{ width: '75%' }} /></div>
-            </div>
-            <div className="lx-widget-card lx-float">
-              <div className="lx-widget-head">Ask our help center</div>
-              <div className="lx-widget-body">
-                <span className="lx-wq">Can I return an item after 30 days?</span>
-                <div className="lx-wslot">
-                  <div className="lx-dots lx-wd"><span /><span /><span /></div>
-                  <span className="lx-wa">Returns are accepted within 30 days of delivery. <em>Source: Returns policy</em></span>
-                </div>
-                <span className="lx-powered lx-mono">POWERED BY DATASPEAKAI</span>
-              </div>
-            </div>
-          </div>
+          <WidgetPreview still={stopMotion} />
           <div className="lx-stack" style={{ flex: '1 1 420px' }}>
             <span className="lx-eyebrow">// BUILT BY YOU. POWERED BY YOUR KNOWLEDGE.</span>
             <h2 className="lx-h2">Your website.<br /><span className="lx-shim">Now with answers.</span></h2>
