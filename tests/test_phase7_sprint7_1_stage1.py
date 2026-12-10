@@ -366,7 +366,7 @@ def test_system_llm_metrics_endpoint_security_and_data():
         status_code=200
     )
 
-    from dependencies import get_current_admin_user, get_current_user
+    from dependencies import get_current_user, require_platform_staff
 
     client = TestClient(app)
 
@@ -383,9 +383,16 @@ def test_system_llm_metrics_endpoint_security_and_data():
     finally:
         app.dependency_overrides.pop(get_current_user, None)
 
-    # 3. Admin authenticated user must receive 200 OK with metrics
-    admin_user = models.User(id=1, email="admin@test.com", role="Admin", tenant_id=1)
-    app.dependency_overrides[get_current_admin_user] = lambda: admin_user
+    # 3. Platform staff authenticated user must receive 200 OK with metrics
+    admin_user = models.User(
+        id=1,
+        email="admin@test.com",
+        role="Platform Superadmin",
+        platform_role="superadmin",
+        is_platform_admin=True,
+        tenant_id=None,
+    )
+    app.dependency_overrides[require_platform_staff] = lambda: admin_user
     try:
         res_admin = client.get("/api/system/llm-metrics")
         assert res_admin.status_code == 200
@@ -397,4 +404,4 @@ def test_system_llm_metrics_endpoint_security_and_data():
         assert "keys" in data
         assert "requests_by_provider" in data
     finally:
-        app.dependency_overrides.pop(get_current_admin_user, None)
+        app.dependency_overrides.pop(require_platform_staff, None)
