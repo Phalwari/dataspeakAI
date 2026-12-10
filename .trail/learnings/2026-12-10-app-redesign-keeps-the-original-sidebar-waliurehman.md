@@ -3,7 +3,7 @@ title: "App redesign keeps the original sidebar and page content, theme only"
 author: Waliurehman
 date: 2026-12-10
 branch: chore/sync-main-2026-12-10
-cost: { minutes: 133, tokens: 1193214 }
+cost: { minutes: 139, tokens: 1255155 }
 id: l-a62d382f
 scope: repo
 status: active
@@ -35,10 +35,13 @@ touches:
 - The user asked for the preview column to go: the real widget now floats in the page's bottom-right corner and closes on a click elsewhere, a page scroll or Esc. It stays a sandboxed srcdoc iframe (no allow-same-origin) that is launcher-sized while closed and grows while open, rather than loading widget.js into the dashboard page, so the widget never shares the logged-in dashboard's origin or storage.
 - The dashboard and the frame only exchange postMessage: the srcdoc bridge reports open/closed; the dashboard sends a close request. Messages are accepted only when event.source is the frame's contentWindow.
 - In the code: `FloatingWidgetPreview` and `PREVIEW_BRIDGE_SCRIPT` in `src/app/pages/dashboard/FloatingWidgetPreview.tsx`; the preview script tag sets `data-position="bottom-right"`.
+- The user wanted to drag the preview launcher and the open chat (by its header) anywhere, with the chat opening into free space. The dashboard owns all geometry (`layoutFor`, `placementFor` in `src/app/pages/dashboard/FloatingWidgetPreview.tsx`) and sends the frame a `layout` message; the srcdoc bridge writes it into the widget's shadow root as a style, so widget.js itself is unchanged.
+- Drag positions are absolute screen coordinates (`screenX/screenY`). The frame reports them while the pointer is over it; once a drag starts the dashboard also lays a full-page overlay and tracks the pointer itself. Both give the same answer, so nothing is double counted.
 
 ## Tried and ruled out
 - Seven hub items plus `HubTabs`/`PageHeader` tab bars and rewritten page content (e.g. dropping the Overview donut or subscription card): rejected by the user. Restyle pages by swapping colour utilities for tokens; do not remove cards, sections or copy.
 - Tailwind arbitrary breakpoint `min-[1360px]:grid-cols-[...]` on the page grid: the class was not generated, so the layout stayed 7/5. A named CSS rule with a media query is used instead.
+- Sending only deltas from the frame and relying on `setPointerCapture` inside the iframe: Chrome stops delivering pointer events to the small frame once the pointer leaves it, so a fast drag moved about 50px and stopped.
 
 ## Watch out
 - Landing and auth stay forced-dark (`dark cosmic` root class); the app is light by default with the dark toggle.
@@ -49,3 +52,4 @@ touches:
 - The open frame must be wider than 480px or the widget switches to its full-screen phone layout; on phones the frame takes the whole viewport on purpose.
 - Set `color-scheme: normal` on the iframe: in dark mode a mismatched color scheme makes the browser paint an opaque backdrop behind the transparent frame.
 - The frame shrinks only after the panel's close animation (about 280ms), or the closing panel is clipped.
+- The frame padding (`PAD`) must contain the panel and launcher shadows; the preview overrides the panel shadow to a tighter one, or a faint clipped rectangle shows around the open chat.
