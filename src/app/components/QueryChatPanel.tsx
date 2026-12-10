@@ -162,21 +162,21 @@ export function QueryChatPanel({
   const selectedDb = databases.find((d) => String(d.id) === selectedDbId);
 
   return (
-    <div className="flex flex-col h-full bg-white rounded-lg overflow-hidden border shadow-sm">
+    <div className="flex flex-col h-full bg-card text-card-foreground rounded-[14px] overflow-hidden border border-border">
       {/* Header */}
-      <div className="p-4 border-b bg-gradient-to-r from-blue-50 to-indigo-50 flex items-center justify-between">
+      <div className="p-4 pr-12 border-b border-border bg-[radial-gradient(600px_160px_at_0%_0%,color-mix(in_srgb,var(--primary)_10%,transparent),transparent_70%)] flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="p-2 bg-blue-600 text-white rounded-lg shadow-sm">
+          <div className="p-2 bg-primary text-primary-foreground rounded-[10px]">
             <Sparkles className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
+            <h2 className="text-lg font-semibold text-foreground flex flex-wrap items-center gap-2">
               Conversational NL-to-SQL Engine
-              <span className="text-xs bg-blue-100 text-blue-800 px-2 py-0.5 rounded-full font-medium border border-blue-200">
+              <span className="font-mono text-[10px] uppercase tracking-[0.08em] bg-primary/10 text-primary px-2 py-0.5 rounded-full border border-primary/30">
                 Gemini 2.5 Flash
               </span>
             </h2>
-            <p className="text-xs text-gray-500">
+            <p className="text-xs text-muted-foreground">
               Query your relational databases using plain English with read-only security guardrails
             </p>
           </div>
@@ -185,9 +185,9 @@ export function QueryChatPanel({
         {/* Database Selector */}
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2">
-            <Database className="w-4 h-4 text-gray-500" />
+            <Database className="w-4 h-4 text-muted-foreground" />
             <Select value={selectedDbId} onValueChange={setSelectedDbId}>
-              <SelectTrigger className="w-[200px] h-9 bg-white">
+              <SelectTrigger className="w-[220px] h-9">
                 <SelectValue placeholder="Select Database" />
               </SelectTrigger>
               <SelectContent>
@@ -209,23 +209,23 @@ export function QueryChatPanel({
       </div>
 
       {/* Main Messages Scroll Area */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-6 bg-gray-50/50">
+      <div className="flex-1 overflow-y-auto p-4 space-y-6 bg-background/40">
         {messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
-            <div className="p-4 bg-blue-100 text-blue-600 rounded-full mb-4">
+            <div className="p-4 bg-primary/10 text-primary ring-1 ring-primary/25 rounded-full mb-4">
               <Sparkles className="w-8 h-8" />
             </div>
-            <h3 className="text-base font-semibold text-gray-800 mb-1">
+            <h3 className="text-base font-semibold text-foreground mb-1">
               Ask any question about your data
             </h3>
-            <p className="text-sm text-gray-500 max-w-md mb-6">
+            <p className="text-sm text-muted-foreground max-w-md mb-6">
               Our AI engine automatically introspects schema details, writes safe parameterized SQL,
               and executes it with 100-row capping.
             </p>
 
             {/* Suggested Prompts */}
             <div className="w-full max-w-lg space-y-2">
-              <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider text-left mb-2">
+              <p className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.1em] text-left mb-2">
                 Suggested Sample Questions
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -233,10 +233,10 @@ export function QueryChatPanel({
                   <button
                     key={idx}
                     onClick={() => handleSendQuery(q)}
-                    className="p-3 text-xs text-left bg-white hover:bg-blue-50 hover:border-blue-300 border rounded-lg shadow-sm transition-all text-gray-700 font-medium flex items-center justify-between group"
+                    className="p-3 text-xs text-left bg-card hover:bg-primary/5 border border-border hover:border-primary/60 rounded-[10px] transition-colors text-foreground font-medium flex items-center justify-between group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <span>{q}</span>
-                    <Sparkles className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 text-blue-600 transition-opacity ml-2 shrink-0" />
+                    <Sparkles className="w-3.5 h-3.5 opacity-0 group-hover:opacity-100 text-primary transition-opacity ml-2 shrink-0" />
                   </button>
                 ))}
               </div>
@@ -247,60 +247,60 @@ export function QueryChatPanel({
             <div key={msg.id} className="space-y-3">
               {/* User Question Bubble */}
               <div className="flex justify-end">
-                <div className="bg-blue-600 text-white px-4 py-2.5 rounded-2xl rounded-tr-none text-sm max-w-[80%] shadow-sm font-medium">
+                <div className="bg-primary text-primary-foreground px-4 py-2.5 rounded-2xl rounded-tr-none text-sm max-w-[80%] font-medium">
                   {msg.query}
                 </div>
               </div>
 
               {/* AI Response Card */}
               <div className="flex justify-start">
-                <div className="w-full max-w-[95%] bg-white border rounded-xl shadow-sm overflow-hidden">
+                <div className="w-full max-w-[95%] bg-card border border-border rounded-[14px] overflow-hidden">
                   {msg.status === "pending" ? (
-                    <div className="p-6 flex items-center gap-3 text-blue-600">
+                    <div className="p-6 flex items-center gap-3 text-primary">
                       <Loader2 className="w-5 h-5 animate-spin" />
                       <span className="text-sm font-medium">
                         Introspecting schema & generating SQL with Gemini 2.5 Flash...
                       </span>
                     </div>
                   ) : msg.status === "error" ? (
-                    <div className="p-4 bg-red-50 border-l-4 border-red-500 text-red-800 space-y-2">
+                    <div className="p-4 bg-destructive/10 border-l-4 border-destructive text-foreground space-y-2">
                       <div className="flex items-center gap-2 font-semibold text-sm">
-                        <AlertCircle className="w-4 h-4 text-red-600" />
+                        <AlertCircle className="w-4 h-4 text-destructive" />
                         Query Failed / Security Exception
                       </div>
-                      <p className="text-xs">{msg.error_detail}</p>
+                      <p className="text-xs text-muted-foreground">{msg.error_detail}</p>
                       {msg.generated_sql && (
-                        <div className="mt-2 bg-red-100/80 p-2.5 rounded text-xs font-mono overflow-x-auto">
+                        <div className="mt-2 bg-background/60 border border-border p-2.5 rounded-lg text-xs font-mono overflow-x-auto">
                           {msg.generated_sql}
                         </div>
                       )}
                     </div>
                   ) : (
-                    <div className="divide-y">
+                    <div className="divide-y divide-border">
                       {/* Explanation Header */}
                       {msg.explanation && (
-                        <div className="p-4 bg-blue-50/50 text-sm text-gray-800 font-medium flex items-start gap-2.5">
-                          <Sparkles className="w-4 h-4 text-blue-600 mt-0.5 shrink-0" />
+                        <div className="p-4 bg-primary/5 text-sm text-foreground font-medium flex items-start gap-2.5">
+                          <Sparkles className="w-4 h-4 text-primary mt-0.5 shrink-0" />
                           <span>{msg.explanation}</span>
                         </div>
                       )}
 
                       {/* SQL Code Block */}
                       {msg.generated_sql && (
-                        <div className="p-4 bg-slate-900 text-slate-100 text-xs font-mono relative group">
-                          <div className="flex items-center justify-between mb-2 text-slate-400 font-sans text-[11px] border-b border-slate-800 pb-1.5">
+                        <div className="p-4 bg-[#070A1A] text-[#EEF1FF] text-xs font-mono relative group">
+                          <div className="flex items-center justify-between mb-2 text-[#A3AAC8] font-sans text-[11px] border-b border-[#1C2245] pb-1.5">
                             <span className="flex items-center gap-1.5 font-medium">
-                              <Code className="w-3.5 h-3.5 text-blue-400" />
+                              <Code className="w-3.5 h-3.5 text-[#3DF5FF]" />
                               Generated SQL ({selectedDb?.db_type || "SQL"})
                             </span>
                             <button
                               onClick={() => copyToClipboard(msg.generated_sql!, msg.id)}
-                              className="flex items-center gap-1 px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors"
+                              className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#10142B] hover:bg-[#1C2245] text-[#A3AAC8] transition-colors"
                             >
                               {copiedSqlId === msg.id ? (
                                 <>
-                                  <Check className="w-3 h-3 text-green-400" />
-                                  <span className="text-[10px] text-green-400">Copied</span>
+                                  <Check className="w-3 h-3 text-[#4BE3A0]" />
+                                  <span className="text-[10px] text-[#4BE3A0]">Copied</span>
                                 </>
                               ) : (
                                 <>
@@ -310,7 +310,7 @@ export function QueryChatPanel({
                               )}
                             </button>
                           </div>
-                          <pre className="overflow-x-auto leading-relaxed text-blue-300">
+                          <pre className="overflow-x-auto leading-relaxed text-[#3DF5FF]">
                             {msg.generated_sql}
                           </pre>
                         </div>
@@ -318,28 +318,28 @@ export function QueryChatPanel({
 
                       {/* Query Execution Metadata & Results */}
                       <div className="p-4 space-y-3">
-                        <div className="flex items-center justify-between text-xs text-gray-500">
+                        <div className="flex items-center justify-between text-xs text-muted-foreground">
                           <div className="flex items-center gap-3">
-                            <span className="flex items-center gap-1 bg-gray-100 px-2 py-1 rounded text-gray-700 font-medium">
-                              <Table className="w-3.5 h-3.5 text-blue-600" />
+                            <span className="flex items-center gap-1 bg-muted px-2 py-1 rounded-md text-foreground font-medium tabular-nums">
+                              <Table className="w-3.5 h-3.5 text-primary" />
                               {msg.row_count} {msg.row_count === 1 ? "Row" : "Rows"}
                             </span>
-                            <span className="flex items-center gap-1 bg-gray-100 px-2 py-1 rounded text-gray-700 font-medium">
-                              <Clock className="w-3.5 h-3.5 text-emerald-600" />
+                            <span className="flex items-center gap-1 bg-muted px-2 py-1 rounded-md text-foreground font-medium tabular-nums">
+                              <Clock className="w-3.5 h-3.5 text-success" />
                               {msg.execution_time_ms} ms
                             </span>
                           </div>
-                          <span className="text-[11px] text-gray-400">Capped at LIMIT 100</span>
+                          <span className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">Capped at LIMIT 100</span>
                         </div>
 
                         {/* Tabular Data Grid */}
                         {msg.rows && msg.rows.length > 0 ? (
-                          <div className="border rounded-lg overflow-x-auto max-h-[300px]">
+                          <div className="border border-border rounded-[10px] overflow-auto max-h-[300px]">
                             <table className="w-full text-xs text-left border-collapse">
-                              <thead className="bg-gray-100 sticky top-0 z-10 font-semibold text-gray-700 border-b">
+                              <thead className="bg-muted sticky top-0 z-10 font-mono text-[11px] uppercase tracking-[0.06em] font-normal text-muted-foreground border-b border-border">
                                 <tr>
                                   {msg.columns?.map((col) => (
-                                    <th key={col} className="px-3 py-2 border-r last:border-r-0 whitespace-nowrap">
+                                    <th key={col} className="px-3 py-2 border-r border-border last:border-r-0 whitespace-nowrap">
                                       {col}
                                     </th>
                                   ))}
@@ -347,14 +347,14 @@ export function QueryChatPanel({
                               </thead>
                               <tbody>
                                 {msg.rows.map((row, rIdx) => (
-                                  <tr key={rIdx} className="border-b hover:bg-blue-50/30 transition-colors">
+                                  <tr key={rIdx} className="border-b border-border last:border-b-0 hover:bg-muted/50 transition-colors">
                                     {msg.columns?.map((col, cIdx) => (
                                       <td
                                         key={cIdx}
-                                        className="px-3 py-2 border-r last:border-r-0 text-gray-600 max-w-[200px] truncate"
+                                        className="px-3 py-2 border-r border-border last:border-r-0 text-foreground/85 max-w-[200px] truncate"
                                       >
                                         {row[col] === null ? (
-                                          <span className="text-gray-400 italic">null</span>
+                                          <span className="text-muted-foreground italic">null</span>
                                         ) : (
                                           String(row[col])
                                         )}
@@ -366,7 +366,7 @@ export function QueryChatPanel({
                             </table>
                           </div>
                         ) : (
-                          <div className="p-4 border rounded-lg text-center text-xs text-gray-500 bg-gray-50">
+                          <div className="p-4 border border-border rounded-[10px] text-center text-xs text-muted-foreground bg-muted/40">
                             Query executed successfully but returned 0 rows.
                           </div>
                         )}
@@ -381,7 +381,7 @@ export function QueryChatPanel({
       </div>
 
       {/* Input Bar */}
-      <div className="p-3 border-t bg-white flex items-center gap-2">
+      <div className="p-3 border-t border-border bg-card flex items-center gap-2">
         <Input
           placeholder={
             selectedDb
@@ -403,7 +403,7 @@ export function QueryChatPanel({
         <Button
           onClick={() => handleSendQuery()}
           disabled={isQuerying || !inputQuery.trim() || !selectedDbId}
-          className="h-10 px-4 bg-blue-600 hover:bg-blue-700 text-white gap-2"
+          className="h-10 px-4 gap-2"
         >
           {isQuerying ? (
             <Loader2 className="w-4 h-4 animate-spin" />

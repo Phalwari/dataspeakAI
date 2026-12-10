@@ -17,6 +17,18 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Changed — NL-to-SQL query assistant on the app theme (2026-12-11)
+- The Databases page **AI Query Assistant** modal (`QueryChatPanel.tsx`) now uses the Calm Cosmic tokens instead of hardcoded white, blue and gray. Changes:
+  - card surface with a faint primary glow in the header, and a primary icon;
+  - mono model chip;
+  - token suggestion cards with a primary hover;
+  - primary question bubbles;
+  - destructive-token error panel;
+  - muted metadata chips and table header (mono uppercase);
+  - the theme's input and primary Query button.
+
+  The generated-SQL block stays a dark code panel in both themes, now in the cosmic palette. Light and dark both follow the theme toggle. Behaviour is unchanged.
+
 ### Changed — CSV Analytics follows the app theme; no header divider lines (2026-12-11)
 - **CSV Analytics:** the page background is now the plain app background, with no indigo or teal haze. The hero (on the landing view and the dataset dashboard) is now a themed card, replacing the purple-to-teal gradient: the card surface with a faint cyan and violet glow, token text, a primary (cyan) "Upload dataset" / "Download" button, muted chips and tiles, and primary-tinted icons. It works in light and dark. The hero stat boxes are wider so "Rows analysed" and the date no longer truncate (`theme.css` `.csv-canvas`/`.csv-hero`/`.csv-glass*`/`.csv-solid-btn`/`.csv-tile*`, `CsvAnalyticsPage.tsx`, `ECommerceTemplate.tsx`).
 - **App shell:** the two horizontal divider lines are removed: the one under the sidebar brand and the one under the top header. They did not line up (`DashboardLayout.tsx`).
