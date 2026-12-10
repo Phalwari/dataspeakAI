@@ -2,7 +2,7 @@ import { Outlet, NavLink, Link, useNavigate, useLocation } from "react-router";
 import { useState, useEffect, useMemo } from "react";
 import { useTheme } from "next-themes";
 import { API_BASE_URL } from "../config/api";
-import { PermissionUser, getStoredUser, setStoredUser } from "../utils/permissions";
+import { PermissionUser, canAccessPlatformConsole, getStoredUser, setStoredUser } from "../utils/permissions";
 import {
   LayoutDashboard,
   Database,
@@ -25,7 +25,6 @@ import {
   MessageSquareCode,
   Sparkles,
   FileSpreadsheet,
-  ShieldAlert,
   GitMerge,
   KeyRound,
   CreditCard,
@@ -140,7 +139,6 @@ export function DashboardLayout() {
   const [userName, setUserName] = useState("Loading...");
   const [userRole, setUserRole] = useState("Member");
   const [userAvatar, setUserAvatar] = useState("");
-  const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
   const [currentUser, setCurrentUser] = useState<PermissionUser | null>(() => getStoredUser());
   const [organizationName, setOrganizationName] = useState("Loading...");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -235,10 +233,15 @@ export function DashboardLayout() {
         const userData = await userRes.json();
         setCurrentUser(userData);
         setStoredUser(userData);
+
+        if (canAccessPlatformConsole(userData) && !userData.tenant_id) {
+          navigate("/platform", { replace: true });
+          return;
+        }
+
         setUserName(userData.full_name || userData.email);
         setUserRole(userData.role || "Member");
         setUserAvatar(userData.avatar_url || "");
-        setIsPlatformAdmin(Boolean(userData.is_platform_admin));
 
         const tenantRes = await fetch(`${API_BASE_URL}/api/tenant/current`, {
           headers: { Authorization: `Bearer ${token}` },
@@ -356,50 +359,6 @@ export function DashboardLayout() {
           </div>
         ))}
 
-        {/* Conditional Platform Admin Navigation */}
-        {isPlatformAdmin && (
-          <div className="pt-2 mt-2 border-t border-sidebar-border">
-            {!collapsed && (
-              <div className="px-2.5 mb-1 text-xs font-semibold tracking-wider text-primary uppercase">
-                Platform Operations
-              </div>
-            )}
-            <NavLink
-              to="/admin"
-              title={collapsed ? "Platform Admin" : undefined}
-              aria-label={collapsed ? "Platform Admin" : undefined}
-              className={({ isActive }) =>
-                `group flex items-center rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                  collapsed
-                    ? "justify-center h-10 w-10 mx-auto"
-                    : "justify-between px-3 py-2 w-full"
-                } ${
-                  isActive
-                    ? "bg-primary text-primary-foreground shadow-xs font-semibold"
-                    : "text-primary hover:bg-accent"
-                }`
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  <div className="flex items-center gap-2.5">
-                    <ShieldAlert
-                      className={`w-4 h-4 shrink-0 ${
-                        isActive ? "text-primary-foreground" : "text-primary"
-                      }`}
-                    />
-                    {!collapsed && <span>Platform Admin</span>}
-                  </div>
-                  {!collapsed && (
-                    <Badge variant="secondary" className="text-xs px-1.5 py-0 font-semibold">
-                      Root
-                    </Badge>
-                  )}
-                </>
-              )}
-            </NavLink>
-          </div>
-        )}
       </nav>
 
       {/* Bottom Profile Footer */}
@@ -547,13 +506,6 @@ export function DashboardLayout() {
                 {formatRoleName(userRole)}
               </Badge>
 
-              {isPlatformAdmin && (
-                <Badge className="bg-accent text-accent-foreground border border-border text-xs font-semibold gap-1 hidden lg:inline-flex">
-                  <ShieldAlert className="w-3.5 h-3.5" />
-                  Platform Admin
-                </Badge>
-              )}
-
               <Button
                 type="button"
                 variant="ghost"
@@ -615,18 +567,6 @@ export function DashboardLayout() {
                   >
                     Team
                   </DropdownMenuItem>
-                  {isPlatformAdmin && (
-                    <>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        onClick={() => navigate("/admin")}
-                        className="cursor-pointer text-primary font-semibold"
-                      >
-                        <ShieldAlert className="w-4 h-4 mr-2 text-primary" />
-                        Platform Admin Control
-                      </DropdownMenuItem>
-                    </>
-                  )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onClick={handleLogout} className="text-destructive cursor-pointer">
                     Log out

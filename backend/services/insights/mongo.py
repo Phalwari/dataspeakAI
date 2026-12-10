@@ -12,12 +12,15 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable
 
+from services.insights.roles import _CODE_TOKENS, date_preference, normalize_name
+
 
 logger = logging.getLogger(__name__)
 DEFAULT_MAX_COLLECTIONS = 100
 DEFAULT_SAMPLE_SIZE = 1_000
 DEFAULT_MAX_DEPTH = 5
-MONGO_PROFILE_VERSION = "1"
+MONGO_PROFILE_VERSION = "2"
+MAX_MONGO_CHARTS = 8
 MAX_ARRAY_UNWIND_DEPTH = 1
 _PII_PATH = re.compile(
     r"(^|\.)(email|e_mail|phone|mobile|ssn|password|passwd|token|secret|"
@@ -28,9 +31,20 @@ _ID_PATH = re.compile(r"(^|\.)(_?id|key|uuid|guid|ref)(\[\])?$", re.IGNORECASE)
 _STATUS_VALUES = {
     "paid", "unpaid", "pending", "processing", "shipped", "delivered", "completed",
     "complete", "cancelled", "canceled", "returned", "refunded", "failed", "open", "closed",
+    "settled", "fulfilled", "approved", "rejected", "draft", "won", "lost", "closed_won",
+    "closed_lost", "succeeded", "success", "expired", "confirmed", "scheduled", "in_progress",
 }
-_REVENUE_TERMS = {"amount", "revenue", "sales", "sale", "subtotal", "gross", "net"}
-_NON_REVENUE_TERMS = {"salary", "payroll", "cost", "fee", "balance", "expense", "debt"}
+_REVENUE_TERMS = {
+    "amount", "revenue", "sales", "sale", "subtotal", "gross", "net", "total", "grand",
+    "income", "payment", "paid", "charge", "billed",
+}
+_NON_REVENUE_TERMS = {
+    "salary", "payroll", "cost", "costs", "fee", "fees", "balance", "expense", "expenses", "debt",
+    "discount", "tax", "taxes", "refund", "refunds", "freight", "shipping", "budget", "target",
+    "quota", "limit", "credit", "commission", "deposit", "profit", "margin",
+}
+_KEY_TOKENS = {"id", "key", "uuid", "guid", "ref", "oid"}
+_COUNT_LAST_TOKENS = {"orders", "count", "items", "units", "qty", "quantity", "visits", "users", "customers"}
 _NON_ADDITIVE_TERMS = {"rate", "ratio", "percent", "percentage", "pct", "quantity", "qty", "unit_price"}
 
 
@@ -80,6 +94,8 @@ class MongoMetricSpec:
     status_values: tuple[str, ...] = ()
     semantic: str = "neutral"
     aggregation_kind: str = "sum"
+    tier: str = "detail"
+    label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -146,6 +162,22 @@ def _fingerprint(value: Any) -> str:
     return hashlib.sha256(encoded.encode("utf-8", errors="replace")).hexdigest()
 
 
+def _normalized_path(path: str) -> str:
+    """`customer.firstName` -> `customer.first_name` so name rules see camelCase words."""
+    return ".".join(normalize_name(segment.replace("[]", "")) for segment in path.split("."))
+
+
+def _leaf_tokens(path: str) -> list[str]:
+    leaf = path.rsplit(".", 1)[-1].replace("[]", "")
+    return [token for token in normalize_name(leaf).split("_") if token]
+
+
+def _key_or_code(path: str) -> bool:
+    """`customer_id`, `customerId`, `zip_code`, `year` identify things; they are never summed."""
+    tokens = set(_leaf_tokens(path))
+    return bool(_ID_PATH.search(path) or tokens & _KEY_TOKENS or tokens & _CODE_TOKENS)
+
+
 def _numeric(value: Any) -> bool:
     if value is None or isinstance(value, bool):
         return False
@@ -177,16 +209,18 @@ def _field_profile(path: str, values: list[Any]) -> MongoFieldProfile:
     types = {_bson_type(value) for value in non_null}
     numeric_ratio = sum(_numeric(value) for value in non_null) / len(non_null) if non_null else 0.0
     date_ratio = sum(_date(value) for value in non_null) / len(non_null) if non_null else 0.0
-    pii = bool(_PII_PATH.search(path)) or any(
-        isinstance(value, str)
-        and (
-            bool(re.search(r"(?i)\b[^\s@]+@[^\s@]+\.[^\s@]+\b", value))
-            or (
-                not _date(value)
-                and bool(re.fullmatch(r"\+?[-0-9() .]{7,20}", value.strip()))
-            )
-        )
-        for value in non_null
+    text_values = [value for value in non_null if isinstance(value, str) and value.strip()]
+    phone_like = sum(
+        1 for value in text_values
+        if not _date(value)
+        and bool(re.fullmatch(r"\+?[-0-9() .]{7,20}", value.strip()))
+        and sum(character.isdigit() for character in value) >= 7
+    )
+    pii = (
+        bool(_PII_PATH.search(_normalized_path(path)))
+        or any(bool(re.search(r"(?i)\b[^\s@]+@[^\s@]+\.[^\s@]+\b", value)) for value in text_values)
+        # One phone-shaped value is not evidence; most sampled values must look like phones.
+        or (bool(text_values) and phone_like / len(text_values) >= 0.8)
     )
     lifecycle_matches = sum(
         isinstance(value, str) and value.strip().casefold() in _STATUS_VALUES
@@ -262,9 +296,46 @@ def discover_mongo_catalog(
     return MongoCatalog(database_name, tuple(result), version, truncated, tuple(dict.fromkeys(warnings)))
 
 
+_DELIVERED_STATUS_VALUES = (
+    "complete", "completed", "delivered", "shipped", "success", "succeeded", "closed",
+    "settled", "fulfilled", "closed_won", "won",
+)
+
+
+def _humanize(path: str) -> str:
+    words = normalize_name(path.rsplit(".", 1)[-1].replace("[]", "")).replace("_", " ")
+    return words[:1].upper() + words[1:] if words else path
+
+
+def _best_date(fields: list[MongoFieldProfile]) -> MongoFieldProfile | None:
+    """Business event dates (createdAt, orderDate) beat audit timestamps (updatedAt)."""
+    if not fields:
+        return None
+    order = {field.path: index for index, field in enumerate(fields)}
+    return sorted(fields, key=lambda field: (
+        -date_preference(field.path.rsplit(".", 1)[-1].replace("[]", "")),
+        "[]" in field.path, order[field.path],
+    ))[0]
+
+
+def _revenue_bonus(path: str) -> float:
+    tokens = set(_leaf_tokens(path))
+    bonus = 0.0
+    if tokens & {"revenue", "sales", "sale"}:
+        bonus += 2
+    if tokens & {"total", "grand"}:
+        bonus += 2
+    if tokens & {"amount", "subtotal", "payment", "paid", "charge"}:
+        bonus += 1
+    return bonus
+
+
 def build_mongo_plan(catalog: MongoCatalog) -> MongoPlan:
     metrics: list[MongoMetricSpec] = []
+    charts: list[MongoMetricSpec] = []
     warnings = list(catalog.warnings)
+    revenue_pick: tuple[float, MongoCollectionCatalog, MongoFieldProfile, MongoFieldProfile | None, list[MongoFieldProfile]] | None = None
+    per_collection: list[tuple[MongoCollectionCatalog, list[MongoFieldProfile], MongoFieldProfile | None, list[MongoFieldProfile]]] = []
     for collection in catalog.collections:
         if any(
             not field.pii and field.numeric_parse_rate >= 0.80 and field.heterogeneous
@@ -273,112 +344,179 @@ def build_mongo_plan(catalog: MongoCatalog) -> MongoPlan:
             warnings.append("A mixed-type Mongo field was omitted from numeric metrics")
         numeric_fields = [
             field for field in collection.fields.values()
-            if not field.pii and not _ID_PATH.search(field.path)
+            if not field.pii and not _key_or_code(field.path)
             and field.numeric_parse_rate >= 0.80 and not field.heterogeneous
+            and "date" not in field.bson_types and "datetime" not in field.bson_types
             and not (
                 field.sample_count >= 5 and field.distinct_count / max(1, field.sample_count) >= 0.98
+                and set(field.bson_types) <= {"number"} and not set(_leaf_tokens(field.path)) & _REVENUE_TERMS
             )
         ]
         date_fields = [
             field for field in collection.fields.values()
             if not field.pii and field.date_parse_rate >= 0.80
         ]
-        metrics.append(MongoMetricSpec(
-            f"document_count_{collection.name}", "count", collection.name,
-            date_path=date_fields[0].path if len(date_fields) == 1 else None,
-            date_types=date_fields[0].bson_types if len(date_fields) == 1 else (),
-        ))
+        date_field = _best_date(date_fields)
+        if len(date_fields) > 1 and date_field is not None:
+            warnings.append(
+                f"{collection.name}: {len(date_fields)} date fields found; "
+                f"{_humanize(date_field.path)} is used for trends and date filters"
+            )
         status_fields = [
             field for field in collection.fields.values()
             if not field.pii and (
                 field.lifecycle_value_ratio >= 0.80
-                or field.path.rsplit(".", 1)[-1].casefold() == "status"
+                or set(_leaf_tokens(field.path)) & {"status", "state", "stage"}
             )
         ]
+        status_fields.sort(key=lambda field: -field.lifecycle_value_ratio)
         categorical_fields = [
             field for field in collection.fields.values()
             if not field.pii and field.sample_count > 0
             and set(field.bson_types).issubset({"string"})
-            and not _ID_PATH.search(field.path)
-            and field.distinct_count <= 50
-            and (field.distinct_count <= 5 if field.sample_count < 20 else field.distinct_count / field.sample_count <= 0.05)
+            and not _key_or_code(field.path)
+            and field.distinct_count <= 50 and field.distinct_count >= 2
+            and (
+                field.distinct_count <= 5 if field.sample_count < 20
+                else field.distinct_count / field.sample_count <= 0.3 or field.distinct_count <= 12
+            )
         ]
+        per_collection.append((collection, numeric_fields, date_field, categorical_fields))
+        metrics.append(MongoMetricSpec(
+            f"document_count_{collection.name}", "count", collection.name,
+            date_path=date_field.path if date_field else None,
+            date_types=date_field.bson_types if date_field else (),
+            label=f"Total {_humanize(collection.name).casefold()}",
+        ))
         for field in numeric_fields[:10]:
-            date_field = date_fields[0] if len(date_fields) == 1 else None
-            field_tokens = set(re.split(r"[^a-z0-9]+", field.path.rsplit(".", 1)[-1].casefold()))
+            field_tokens = set(_leaf_tokens(field.path))
             additive = not bool(field_tokens & _NON_ADDITIVE_TERMS) and "price" not in field_tokens
+            dated = {
+                "date_path": date_field.path if date_field else None,
+                "date_types": date_field.bson_types if date_field else (),
+            }
             if additive:
                 metrics.append(MongoMetricSpec(
                     f"sum_{collection.name}_{field.path}", "sum", collection.name,
-                    field.path, date_path=date_field.path if date_field else None,
-                    date_types=date_field.bson_types if date_field else (),
+                    field.path, **dated, label=f"Total {_humanize(field.path).casefold()}",
                 ))
             metrics.append(MongoMetricSpec(
                 f"avg_{collection.name}_{field.path}", "avg", collection.name,
-                field.path, date_path=date_field.path if date_field else None,
-                date_types=date_field.bson_types if date_field else (),
+                field.path, **dated, label=f"Average {_humanize(field.path).casefold()}",
             ))
             if date_field:
-                metrics.append(MongoMetricSpec(
+                charts.append(MongoMetricSpec(
                     f"trend_{collection.name}_{field.path}", "trend", collection.name,
-                    field.path, date_path=date_field.path, date_types=date_field.bson_types,
+                    field.path, **dated,
                     aggregation_kind="sum" if additive else "avg",
+                    label=f"{'Total' if additive else 'Average'} {_humanize(field.path).casefold()} by month",
                 ))
             for dimension in categorical_fields[:3]:
-                metrics.append(MongoMetricSpec(
+                charts.append(MongoMetricSpec(
                     f"breakdown_{collection.name}_{dimension.path}_{field.path}", "breakdown",
-                    collection.name, field.path, dimension=dimension.path,
-                    date_path=date_field.path if date_field else None,
-                    date_types=date_field.bson_types if date_field else (),
+                    collection.name, field.path, dimension=dimension.path, **dated,
                     aggregation_kind="sum" if additive else "avg",
+                    label=f"{'Total' if additive else 'Average'} {_humanize(field.path).casefold()} by {_humanize(dimension.path).casefold()}",
                 ))
-        date_field = date_fields[0] if len(date_fields) == 1 else None
         identifier_evidence = any(
-            _ID_PATH.search(field.path) or (
+            _key_or_code(field.path) or (
                 field.sample_count >= 5
                 and field.distinct_count / max(1, field.sample_count) >= 0.98
             )
             for field in collection.fields.values() if not field.pii
         )
         transaction_like = bool(date_field and (identifier_evidence or status_fields))
-        revenue_candidates = [
-            field for field in numeric_fields
-            if _REVENUE_TERMS.intersection(
-                re.split(r"[^a-z0-9]+", field.path.rsplit(".", 1)[-1].casefold())
-            ) and not _NON_REVENUE_TERMS.intersection(
-                re.split(r"[^a-z0-9]+", field.path.rsplit(".", 1)[-1].casefold())
-            )
-        ]
-        if transaction_like and revenue_candidates:
-            measure = revenue_candidates[0]
-            metrics.append(MongoMetricSpec(
-                "revenue_total", "sum", collection.name, measure.path,
-                date_path=date_field.path, date_types=date_field.bson_types, semantic="revenue",
+        if not transaction_like:
+            continue
+        for field in numeric_fields:
+            tokens = set(_leaf_tokens(field.path))
+            if (
+                tokens & _REVENUE_TERMS and not tokens & _NON_REVENUE_TERMS
+                and (_leaf_tokens(field.path) or [""])[-1] not in _COUNT_LAST_TOKENS
+            ):
+                score = _revenue_bonus(field.path) + (1 if status_fields else 0) + min(collection.sample_count, 1_000) / 1_000
+                if revenue_pick is None or score > revenue_pick[0]:
+                    revenue_pick = (score, collection, field, date_field, status_fields)
+
+    headline: list[MongoMetricSpec] = []
+    if revenue_pick is not None:
+        _, collection, measure, date_field, status_fields = revenue_pick
+        dated = {
+            "date_path": date_field.path if date_field else None,
+            "date_types": date_field.bson_types if date_field else (),
+        }
+        headline.append(MongoMetricSpec(
+            "revenue_total", "sum", collection.name, measure.path, **dated,
+            semantic="revenue", tier="headline",
+        ))
+        headline.append(MongoMetricSpec(
+            f"document_count_{collection.name}", "count", collection.name, **dated,
+            tier="headline", label=f"Total {_humanize(collection.name).casefold()}",
+        ))
+        headline.append(MongoMetricSpec(
+            f"avg_{collection.name}_{measure.path}", "avg", collection.name, measure.path, **dated,
+            tier="headline", semantic="money",
+            label=f"Average {_humanize(collection.name).casefold().rstrip('s')} value",
+        ))
+        if status_fields:
+            headline.append(MongoMetricSpec(
+                "net_revenue", "sum", collection.name, measure.path, **dated,
+                status_path=status_fields[0].path, status_values=_DELIVERED_STATUS_VALUES,
+                semantic="net_revenue", tier="headline",
             ))
-            if status_fields:
-                status_field = status_fields[0]
-                metrics.append(MongoMetricSpec(
-                    "net_revenue", "sum", collection.name, measure.path,
-                    date_path=date_field.path, date_types=date_field.bson_types,
-                    status_path=status_field.path,
-                    status_values=("complete", "completed", "delivered", "shipped", "success", "closed"),
-                    semantic="net_revenue",
-                ))
-            else:
-                metrics.append(MongoMetricSpec(
-                    "net_revenue", "sum", collection.name, measure.path,
-                    date_path=date_field.path, date_types=date_field.bson_types,
-                    status="unavailable", reason="missing_role", semantic="net_revenue",
-                ))
         else:
-            metrics.append(MongoMetricSpec(
-                "revenue_total", "sum", collection.name, status="unavailable",
-                reason="missing_role", semantic="revenue",
+            headline.append(MongoMetricSpec(
+                "net_revenue", "sum", collection.name, measure.path, **dated,
+                status="unavailable", reason="missing_role", semantic="net_revenue",
             ))
-            metrics.append(MongoMetricSpec(
-                "net_revenue", "sum", collection.name, status="unavailable",
-                reason="missing_role", semantic="net_revenue",
+        if date_field:
+            charts.insert(0, MongoMetricSpec(
+                f"trend_{collection.name}_revenue", "trend", collection.name, measure.path, **dated,
+                semantic="revenue", label="Revenue by month",
             ))
+            charts.insert(1, MongoMetricSpec(
+                f"trend_{collection.name}_documents", "trend", collection.name, None, **dated,
+                aggregation_kind="count", label=_count_trend_label(collection.name, date_field.path),
+            ))
+        categorical = next((item[3] for item in per_collection if item[0].name == collection.name), [])
+        if categorical:
+            for position, dimension in enumerate(categorical[:3]):
+                charts.insert(2 + position, MongoMetricSpec(
+                    f"breakdown_{collection.name}_{dimension.path}_revenue", "breakdown",
+                    collection.name, measure.path, dimension=dimension.path, **dated,
+                    semantic="revenue", label=f"Revenue by {_humanize(dimension.path).casefold()}",
+                ))
+    elif catalog.collections:
+        headline.append(MongoMetricSpec(
+            "revenue_total", "sum", "", status="unavailable", reason="missing_role", semantic="revenue",
+        ))
+        headline.append(MongoMetricSpec(
+            "net_revenue", "sum", "", status="unavailable", reason="missing_role", semantic="net_revenue",
+        ))
+        ranked = sorted(per_collection, key=lambda item: (-(item[2] is not None), -item[0].sample_count, item[0].name))
+        for collection, _, date_field, categorical in ranked[:3]:
+            if collection.sample_count == 0:
+                continue
+            dated = {
+                "date_path": date_field.path if date_field else None,
+                "date_types": date_field.bson_types if date_field else (),
+            }
+            headline.append(MongoMetricSpec(
+                f"document_count_{collection.name}", "count", collection.name, **dated,
+                tier="headline", label=f"Total {_humanize(collection.name).casefold()}",
+            ))
+            if date_field:
+                charts.insert(0, MongoMetricSpec(
+                    f"trend_{collection.name}_documents", "trend", collection.name, None, **dated,
+                    aggregation_kind="count", label=_count_trend_label(collection.name, date_field.path),
+                ))
+            for dimension in categorical[:1]:
+                charts.insert(1, MongoMetricSpec(
+                    f"breakdown_{collection.name}_{dimension.path}_documents", "breakdown",
+                    collection.name, None, dimension=dimension.path, **dated,
+                    aggregation_kind="count",
+                    label=f"{_humanize(collection.name)} by {_humanize(dimension.path).casefold()}",
+                ))
     if not catalog.collections:
         metrics.extend((
             MongoMetricSpec(
@@ -394,16 +532,34 @@ def build_mongo_plan(catalog: MongoCatalog) -> MongoPlan:
                 reason="missing_table", semantic="net_revenue",
             ),
         ))
+    seen: set[Any] = set()
+    ordered: list[MongoMetricSpec] = []
+    chart_count = 0
+    for metric in (*headline, *charts, *metrics):
+        # The same aggregate under two ids (a revenue trend and the field's own trend) is one chart.
+        shape = (
+            metric.kind, metric.collection, metric.measure, metric.dimension,
+            metric.aggregation_kind, metric.status_path,
+        )
+        if metric.id in seen or (metric.status == "available" and shape in seen):
+            continue
+        if metric.kind in {"trend", "breakdown"}:
+            if chart_count >= MAX_MONGO_CHARTS:
+                continue
+            chart_count += 1
+        seen.add(metric.id)
+        seen.add(shape)
+        ordered.append(metric)
     payload = [
         (metric.id, metric.kind, metric.collection, metric.measure, metric.date_path,
          metric.dimension, metric.status_path, metric.status_values, metric.status,
-         metric.reason, metric.semantic, metric.aggregation_kind)
-        for metric in metrics
+         metric.reason, metric.semantic, metric.aggregation_kind, metric.tier)
+        for metric in ordered
     ]
     plan_hash = hashlib.sha256(
         json.dumps((catalog.version, payload), sort_keys=True, default=str).encode()
     ).hexdigest()
-    return MongoPlan(plan_hash, tuple(metrics), tuple(dict.fromkeys(warnings)))
+    return MongoPlan(plan_hash, tuple(ordered), tuple(dict.fromkeys(warnings)))
 
 
 def _date_filter(
@@ -444,6 +600,13 @@ def _date_filter(
     return {normalized_path: condition}
 
 
+def _count_trend_label(collection_name: str, date_path: str) -> str:
+    """A date inside an array is unwound, so the trend counts the array's items, not documents."""
+    if "[]" in date_path:
+        return f"{_humanize(date_path.split('[]', 1)[0])} by month"
+    return f"{_humanize(collection_name)} by month"
+
+
 def compile_mongo_metric(
     metric: MongoMetricSpec,
     *,
@@ -471,8 +634,10 @@ def compile_mongo_metric(
     date_filter = _date_filter(date_from, date_to_excl, metric.date_path, metric.date_types)
     if (date_from or date_to_excl) and date_filter is None:
         return None, None, "unavailable", "missing_role"
+    # A plain count only reads the date when a date filter is applied.
+    uses_date = metric.kind != "count" or date_filter is not None
     array_paths = [
-        path for path in (metric.measure, metric.date_path, metric.dimension, metric.status_path)
+        path for path in (metric.measure, metric.date_path if uses_date else None, metric.dimension, metric.status_path)
         if path and "[]" in path
     ]
     if any(path.count("[]") > 1 for path in array_paths):
@@ -510,10 +675,21 @@ def compile_mongo_metric(
         return match, None, "available", None
     if predicates:
         pipeline.append({"$match": match})
-    if not metric.measure:
+    if not metric.measure and not (
+        metric.kind in {"trend", "breakdown"} and metric.aggregation_kind == "count"
+    ):
         return None, None, "unavailable", "missing_role"
-    measure = "$" + metric.measure.replace("[]", "")
+    measure = "$" + metric.measure.replace("[]", "") if metric.measure else None
     group: dict[str, Any] = {"_id": None}
+
+    def series_value() -> dict[str, Any]:
+        if metric.aggregation_kind == "count" or measure is None:
+            return {"$sum": 1}
+        return {
+            "$avg" if metric.aggregation_kind == "avg" else "$sum":
+            {"$cond": [{"$isNumber": measure}, measure, None]}
+        }
+
     if metric.kind == "sum":
         group["value"] = {"$sum": {"$cond": [{"$isNumber": measure}, measure, None]}}
     elif metric.kind == "avg":
@@ -529,21 +705,26 @@ def compile_mongo_metric(
                 }},
             }
         }
-        group["value"] = {
-            "$avg" if metric.aggregation_kind == "avg" else "$sum":
-            {"$cond": [{"$isNumber": measure}, measure, None]}
-        }
+        group["value"] = series_value()
     elif metric.kind == "breakdown":
         dimension = metric.dimension.replace("[]", "") if metric.dimension else ""
         group["_id"] = "$" + dimension
-        group["value"] = {
-            "$avg" if metric.aggregation_kind == "avg" else "$sum":
-            {"$cond": [{"$isNumber": measure}, measure, None]}
-        }
+        group["value"] = series_value()
     else:
         return None, None, "unavailable", "unsupported_metric"
     pipeline.append({"$group": group})
-    pipeline.append({"$limit": sample_limit})
+    if metric.kind in {"trend", "breakdown"}:
+        # Sort before limiting so the kept rows are the latest periods / largest categories,
+        # and drop the null bucket (documents with no date or no category).
+        pipeline.append({"$match": {"_id": {"$ne": None}}})
+        if metric.kind == "trend":
+            pipeline.append({"$sort": {"_id": -1}})
+            pipeline.append({"$limit": 24})
+        else:
+            pipeline.append({"$sort": {"value": -1}})
+            pipeline.append({"$limit": min(sample_limit, 200)})
+    else:
+        pipeline.append({"$limit": sample_limit})
     return date_filter or {}, pipeline, "available", None
 
 
@@ -588,6 +769,14 @@ def execute_mongo_metric(
         ]
         if metric.kind in {"sum", "avg"} and len(values) == 1:
             return MongoMetricResult(metric.id, "zero" if values[0]["value"] == 0 else "available", None, values[0]["value"])
+        values = [value for value in values if value["category"] is not None]
+        if metric.kind == "trend":
+            values.sort(key=lambda value: str(value["category"]))
+        elif metric.kind == "breakdown":
+            values.sort(key=lambda value: -float(value["value"] or 0))
+            if len(values) > 12:
+                other = sum(float(value["value"] or 0) for value in values[11:])
+                values = values[:11] + [{"category": "Other", "value": other, "is_other": True}]
         return MongoMetricResult(metric.id, "available", None, values)
     except Exception:
         logger.warning("Mongo insights aggregation failed")

@@ -1,6 +1,6 @@
 from typing import Optional
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 import jwt
@@ -15,6 +15,13 @@ TENANT_SUSPENDED_DETAIL = {
     "code": "TENANT_SUSPENDED",
     "detail": "Organization account is suspended. Contact platform support.",
 }
+
+PLATFORM_STAFF_NO_WORKSPACE_DETAIL = {
+    "code": "PLATFORM_STAFF_NO_WORKSPACE",
+    "detail": "Platform staff accounts do not own a customer workspace.",
+}
+
+_PLATFORM_STAFF_ALLOWED_PREFIXES = ("/api/auth/", "/api/admin/", "/api/system/")
 
 
 def is_tenant_suspended(db: Session, tenant_id: Optional[int]) -> bool:
@@ -81,7 +88,11 @@ def assert_database_capacity(db: Session, tenant_id: Optional[int]) -> None:
         )
 
 
-def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)):
+def get_current_user(
+    request: Request = None,
+    token: str = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
+):
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -116,20 +127,65 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # FE-0.1-A-T02: Suspended tenant kill-switch. Platform superadmins are never
-    # locked out so they can manage and reactivate tenants via /api/admin/*.
-    if not getattr(user, "is_platform_admin", False):
+    # FE-0.1-A-T02: Suspended tenant kill-switch. Platform staff are never
+    # locked out so they can manage and inspect tenants via /api/admin/*.
+    if not auth.is_platform_staff(user):
         assert_tenant_active(db, getattr(user, "tenant_id", None))
+
+    # Pure platform staff (tenant_id is None) cannot access customer workspace routes.
+    if (
+        request is not None
+        and auth.is_platform_staff(user)
+        and getattr(user, "tenant_id", None) is None
+    ):
+        path = request.url.path
+        if path.startswith("/api/") and not path.startswith(_PLATFORM_STAFF_ALLOWED_PREFIXES):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=dict(PLATFORM_STAFF_NO_WORKSPACE_DETAIL),
+            )
 
     return user
 
-def get_current_admin_user(current_user: models.User = Depends(get_current_user)):
-    if not getattr(current_user, "is_platform_admin", False):
+
+def require_platform_staff(current_user: models.User = Depends(get_current_user)) -> models.User:
+    """Enforce active platform staff authority ('superadmin' or 'support')."""
+    if not auth.is_platform_staff(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Platform administrator access required"
+            detail="Platform administrator access required",
         )
     return current_user
+
+
+def require_platform_superadmin(current_user: models.User = Depends(get_current_user)) -> models.User:
+    """Enforce active platform superadmin authority."""
+    if not auth.is_platform_superadmin(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Platform administrator access required",
+        )
+    return current_user
+
+
+def require_customer_tenant(current_user: models.User = Depends(get_current_user)) -> int:
+    """Enforce that the caller belongs to a customer workspace tenant."""
+    tenant_id = getattr(current_user, "tenant_id", None)
+    if tenant_id is None:
+        if auth.is_platform_staff(current_user):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=dict(PLATFORM_STAFF_NO_WORKSPACE_DETAIL),
+            )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Customer workspace membership required",
+        )
+    return int(tenant_id)
+
+
+def get_current_admin_user(current_user: models.User = Depends(get_current_user)):
+    return require_platform_superadmin(current_user)
 
 
 # ===========================================================================
@@ -141,6 +197,11 @@ def require_tenant_admin(current_user: models.User = Depends(get_current_user)) 
     Dependency that enforces tenant-level administrative write privileges.
     Allows: Platform Superadmin, Tenant Admin.
     """
+    if getattr(current_user, "tenant_id", None) is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=dict(PLATFORM_STAFF_NO_WORKSPACE_DETAIL),
+        )
     if not auth.can_manage_tenant(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -153,6 +214,11 @@ def require_source_manager(current_user: models.User = Depends(get_current_user)
     Dependency that enforces data source management privileges (databases, documents).
     Allows: Platform Superadmin, Tenant Admin, Developer.
     """
+    if getattr(current_user, "tenant_id", None) is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=dict(PLATFORM_STAFF_NO_WORKSPACE_DETAIL),
+        )
     if not auth.can_manage_sources(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -165,6 +231,11 @@ def require_query_executor(current_user: models.User = Depends(get_current_user)
     Dependency that enforces query execution privileges.
     Allows: Platform Superadmin, Tenant Admin, Developer, Business Owner.
     """
+    if getattr(current_user, "tenant_id", None) is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=dict(PLATFORM_STAFF_NO_WORKSPACE_DETAIL),
+        )
     if not auth.can_execute_queries(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -178,6 +249,11 @@ def require_rag_reader(current_user: models.User = Depends(get_current_user)) ->
     Dependency that enforces read-only Knowledge Base search and RAG chat privileges.
     Allows all active tenant roles including Viewer.
     """
+    if getattr(current_user, "tenant_id", None) is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=dict(PLATFORM_STAFF_NO_WORKSPACE_DETAIL),
+        )
     if not auth.can_read_rag(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -190,6 +266,11 @@ def require_key_manager(current_user: models.User = Depends(get_current_user)) -
     Dependency that enforces API key and widget key management privileges.
     Allows: Platform Superadmin, Tenant Admin, Developer.
     """
+    if getattr(current_user, "tenant_id", None) is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=dict(PLATFORM_STAFF_NO_WORKSPACE_DETAIL),
+        )
     if not auth.can_manage_keys(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -237,9 +318,13 @@ from auth import get_accessible_databases, resolve_accessible_database
 __all__ = [
     "oauth2_scheme",
     "TENANT_SUSPENDED_DETAIL",
+    "PLATFORM_STAFF_NO_WORKSPACE_DETAIL",
     "is_tenant_suspended",
     "assert_tenant_active",
     "get_current_user",
+    "require_platform_staff",
+    "require_platform_superadmin",
+    "require_customer_tenant",
     "get_current_admin_user",
     "require_tenant_admin",
     "require_source_manager",

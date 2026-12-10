@@ -31,6 +31,36 @@ To maintain seamless multi-developer and AI agent collaboration:
 - The gauge chart no longer prints an invented "Target: 80% · Industry avg: 68%" caption.
 - Tests: `csvAnalytics.test.ts`, `CsvAnalyticsPage.render.test.tsx`.
 
+### Added — Dedicated Platform Operator Console (`/platform/*`), Tiered Roles & Team Management (2026-12-10)
+- **Migration `028_platform_roles_and_team` & Platform Staff Isolation (`backend/models.py`, `auth.py`, `dependencies.py`, `scripts/seed_admin.py`)**: Added `users.platform_role` (`"superadmin"` | `"support"` | `NULL`, indexed) with guarded legacy backfill, isolated platform staff accounts (`tenant_id = NULL`) from customer `/dashboard/*` workspaces, added `require_platform_staff` / `require_superadmin_writes` dependencies, auto-seeded `support@dataspeak.ai` alongside `admin@dataspeak.ai` in development mode, and rotated `access_token` on `POST /api/auth/change-password`.
+- **Platform Overview, Team CRUD & Audit (`backend/routers/admin.py`, `services/platform_admin_service.py`)**: Added `GET /api/admin/overview`, `GET/POST /api/admin/team`, `PATCH /api/admin/team/{id}`, and `POST /api/admin/team/{id}/reset-password` with mandatory `reason`, self-deactivation & last-superadmin guards, session invalidation (`token_version` bump), and `team.*` `PlatformAuditLog` entries.
+- **Dedicated `/platform/*` Frontend (`PlatformLayout.tsx`, `PlatformOverviewPage.tsx`, `PlatformTenantsPage.tsx`, `PlatformTelemetryPage.tsx`, `PlatformTeamPage.tsx`, `PlatformAuditPage.tsx`, `PlatformAccountPage.tsx`, `SettingsPage.tsx`)**: Built the 6-route Platform Console using Direction B dual-theme adaptive tokens and `.platform-console` teal/emerald accents, role-gated `Support` vs `Superadmin` UI, one-time temporary password copy banner, and immediate `localStorage` token rotation on password change.
+- **Regression Fixes & Verification**: Guarded `028_platform_roles_and_team.py` backfill when `is_platform_admin` is absent on older baselines, updated `test_sec08_revoke_key_endpoint_and_disabled_state` to use a customer tenant admin, and verified `tests/test_platform_console.py` + `src/app/pages/platform/PlatformConsole.test.tsx`.
+
+### Fixed — DB Insights builds real dashboards: correct KPIs, real charts, honest errors (2026-12-10)
+- **Planner (`backend/services/insights/roles.py`, `planner.py`, `relationships.py`, `catalog.py`, `profiling.py`)**: camelCase/PascalCase column names (`UnitPrice`, `OrderDate`) are now split into words, so Northwind and Chinook get measures, dates and charts instead of 62 row-count cards. ID-like columns are never summed. Dates are ranked (business event dates beat `updated`/`shipped`) instead of failing on a tie. Revenue is the best-scored candidate, with derived line revenue `SUM(price × qty × (1 − discount))`. At most 8 headline KPIs (revenue, orders, average order value, unique customers, net revenue only with delivered statuses) and up to 8 charts (monthly/weekly trend plus breakdowns). Joins follow many-to-one paths only, so totals never fan out. Inferred joins need name evidence. Views and `sqlite_*` tables are skipped in the "All tables" scope. Unreadable tables are skipped with a warning. `PLANNER_VERSION` 3.
+- **Execution (`sql_compiler.py`, `runner.py`, `budget.py`, `sql_dialect.py`)**: Every Postgres query runs in a SAVEPOINT, so one failure no longer aborts the rest. The statement timeout is set once per transaction, and MySQL gets a `MAX_EXECUTION_TIME` hint. Metric queries get their own 15 s window after discovery and profiling, so remote databases (Neon) no longer lose their charts to the time budget. Breakdowns return the top 11 plus "Other"; trends return the latest 24 periods in order. Unavailable charts are listed in `data_quality.unavailable_charts` instead of being drawn empty. A filter that cannot reach a metric reports `filter_not_applicable`.
+- **Mongo (`mongo.py`)**: IDs are not summed, dates are ranked, revenue is planned once, and `$sort` runs before `$limit`. A plain document count no longer fails on a date inside an array, and such trends are labelled by the array ("Grades by month").
+- **Pipeline and API (`db_pipeline_service.py`, `routers/insights.py`, `routers/connections.py`, `database_connection_service.py`, `dashboard_composer.py`)**: Partial results are cached for 5 minutes and not persisted; full results are cached for 24 h; `INSIGHTS_CACHE_VERSION` 7. Editing a connection clears its Insights cache. An unknown table or filter returns 422, and a missing connection returns 404. Dimension filter options come from the breakdowns. The AI summary thread keeps the organization's AI key scope. Preview/drilldown errors return 4xx/5xx; `limit` is capped at 500; filter columns are checked against the table; Mongo `$` keys are rejected. `/tables` ignores a saved discovery error, and binary columns show as `<binary data, N bytes>`.
+- **Page (`BusinessInsightsPage.tsx`, new `insightsDashboard.ts`)**:
+  - Only the latest request updates the page (abort plus request id).
+  - Switching connection or going Back resets the page.
+  - A failed refresh keeps the old dashboard and shows an error banner and toast.
+  - Up to 8 headline cards, plus a collapsible "All metrics" table with reasons and data notes.
+  - Sparklines only come from the metric's own trend.
+  - Charts have compact axes and formatted tooltips; unavailable charts are named instead of drawn empty.
+  - Drilldown uses each chart's own table and column (month for trends).
+  - The period comparison skips an in-progress period and shows "n/a" for a zero baseline.
+  - Recommendations come from the AI findings.
+  - The unearned "Statistical Baselines Stable" badge is removed.
+  - Export uses `html-to-image`, because html2canvas cannot parse Tailwind v4 colours, and the toolbar is always restored.
+  - `api/connections.ts` checks `response.ok`.
+- **Tests**:
+  - `tests/test_insights_dashboard_quality.py` (22 tests on Northwind-like, SaaS and Mongo fixtures);
+  - `src/app/pages/dashboard/insightsDashboard.test.ts`;
+  - new cases in `BusinessInsightsPage.test.tsx`;
+  - read-only smoke gate `backend/scripts/insights_smoke.py` over Northwind, Chinook and three testbed databases.
+
 ### Fixed — Insights KPI cards showed "[object Object]" (2026-12-10)
 - **Insights KPI card values (`backend/services/insights/runner.py`, `BusinessInsightsPage.tsx`)**: Trend and breakdown metrics (series) were printed inside KPI cards as `[object Object], ...` on Mongo connections (and as Python text on SQL), and Mongo averages showed unrounded floats such as `429.70166666`. KPI payloads now carry `kind`, series never become a card `value`, Mongo numbers use the same 2-decimal formatting as SQL, and the page keeps series out of the card grid (they stay in the charts), also for responses from older backends. Tests: `tests/test_insights_kpi_card_values.py`, `BusinessInsightsPage.test.tsx`.
 

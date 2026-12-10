@@ -5,11 +5,16 @@
  * and conversation access boundaries without treating hidden UI controls as security.
  */
 
+export type PlatformRole = "superadmin" | "support";
+
 export interface PermissionUser {
   id?: number;
   email?: string;
+  full_name?: string;
   role?: string;
+  tenant_id?: number | null;
   is_platform_admin?: boolean;
+  platform_role?: PlatformRole | null;
 }
 
 export interface PermissionConversation {
@@ -20,11 +25,41 @@ export interface PermissionConversation {
 }
 
 /**
- * Checks whether the user has explicit Platform Administrator authority.
+ * Resolves the normalized platform operator role ("superadmin" | "support" | null).
+ * Falls back to "superadmin" for legacy sessions with `is_platform_admin: true`.
+ */
+export function getPlatformRole(user: PermissionUser | null | undefined): PlatformRole | null {
+  if (!user) return null;
+  const raw = typeof user.platform_role === "string" ? user.platform_role.trim().toLowerCase() : "";
+  if (raw === "superadmin" || raw === "support") {
+    return raw;
+  }
+  if (user.is_platform_admin === true) {
+    return "superadmin";
+  }
+  return null;
+}
+
+/**
+ * Checks whether the user can access the dedicated `/platform` operator console.
  * Tenant "Admin" role alone is insufficient for platform governance.
  */
+export function canAccessPlatformConsole(user: PermissionUser | null | undefined): boolean {
+  return getPlatformRole(user) !== null;
+}
+
+/**
+ * Checks whether the user has full Superadmin platform authority.
+ */
+export function isPlatformSuperadmin(user: PermissionUser | null | undefined): boolean {
+  return getPlatformRole(user) === "superadmin";
+}
+
+/**
+ * Backwards-compatible alias for `canAccessPlatformConsole`.
+ */
 export function canAccessPlatformAdmin(user: PermissionUser | null | undefined): boolean {
-  return Boolean(user?.is_platform_admin === true);
+  return canAccessPlatformConsole(user);
 }
 
 /**

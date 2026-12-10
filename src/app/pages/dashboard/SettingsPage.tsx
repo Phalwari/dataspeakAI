@@ -468,6 +468,10 @@ export function SettingsPage() {
       });
 
       if (response.ok) {
+        const data = await response.json().catch(() => null);
+        if (data && typeof data.access_token === "string") {
+          localStorage.setItem("token", data.access_token);
+        }
         setPasswordMessage({ type: "success", text: "Password updated successfully!" });
         toast.success("Password updated successfully!");
         setCurrentPassword("");

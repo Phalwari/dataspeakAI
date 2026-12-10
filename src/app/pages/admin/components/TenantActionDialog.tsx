@@ -23,7 +23,7 @@ import {
   type TenantLimits,
 } from "../adminConsole";
 
-const DESCRIPTIONS: Record<PlatformAdminAction, string> = {
+const DESCRIPTIONS: Partial<Record<PlatformAdminAction, string>> = {
   "tenant.suspend":
     "Every user, API key, widget session, and scheduled job for this tenant is blocked immediately with 403 TENANT_SUSPENDED.",
   "tenant.reactivate": "Restores access for this tenant's users, keys, widgets, and scheduled jobs.",

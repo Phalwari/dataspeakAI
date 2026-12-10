@@ -16,15 +16,17 @@ from sqlalchemy import MetaData, Table as SATable, select
 from sqlalchemy.engine import Connection
 
 from services.insights.catalog import Catalog
-from services.insights.budget import sqlite_deadline
+from services.insights.budget import savepoint_guard, sqlite_deadline
 
 
 DEFAULT_SAMPLE_SIZE = 10_000
 MAX_COLUMNS_PER_TABLE = 256
-PROFILE_VERSION = "1"
+PROFILE_VERSION = "2"
 _LIFECYCLE_VALUES = {
     "paid", "unpaid", "pending", "processing", "shipped", "delivered", "completed",
     "complete", "cancelled", "canceled", "returned", "refunded", "failed", "open", "closed",
+    "settled", "fulfilled", "approved", "rejected", "draft", "won", "lost", "closed_won",
+    "closed_lost", "succeeded", "success", "expired", "confirmed", "scheduled", "in_progress",
 }
 
 
@@ -121,12 +123,15 @@ def _profile_values(values: list[Any]) -> ColumnProfile:
         isinstance(value, str) and re.search(r"(?i)\b[^\s@]+@[^\s@]+\.[^\s@]+\b", value)
         for value in non_null
     )
-    has_phone = any(
-        isinstance(value, str)
-        and _date(value) is None
+    text_values = [value for value in non_null if isinstance(value, str) and value.strip()]
+    phone_matches = sum(
+        1 for value in text_values
+        if _date(value) is None
         and bool(re.fullmatch(r"\+?[-0-9() .]{7,20}", value.strip()))
-        for value in non_null
+        and sum(character.isdigit() for character in value) >= 7
     )
+    # One phone-shaped code in a column is not evidence; most sampled values must look like phones.
+    has_phone = bool(text_values) and phone_matches / len(text_values) >= 0.8
     lifecycle_matches = sum(
         1 for value in non_null
         if isinstance(value, str) and value.strip().casefold() in _LIFECYCLE_VALUES
@@ -157,14 +162,20 @@ def profile_catalog(
     sample_size: int = DEFAULT_SAMPLE_SIZE,
     max_columns_per_table: int = MAX_COLUMNS_PER_TABLE,
     deadline: float | None = None,
+    table_names: set[str] | None = None,
 ) -> ProfileSet:
-    """Read at most sample_size + 1 rows per table and emit only aggregate statistics."""
+    """Read at most sample_size + 1 rows per table and emit only aggregate statistics.
+
+    `table_names` limits sampling to those tables (views are skipped by the caller
+    because they repeat base tables and can be expensive to evaluate)."""
     if sample_size < 1 or max_columns_per_table < 1:
         raise ValueError("sample_size and max_columns_per_table must be positive")
     metadata = MetaData()
     table_profiles: dict[str, TableProfile] = {}
     warnings: list[str] = []
     for table_info in catalog.tables:
+        if table_names is not None and table_info.name not in table_names:
+            continue
         if deadline is not None and time.monotonic() >= deadline:
             table_profiles[table_info.name] = TableProfile(0, False, {}, profile_error=True, budget_exceeded=True)
             warnings.append("Insights profiling time budget reached")
@@ -176,7 +187,7 @@ def profile_catalog(
             table_profiles[table_info.name] = TableProfile(0, False, {})
             continue
         try:
-            with sqlite_deadline(connection, deadline) as timed_out:
+            with savepoint_guard(connection), sqlite_deadline(connection, deadline) as timed_out:
                 reflected = SATable(
                     table_info.name, metadata, schema=catalog.schema,
                     autoload_with=connection,

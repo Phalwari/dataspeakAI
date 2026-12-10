@@ -10,6 +10,16 @@ function getHeaders() {
   };
 }
 
+// A failed request throws with the server's message instead of resolving to an error body.
+async function readJson(response: Response, fallback: string) {
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = body && typeof body.detail === 'string' ? body.detail : '';
+    throw new Error(detail || `${fallback} (HTTP ${response.status})`);
+  }
+  return body;
+}
+
 export interface DatabaseConfig {
   db_name?: string;
   name?: string;
@@ -30,7 +40,7 @@ export const databaseConnectionsAPI = {
     const response = await fetch(`${API_URL}/connections/list`, {
       headers: getHeaders()
     });
-    return response.json();
+    return readJson(response, 'Could not load connections');
   },
 
   // Get a specific connection
@@ -56,7 +66,7 @@ export const databaseConnectionsAPI = {
       method: 'DELETE',
       headers: getHeaders()
     });
-    return response.json();
+    return readJson(response, 'Could not delete the connection');
   },
 
   // Retest a connection

@@ -41,7 +41,7 @@ def compose_dashboard_layout(
         kpi_cards=list(metrics),
         charts=list(charts),
         filters=list(filters),
-        strategic_insights=executive_summary.get("insights", []) if executive_summary else [],
+        strategic_insights=executive_summary.get("strategic_insights", []) if executive_summary else [],
         anomalies=list(anomalies),
         executive_summary=executive_summary or {},
         metadata={"composed": True, "engine_version": "2.0-deterministic"}

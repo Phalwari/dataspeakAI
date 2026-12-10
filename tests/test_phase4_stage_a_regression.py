@@ -228,7 +228,7 @@ def test_persistent_schema_catalog_and_pii_flagging(db_session, tmp_path):
 
 
 def test_seed_superadmin_idempotency_and_rbac(db_session, monkeypatch):
-    """Verify seed_superadmin creates standard roles, permissions, settings, and membership cleanly."""
+    """Verify seed_superadmin seeds superadmin + support without DataSpeak Enterprise tenant and keeps 4 standard roles."""
     monkeypatch.setattr("scripts.seed_admin.SessionLocal", lambda: db_session)
     monkeypatch.setattr("scripts.seed_admin.engine", engine)
 
@@ -236,22 +236,22 @@ def test_seed_superadmin_idempotency_and_rbac(db_session, monkeypatch):
     seed_superadmin()
     admin_user = db_session.query(models.User).filter_by(email="admin@dataspeak.ai").first()
     assert admin_user is not None
+    assert admin_user.tenant_id is None
+    assert admin_user.platform_role == "superadmin"
+    assert admin_user.is_platform_admin is True
+
+    support_user = db_session.query(models.User).filter_by(email="support@dataspeak.ai").first()
+    assert support_user is not None
+    assert support_user.tenant_id is None
+    assert support_user.platform_role == "support"
+    assert support_user.is_platform_admin is False
+
+    assert db_session.query(models.Tenant).filter_by(name="DataSpeak Enterprise").first() is None
 
     # Verify 4 standard roles exist
     roles = db_session.query(models.Role).all()
     role_names = {r.name for r in roles}
     assert {"Admin", "Developer", "Business Owner", "Viewer"}.issubset(role_names)
-
-    # Verify Admin has membership
-    membership = db_session.query(models.Membership).filter_by(user_id=admin_user.id).first()
-    assert membership is not None
-    assert membership.is_owner is True
-    assert membership.role.name == "Admin"
-
-    # Verify TenantSettings exists
-    settings = db_session.query(models.TenantSettings).filter_by(tenant_id=admin_user.tenant_id).first()
-    assert settings is not None
-    assert settings.theme_mode == "light"
 
     # Second run (Idempotency check - must not raise duplicate key errors)
     second_admin = seed_superadmin()

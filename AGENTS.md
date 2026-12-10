@@ -64,9 +64,9 @@ All AI agents must strictly adhere to the guidelines, architectural patterns, se
   * Google Gemini API (`gemini-2.5-flash` REST endpoint for OCR and visual chart/diagram comprehension)
 
 ### 2.4 Database Architecture & Model Coverage
-* **Enterprise SQL Schema & Migrations:** Defined in `docs/database/Full_Project_Schemas.sql` and evolved through the linear Alembic migration chain `001`–`027` (head: `027_voice_sessions_and_escalations`) in `backend/migrations/versions/`.
+* **Enterprise SQL Schema & Migrations:** Defined in `docs/database/Full_Project_Schemas.sql` and evolved through the linear Alembic migration chain `001`–`028` (head: `028_platform_roles_and_team`) in `backend/migrations/versions/`.
 * **Backend ORM Implementation:** Implemented in `backend/models.py` (87 SQLAlchemy ORM models spanning multi-tenant auth/RBAC, platform governance (tenant suspension, quota overrides, `PlatformAuditLog`, `KnowledgeGap`), AI Credentials (organization/personal BYOK keys in `TenantLLMProvider`, `LlmRequestUsage`), pluggable connectors (`ConnectorInstallation`, `ConnectorSyncRun`, `ConnectorWebhookEvent`), dual-channel voice support (`VoiceConfig`, `VoiceCallSession`, `VoiceCallTurn`, `SupportEscalation`, `SupportEscalationMessage`), OIDC/SCIM identity, database connections & ERD metadata, documents & chunks, conversations & structured context, glossary, evidence, saved analyses, evaluations, KPI alerts, governed joins, schema drift/quality monitoring, usage ledger/quotas, and Stripe billing/budgets).
-* **Architectural Note:** `backend/models.py` and the Alembic `001`–`027` migration chain are the runtime source of truth; additive schema changes must be authored as new Alembic revisions.
+* **Architectural Note:** `backend/models.py` and the Alembic `001`–`028` migration chain are the runtime source of truth; additive schema changes must be authored as new Alembic revisions.
 
 ---
 
@@ -144,7 +144,14 @@ src/
         ├── ForgotPasswordPage.tsx     # 3-step OTP password recovery
         ├── EmailVerificationPage.tsx  # 6-digit email OTP verification
         ├── admin/
-        │   └── AdminPanel.tsx         # Platform management [LIVE API]
+        │   └── AdminPanel.tsx         # Legacy compatibility redirect to /platform [LIVE API]
+        ├── platform/
+        │   ├── PlatformOverviewPage.tsx  # 7-card operator overview [LIVE API]
+        │   ├── PlatformTenantsPage.tsx   # Tenant roster, filters & detail sheet [LIVE API]
+        │   ├── PlatformTelemetryPage.tsx # LLM telemetry, pool health & activity [LIVE API]
+        │   ├── PlatformTeamPage.tsx      # Platform staff roster & CRUD [LIVE API]
+        │   ├── PlatformAuditPage.tsx     # Cross-tenant & team audit trail [LIVE API]
+        │   └── PlatformAccountPage.tsx   # Operator profile & password rotation [LIVE API]
         └── dashboard/
             ├── DashboardOverview.tsx  # Executive stats & charts [LIVE API]
             ├── ChatPage.tsx           # Conversational AI assistant & structured follow-ups [LIVE API]
@@ -265,10 +272,12 @@ backend/
 * `GITHUB_CLIENT_SECRET` — GitHub OAuth Application Client Secret.
 * `DEFAULT_ADMIN_EMAIL` — (Optional override) Default dev superadmin email (default: `admin@dataspeak.ai`).
 * `DEFAULT_ADMIN_PASSWORD` — (Optional override) Default dev superadmin password (default: `AdminPassword123!`).
+* `DEFAULT_SUPPORT_EMAIL` — (Optional override) Default dev platform support email (default: `support@dataspeak.ai`).
+* `DEFAULT_SUPPORT_PASSWORD` — (Optional override) Default dev platform support password (default: `SupportPassword123!`).
 
 ### 4.5 Development Superadmin Seeding & Production Hardening Checklist
 
-> 🔒 **PRODUCTION DEPLOYMENT NOTICE:** For multi-developer local workflow ease, a pre-verified development superadmin account (`admin@dataspeak.ai` / `AdminPassword123!`) auto-seeds on backend startup in development mode via `backend/scripts/seed_admin.py` and has a quick-fill button on `LoginPage.tsx` (gated by `import.meta.env.DEV`).
+> 🔒 **PRODUCTION DEPLOYMENT NOTICE:** For multi-developer local workflow ease, pre-verified development platform staff accounts (`admin@dataspeak.ai` / `AdminPassword123!` as `superadmin`, and `support@dataspeak.ai` / `SupportPassword123!` as `support`, both with `tenant_id = NULL`) auto-seed on backend startup in development mode via `backend/scripts/seed_admin.py` and have quick-fill buttons on `LoginPage.tsx` (gated by `import.meta.env.DEV`).
 >
 > **Production Hardening Safeguards:**
 > 1. **Auto-Seeding Strictly Disabled in Production:** In [`backend/main.py`](file:///d:/dataspeak/backend/main.py) and [`backend/scripts/seed_admin.py`](file:///d:/dataspeak/backend/scripts/seed_admin.py), `seed_superadmin()` is strictly gated behind `ENVIRONMENT != "production"`. Attempting to run it in production raises a `RuntimeError`.
@@ -336,10 +345,14 @@ backend/
 * **Alert email:** Non-preview triggered `AlertEvent`s email verified, active same-tenant recipients via `email_service.send_email`; delivery failures are logged and never roll back event persistence.
 * **Privacy:** `PlatformAuditLog` stores operator metadata only — never tenant chat, SQL rows, document content, or BYOK secrets.
 
-### 4.13 FE-1 Platform Superadmin Console Contract
+### 4.13 Platform Operator Console (`/platform/*` & `FE-1` Contract)
 
-* **Routing:** New console endpoints live in `backend/routers/admin.py` (`prefix="/api/admin"`) and every route depends on `get_current_admin_user` (`User.is_platform_admin`); tenant `"Admin"` users receive `403`. Legacy `GET /api/admin/stats|tenants|system-health` stay in `analytics.py`. Shared aggregates live in `backend/services/platform_admin_service.py` (grouped queries, no per-tenant N+1).
-* **Mutations:** Every write (`suspend`, `reactivate`, `quota-override`, `revoke-keys`, `rebuild-index`) takes a validated non-blank `reason` and stages exactly one `PlatformAuditLog` via `record_audit()` committed together with the change. Gate new writes behind `require_superadmin_writes` (`SUPERADMIN_WRITE_ACTIONS_ENABLED`, default `true`).
+* **Dedicated Shell & Isolation:** Platform operators (`platform_role IN ('superadmin', 'support')`, `tenant_id IS NULL`) use the dedicated `/platform/*` console (`PlatformLayout.tsx`, `.platform-console` teal/emerald tokens) and are strictly isolated from customer tenant `/dashboard/*` workspaces. `/admin` redirects to `/platform`.
+* **Tiered Roles (`028_platform_roles_and_team`):**
+  * `superadmin`: Full access to overview, tenants, telemetry, team management (`/api/admin/team*`), audit logs, and all tenant mutations (`suspend`, `reactivate`, `quota-override`, `revoke-keys`, `rebuild-index`).
+  * `support`: Read-only access across overview, tenants, telemetry, team roster, and audit logs, plus `POST /api/admin/tenants/{id}/rebuild-index`. All other mutations and team write routes return `403`.
+* **Routing & Guards:** Console endpoints live in `backend/routers/admin.py` (`prefix="/api/admin"`) and depend on `require_platform_staff` (reads + `rebuild-index`) or `require_superadmin_writes` (`SUPERADMIN_WRITE_ACTIONS_ENABLED`, default `true`). Legacy `GET /api/admin/stats|tenants|system-health` stay in `analytics.py`. Shared aggregates live in `backend/services/platform_admin_service.py` (grouped queries, no per-tenant N+1).
+* **Mutations & Session Rotation:** Every write (`suspend`, `reactivate`, `quota-override`, `revoke-keys`, `rebuild-index`, `team.*`) takes a validated non-blank `reason` and stages one `PlatformAuditLog` via `record_audit()` committed together with the change. Password changes (`POST /api/auth/change-password`) bump `token_version` and return a fresh `access_token` that `PlatformAccountPage.tsx` and `SettingsPage.tsx` store immediately in `localStorage`.
 * **Privacy boundary:** Admin responses carry counts, limits, spend and masked key suffixes only. `tests/test_fe1_superadmin_console.py::test_fe1_privacy_*` scans response bodies; extend it when adding a route.
 * **Quota overrides:** `TenantQuotaOverride` is enforced only where a value is set: `assert_query_quota_available()` (`429 QUERY_QUOTA_EXCEEDED`, counts current-month `QueryLog` rows) guards `/api/chat`, `/api/query` and both widget chat routes; `assert_database_capacity()` (`403 DATABASE_LIMIT_EXCEEDED`) guards `POST /api/databases`. New query-executing entry points must call `assert_query_quota_available()`.
 * **Frontend:** `src/app/pages/admin/adminConsole.ts` owns request building (`buildAdminActionRequest` returns `null` for invalid input; the UI never sends what it rejects). Admin UI uses semantic theme tokens only — no `bg-gray-*`/`bg-white`/`text-gray-*`/`border-gray-*`.

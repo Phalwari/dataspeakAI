@@ -16,6 +16,7 @@ import math
 import os
 import re
 import datetime
+import contextvars
 import logging
 import time
 from decimal import Decimal
@@ -42,11 +43,60 @@ from services.sql_dialect import (
 )
 
 logger = logging.getLogger(__name__)
-INSIGHTS_CACHE_VERSION = 6
+INSIGHTS_CACHE_VERSION = 7
+# A run that lost headline metrics or charts to the time budget or a query error
+# is shown, but kept only briefly so the next visit retries it.
+PARTIAL_RESULT_TTL_SECONDS = 300
+FULL_RESULT_TTL_SECONDS = 86400
+_DEGRADED_REASONS = {"budget_exceeded", "query_failed"}
 
 
 class InvalidInsightScope(ValueError):
     """A requested table or dimension does not belong to the discovered catalog."""
+
+
+class InsightConnectionNotFound(ValueError):
+    """The connection does not exist or belongs to another tenant (HTTP 404)."""
+
+
+def _is_degraded(result: Dict[str, Any]) -> bool:
+    for metric in result.get("key_metrics", []):
+        if metric.get("tier") == "headline" and (
+            metric.get("status") == "error" or metric.get("reason") in _DEGRADED_REASONS
+        ):
+            return True
+    for chart in (result.get("data_quality") or {}).get("unavailable_charts", []):
+        if chart.get("status") == "error" or chart.get("reason") in _DEGRADED_REASONS:
+            return True
+    return any(
+        "time budget" in str(warning).casefold()
+        for warning in (result.get("data_quality") or {}).get("warnings", [])
+    )
+
+
+def _filter_options(charts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Offer each breakdown's categories (already aggregated for the charts) as filter choices."""
+    options: List[Dict[str, Any]] = []
+    seen: set = set()
+    for chart in charts:
+        dimension = chart.get("dimension")
+        table = chart.get("dimension_table") or chart.get("table")
+        if chart.get("kind") != "breakdown" or not dimension or not table:
+            continue
+        column = f"{table}.{dimension}"
+        if column in seen:
+            continue
+        seen.add(column)
+        values = [
+            point.get("name") for point in chart.get("data", [])
+            if not point.get("is_other") and point.get("name") is not None
+        ]
+        if values:
+            options.append({
+                "id": column, "column": column, "label": chart.get("x_label") or dimension,
+                "options": [str(value) for value in values],
+            })
+    return options
 
 
 def _inspect_accessible_sql_schema(inspector: Any) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
@@ -288,6 +338,12 @@ def _llm_safe_points(kpis: List[Dict[str, Any]], charts: List[Dict[str, Any]]) -
         "units_sold": "Unit quantity",
         "catalog_size": "Catalog item count",
     }
+    v2_labels = {
+        "revenue_total": "Gross revenue, all statuses",
+        "net_revenue": "Revenue, delivered status only",
+        "avg_order_value": "Average order value",
+    }
+    counted = 0
     for item in kpis:
         value = item.get("raw_value")
         if isinstance(value, Decimal):
@@ -296,7 +352,20 @@ def _llm_safe_points(kpis: List[Dict[str, Any]], charts: List[Dict[str, Any]]) -
             not isinstance(value, float) or math.isfinite(value)
         ):
             safe_kpis.append(value)
-            label = safe_labels.get(item.get("id"))
+            metric_id = str(item.get("id") or "")
+            label = safe_labels.get(metric_id) or v2_labels.get(metric_id)
+            if not label and item.get("tier") == "headline":
+                # Fixed vocabulary only: schema-derived labels are never sent to the model.
+                kind = item.get("kind")
+                if kind == "count" and counted == 0:
+                    label = "Transaction count"
+                    counted += 1
+                elif kind == "distinct_count":
+                    label = "Customer count"
+                elif kind in {"avg", "avg_per_group"} and item.get("format") == "currency":
+                    label = "Average order value"
+                elif item.get("label") == "Units sold":
+                    label = "Unit quantity"
             if label:
                 semantic_metrics.append({"metric": label, "value": value})
     safe_charts = []
@@ -556,8 +625,61 @@ class DatabasePipelineService:
             prepare_mongo_plan, prepare_sql_plan,
         )
 
+        from services.insights import PLANNER_VERSION
+
         db_type = str(getattr(db_conn, "db_type", "")).casefold()
         date_to_excl = date_bindings.get("date_to_excl")
+        # Checked before any discovery/profiling, so a warm dashboard never re-plans.
+        fast_key = _cache_key(
+            tenant_id, connection_id, selected_table, date_from, date_to,
+            cache_version, filter_column, filter_value,
+            planner_mode="v2", catalog_version="fast", plan_hash=f"p{PLANNER_VERSION}",
+        )
+
+        def usable(value: Any) -> bool:
+            return (
+                isinstance(value, dict)
+                and value.get("insights_version") == INSIGHTS_CACHE_VERSION
+                and value.get("connection_cache_version") == cache_version
+                and value.get("planner_mode") == "v2"
+                and value.get("planner_version") == PLANNER_VERSION
+            )
+
+        fast_cached = cache_get(fast_key)
+        if usable(fast_cached):
+            fast_cached["cached"] = True
+            fast_cached["cache_source"] = "redis_l1"
+            return fast_cached
+        if not (selected_table or date_from or date_to or filter_column is not None):
+            l2_value = getattr(db_conn, "insights_cache", None)
+            if isinstance(l2_value, str):
+                try:
+                    l2_value = json.loads(l2_value)
+                except (TypeError, ValueError):
+                    l2_value = None
+            cached_at = getattr(db_conn, "insights_cached_at", None)
+            if usable(l2_value) and cached_at and l2_value.get("status") == "success":
+                now_utc = datetime.datetime.now(datetime.timezone.utc)
+                age = (
+                    (now_utc - cached_at).total_seconds() if getattr(cached_at, "tzinfo", None)
+                    else (now_utc.replace(tzinfo=None) - cached_at).total_seconds()
+                )
+                if 0 <= age < FULL_RESULT_TTL_SECONDS:
+                    l2_value["cached"] = True
+                    l2_value["cache_source"] = "db_l2"
+                    cache_set(fast_key, l2_value, ttl_seconds=FULL_RESULT_TTL_SECONDS)
+                    return l2_value
+
+        def validate_scope(table_names: List[str], columns_of: Callable[[str], List[str]]) -> None:
+            if selected_table and selected_table not in table_names:
+                raise InvalidInsightScope("The selected table was not found in this database")
+            if filter_column is not None:
+                table_name, _, column_name = str(filter_column).rpartition(".")
+                table_name = table_name or selected_table
+                if not table_name or table_name not in table_names:
+                    raise InvalidInsightScope("The filter column's table was not found in this database")
+                if column_name not in columns_of(table_name):
+                    raise InvalidInsightScope("The filter column was not found in this database")
 
         def fresh_l2_cache(catalog_version: str, plan_hash: str) -> Optional[Dict[str, Any]]:
             if selected_table or date_from or date_to or filter_column is not None:
@@ -585,6 +707,8 @@ class DatabasePipelineService:
                 and value.get("planner_mode") == "v2"
                 and value.get("catalog_version") == catalog_version
                 and value.get("plan_hash") == plan_hash
+                and value.get("planner_version") == PLANNER_VERSION
+                and value.get("status") == "success"
             ):
                 return value
             return None
@@ -595,7 +719,7 @@ class DatabasePipelineService:
 
             connection_url = get_connection_url(db_conn)
             if not connection_url:
-                raise ValueError("Database connection is not configured")
+                raise InvalidInsightScope("Database connection is not configured")
             engine = get_engine(connection_url)
             with engine.connect() as source_connection:
                 prepared = prepare_sql_plan(
@@ -614,6 +738,9 @@ class DatabasePipelineService:
                 catalog_version = prepared.catalog.version
                 plan_hash = prepared.plan.plan_hash
                 available_tables = [table.name for table in prepared.catalog.tables]
+                validate_scope(available_tables, lambda name: [
+                    column.name for column in (prepared.catalog.table(name).columns if prepared.catalog.table(name) else ())
+                ])
                 cache_key = _cache_key(
                     tenant_id, connection_id, selected_table, date_from, date_to,
                     cache_version, filter_column, filter_value,
@@ -628,6 +755,7 @@ class DatabasePipelineService:
                     and cached_data.get("planner_mode") == "v2"
                     and cached_data.get("catalog_version") == catalog_version
                     and cached_data.get("plan_hash") == plan_hash
+                    and cached_data.get("planner_version") == PLANNER_VERSION
                 ):
                     cached_data["cached"] = True
                     cached_data["cache_source"] = "redis_l1"
@@ -636,7 +764,7 @@ class DatabasePipelineService:
                 if l2_data is not None:
                     l2_data["cached"] = True
                     l2_data["cache_source"] = "db_l2"
-                    cache_set(cache_key, l2_data, ttl_seconds=86400)
+                    cache_set(cache_key, l2_data, ttl_seconds=FULL_RESULT_TTL_SECONDS)
                     return l2_data
                 result = execute_prepared_sql_plan(
                     source_connection, prepared, date_from=date_from,
@@ -653,7 +781,7 @@ class DatabasePipelineService:
                 if host_value.startswith(("mongodb://", "mongodb+srv://")):
                     decrypted_uri = host_value
             if not decrypted_uri:
-                raise ValueError("MongoDB connection is not configured")
+                raise InvalidInsightScope("MongoDB connection is not configured")
             client = MongoClient(decrypted_uri, serverSelectionTimeoutMS=5000)
             try:
                 try:
@@ -672,6 +800,11 @@ class DatabasePipelineService:
                 catalog_version = prepared.catalog.version
                 plan_hash = prepared.plan.plan_hash
                 available_tables = [collection.name for collection in prepared.catalog.collections]
+                validate_scope(available_tables, lambda name: [
+                    field.replace("[]", "")
+                    for collection in prepared.catalog.collections if collection.name == name
+                    for field in collection.fields
+                ])
                 cache_key = _cache_key(
                     tenant_id, connection_id, selected_table, date_from, date_to,
                     cache_version, filter_column, filter_value,
@@ -686,6 +819,7 @@ class DatabasePipelineService:
                     and cached_data.get("planner_mode") == "v2"
                     and cached_data.get("catalog_version") == catalog_version
                     and cached_data.get("plan_hash") == plan_hash
+                    and cached_data.get("planner_version") == PLANNER_VERSION
                 ):
                     cached_data["cached"] = True
                     cached_data["cache_source"] = "redis_l1"
@@ -694,7 +828,7 @@ class DatabasePipelineService:
                 if l2_data is not None:
                     l2_data["cached"] = True
                     l2_data["cache_source"] = "db_l2"
-                    cache_set(cache_key, l2_data, ttl_seconds=86400)
+                    cache_set(cache_key, l2_data, ttl_seconds=FULL_RESULT_TTL_SECONDS)
                     return l2_data
                 result = execute_prepared_mongo_plan(
                     mongo_database, prepared, date_from=date_from,
@@ -737,7 +871,9 @@ class DatabasePipelineService:
         deadline = time.monotonic() + budget
         executor = ThreadPoolExecutor(max_workers=1)
         try:
+            # Copy the request context so the AI thread sees set_llm_scope (BYOK keys, usage).
             future_ai = executor.submit(
+                contextvars.copy_context().run,
                 _run_bounded_ai_synthesis,
                 db_type=db_type,
                 is_federated=len(available_tables) > 1 and not selected_table,
@@ -757,10 +893,13 @@ class DatabasePipelineService:
         finally:
             executor.shutdown(wait=False, cancel_futures=True)
 
+        dimension_filters = _filter_options(result["charts"])
         filters = [
             {"id": "date_from", "value": date_from},
             {"id": "date_to", "value": date_to},
+            *dimension_filters,
         ]
+        degraded = _is_degraded(result)
         layout = compose_dashboard_layout(
             table_name=selected_table or "All Tables", metrics=key_metrics,
             charts=result["charts"], filters=filters, executive_summary=summary,
@@ -769,10 +908,11 @@ class DatabasePipelineService:
             "insights_version": INSIGHTS_CACHE_VERSION,
             "connection_cache_version": cache_version,
             "planner_mode": "v2",
+            "planner_version": PLANNER_VERSION,
             "catalog_version": result["catalog_version"],
             "plan_hash": result.get("plan_hash"),
             "success": True,
-            "status": "success",
+            "status": "partial" if degraded else "success",
             "connection_id": connection_id,
             "db_name": getattr(db_conn, "name", getattr(db_conn, "db_name", "Database")),
             "name": getattr(db_conn, "name", getattr(db_conn, "db_name", "Database")),
@@ -790,7 +930,10 @@ class DatabasePipelineService:
                 "strategic_insights": summary.get("strategic_insights", []),
                 "tactical_recommendations": summary.get("tactical_recommendations", []),
             },
-            "anomalies": [],
+            "insights": [
+                item for item in summary.get("tactical_recommendations", []) if isinstance(item, str)
+            ],
+            "dimension_filters": dimension_filters,
             "data_quality": result["data_quality"],
             "applied_date_from": date_from,
             "applied_date_to": date_to,
@@ -813,8 +956,12 @@ class DatabasePipelineService:
             "cached_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         }
         clean_payload = json.loads(json.dumps(response_payload, default=str))
-        cache_set(cache_key, clean_payload, ttl_seconds=86400)
-        if not selected_table and not date_from and not date_to and filter_column is None:
+        ttl = PARTIAL_RESULT_TTL_SECONDS if degraded else FULL_RESULT_TTL_SECONDS
+        cache_set(cache_key, clean_payload, ttl_seconds=ttl)
+        cache_set(fast_key, clean_payload, ttl_seconds=ttl)
+        if degraded:
+            logger.info("Partial V2 insights result kept out of the durable cache")
+        if not degraded and not selected_table and not date_from and not date_to and filter_column is None:
             try:
                 updated = (
                     db.query(models.DatabaseConnection)
@@ -861,10 +1008,12 @@ class DatabasePipelineService:
             raise ValueError("Tenant ID is required for database insights")
 
         date_from, date_to, date_bindings = _normalize_date_range(date_from, date_to)
+        if selected_table is not None and str(selected_table).strip().casefold() in {"", "all tables", "all"}:
+            selected_table = None
         if (filter_column is None) != (filter_value is None):
-            raise ValueError("Dimension filter requires both column and value")
+            raise InvalidInsightScope("Dimension filter requires both column and value")
         if filter_column is not None and (len(str(filter_column)) > 255 or len(str(filter_value)) > 255):
-            raise ValueError("Dimension filter is too long")
+            raise InvalidInsightScope("Dimension filter is too long")
 
         # 1. Fetch connection and verify ownership
         query = db.query(models.DatabaseConnection).filter(
@@ -875,7 +1024,7 @@ class DatabasePipelineService:
         db_conn = query.first()
 
         if not db_conn:
-            raise ValueError(f"Database connection {connection_id} not found or unauthorized.")
+            raise InsightConnectionNotFound(f"Database connection {connection_id} not found or unauthorized.")
 
         cache_version = int(getattr(db_conn, "insights_cache_version", 0) or 0)
         if force_refresh:
@@ -3089,7 +3238,7 @@ class DatabasePipelineService:
         query = query.filter(models.DatabaseConnection.tenant_id == tenant_id)
         db_conn = query.first()
         if not db_conn:
-            raise ValueError("Database connection not found or unauthorized")
+            raise InsightConnectionNotFound("Database connection not found or unauthorized")
         cache_version = int(getattr(db_conn, "insights_cache_version", 0) or 0)
         cache_key = _cache_key(
             tenant_id, connection_id, selected_table, date_from, date_to, cache_version,
@@ -3202,9 +3351,16 @@ class DatabasePipelineService:
 
             yield {"type": "result", "data": result, "cached": False}
 
-        except Exception as e:
+        except InvalidInsightScope as error:
+            yield {"type": "error", "message": str(error), "status": 422}
+        except InsightConnectionNotFound:
+            yield {"type": "error", "message": "Database connection not found", "status": 404}
+        except Exception:
             logger.exception("Database pipeline stream failed")
-            yield {"type": "error", "message": "Database pipeline execution failed"}
+            yield {
+                "type": "error", "status": 500,
+                "message": "Insights could not be generated for this connection. Check that it is reachable and try Refresh.",
+            }
 
 
 db_pipeline_service = DatabasePipelineService()

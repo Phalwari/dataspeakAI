@@ -124,6 +124,7 @@ class User(Base):
     full_name = Column(String)
     role = Column(String, default="Admin") # Admin, Business Owner, Developer
     is_platform_admin = Column(Boolean, default=False, nullable=False)
+    platform_role = Column(String(24), nullable=True, index=True)
     # Personal AI key choice: "inherit" (follow the organization, default) or "own" (use my BYOK keys first).
     llm_key_mode = Column(String(20), default="inherit", nullable=False, server_default="inherit")
     token_version = Column(Integer, default=1, nullable=False)

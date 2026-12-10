@@ -103,6 +103,32 @@ def is_user_active(user) -> bool:
         return True
     return bool(val)
 
+
+def get_platform_role(user: Any) -> Optional[str]:
+    """Return 'superadmin', 'support', or None (with legacy is_platform_admin fallback)."""
+    if user is None:
+        return None
+    role = getattr(user, "platform_role", None)
+    if role in ("superadmin", "support"):
+        return role
+    if bool(getattr(user, "is_platform_admin", False)):
+        return "superadmin"
+    return None
+
+
+def is_platform_staff(user: Any) -> bool:
+    """Return True when the user is active platform staff ('superadmin' or 'support')."""
+    if user is None or not is_user_active(user):
+        return False
+    return get_platform_role(user) in ("superadmin", "support")
+
+
+def is_platform_superadmin(user: Any) -> bool:
+    """Return True when the user is an active platform superadmin."""
+    if user is None or not is_user_active(user):
+        return False
+    return get_platform_role(user) == "superadmin"
+
 def _get_user_role(user) -> str:
     """Helper to extract and normalize user role case-insensitively."""
     if user is None:
