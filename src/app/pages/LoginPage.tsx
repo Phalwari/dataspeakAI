@@ -1,6 +1,7 @@
 import { Link, useNavigate } from "react-router";
 import { GithubIcon } from "../components/icons/GithubIcon";
 import {
+  ArrowRight,
   ShieldCheck,
   KeyRound,
   ChevronDown,
@@ -11,6 +12,7 @@ import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { AuthShell } from "../components/AuthShell";
+import { PasswordInput } from "../components/auth/PasswordInput";
 import { useState, useEffect } from "react";
 import { API_BASE_URL } from "../config/api";
 import { canAccessPlatformConsole, setStoredUser, type PermissionUser } from "../utils/permissions";
@@ -384,13 +386,13 @@ export function LoginPage() {
 
   return (
     <AuthShell
-      title="Welcome back"
-      subtitle="Enter your credentials to access your workspace"
-      footer={
+      variant="login"
+      title="Log in"
+      subtitle={
         <>
-          Don&apos;t have an account?{" "}
-          <Link to="/signup" className="text-primary font-medium hover:underline">
-            Sign up
+          New to DataSpeakAI?{" "}
+          <Link to="/signup" className="font-medium text-primary hover:underline">
+            Create an account
           </Link>
         </>
       }
@@ -398,21 +400,18 @@ export function LoginPage() {
       <Button
         type="button"
         variant="outline"
-        className="w-full gap-2 h-11"
+        className="w-full gap-2 h-12"
         onClick={handleGithubLogin}
         disabled={isLoading}
       >
-        <GithubIcon className="w-4 h-4" />
-        Sign in with GitHub
+        <GithubIcon className="w-[18px] h-[18px]" />
+        Continue with GitHub
       </Button>
 
-      <div className="relative">
-        <div className="absolute inset-0 flex items-center">
-          <span className="w-full border-t border-border" />
-        </div>
-        <div className="relative flex justify-center text-xs uppercase">
-          <span className="bg-card px-2 text-muted-foreground">Or continue with email</span>
-        </div>
+      <div className="flex items-center gap-3 text-xs text-muted-foreground" aria-hidden="true">
+        <span className="h-px flex-1 bg-border" />
+        <span className="mono">OR</span>
+        <span className="h-px flex-1 bg-border" />
       </div>
 
       {import.meta.env.DEV && (
@@ -456,11 +455,12 @@ export function LoginPage() {
           </div>
         )}
         <div className="space-y-2">
-          <Label htmlFor="email">Email</Label>
+          <Label htmlFor="email" className="text-subtle-foreground">Work email</Label>
           <Input
             id="email"
             type="email"
-            placeholder="name@company.com"
+            autoComplete="email"
+            placeholder="you@company.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
@@ -469,23 +469,23 @@ export function LoginPage() {
 
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <Label htmlFor="password">Password</Label>
-            <Link to="/forgot-password" className="text-xs font-medium text-primary hover:underline">
+            <Label htmlFor="password" className="text-subtle-foreground">Password</Label>
+            <Link to="/forgot-password" className="text-[13px] font-medium text-primary hover:underline">
               Forgot password?
             </Link>
           </div>
-          <Input
+          <PasswordInput
             id="password"
-            type="password"
-            placeholder="••••••••"
+            autoComplete="current-password"
+            placeholder="••••••••••"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             required
           />
         </div>
 
-        <Button type="submit" className="w-full h-10" disabled={isLoading}>
-          {isLoading ? "Signing in..." : "Sign In"}
+        <Button type="submit" className="w-full h-[50px] text-[15px] gap-2" disabled={isLoading}>
+          {isLoading ? "Logging in..." : (<>Log in <ArrowRight className="size-4" aria-hidden="true" /></>)}
         </Button>
       </form>
 
@@ -527,7 +527,7 @@ export function LoginPage() {
                 onClick={() => setSsoMode("recovery")}
                 className={`flex-1 py-1.5 px-2 text-xs font-medium rounded-md border inline-flex items-center justify-center gap-1 transition-colors ${
                   ssoMode === "recovery"
-                    ? "bg-amber-600 text-white border-amber-600"
+                    ? "bg-warning text-[#02030A] border-warning"
                     : "bg-card text-foreground border-border hover:bg-muted"
                 }`}
               >
@@ -563,7 +563,7 @@ export function LoginPage() {
               </form>
             ) : (
               <form onSubmit={handleRecoveryRedeem} className="space-y-3">
-                <p className="text-xs text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md p-2">
+                <p className="text-xs text-warning bg-warning/10 border border-warning/30 rounded-md p-2">
                   For Tenant Admins during an Identity Provider outage when Enforce SSO is enabled.
                 </p>
                 <div className="space-y-1.5">
@@ -594,7 +594,7 @@ export function LoginPage() {
                 </div>
                 <Button
                   type="submit"
-                  className="w-full bg-amber-600 hover:bg-amber-700 text-white"
+                  className="w-full bg-warning text-[#02030A] hover:bg-warning/90"
                   disabled={isLoading}
                 >
                   {isLoading ? "Verifying..." : "Redeem Recovery Code"}
@@ -604,6 +604,7 @@ export function LoginPage() {
           </div>
         )}
       </div>
+
     </AuthShell>
   );
 }

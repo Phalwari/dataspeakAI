@@ -93,6 +93,17 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
     ]);
   }, [config.publicKey]);
 
+  // Saved server branding arrives after the first render: adopt it, and refresh
+  // the greeting while the visitor has not started a conversation yet.
+  useEffect(() => {
+    setConfig(initialConfig);
+    setMessages((prev) =>
+      prev.length === 1 && prev[0].id === 'msg-greeting'
+        ? [{ ...prev[0], text: initialConfig.greetingMessage || 'Hello! How can I help you today?' }]
+        : prev
+    );
+  }, [initialConfig]);
+
   // Proactively renew session every 5 minutes if nearing 60-min expiry (at 50 min mark)
   useEffect(() => {
     const checkRenewal = async () => {
@@ -113,10 +124,16 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
     return () => clearInterval(interval);
   }, [config.apiBase, config.publicKey, session]);
 
-  // Auto-scroll when messages change or stream updates
+  // Auto-scroll when messages change or stream updates. Scroll only the
+  // message list: scrollIntoView would also scroll the host page (and any
+  // scrollable ancestor) when the widget mounts.
   useEffect(() => {
-    if (messagesEndRef.current) {
-      messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
+    const list = messagesEndRef.current?.parentElement;
+    if (!list) return;
+    if (typeof list.scrollTo === 'function') {
+      list.scrollTo({ top: list.scrollHeight, behavior: 'smooth' });
+    } else {
+      list.scrollTop = list.scrollHeight;
     }
   }, [messages, isStreaming]);
 
@@ -166,7 +183,12 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
     if (isOpen) {
       setTimeout(() => inputRef.current?.focus(), 150);
     } else if (wasOpenRef.current) {
-      launcherRef.current?.focus();
+      // Return focus to the launcher only if focus is still inside the widget; when the
+      // visitor closed it by clicking elsewhere on the page, leave their focus there.
+      const root = launcherRef.current?.getRootNode() as ShadowRoot | Document | undefined;
+      if (document.hasFocus() && root && 'activeElement' in root && root.activeElement) {
+        launcherRef.current?.focus();
+      }
     }
     wasOpenRef.current = isOpen;
   }, [isOpen]);
@@ -449,7 +471,10 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
             'div',
             { class: 'dataspeak-messages', 'aria-live': 'polite' },
             [
-              ...messages.map((m) =>
+              // While the answer has no text yet, the typing indicator stands in for it.
+              ...messages
+                .filter((m) => !(isStreaming && m.role === 'assistant' && !m.text))
+                .map((m) =>
                 h(
                   'div',
                   { key: m.id, class: `dataspeak-msg-row ${m.role}` },

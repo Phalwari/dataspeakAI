@@ -264,40 +264,6 @@ class UserDatabaseAccessResponse(BaseModel):
     class Config:
         from_attributes = True
 
-class ApiKeyCreate(BaseModel):
-    name: str
-    description: Optional[str] = None
-
-class ApiKeyCreateResponse(BaseModel):
-    id: int
-    name: str
-    description: Optional[str] = None
-    key: str
-    key_prefix: str
-    status: str
-    total_requests: int = 0
-    created_at: datetime
-
-    class Config:
-        from_attributes = True
-
-class ApiKeyResponse(BaseModel):
-    id: int
-    name: str
-    description: Optional[str] = None
-    key: str
-    key_prefix: Optional[str] = None
-    status: str
-    total_requests: int
-    last_used_at: Optional[datetime] = None
-    created_at: datetime
-
-    class Config:
-        from_attributes = True
-
-
-
-
 class WidgetKeyCreate(BaseModel):
     name: str = "Default Widget Key"
     allowed_origins: List[str]
@@ -395,7 +361,8 @@ class ChatbotConfigBase(BaseModel):
     theme_color: str
     widget_title: str
     greeting_message: str
-    position: str
+    # No longer edited from the dashboard (the live preview is dragged instead); kept for stored configs.
+    position: Optional[str] = None
     welcome_delay: int
     max_history: int
     sound_enabled: bool
@@ -962,7 +929,8 @@ class QueryLogItem(BaseModel):
     status: str
     executionTime: str
     timestamp: str
-    rows: int
+    # None for answers that returned no table rows (document/RAG and widget answers log NULL).
+    rows: Optional[int] = None
     tokens: Optional[int] = 0
     error: Optional[str] = None
 
@@ -2238,8 +2206,17 @@ class OIDCLinkRequest(BaseModel):
 
 
 class OIDCRecoveryGenerateOut(BaseModel):
-    recovery_code: str
+    recovery_code: str  # first code of the set, kept for older clients
+    recovery_codes: List[str]
+    count: int
     expires_at: datetime
+
+
+class OIDCRecoveryStatusOut(BaseModel):
+    unused_codes: int
+    expires_at: Optional[datetime] = None
+    generated_at: Optional[datetime] = None
+    organization_covered: bool
 
 
 class OIDCRecoveryRedeemRequest(BaseModel):

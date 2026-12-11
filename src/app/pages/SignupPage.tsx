@@ -5,6 +5,8 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Checkbox } from "../components/ui/checkbox";
 import { AuthShell } from "../components/AuthShell";
+import { PasswordInput } from "../components/auth/PasswordInput";
+import { passwordStrength } from "../utils/passwordStrength";
 import { useState } from "react";
 import { API_BASE_URL } from "../config/api";
 
@@ -14,8 +16,7 @@ export function SignupPage() {
   const queryParams = new URLSearchParams(window.location.search);
   const inviteToken = queryParams.get("invite_token");
 
-  const [firstName, setFirstName] = useState("");
-  const [lastName, setLastName] = useState("");
+  const [fullName, setFullName] = useState("");
   const [company, setCompany] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -36,7 +37,7 @@ export function SignupPage() {
       const payload: any = {
         email,
         password,
-        full_name: `${firstName} ${lastName}`.trim(),
+        full_name: fullName.trim(),
       };
 
       if (inviteToken) {
@@ -66,41 +67,38 @@ export function SignupPage() {
     }
   };
 
+  const strength = passwordStrength(password);
+  const strengthTone = ["bg-border", "bg-destructive", "bg-warning", "bg-primary", "bg-success"][strength.level];
+
   return (
     <AuthShell
-      title="Create an account"
+      variant="signup"
+      title={inviteToken ? "Join your workspace" : "Create your account"}
       subtitle={
-        inviteToken
-          ? "Accept your workspace invitation to get started"
-          : "Start querying your databases and documents in minutes"
-      }
-      footer={
         <>
-          Already have an account?{" "}
-          <Link to="/login" className="text-primary font-medium hover:underline">
-            Sign in
+          {inviteToken ? "Accept your workspace invitation to get started. " : null}
+          Already have one?{" "}
+          <Link to="/login" className="font-medium text-primary hover:underline">
+            Log in
           </Link>
         </>
       }
     >
       <Button
         variant="outline"
-        className="w-full gap-2 h-11"
+        className="w-full gap-2 h-12"
         onClick={handleGithubLogin}
         disabled={isLoading}
         type="button"
       >
-        <GithubIcon className="w-4 h-4" />
-        Sign up with GitHub
+        <GithubIcon className="w-[18px] h-[18px]" />
+        Continue with GitHub
       </Button>
 
-      <div className="relative">
-        <div className="absolute inset-0 flex items-center">
-          <span className="w-full border-t border-border" />
-        </div>
-        <div className="relative flex justify-center text-xs uppercase">
-          <span className="bg-card px-2 text-muted-foreground">Or continue with email</span>
-        </div>
+      <div className="flex items-center gap-3 text-xs text-muted-foreground" aria-hidden="true">
+        <span className="h-px flex-1 bg-border" />
+        <span className="mono">OR</span>
+        <span className="h-px flex-1 bg-border" />
       </div>
 
       <form className="space-y-4" onSubmit={handleSignup}>
@@ -109,37 +107,26 @@ export function SignupPage() {
             {error}
           </div>
         )}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="space-y-2">
-            <Label htmlFor="firstName">First Name</Label>
-            <Input
-              id="firstName"
-              type="text"
-              placeholder="Maya"
-              value={firstName}
-              onChange={(e) => setFirstName(e.target.value)}
-              required
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="lastName">Last Name</Label>
-            <Input
-              id="lastName"
-              type="text"
-              placeholder="Chen"
-              value={lastName}
-              onChange={(e) => setLastName(e.target.value)}
-              required
-            />
-          </div>
+        <div className="space-y-2">
+          <Label htmlFor="fullName" className="text-subtle-foreground">Full name</Label>
+          <Input
+            id="fullName"
+            type="text"
+            autoComplete="name"
+            placeholder="Maya Chen"
+            value={fullName}
+            onChange={(e) => setFullName(e.target.value)}
+            required
+          />
         </div>
 
         {!inviteToken && (
           <div className="space-y-2">
-            <Label htmlFor="company">Company Name</Label>
+            <Label htmlFor="company" className="text-subtle-foreground">Workspace name</Label>
             <Input
               id="company"
               type="text"
+              autoComplete="organization"
               placeholder="Acme Inc."
               value={company}
               onChange={(e) => setCompany(e.target.value)}
@@ -149,11 +136,12 @@ export function SignupPage() {
         )}
 
         <div className="space-y-2">
-          <Label htmlFor="email">Work Email</Label>
+          <Label htmlFor="email" className="text-subtle-foreground">Work email</Label>
           <Input
             id="email"
             type="email"
-            placeholder="maya@acme.io"
+            autoComplete="email"
+            placeholder="you@company.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             required
@@ -161,29 +149,43 @@ export function SignupPage() {
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="password">Password</Label>
-          <Input
+          <Label htmlFor="password" className="text-subtle-foreground">Password</Label>
+          <PasswordInput
             id="password"
-            type="password"
-            placeholder="••••••••"
+            autoComplete="new-password"
+            placeholder="••••••••••"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
+            aria-describedby="password-strength"
             required
           />
+          <div className="flex gap-1.5" aria-hidden="true">
+            {[1, 2, 3, 4].map((step) => (
+              <span key={step} className={`h-1 flex-1 rounded-full ${strength.level >= step ? strengthTone : "bg-border"}`} />
+            ))}
+          </div>
+          <p id="password-strength" className="m-0 min-h-4 text-xs text-muted-foreground" aria-live="polite">
+            {strength.label && (
+              <>
+                <span className="font-medium text-foreground">{strength.label}</span>
+                {strength.hint ? ` · ${strength.hint}` : ""}
+              </>
+            )}
+          </p>
         </div>
 
-        <div className="flex items-start space-x-2">
+        <div className="flex items-start gap-2.5">
           <Checkbox id="terms" required className="mt-0.5" />
           <label
             htmlFor="terms"
-            className="text-xs text-muted-foreground leading-relaxed peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+            className="text-xs text-subtle-foreground leading-relaxed peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
           >
             I acknowledge that workspace data is tenant-isolated and agree to standard platform acceptable use terms.
           </label>
         </div>
 
-        <Button type="submit" className="w-full h-10" disabled={isLoading}>
-          {isLoading ? "Creating Account..." : "Create Account"}
+        <Button type="submit" className="w-full h-[50px] text-[15px]" disabled={isLoading}>
+          {isLoading ? "Creating account..." : "Create account"}
         </Button>
       </form>
     </AuthShell>

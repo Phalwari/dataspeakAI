@@ -214,7 +214,6 @@ dataspeak/
 │               ├── UploadDocumentsPage.tsx# Document upload with real-time extraction progress
 │               ├── AnalyticsPage.tsx      # Analytics dashboard
 │               ├── AIInsightsPage.tsx     # Automated AI insights feed
-│               ├── ApiKeysPage.tsx        # API key management
 │               ├── ChatbotWidgetPage.tsx  # Embeddable widget configuration
 │               ├── UsagePage.tsx          # Resource meter & quota tracking
 │               ├── LogsPage.tsx           # Execution audit & activity logs

@@ -117,23 +117,6 @@ def test_sqlite_managed_root_and_traversal_rejection():
     assert "data" in str(valid_path)
 
 
-def test_api_key_hashing_and_redaction():
-    """Verifies that API keys generate omq_live_ prefixes and are hashed with SHA-256."""
-    from backend.routers.api_keys import generate_secure_key, hash_key
-    
-    raw_key = generate_secure_key()
-    assert raw_key.startswith("omq_live_")
-    
-    prefix = raw_key[:12]
-    hashed = hash_key(raw_key)
-    
-    assert len(hashed) == 64  # SHA-256 hex length
-    assert hashed != raw_key
-    
-    # Verify deterministic lookup by hash
-    assert hash_key(raw_key) == hashed
-
-
 def test_sqlite_memory_fixture_support():
     """Verifies that :memory: is supported by the connection factory for in-memory testing."""
     mem_url = DatabaseConnectionFactory.build_connection_url(

@@ -7,17 +7,17 @@ import {
   Download,
   CheckCircle,
   XCircle,
-  Clock,
   RefreshCw,
   ChevronLeft,
   ChevronRight,
   Database,
   Filter,
   FileCode2,
-  Sparkles,
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
+import { StatCard } from "../../components/cosmic";
+import { KPI_ART } from "../../utils/sourceLogos";
 import { Input } from "../../components/ui/input";
 import {
   Select,
@@ -257,67 +257,33 @@ export function LogsPage() {
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-blue-100 flex items-center justify-center">
-                <Clock className="w-5 h-5 text-blue-600" />
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">Total Queries</p>
-                <p className="text-2xl font-bold text-foreground">{stats.total_queries.toLocaleString()}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-green-100 flex items-center justify-center">
-                <CheckCircle className="w-5 h-5 text-green-600" />
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">Successful Queries</p>
-                <p className="text-2xl font-bold text-green-700">
-                  {stats.successful.toLocaleString()}
-                  <span className="text-xs text-muted-foreground font-normal ml-2">
-                    ({stats.success_rate}%)
-                  </span>
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-red-100 flex items-center justify-center">
-                <XCircle className="w-5 h-5 text-red-600" />
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">Failed Queries</p>
-                <p className="text-2xl font-bold text-red-700">{stats.failed.toLocaleString()}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-lg bg-purple-100 flex items-center justify-center">
-                <Clock className="w-5 h-5 text-purple-600" />
-              </div>
-              <div>
-                <p className="text-sm text-muted-foreground">Avg Latency</p>
-                <p className="text-2xl font-bold text-purple-700">{stats.avg_response_time_ms} ms</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          logos={[KPI_ART.logs]}
+          label="Total Queries"
+          value={stats.total_queries.toLocaleString()}
+          note="Logged in this workspace"
+        />
+        <StatCard
+          logos={[KPI_ART.success]}
+          label="Successful Queries"
+          value={stats.successful.toLocaleString()}
+          note={stats.total_queries > 0 ? `${stats.success_rate}% success rate` : "No queries yet"}
+          noteTone={stats.total_queries > 0 ? "up" : "neutral"}
+        />
+        <StatCard
+          logos={[KPI_ART.failed]}
+          label="Failed Queries"
+          value={stats.failed.toLocaleString()}
+          note={stats.failed > 0 ? "Open a failed run to see why" : "No failed queries"}
+          noteTone={stats.failed > 0 ? "down" : "neutral"}
+        />
+        <StatCard
+          logos={[KPI_ART.latency]}
+          label="Avg Latency"
+          value={`${stats.avg_response_time_ms} ms`}
+          note="Average response time"
+        />
       </div>
 
       {/* Filters Bar */}
@@ -449,7 +415,7 @@ export function LogsPage() {
                         {log.executionTime}
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground font-mono">
-                        {log.rows}
+                        {log.rows ?? "—"}
                       </TableCell>
                     </TableRow>
                   ))}

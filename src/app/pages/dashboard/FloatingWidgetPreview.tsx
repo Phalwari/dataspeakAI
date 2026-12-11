@@ -1,0 +1,452 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+
+/**
+ * The real /widget.js floating over the page like it will on a customer's site.
+ *
+ * It runs in a sandboxed srcdoc iframe (no allow-same-origin, see AGENTS.md §4.6) that
+ * is only as large as what it shows: the launcher while closed, the launcher plus the
+ * chat panel while open. The dashboard owns the geometry. It places the frame, decides
+ * which side of the launcher the panel opens on (wherever there is room) and tells the
+ * frame where to draw the launcher and panel. The srcdoc bridge reports open/closed and
+ * drag movement with postMessage. The launcher and the panel header can be dragged
+ * anywhere on the page; a click elsewhere, a page scroll or Esc closes the chat.
+ */
+export const PREVIEW_MESSAGE_SOURCE = "dataspeak-preview";
+export const DASHBOARD_MESSAGE_SOURCE = "dataspeak-dashboard";
+
+/** Bridge for the srcdoc: open state, dragging, layout and close requests. */
+export const PREVIEW_BRIDGE_SCRIPT = `
+(function () {
+  var SRC = "${PREVIEW_MESSAGE_SOURCE}";
+  function widgetRoot() {
+    var host = Array.prototype.find.call(document.body.children, function (el) { return el.shadowRoot; });
+    return host && host.shadowRoot;
+  }
+  function send(msg) { msg.source = SRC; parent.postMessage(msg, "*"); }
+
+  var wasOpen = false;
+  function report() {
+    var root = widgetRoot();
+    var panel = root && root.querySelector(".dataspeak-panel");
+    var open = !!(panel && panel.classList.contains("open"));
+    if (open !== wasOpen) { wasOpen = open; send({ open: open }); }
+  }
+  function close() {
+    var root = widgetRoot();
+    var launcher = root && root.querySelector(".dataspeak-launcher");
+    if (wasOpen && launcher) launcher.click();
+  }
+
+  // Layout from the dashboard: where to draw the launcher and the panel in this frame.
+  function applyLayout(layout) {
+    var root = widgetRoot();
+    if (!root) return;
+    var style = root.getElementById("ds-preview-layout");
+    if (!style) { style = document.createElement("style"); style.id = "ds-preview-layout"; root.appendChild(style); }
+    var l = layout.launcher, p = layout.panel;
+    var css = ".dataspeak-container .dataspeak-launcher{left:" + l.left + "px!important;top:" + l.top + "px!important;right:auto!important;bottom:auto!important;touch-action:none;}";
+    if (p) {
+      css += ".dataspeak-container .dataspeak-panel{left:" + p.left + "px!important;top:" + p.top + "px!important;right:auto!important;bottom:auto!important;"
+        + "width:" + p.width + "px!important;height:" + p.height + "px!important;max-width:none!important;max-height:none!important;"
+        + "border-radius:22px!important;transform-origin:" + p.origin + "!important;"
+        // A shadow that fits inside the frame's padding, so no clipped edge shows.
+        + "box-shadow:0 14px 32px rgba(15,23,42,0.2),0 2px 8px rgba(15,23,42,0.08),0 0 0 1px rgba(15,23,42,0.07)!important;}"
+        + ".dataspeak-container .dataspeak-header{cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none;}";
+    }
+    style.textContent = css;
+  }
+
+  var tries = 0;
+  var timer = setInterval(function () {
+    tries += 1;
+    var root = widgetRoot();
+    if (root && root.querySelector(".dataspeak-panel")) {
+      clearInterval(timer);
+      new MutationObserver(report).observe(root, { subtree: true, attributes: true, attributeFilter: ["class"] });
+      send({ ready: true });
+      report();
+    }
+    if (tries > 150) clearInterval(timer);
+  }, 100);
+
+  window.addEventListener("message", function (e) {
+    if (e.source !== parent || !e.data || e.data.source !== "${DASHBOARD_MESSAGE_SOURCE}") return;
+    if (e.data.action === "close") close();
+    if (e.data.action === "layout") applyLayout(e.data);
+    if (e.data.action === "dragEnd") { drag = null; document.documentElement.style.cursor = ""; }
+  });
+
+  // Dragging: the launcher, or the panel header outside its buttons.
+  var drag = null, suppressClick = false;
+  function dragHandle(e) {
+    var path = e.composedPath ? e.composedPath() : [];
+    for (var i = 0; i < path.length; i++) {
+      var el = path[i];
+      if (!el.classList) continue;
+      if (el.classList.contains("dataspeak-launcher")) return el;
+      if (el.tagName === "BUTTON" || el.tagName === "A" || el.tagName === "INPUT" || el.tagName === "TEXTAREA") return null;
+      if (el.classList.contains("dataspeak-header")) return el;
+    }
+    return null;
+  }
+  document.addEventListener("pointerdown", function (e) {
+    if (e.button !== 0) return;
+    var handle = dragHandle(e);
+    if (handle) {
+      drag = { x: e.screenX, y: e.screenY, moved: false, handle: handle, id: e.pointerId };
+      try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+      return;
+    }
+    // A click on the transparent part of the frame counts as a click on the page.
+    if (!(e.target && e.target.shadowRoot)) close();
+  });
+  // Positions are absolute screen coordinates: once the pointer leaves this small frame
+  // the dashboard tracks it with its own overlay, and both sides agree on the result.
+  document.addEventListener("pointermove", function (e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!(e.buttons & 1)) { drag = null; document.documentElement.style.cursor = ""; return; }
+    var dx = e.screenX - drag.x, dy = e.screenY - drag.y;
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 5) return;
+    if (!drag.moved) {
+      drag.moved = true;
+      send({ dragStart: { screenX: drag.x, screenY: drag.y } });
+      document.documentElement.style.cursor = "grabbing";
+    }
+    send({ drag: { screenX: e.screenX, screenY: e.screenY } });
+  });
+  function endDrag(e) {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (drag.moved) { suppressClick = true; setTimeout(function () { suppressClick = false; }, 0); send({ dragEnd: true }); }
+    document.documentElement.style.cursor = "";
+    drag = null;
+  }
+  document.addEventListener("pointerup", endDrag);
+  document.addEventListener("pointercancel", endDrag);
+  // A drag must not also toggle the launcher.
+  window.addEventListener("click", function (e) {
+    if (suppressClick) { e.stopImmediatePropagation(); e.preventDefault(); suppressClick = false; }
+  }, true);
+})();
+`;
+
+const PAD = 40; // room around the launcher and panel so their shadows are not clipped
+const LAUNCHER = 58;
+const GAP = 12;
+const PANEL_W = 384;
+const PANEL_H_MAX = 600;
+const EDGE = 8; // keep at least this much of the page visible around the widget
+const PANEL_CLOSE_MS = 280;
+const POS_KEY = "dataspeak_widget_preview_pos";
+
+type Point = { x: number; y: number };
+type Placement = { above: boolean; alignRight: boolean };
+type Layout = {
+  frame: { left: number; top: number; width: number; height: number };
+  launcher: { left: number; top: number };
+  panel: { left: number; top: number; width: number; height: number; origin: string } | null;
+};
+
+const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), Math.max(min, max));
+
+function viewport() {
+  return { w: window.innerWidth, h: window.innerHeight };
+}
+
+function clampLauncher(pos: Point): Point {
+  const { w, h } = viewport();
+  return { x: clamp(pos.x, EDGE, w - LAUNCHER - EDGE), y: clamp(pos.y, EDGE, h - LAUNCHER - EDGE) };
+}
+
+function defaultPosition(): Point {
+  const { w, h } = viewport();
+  return { x: w - LAUNCHER - 20, y: h - LAUNCHER - 20 };
+}
+
+function loadPosition(): Point {
+  try {
+    const saved = JSON.parse(localStorage.getItem(POS_KEY) || "null");
+    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) return clampLauncher(saved);
+  } catch {
+    // fall back to the default corner
+  }
+  return defaultPosition();
+}
+
+/** Open the panel on whichever side of the launcher has more room. */
+function placementFor(pos: Point): Placement {
+  const { w, h } = viewport();
+  return { above: pos.y + LAUNCHER / 2 > h / 2, alignRight: pos.x + LAUNCHER / 2 > w / 2 };
+}
+
+function layoutFor(pos: Point, open: boolean, placement: Placement, phone: boolean): Layout {
+  const { w, h } = viewport();
+  if (open && phone) {
+    // The widget goes full screen on phones; give it the whole viewport.
+    return { frame: { left: 0, top: 0, width: w, height: h }, launcher: { left: pos.x, top: pos.y }, panel: null };
+  }
+  if (!open) {
+    const size = LAUNCHER + PAD * 2;
+    return {
+      frame: { left: pos.x - PAD, top: pos.y - PAD, width: size, height: size },
+      launcher: { left: PAD, top: PAD },
+      panel: null,
+    };
+  }
+  const panelH = Math.max(280, Math.min(PANEL_H_MAX, h - LAUNCHER - GAP - EDGE * 2));
+  const frameW = PANEL_W + PAD * 2;
+  const frameH = panelH + GAP + LAUNCHER + PAD * 2;
+  const left = clamp(
+    placement.alignRight ? pos.x + LAUNCHER + PAD - frameW : pos.x - PAD,
+    EDGE - PAD,
+    w - frameW + PAD - EDGE,
+  );
+  const top = clamp(
+    placement.above ? pos.y + LAUNCHER + PAD - frameH : pos.y - PAD,
+    EDGE - PAD,
+    h - frameH + PAD - EDGE,
+  );
+  return {
+    frame: { left, top, width: frameW, height: frameH },
+    launcher: {
+      left: placement.alignRight ? frameW - PAD - LAUNCHER : PAD,
+      top: placement.above ? frameH - PAD - LAUNCHER : PAD,
+    },
+    panel: {
+      left: PAD,
+      top: placement.above ? PAD : PAD + LAUNCHER + GAP,
+      width: PANEL_W,
+      height: panelH,
+      origin: `${placement.above ? "bottom" : "top"} ${placement.alignRight ? "right" : "left"}`,
+    },
+  };
+}
+
+/** Where the launcher really sits on screen for a layout (the open frame may be clamped). */
+function launcherOnScreen(layout: Layout): Point {
+  return { x: layout.frame.left + layout.launcher.left, y: layout.frame.top + layout.launcher.top };
+}
+
+export function FloatingWidgetPreview({
+  srcDoc,
+  reloadKey,
+  error,
+  enabled,
+}: {
+  srcDoc: string;
+  reloadKey: number;
+  error: string | null;
+  enabled: boolean;
+}) {
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [ready, setReady] = useState(false);
+  const [dragging, setDragging] = useState(false);
+  const [pos, setPos] = useState<Point>(() => (typeof window === "undefined" ? { x: 0, y: 0 } : loadPosition()));
+  const [placement, setPlacement] = useState<Placement>({ above: true, alignRight: true });
+  const [, setViewportTick] = useState(0);
+  const isPhone = typeof window !== "undefined" && window.matchMedia("(max-width: 560px)").matches;
+
+  const layout = typeof window === "undefined" ? null : layoutFor(pos, expanded, placement, isPhone);
+  const layoutRef = useRef(layout);
+  layoutRef.current = layout;
+  const stateRef = useRef({ pos, expanded, placement, isPhone });
+  stateRef.current = { pos, expanded, placement, isPhone };
+
+  // A new document starts closed.
+  useEffect(() => {
+    setOpen(false);
+    setExpanded(false);
+    setReady(false);
+  }, [srcDoc, reloadKey]);
+
+  const sendLayout = useCallback(() => {
+    const current = layoutRef.current;
+    if (!current) return;
+    iframeRef.current?.contentWindow?.postMessage(
+      { source: DASHBOARD_MESSAGE_SOURCE, action: "layout", launcher: current.launcher, panel: current.panel },
+      "*",
+    );
+  }, []);
+
+  // Keep the frame's drawing in step with the frame's size and place.
+  useEffect(() => {
+    if (ready) sendLayout();
+  }, [ready, sendLayout, layout?.frame.width, layout?.frame.height, layout?.launcher.left, layout?.launcher.top, layout?.panel?.top]);
+
+  // Dragging works from absolute screen coordinates, so the frame's reports and the page
+  // overlay's own pointer events give the same position and are never double counted.
+  const dragRef = useRef<{ screenX: number; screenY: number; from: Point } | null>(null);
+  const startDrag = useCallback((screenX: number, screenY: number) => {
+    const current = layoutRef.current;
+    if (!current) return;
+    dragRef.current = { screenX, screenY, from: launcherOnScreen(current) };
+    setDragging(true);
+  }, []);
+  const moveDrag = useCallback((screenX: number, screenY: number) => {
+    const start = dragRef.current;
+    if (!start) return;
+    const { expanded: isOpen, placement: side, isPhone: phone } = stateRef.current;
+    const wanted = { x: start.from.x + screenX - start.screenX, y: start.from.y + screenY - start.screenY };
+    // Snap to what fits on screen, so a widget pushed against an edge moves back at once.
+    setPos(launcherOnScreen(layoutFor(wanted, isOpen, side, phone)));
+  }, []);
+  const endDrag = useCallback(() => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setDragging(false);
+    iframeRef.current?.contentWindow?.postMessage({ source: DASHBOARD_MESSAGE_SOURCE, action: "dragEnd" }, "*");
+    setPos((p) => {
+      const settled = clampLauncher(p);
+      try {
+        localStorage.setItem(POS_KEY, JSON.stringify(settled));
+      } catch {
+        // position is only a convenience
+      }
+      return settled;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return;
+      const data = event.data as {
+        source?: string;
+        open?: boolean;
+        ready?: boolean;
+        dragStart?: { screenX: number; screenY: number };
+        dragEnd?: boolean;
+        drag?: { screenX: number; screenY: number };
+      } | null;
+      if (!data || data.source !== PREVIEW_MESSAGE_SOURCE) return;
+      if (data.ready) setReady(true);
+      if (typeof data.open === "boolean") {
+        if (data.open) setPlacement(placementFor(stateRef.current.pos));
+        setOpen(data.open);
+      }
+      if (data.dragStart) startDrag(data.dragStart.screenX, data.dragStart.screenY);
+      if (data.drag) moveDrag(data.drag.screenX, data.drag.screenY);
+      if (data.dragEnd) endDrag();
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [startDrag, moveDrag, endDrag]);
+
+  // Grow at once when opening; shrink only after the panel's close animation, keeping
+  // the launcher where it is on screen.
+  useEffect(() => {
+    if (open) {
+      setExpanded(true);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const current = layoutRef.current;
+      if (current) setPos(clampLauncher(launcherOnScreen(current)));
+      setExpanded(false);
+    }, PANEL_CLOSE_MS);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  // Stay on screen when the window is resized.
+  useEffect(() => {
+    const onResize = () => {
+      setPos((p) => clampLauncher(p));
+      setViewportTick((t) => t + 1);
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // While open: any click elsewhere on the page, a scroll, or Esc closes the chat.
+  useEffect(() => {
+    if (!open) return;
+    const requestClose = () =>
+      iframeRef.current?.contentWindow?.postMessage({ source: DASHBOARD_MESSAGE_SOURCE, action: "close" }, "*");
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") requestClose();
+    };
+    document.addEventListener("pointerdown", requestClose, true);
+    document.addEventListener("scroll", requestClose, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", requestClose, true);
+      document.removeEventListener("scroll", requestClose, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  if (typeof document === "undefined" || !layout) return null;
+
+  const { frame } = layout;
+  const launcherCenterX = frame.left + layout.launcher.left + LAUNCHER / 2;
+  const launcherCenterY = frame.top + layout.launcher.top + LAUNCHER / 2;
+  const labelOnLeft = launcherCenterX > window.innerWidth / 2;
+
+  return createPortal(
+    <>
+      {enabled && (
+        <iframe
+          ref={iframeRef}
+          key={reloadKey}
+          srcDoc={srcDoc}
+          title="DataSpeakAI Standalone Chatbot Widget Preview"
+          // No allow-same-origin: combined with allow-scripts it would let the frame
+          // escape its sandbox. The frame therefore has an opaque origin ("Origin: null"),
+          // so it uses a dashboard-minted preview session instead of the public
+          // origin-checked /api/widget/session handshake.
+          sandbox="allow-scripts allow-forms allow-popups"
+          className="fixed z-40 border-0 bg-transparent"
+          style={{
+            left: frame.left,
+            top: frame.top,
+            width: frame.width,
+            height: frame.height,
+            colorScheme: "normal",
+            opacity: ready ? 1 : 0,
+            transition: "opacity 200ms ease",
+          }}
+        />
+      )}
+
+      {dragging && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-50 cursor-grabbing select-none"
+          onPointerMove={(e) => moveDrag(e.screenX, e.screenY)}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onPointerLeave={(e) => {
+            if (!(e.buttons & 1)) endDrag();
+          }}
+        />
+      )}
+
+      {enabled && ready && !open && !dragging && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed z-40 flex items-center gap-2 whitespace-nowrap rounded-full border border-border bg-card/95 px-3 py-1.5 text-[11.5px] font-medium text-foreground shadow-[var(--shadow-md)] backdrop-blur animate-in fade-in"
+          style={{
+            top: launcherCenterY - 14,
+            ...(labelOnLeft
+              ? { right: window.innerWidth - (launcherCenterX - LAUNCHER / 2) + 10 }
+              : { left: launcherCenterX + LAUNCHER / 2 + 10 }),
+          }}
+        >
+          <span className="live-dot size-1.5 rounded-full bg-success" />
+          Your widget · drag to move
+        </div>
+      )}
+
+      {error && (
+        <div
+          role="status"
+          className="fixed bottom-6 right-6 z-40 max-w-xs rounded-[12px] border border-border bg-card px-3 py-2 text-xs text-muted-foreground shadow-[var(--shadow-md)]"
+        >
+          Preview unavailable: {error}
+        </div>
+      )}
+    </>,
+    document.body,
+  );
+}

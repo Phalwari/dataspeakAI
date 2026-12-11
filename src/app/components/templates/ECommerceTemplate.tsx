@@ -55,7 +55,7 @@ function SectionTitle({ icon: Icon, title, meta = null, action = null }) {
 
 function MetaChip({ icon: Icon, children, title = undefined }) {
   return (
-    <span title={title} className="csv-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-white">
+    <span title={title} className="csv-glass inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium text-foreground">
       <Icon className="size-3.5" />
       {children}
     </span>
@@ -474,18 +474,18 @@ export const DataSpeakDashboard: React.FC<any> = ({
                   type="button"
                   data-export-hide
                   onClick={onBack}
-                  className="csv-hero-muted inline-flex items-center gap-1.5 text-xs font-medium transition-colors hover:text-white"
+                  className="csv-hero-muted inline-flex items-center gap-1.5 text-xs font-medium transition-colors hover:text-foreground"
                 >
                   <ArrowLeft className="size-3.5" />
                   {backText || (isDatabase ? 'Back to databases' : 'All datasets')}
                 </button>
               )}
               <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="truncate text-2xl font-semibold tracking-tight text-white sm:text-[28px]" title={templateName}>
+                <h1 className="truncate text-2xl font-semibold tracking-tight text-foreground sm:text-[28px]" title={templateName}>
                   {templateName}
                 </h1>
                 {domain && (
-                  <span className="csv-glass rounded-full px-3 py-0.5 text-xs font-semibold capitalize text-white">
+                  <span className="csv-glass rounded-full px-3 py-0.5 text-xs font-semibold capitalize text-foreground">
                     {String(domain).replace(/_/g, ' ')}
                   </span>
                 )}
@@ -527,15 +527,15 @@ export const DataSpeakDashboard: React.FC<any> = ({
                   <div className="csv-glass rounded-2xl p-4" key={idx}>
                     <div className="flex items-start justify-between gap-3">
                       <span className="csv-hero-muted text-xs font-medium leading-snug">{k.label}</span>
-                      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-white/20 text-white">
+                      <span className="inline-flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
                         <KpiIcon className="size-3.5" />
                       </span>
                     </div>
-                    <div className="mt-2 text-[26px] font-semibold leading-tight tracking-tight text-white tabular-nums">
+                    <div className="mt-2 text-[26px] font-semibold leading-tight tracking-tight text-foreground tabular-nums">
                       {k.value}
                     </div>
                     {k.trendText ? (
-                      <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-xs font-medium text-white">
+                      <div className="mt-2 inline-flex items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-xs font-medium text-foreground">
                         {isUp ? <TrendingUp className="size-3.5" /> : isDown ? <TrendingDown className="size-3.5" /> : <Minus className="size-3.5" />}
                         {k.trendText}
                       </div>

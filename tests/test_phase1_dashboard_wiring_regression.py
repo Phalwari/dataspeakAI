@@ -37,7 +37,7 @@ if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, null
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 from fastapi.testclient import TestClient
@@ -467,6 +467,37 @@ def test_query_logs_csv_export_formula_injection_defense(test_environment):
         assert "'=cmd|' /C calc'!A0" in csv_text
         assert "'@SUM(1+1)" in csv_text
         assert "'+malicious_error" in csv_text
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_query_logs_accepts_answers_without_row_counts(test_environment):
+    """Document/RAG and widget answers log rows_returned=NULL; /api/logs must still load."""
+    env = test_environment
+    db = env["db"]
+    user = env["user1_admin"]
+
+    db.add(models.QueryLog(
+        id=998,
+        tenant_id=1,
+        user_id=1,
+        natural_query="What does the refund policy say?",
+        status="success",
+        source="widget",
+        rows_returned=null(),  # what record_chat_request writes; a plain None would take the column default 0
+        created_at=datetime.now(timezone.utc) + timedelta(minutes=5),
+    ))
+    db.commit()
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: user
+    client = TestClient(app)
+
+    try:
+        res = client.get("/api/logs?page=1&limit=10")
+        assert res.status_code == 200, res.text
+        row = next(i for i in res.json()["items"] if i["id"] == 998)
+        assert row["rows"] is None
     finally:
         app.dependency_overrides.clear()
 

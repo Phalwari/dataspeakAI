@@ -16,8 +16,8 @@ def test_databases_requires_auth(client):
     assert response.status_code == 401
 
 
-def test_api_keys_requires_auth(client):
-    response = client.get("/api/keys")
+def test_widget_keys_requires_auth(client):
+    response = client.get("/api/keys/widget")
     assert response.status_code == 401
 
 

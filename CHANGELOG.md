@@ -17,6 +17,72 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Fixed — Logs page failed for organizations with document or widget answers (2026-12-11)
+- **`GET /api/logs` (`backend/schemas.py` `QueryLogItem.rows`, `LogsPage.tsx`)**: Document/RAG, widget and non-SQL chat answers store `rows_returned` as NULL on purpose, but the response schema required a number, so the endpoint returned 500 and the Logs page stayed empty for any organization that had asked a document question. `rows` is now optional and the page shows "—". Test: `test_query_logs_accepts_answers_without_row_counts` in `tests/test_phase1_dashboard_wiring_regression.py`.
+
+### Security — Enforce SSO can no longer lock an organization out (2026-12-11)
+- **Break-glass recovery codes (`backend/services/oidc_service.py`, `backend/routers/enterprise_identity.py`, `backend/schemas.py`, `EnterpriseIdentityPage.tsx`)**: A recovery code used to expire one hour after it was made, and only a signed-in admin could make one, so an identity-provider outage under Enforce SSO could leave nobody able to sign in. Admins now generate a set of 10 single-use codes valid for a year (`BREAK_GLASS_CODE_VALID_DAYS`, default 365, 1–730), shown once with Copy all and Download .txt. A new set cancels the old unused codes. Turning Enforce SSO on returns `409` until an active admin holds unused codes, and the check runs before anything is saved. New `GET /api/enterprise/oidc/recovery/status` (admins only) shows the unused count, expiry and whether the organization is covered. Tests: `tests/test_enterprise_identity.py`, `EnterpriseIdentityRecovery.test.tsx`.
+
+### Changed — Shorter KPI cards with real logos or drawn images (2026-12-11)
+- **Shared `StatCard` (`components/cosmic/StatCard.tsx`, `utils/sourceLogos.ts`, `public/assets/kpi/*.svg`)**: KPI cards on Overview, Knowledge Base, Usage, Logs, AI Insights and AI Credentials are shorter (icon and label on one row, then value and note). Cards show the workspace's real database and file-type logos (most-used first, up to 3 then +N), and a drawn illustration when there are none. Overview cards are now "Total Databases" and "Total Documents". Logs shows "No queries yet" instead of a green 0% success rate when nothing has run. Tests: `StatCard.test.tsx`, `sourceLogos.test.ts`, `KpiCards.pages.test.tsx`.
+
+### Changed — NL-to-SQL query assistant on the app theme (2026-12-11)
+- The Databases page **AI Query Assistant** modal (`QueryChatPanel.tsx`) now uses the Calm Cosmic tokens instead of hardcoded white, blue and gray. Changes:
+  - card surface with a faint primary glow in the header, and a primary icon;
+  - mono model chip;
+  - token suggestion cards with a primary hover;
+  - primary question bubbles;
+  - destructive-token error panel;
+  - muted metadata chips and table header (mono uppercase);
+  - the theme's input and primary Query button.
+
+  The generated-SQL block stays a dark code panel in both themes, now in the cosmic palette. Light and dark both follow the theme toggle. Behaviour is unchanged.
+
+### Changed — CSV Analytics follows the app theme; no header divider lines (2026-12-11)
+- **CSV Analytics:** the page background is now the plain app background, with no indigo or teal haze. The hero (on the landing view and the dataset dashboard) is now a themed card, replacing the purple-to-teal gradient: the card surface with a faint cyan and violet glow, token text, a primary (cyan) "Upload dataset" / "Download" button, muted chips and tiles, and primary-tinted icons. It works in light and dark. The hero stat boxes are wider so "Rows analysed" and the date no longer truncate (`theme.css` `.csv-canvas`/`.csv-hero`/`.csv-glass*`/`.csv-solid-btn`/`.csv-tile*`, `CsvAnalyticsPage.tsx`, `ECommerceTemplate.tsx`).
+- **App shell:** the two horizontal divider lines are removed: the one under the sidebar brand and the one under the top header. They did not line up (`DashboardLayout.tsx`).
+
+### Changed — Smoother landing page scrolling; CSV cards and Knowledge Base table fixes (2026-12-11)
+- **Landing scroll performance.** While scrolling, the page now only animates what is on screen. Median frame time on a full-page scroll, on an Intel UHD 620 laptop under load, dropped from 33–50 ms to 16.7 ms (60 fps). Changes:
+  - Sections that are off screen get `data-off="true"` from an IntersectionObserver, which pauses their CSS animations and SVG packet animations (`LandingPage.tsx`, `landing.css`).
+  - The section reveal no longer runs on every scroll frame (`animation-timeline: view()` with a scale). Each section now fades up once, when it first comes into view, using `data-in`. Sections are never hidden without the script, or when motion is paused or reduced.
+  - Repainting animations were swapped for compositor-only ones:
+    - the planet atmosphere and step highlights now fade a glow layer's opacity instead of animating `box-shadow`;
+    - the step pulse bar moves with `transform` instead of `left`;
+    - the CTA glow is steady, and the sheen still moves;
+    - the connect-stream dashes are static, and the packets carry the motion.
+  - Other changes:
+    - Nebulas drop their 100px `blur()` filter.
+    - The star layers are one viewport-sized fixed layer instead of the full page height.
+    - The header blur is lighter (12px, no saturate).
+  - The chat typewriter (40 ms ticks) and the widget demo's brand and conversation timers stop while off screen (`useInView.ts`, `ChatDemo.tsx`, `WidgetPreview.tsx`).
+  - In-page links scroll smoothly while motion is on.
+- **CSV cards:** the accent line on top of dataset cards and CSV dashboard chart cards now follows the card's rounded corners instead of sticking out past them (`.csv-accent-top` in `theme.css`). Dataset cards show a real file logo: a CSV file icon (`public/assets/logos/csv.svg`), or the Excel logo for `.xlsx` files.
+- **Knowledge Base:** the documents table fits its card instead of showing a sideways scrollbar. Long file names truncate (full name on hover), and the Embeddings column is hidden below `xl` (still in View Details) (`KnowledgeBasePage.tsx`).
+
+### Changed — Landing page: planet in "Everything connects", old website preview in the widget section (2026-12-11)
+- The ringed planet with its source labels and data streams moved out of the bottom of the hero, where it was cut off below the fold, into the `#connect` section. It replaces the DATASPEAK hub and its six source cards. The hero now ends at the call-to-action buttons, followed by the tickers. Screen readers get the full source list as text (`src/app/pages/LandingPage.tsx`).
+- The landing header is now a floating rounded bar pinned 16px from the top. At the top of the page it is narrower and lightly blurred. Once the page scrolls past 24px it widens (1180px to 1440px) and turns frosted, with a stronger blur, a cyan-tinted edge and a shadow. The open phone menu is solid. In-page links stop below the bar (`scroll-margin-top`), and the width change has no transition when motion is paused or reduced (`LandingPage.tsx`, `landing.css`).
+- The planet's source labels now show real logos on small light tiles: PostgreSQL, MySQL, MongoDB, SQLite and Excel reuse the existing marks in `public/assets/landing/`. Two marks are new: Shopify (`shopify.svg`, the Simple Icons CC0 bag mark in Shopify green) and a generic red PDF-file icon (`pdf.svg`), rather than Adobe's logo. A seventh SHOPIFY label with its own data stream sits under the planet. The orbit stage grows to 640px tall to fit it.
+- The `#widget` section now matches the main-branch landing page. It is a full-width light band with main's centred heading ("Your website. / Now with answers." plus "Make the assistant look at home…"), the "01 / MAKE IT YOURS" row with the Atlas / Forma / Orbit switch and the "Edit widget design / Preview on website" toggle, and the full-width sample website. That website has the installed assistant playing a sourced conversation, plus the "Copy embed template" footer and placeholder note. It is ported as `src/app/components/landing/WidgetPreview.tsx`, with scoped `lx-wsec`/`lx-wdemo-*`/`lx-site-*` styles in `landing.css` using main's sizes and colours. The side-by-side snippet block (`EmbedSnippet`) is removed. Brand rotation and the conversation stop while motion is paused or reduced, and only the message list scrolls.
+
+### Removed — secret API Keys feature and the widget position setting (2026-12-11)
+- **Removed:** the dashboard **API Keys** page (`ApiKeysPage.tsx`), its sidebar item, and the secret-key endpoints `GET/POST /api/keys`, `PUT /api/keys/{id}/revoke`, `DELETE /api/keys/{id}` with their schemas (`ApiKeyCreate`, `ApiKeyCreateResponse`, `ApiKeyResponse`). The unused `X-API-Key` dependency `get_authenticated_api_key` is gone too: no route ever used it. `/dashboard/api-keys` now redirects to the Chatbot Widget page. Widget publishable-key routes under `/api/keys/widget*` are unchanged. The `api_keys` table and `ApiKey` model stay (no data-destroying migration); platform revoke-keys still revokes any legacy rows.
+- **Removed:** the **Widget Position** control from the Chatbot Widget Appearance tab, now that the live preview is dragged anywhere. `ChatbotConfigBase.position` is optional and `PUT /api/chatbot-config` keeps the stored value when it is omitted; embed snippets can still pass `data-position`.
+- **Fixed:** a flash on refresh in the Chatbot Widget header. While the key loaded, the page briefly showed "Generate Publishable Key", the empty-allowlist warning and "not done" tab status; it now shows a placeholder in the key panel's shape and hides the warning and tab status until data arrives.
+
+### Fixed & Changed — Chatbot Widget page and saved widget branding (2026-12-11)
+- **Fixed:** saved widget branding never reached the widget. `src/widget/index.ts` merged `config.themeColor || serverCfg.themeColor`, so the built-in default always won, and the saved title and greeting were fetched then dropped. New `mergeWidgetConfig()` (`src/widget/api.ts`) applies defaults < saved server branding < script-tag attributes, and `WidgetApp` adopts it after mount (the greeting refreshes until the visitor starts chatting). Test: `src/widget/__tests__/mergeWidgetConfig.test.ts`.
+- **Fixed:** `PUT /api/chatbot-config` (`backend/routers/chatbot_config.py`) silently dropped `widget_title` and `sound_enabled`. Test: `tests/test_widget_branding_saved.py`.
+- **Fixed:** the widget's auto-scroll used `scrollIntoView`, which also scrolled the host page (and the dashboard) on load; it now scrolls only its message list. `public/widget.js` rebuilt.
+- **Fixed:** in dark mode the legacy `.dark .premium-page [data-state="active"]` rule painted active tab panels blue; scoped to `[role="tab"]` (`src/styles/theme.css`).
+- **Changed:** `ChatbotWidgetPage.tsx` restyled with Calm Cosmic tokens (all features, copy and the preview iframe sandbox unchanged): hero header with key panel, a go-live checklist derived from the real key, origins and published documents that opens the matching tab, token status colours instead of fixed amber/emerald/blue/slate, always-dark code blocks, and a browser-window frame around a more realistic simulated host page. Above 1360px the preview is 500px wide so the widget shows its desktop panel.
+- **Changed:** the go-live checklist cards were merged into the tabs (a tick or warning dot per tab, with the hint as tooltip and screen-reader text), so status is not shown twice. The widget (`src/widget/styles.ts`) got a richer look driven by each customer's theme colour: gradient launcher with a three-pulse ring, gradient header, framed avatar, softer bubbles, pill sources, focus rings and entry animations (all off under reduced motion; solid colours where `color-mix` is unsupported). The preview's sample site gained a "Try your assistant" callout placed beside the launcher.
+- **Fixed:** an empty assistant bubble showed next to the typing indicator while an answer started streaming (`src/widget/ui/WidgetApp.tsx`).
+- **Changed:** the Chatbot Widget page's right-hand preview column (sample website, browser frame, Reload) is replaced by the real widget floating in the page's bottom-right corner (`src/app/pages/dashboard/FloatingWidgetPreview.tsx`), still in the same sandboxed srcdoc iframe. The frame is launcher-sized while closed and grows to fit the chat while open (full screen on phones); a click elsewhere on the page, a page scroll or Esc closes it via `postMessage`. Settings now use the full page width.
+- **Fixed:** closing the widget no longer pulls keyboard focus back to its launcher when the visitor closed it by clicking elsewhere on the host page.
+- **Added:** the floating preview can be dragged anywhere on the page (the launcher, or the open chat by its header; header buttons still work and a drag never toggles the chat). The chat opens on whichever side of the launcher has room, stays on screen when dragged or when the window resizes, and the position is remembered in `localStorage` (`dataspeak_widget_preview_pos`). Dragging uses absolute screen coordinates from both the sandboxed frame and a page overlay, so the widget keeps up with fast drags that leave the small frame.
+
 ### Changed & Infrastructure — Cloudflare Pages Domain Split & Vercel Rate-Limit Fix (2026-12-10)
 - **Host-aware frontend routing (`src/app/config/domains.ts`, `src/app/routes.ts`, `src/app/pages/LandingPage.tsx`)**: Added optional `VITE_APP_URL` and `VITE_MARKETING_URL` support so a single Vite build serves `dataspeak.live` as the marketing landing page (with Login/Sign-up CTAs pointing to `app.dataspeak.live`) and `app.dataspeak.live` as the authenticated app (`/` routes to `/dashboard`, `/platform`, or `/login`, and GitHub OAuth callbacks land on the app origin), while keeping local development single-origin when unset. Added unit tests in `src/app/config/domains.test.ts`.
 - **Cloudflare Pages CD (`.github/workflows/ci-cd.yml`)**: Switched `deploy-frontend` (`Deploy Frontend (Cloudflare Pages)`) from Vercel CLI to `wrangler@latest pages deploy dist` with `VITE_API_BASE_URL=https://api.dataspeak.live`, `VITE_APP_URL=https://app.dataspeak.live`, and `VITE_MARKETING_URL=https://dataspeak.live` defaults, gated on `v*` tags / `workflow_dispatch`.

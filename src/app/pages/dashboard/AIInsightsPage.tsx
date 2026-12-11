@@ -6,7 +6,6 @@ import {
   Sparkles,
   RefreshCw,
   AlertTriangle,
-  AlertCircle,
   CheckCircle2,
   TrendingUp,
   Target,
@@ -18,15 +17,15 @@ import {
   Eye,
   Loader2,
   Clock,
-  Layers,
   ShieldAlert,
   Flame,
   FileText,
-  Activity,
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import { Badge } from "../../components/ui/badge";
+import { StatCard } from "../../components/cosmic";
+import { KPI_ART } from "../../utils/sourceLogos";
 import {
   Select,
   SelectContent,
@@ -375,54 +374,11 @@ export function AIInsightsPage() {
       </div>
 
       {/* ── Executive KPI Summary Strip ────────────────────────────────────── */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <Card className="border bg-white shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Active Insights</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">{summary.total_insights}</p>
-            </div>
-            <div className="w-10 h-10 rounded-lg bg-indigo-50 text-indigo-600 flex items-center justify-center">
-              <Layers className="w-5 h-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border bg-white shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Critical / Warnings</p>
-              <p className="text-2xl font-bold text-red-600 mt-1">{summary.critical_count}</p>
-            </div>
-            <div className="w-10 h-10 rounded-lg bg-red-50 text-red-600 flex items-center justify-center">
-              <AlertCircle className="w-5 h-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border bg-white shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Growth Opportunities</p>
-              <p className="text-2xl font-bold text-emerald-600 mt-1">{summary.opportunities_count}</p>
-            </div>
-            <div className="w-10 h-10 rounded-lg bg-emerald-50 text-emerald-600 flex items-center justify-center">
-              <TrendingUp className="w-5 h-5" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="border bg-white shadow-xs">
-          <CardContent className="p-4 flex items-center justify-between">
-            <div>
-              <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider">Pending Action Items</p>
-              <p className="text-2xl font-bold text-amber-600 mt-1">{summary.pending_actions_count}</p>
-            </div>
-            <div className="w-10 h-10 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center">
-              <Target className="w-5 h-5" />
-            </div>
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard logos={[KPI_ART.insight]} label="Active Insights" value={summary.total_insights} note="Findings on your data" />
+        <StatCard logos={[KPI_ART.warning]} label="Critical / Warnings" value={summary.critical_count} note="Need a look first" />
+        <StatCard logos={[KPI_ART.growth]} label="Growth Opportunities" value={summary.opportunities_count} note="Upside worth acting on" />
+        <StatCard logos={[KPI_ART.target]} label="Pending Action Items" value={summary.pending_actions_count} note="Recommended next steps" />
       </div>
 
       {/* ── Category Tabs & Interactive Filter Bar ─────────────────────────── */}

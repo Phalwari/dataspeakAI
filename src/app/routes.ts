@@ -235,11 +235,9 @@ export const router = createBrowserRouter([
         },
       },
       {
+        // The API Keys feature was removed; old links land on the Chatbot Widget page.
         path: "api-keys",
-        async lazy() {
-          const mod = await import("./pages/dashboard/ApiKeysPage");
-          return { Component: mod.ApiKeysPage };
-        },
+        element: createElement(Navigate, { to: "/dashboard/chatbot", replace: true }),
       },
       {
         path: "ai-credentials",

@@ -15,7 +15,6 @@ import pytest
 
 import models
 from auth import create_access_token
-from dependencies import get_authenticated_api_key
 from services.usage_ledger_service import current_billing_period
 
 REASON = {"reason": "Abuse investigation ticket #42"}
@@ -233,7 +232,6 @@ def test_fe1_write_each_mutation_writes_exactly_one_audit_row(isolated_app, acto
 
 def test_fe1_write_suspend_blocks_tenant_then_reactivate_restores(isolated_app, actors, nr0_scenario, t1, isolated_db):
     tenant_admin = nr0_scenario["users"]["u1_admin"]
-    raw, _ = _add_api_key(isolated_db, t1.id)
     assert isolated_app.get("/api/auth/me", headers=_bearer(tenant_admin)).status_code == 200
 
     resp = isolated_app.post(f"/api/admin/tenants/{t1.id}/suspend", json=REASON, headers=actors["platform"])
@@ -242,10 +240,6 @@ def test_fe1_write_suspend_blocks_tenant_then_reactivate_restores(isolated_app, 
 
     blocked = isolated_app.get("/api/auth/me", headers=_bearer(tenant_admin))
     assert blocked.status_code == 403 and blocked.json()["detail"]["code"] == "TENANT_SUSPENDED"
-    from fastapi import HTTPException
-    with pytest.raises(HTTPException) as exc:
-        get_authenticated_api_key(raw_api_key=raw, db=isolated_db)
-    assert exc.value.detail["code"] == "TENANT_SUSPENDED"
     widget = isolated_app.post("/api/widget/session", json={"public_key": nr0_scenario["widget_keys"]["wk1"].public_key},
                                headers={"Origin": "https://acme.com"})
     assert widget.status_code == 403 and widget.json()["detail"]["code"] == "TENANT_SUSPENDED"
@@ -257,7 +251,6 @@ def test_fe1_write_suspend_blocks_tenant_then_reactivate_restores(isolated_app, 
     back = isolated_app.post(f"/api/admin/tenants/{t1.id}/reactivate", json=REASON, headers=actors["platform"])
     assert back.status_code == 200 and back.json()["changed"] is True
     assert isolated_app.get("/api/auth/me", headers=_bearer(tenant_admin)).status_code == 200
-    assert get_authenticated_api_key(raw_api_key=raw, db=isolated_db) is not None
     isolated_db.refresh(t1)
     assert (t1.status, t1.suspended_at, t1.suspended_reason) == ("active", None, None)
 
@@ -291,7 +284,7 @@ def test_fe1_write_quota_override_upserts(isolated_app, actors, t1, isolated_db)
 
 
 def test_fe1_write_revoke_keys_disables_api_and_widget_keys(isolated_app, actors, nr0_scenario, t1, isolated_db):
-    raw, _ = _add_api_key(isolated_db, t1.id)
+    _add_api_key(isolated_db, t1.id)  # a legacy secret key row (the API Keys feature was removed)
     resp = isolated_app.post(f"/api/admin/tenants/{t1.id}/revoke-keys", json=REASON, headers=actors["platform"])
     assert resp.status_code == 200, resp.text
     assert resp.json()["api_keys_revoked"] == 1 and resp.json()["widget_keys_disabled"] == 1
@@ -300,9 +293,6 @@ def test_fe1_write_revoke_keys_disables_api_and_widget_keys(isolated_app, actors
     assert isolated_db.query(models.WidgetKey).filter_by(tenant_id=t1.id, enabled=True).count() == 0
     # Other tenant untouched
     assert isolated_db.query(models.WidgetKey).filter_by(tenant_id=nr0_scenario["tenants"]["t2"].id, enabled=True).count() == 1
-    from fastapi import HTTPException
-    with pytest.raises(HTTPException):
-        get_authenticated_api_key(raw_api_key=raw, db=isolated_db)
 
 
 def test_fe1_write_rebuild_index_queues_tenant_documents(isolated_app, actors, nr0_scenario, t1, isolated_db, monkeypatch):

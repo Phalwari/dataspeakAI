@@ -26,7 +26,7 @@ from sqlalchemy import create_engine, inspect
 
 import models
 from auth import create_access_token
-from dependencies import assert_tenant_active, get_authenticated_api_key, get_current_user
+from dependencies import assert_tenant_active, get_current_user
 
 BACKEND_DIR = Path(__file__).parent.parent / "backend"
 FE0_REVISION = "024_platform_governance_and_knowledge_gaps"
@@ -187,31 +187,6 @@ def test_fe0_platform_admin_retains_admin_api_access(isolated_app, nr0_scenario,
     resp = isolated_app.get("/api/admin/tenants", headers=_bearer(nr0_scenario["users"]["u0_superadmin"]))
     assert resp.status_code == 200, resp.text
     assert len(resp.json()) >= 2
-
-
-def test_fe0_api_key_blocked_for_suspended_tenant(nr0_scenario, isolated_db):
-    t1 = nr0_scenario["tenants"]["t1"]
-    raw = "omq_live_fe0_governance_test_key_0001"
-    key = models.ApiKey(
-        tenant_id=t1.id,
-        name="FE-0 key",
-        hashed_key=hashlib.sha256(raw.encode("utf-8")).hexdigest(),
-        key_prefix=raw[:12],
-        status="active",
-    )
-    isolated_db.add(key)
-    isolated_db.commit()
-
-    assert get_authenticated_api_key(raw_api_key=raw, db=isolated_db).id == key.id
-    requests_before = key.total_requests
-
-    _suspend(isolated_db, t1)
-    with pytest.raises(HTTPException) as exc:
-        get_authenticated_api_key(raw_api_key=raw, db=isolated_db)
-    assert exc.value.status_code == 403
-    assert exc.value.detail["code"] == "TENANT_SUSPENDED"
-    isolated_db.refresh(key)
-    assert key.total_requests == requests_before  # rejected before usage is recorded
 
 
 def test_fe0_widget_session_blocked_for_suspended_tenant(isolated_app, nr0_scenario, isolated_db):

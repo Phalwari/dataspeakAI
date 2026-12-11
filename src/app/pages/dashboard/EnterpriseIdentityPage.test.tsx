@@ -148,9 +148,9 @@ describe("EnterpriseIdentityPage", () => {
       </MemoryRouter>
     );
 
-    expect(html).toContain("Sign in with GitHub");
+    expect(html).toContain("Continue with GitHub");
     expect(html).toContain("Sign in with Enterprise SSO");
-    expect(html).toContain("Sign In");
+    expect(html).toContain("Log in");
   });
 
   it("distinguishes OIDC authorization code callbacks from GitHub OAuth code callbacks", () => {

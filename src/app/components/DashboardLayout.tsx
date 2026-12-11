@@ -4,38 +4,17 @@ import { useTheme } from "next-themes";
 import { API_BASE_URL } from "../config/api";
 import { PermissionUser, canAccessPlatformConsole, getStoredUser, setStoredUser } from "../utils/permissions";
 import {
-  LayoutDashboard,
-  Database,
-  Key,
-  MessageSquare,
-  FileText,
-  Settings,
   Bell,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  BookOpen,
-  BookMarked,
-  ShieldCheck,
-  BookmarkCheck,
-  ClipboardCheck,
-  Lightbulb,
-  Activity,
   Building2,
-  MessageSquareCode,
-  Sparkles,
-  FileSpreadsheet,
-  GitMerge,
-  KeyRound,
-  CreditCard,
   LogOut,
   Menu,
   X,
   Search,
   Sun,
   Moon,
-  Gauge,
-  PhoneCall,
 } from "lucide-react";
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
@@ -57,73 +36,8 @@ import {
 } from "./ui/command";
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import { formatRoleName } from "../utils/permissions";
-
-interface NavItem {
-  name: string;
-  href: string;
-  icon: any;
-}
-
-interface NavSection {
-  title: string;
-  items: NavItem[];
-}
-
-const navigationGroups: NavSection[] = [
-  {
-    title: "Workspace",
-    items: [
-      { name: "Overview", href: "/dashboard", icon: LayoutDashboard },
-      { name: "AI Assistant", href: "/dashboard/chat", icon: MessageSquare },
-    ],
-  },
-  {
-    title: "Data Sources",
-    items: [
-      { name: "Databases", href: "/dashboard/databases", icon: Database },
-      { name: "Knowledge Base", href: "/dashboard/knowledge-base", icon: BookOpen },
-      { name: "Business Glossary", href: "/dashboard/glossary", icon: BookMarked },
-      { name: "Governed Joins", href: "/dashboard/joins", icon: GitMerge },
-    ],
-  },
-  {
-    title: "Insights",
-    items: [
-      { name: "DB Insights", href: "/dashboard/insights", icon: Sparkles },
-      { name: "CSV Analytics", href: "/dashboard/csv-analytics", icon: FileSpreadsheet },
-      { name: "AI Insights", href: "/dashboard/ai-insights", icon: Lightbulb },
-      { name: "Saved Analyses", href: "/dashboard/analyses", icon: BookmarkCheck },
-    ],
-  },
-  {
-    title: "Quality & Ops",
-    items: [
-      { name: "Evidence Explorer", href: "/dashboard/evidence", icon: ShieldCheck },
-      { name: "Feedback & Eval", href: "/dashboard/feedback", icon: ClipboardCheck },
-      { name: "Alerts", href: "/dashboard/alerts", icon: Bell },
-      { name: "Monitoring", href: "/dashboard/monitoring", icon: Gauge },
-    ],
-  },
-  {
-    title: "Platform",
-    items: [
-      { name: "Chatbot Widget", href: "/dashboard/chatbot", icon: MessageSquareCode },
-      { name: "Voice Support", href: "/dashboard/voice-support", icon: PhoneCall },
-      { name: "API Keys", href: "/dashboard/api-keys", icon: Key },
-      { name: "AI Credentials", href: "/dashboard/ai-credentials", icon: Sparkles },
-    ],
-  },
-  {
-    title: "System",
-    items: [
-      { name: "Usage", href: "/dashboard/usage", icon: Activity },
-      { name: "Logs", href: "/dashboard/logs", icon: FileText },
-      { name: "Identity & Audit", href: "/dashboard/enterprise-identity", icon: KeyRound },
-      { name: "Billing & Budgets", href: "/dashboard/billing", icon: CreditCard },
-      { name: "Settings", href: "/dashboard/settings", icon: Settings },
-    ],
-  },
-];
+import { navigationGroups, findBreadcrumb } from "./shell/navigation";
+import { BrandMark } from "./cosmic/BrandMark";
 
 export interface DashboardOutletContext {
   currentUser: PermissionUser | null;
@@ -151,23 +65,7 @@ export function DashboardLayout() {
     }
   });
 
-  const activeBreadcrumb = useMemo(() => {
-    const clean = pathname.replace(/\/$/, "");
-    if (clean.endsWith("/erd")) {
-      return { section: "Data Sources", page: "Schema ERD" };
-    }
-    if (clean === "/dashboard/upload-documents") {
-      return { section: "Data Sources", page: "Upload Documents" };
-    }
-    for (const group of navigationGroups) {
-      for (const item of group.items) {
-        if (item.href === clean) {
-          return { section: group.title, page: item.name };
-        }
-      }
-    }
-    return { section: "Workspace", page: "Overview" };
-  }, [pathname]);
+  const activeBreadcrumb = useMemo(() => findBreadcrumb(pathname), [pathname]);
 
   // One place sets the tab title for every dashboard page (L14).
   useEffect(() => {
@@ -276,7 +174,7 @@ export function DashboardLayout() {
     <>
       {/* Sidebar Brand Header */}
       <div
-        className={`p-4 border-b border-sidebar-border flex items-center ${
+        className={`px-4 py-4 flex items-center ${
           collapsed ? "justify-center px-2" : "justify-between gap-2.5"
         }`}
       >
@@ -284,15 +182,12 @@ export function DashboardLayout() {
           to="/dashboard"
           className="flex items-center gap-2.5 min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg"
         >
-          <div className="w-8 h-8 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shrink-0">
-            <MessageSquareCode className="w-4 h-4" />
-          </div>
-          {!collapsed && (
+          {collapsed ? (
+            <BrandMark compact />
+          ) : (
             <div className="flex flex-col overflow-hidden">
-              <span className="font-bold text-base text-sidebar-foreground tracking-tight leading-none">
-                DataSpeak<span className="text-primary">AI</span>
-              </span>
-              <span className="text-xs text-muted-foreground font-medium mt-1">
+              <BrandMark className="text-sidebar-foreground text-base leading-none" />
+              <span className="mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground mt-1.5 pl-[32px]">
                 Enterprise BI
               </span>
             </div>
@@ -321,11 +216,11 @@ export function DashboardLayout() {
         {navigationGroups.map((group, gIdx) => (
           <div key={group.title} className="space-y-1">
             {!collapsed ? (
-              <div className="text-xs font-semibold text-muted-foreground tracking-wider uppercase px-2.5 pt-1 pb-0.5">
+              <div className="mono text-[10.5px] font-normal text-muted-foreground tracking-[0.12em] uppercase px-3 pt-1 pb-1">
                 {group.title}
               </div>
             ) : (
-              gIdx > 0 && <div className="border-t border-sidebar-border my-2 mx-1" />
+              gIdx > 0 && <div className="border-t border-hairline my-2 mx-1" />
             )}
 
             {group.items.map((item) => (
@@ -336,23 +231,24 @@ export function DashboardLayout() {
                 title={collapsed ? item.name : undefined}
                 aria-label={collapsed ? item.name : undefined}
                 className={({ isActive }) =>
-                  `group flex items-center rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  `group flex items-center rounded-[10px] text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     collapsed
                       ? "justify-center h-10 w-10 mx-auto"
                       : "gap-3 px-3 py-2 w-full"
                   } ${
                     isActive
-                      ? "bg-primary text-primary-foreground shadow-xs"
-                      : "text-muted-foreground hover:text-sidebar-foreground hover:bg-muted"
+                      ? "nav-item-active text-sidebar-foreground"
+                      : "text-subtle-foreground hover:text-sidebar-foreground hover:bg-muted/70"
                   }`
                 }
               >
                 {({ isActive }) => (
                   <>
                     <item.icon
+                      strokeWidth={1.8}
                       className={`w-4 h-4 shrink-0 transition-colors ${
                         isActive
-                          ? "text-primary-foreground"
+                          ? "text-primary"
                           : "text-muted-foreground group-hover:text-sidebar-foreground"
                       }`}
                     />
@@ -367,7 +263,7 @@ export function DashboardLayout() {
       </nav>
 
       {/* Bottom Profile Footer */}
-      <div className="p-3 border-t border-sidebar-border mt-auto bg-muted/30">
+      <div className="p-3 border-t border-hairline mt-auto">
         <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between"} gap-1 p-1 rounded-lg`}>
           <button
             type="button"
@@ -386,13 +282,13 @@ export function DashboardLayout() {
                     : ""
                 }
               />
-              <AvatarFallback className="bg-primary text-primary-foreground font-semibold text-xs">
+              <AvatarFallback className="avatar-gradient font-bold text-xs">
                 {userName ? userName.charAt(0).toUpperCase() : "A"}
               </AvatarFallback>
             </Avatar>
             {!collapsed && (
               <div className="flex flex-col overflow-hidden text-left min-w-0">
-                <span className="text-xs font-semibold text-sidebar-foreground truncate leading-tight">
+                <span className="text-sm font-medium text-sidebar-foreground truncate leading-tight">
                   {userName || "Administrator"}
                 </span>
                 <span className="text-xs text-muted-foreground truncate leading-tight mt-0.5">
@@ -425,7 +321,7 @@ export function DashboardLayout() {
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-40 md:hidden">
           <div
-            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
+            className="fixed inset-0 bg-[#02030A]/60 backdrop-blur-xs"
             aria-hidden="true"
             onClick={() => setMobileMenuOpen(false)}
           />
@@ -446,7 +342,7 @@ export function DashboardLayout() {
             type="button"
             onClick={toggleSidebar}
             aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="w-7 h-7 rounded-full bg-card border border-border shadow-xs hover:border-primary flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="w-7 h-7 rounded-full bg-card border border-border hover:border-primary flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {isCollapsed ? (
               <ChevronRight className="w-3.5 h-3.5 text-muted-foreground group-hover:text-primary" />
@@ -460,9 +356,10 @@ export function DashboardLayout() {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
+      <div className="relative flex-1 min-w-0 flex flex-col overflow-hidden">
+        <div aria-hidden="true" className="app-stars pointer-events-none absolute inset-0" />
         {/* Top Bar Header */}
-        <header className="bg-card border-b border-border px-3 sm:px-6 py-2.5 sm:py-3 shrink-0">
+        <header className="relative z-10 bg-background/75 backdrop-blur-md px-3 sm:px-6 py-2.5 sm:py-3 shrink-0">
           <div className="flex items-center justify-between gap-2 sm:gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <Button
@@ -477,7 +374,7 @@ export function DashboardLayout() {
               </Button>
 
               <nav aria-label="Breadcrumb" className="min-w-0">
-                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <div className="mono flex items-center gap-1.5 text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
                   <span className="truncate">{activeBreadcrumb.section}</span>
                   <span>/</span>
                 </div>
@@ -493,16 +390,16 @@ export function DashboardLayout() {
                 variant="outline"
                 size="sm"
                 onClick={() => setCommandOpen(true)}
-                className="hidden sm:inline-flex items-center gap-2 h-9 px-3 text-xs text-muted-foreground"
+                className="hidden sm:inline-flex items-center gap-2 h-9 px-3 text-xs text-muted-foreground bg-input-background dark:bg-input-background"
               >
                 <Search className="w-3.5 h-3.5" />
                 <span>Quick jump…</span>
-                <kbd className="px-1.5 py-0.5 rounded bg-muted text-foreground font-mono text-xs">
+                <kbd className="px-1.5 py-0.5 rounded-[5px] border border-input text-muted-foreground font-mono text-[11px]">
                   ⌘K
                 </kbd>
               </Button>
 
-              <div className="hidden lg:inline-flex items-center gap-2 h-9 px-3 rounded-md border border-border bg-muted/40 text-xs font-medium text-foreground">
+              <div className="hidden lg:inline-flex items-center gap-2 h-9 px-3 rounded-[10px] border border-border bg-card text-xs font-medium text-foreground">
                 <Building2 className="w-3.5 h-3.5 text-muted-foreground" />
                 <span className="truncate max-w-[160px]">{organizationName}</span>
               </div>
@@ -541,7 +438,7 @@ export function DashboardLayout() {
                             : ""
                         }
                       />
-                      <AvatarFallback className="text-xs font-semibold bg-muted text-foreground">
+                      <AvatarFallback className="avatar-gradient text-xs font-bold">
                         {userName ? userName.charAt(0).toUpperCase() : "A"}
                       </AvatarFallback>
                     </Avatar>
@@ -584,7 +481,7 @@ export function DashboardLayout() {
 
         {/* Page Content */}
         <main
-          className={`premium-dashboard premium-page flex-1 min-h-0 bg-background ${
+          className={`premium-dashboard premium-page relative flex-1 min-h-0 ${
             isChatRoute ? "overflow-hidden p-0" : "overflow-auto p-3 sm:p-6"
           }`}
         >
