@@ -349,3 +349,363 @@
   - **Actual Behavior:** Fabricated single-digit counts/day limits (`2–9`), substring-colliding numbers (`10` in `100`), claims beyond index 8, cross-chunk chimeric figures, and opposite-polarity prose claims pass `CitationService` without flagging contradictions or unverified status.
   - **Expected Behavior:** Under `Zero Hallucination`, all numeric magnitudes (including integers `2–9`) require exact token/value equivalence within the supporting chunk, all claims and evidence passages are verified without silent 8-claim truncation, and negative-polarity predicates and unsupported prose claims are caught reliably.
 - **Impact:** Enables subtle numerical and qualitative hallucinations (especially SLA day/tier numbers, chimeric cross-document claims, and multi-paragraph answers) to receive `"supported"` grounding telemetry and pass output guardrails unchecked.
+
+---
+
+### Subsystem 3: NL-to-SQL & MongoDB Engine (`SQL-*`)
+
+#### SQL-01: `SQLAgent` Attempt-1 Dry-Run Skip, Incomplete Multi-Table/CTE Column Validation, and Hardcoded Simulated Schema Fallback
+- **ID:** `SQL-01`
+- **Title:** `SQLAgent` Attempt-1 Dry-Run Skip, Incomplete Multi-Table/CTE Column Validation, and Hardcoded Simulated Schema Fallback
+- **Severity:** `P0 Critical`
+- **Subsystem:** `NL-to-SQL & MongoDB Engine`
+- **Standard Violated:** `Zero Hallucination`
+- **Source:** `White-Box`
+- **Code Location (file:line):**
+  - `backend/services/sql_agent.py:L39-L53` (`SchemaLinker._load_catalog`)
+  - `backend/services/sql_agent.py:L347-L419` (`SQLAgent.get_known_schema`), `L421-L524` (`validate_ast_identifiers`), `L548-L550` (`execute_dry_run_rollback`), `L826-L847` (`SQLAgent.run`)
+  - `backend/services/sql_engine.py:L293-L327` (`get_db_schema_context`), `L566-L582` (`generate_sql_from_nl`)
+  - `backend/routers/query.py:L117-L145`, `backend/routers/chat.py:L1909-L2050`, `backend/routers/widget.py:L1012-L1047`
+- **Reproduction & Engine Trace:**
+  1. **Attempt-1 dry-run skip (`sql_agent.py:L826-L835`):** `SQLAgent.run` executes `self.execute_dry_run_rollback(...)` only when `if attempt > 1:`. Any candidate SQL generated on attempt 1 that passes AST parsing returns `"status": "success"` immediately (`L839-L847`) without ever running a `SAVEPOINT` dry-run against the target database.
+  2. **Unchecked columns across joins and CTEs (`sql_agent.py:L439-L523`):** `validate_ast_identifiers` parses SQL using a multi-dialect fallback loop (`[dialect, "postgres", "mysql", "sqlite", None]` at `L441`). During column validation (`L499-L522`):
+     - Qualified columns referencing any CTE alias (`if resolved_table in ctes: continue` at `L509-L510`) bypass column verification completely.
+     - Unqualified columns (`elif not ctes and len(physical_tables) == 1` at `L517`) are validated **only** when the query has zero CTEs and references exactly one physical table. Any `JOIN` query (`len(physical_tables) >= 2`) or any `WITH` CTE query containing hallucinated unqualified column names (e.g., `SELECT nonexistent_metric FROM orders o JOIN customers c ON o.customer_id = c.id`) passes `validate_ast_identifiers`, skips dry-run on attempt 1, and returns `"status": "success"`.
+     - When `execute_safe_sql` later fails at runtime, callers (`query.py:L133-L145`, `chat.py:L2038-L2050`, `widget.py:L1044-L1047`) abort with an execution error without feeding the engine error back into `SQLAgent`.
+  3. **Hardcoded simulated schema & stale catalog order (`sql_engine.py:L293-L327`, `sql_agent.py:L45-L53`, `L359-L418`, `L548-L550`):**
+     - `SQLAgent.get_known_schema` stops at Step 1 (`DatabaseSchema` at `L359-L370`) whenever any cached tables exist—even if `DatabaseSchema` is stale—without consulting `SchemaRegistry` or live DB reflection. Meanwhile `SchemaLinker._load_catalog` (`L45-L53`) reads only `DatabaseSchema` and omits `SchemaRegistry` and live reflection entirely.
+     - When `connection_url` is unavailable or live DB introspection fails, `get_db_schema_context` (`sql_engine.py:L293-L327`) returns a fabricated `simulated_tables` schema (`users`, `orders`, `products`). `SQLAgent.run` injects that synthetic schema into the LLM prompt (`L679`, `L703`), `get_known_schema` parses `users`/`orders`/`products` as valid tables (`L407-L418`), `validate_ast_identifiers` passes SQL against those nonexistent tables, attempt 1 skips dry-run (`L827`), and even on attempts 2–3 `execute_dry_run_rollback` returns `(True, None)` when `conn_url` is missing (`L549-L550`).
+- **Actual vs. Expected Behavior:**
+  - **Actual Behavior:** Attempt-1 SQL bypasses database dry-run verification; hallucinated columns in multi-table joins and CTEs pass AST validation unchecked; runtime DB execution failures are never retried; and unreachable/unconfigured connections silently generate `"status": "success"` SQL against a fabricated `users`/`orders`/`products` schema.
+  - **Expected Behavior:** Under `Zero Hallucination` and `Query Accuracy`, candidate SQL is verified against real dialect execution and actual table/column schemas across joins and CTEs before succeeding, and unreachable or unintrospectable databases produce an explicit unavailable/abstention state rather than synthetic demo schemas.
+- **Impact:** Causes attempt-1 SQL queries with hallucinated columns or dialect errors to crash during live execution without entering the self-correction loop, and fabricates plausible SQL against nonexistent tables when connection resolution fails.
+
+---
+
+#### SQL-02: PII Masking Bypasses via Aliased/Computed SQL Columns, Disabled Email Masking in `execute_safe_sql`, and `allowed_tables` / RBAC Gaps
+- **ID:** `SQL-02`
+- **Title:** PII Masking Bypasses via Aliased/Computed SQL Columns, Disabled Email Masking in `execute_safe_sql`, and `allowed_tables` / RBAC Gaps
+- **Severity:** `P0 Critical`
+- **Subsystem:** `NL-to-SQL & MongoDB Engine`
+- **Standard Violated:** `Domain Guardrails`
+- **Source:** `White-Box`
+- **Code Location (file:line):**
+  - `backend/services/sql_engine.py:L204, L242, L518-L524, L593-L600, L733-L771, L860`
+  - `backend/services/pii_service.py:L31-L36, L56-L88, L110-L144`
+  - `backend/services/sql_agent.py:L55, L452, L472-L482, L538-L546, L669, L680`
+  - `backend/services/mongo_query.py:L34, L44-L45, L301-L302, L367-L395`
+  - `backend/routers/query.py:L25-L48, L118-L132`
+- **Reproduction & Engine Trace:**
+  1. **Aliased and computed SQL column PII bypass (`sql_engine.py:L593-L600, L860`, `pii_service.py:L56-L144`):**
+     - `execute_safe_sql` calls `mask_pii_rows(columns, rows)` (`sql_engine.py:L860`), which delegates to `pii_service.mask_pii_rows(columns, rows, mask_emails=False)` (`L600`) with `pii_columns=None` and `mask_emails=False`.
+     - Because `mask_emails=False`, exact `"email"`/`"e_mail"` column names and email regex matches inside string values pass unredacted (`pii_service.py:L68-L69, L85-L86`). Because `pii_columns=None`, custom columns flagged `ColumnMetadata.is_pii=True` (such as `tax_id`, `iban`, or `customer_name`) are omitted from masking in `execute_safe_sql`.
+     - Neither `execute_safe_sql` nor `mask_for_display` inspects SQL projection lineage: aliasing or transforming sensitive columns (e.g., `SELECT ssn AS code`, `SELECT salary AS comp`, `SELECT password_hash AS h`, `SELECT REPLACE(email, '@', ' [at] ') AS handle`, `SELECT REPLACE(ssn, '-', '') AS raw_id`, `SELECT SUBSTR(credit_card, 1, 12) AS prefix`) renames output keys away from PII column regexes and breaks `_VALUE_PII_PATTERNS` (`pii_service.py:L31-L36`), exposing raw PII in query results and LLM synthesis inputs.
+     - In `mongo_query.py:L380-L390`, `execute_mongo_query` redacts keys matching `PRIVATE` (`L34`) without running `_VALUE_PII_PATTERNS` over non-PII string/notes fields containing embedded SSNs, emails, phones, or card numbers.
+  2. **Missing RBAC & masking in `POST /api/query` (`query.py:L25-L48, L118-L132`):**
+     - `execute_nl_to_sql_query` depends only on `get_current_user` (`L27`) and `resolve_accessible_database` (`L43`, which checks `UserDatabaseAccess` without checking role capabilities), omitting `auth.can_execute_queries(current_user)` enforced by `/api/chat` (`chat.py:L458, L1221, L1845`).
+     - Lines `L118-L132` return `execute_safe_sql` rows directly without calling `mask_for_display`, leaking plaintext emails (`mask_emails=False`) and custom `ColumnMetadata.is_pii` columns to callers.
+  3. **`allowed_tables` enforcement gaps (`sql_engine.py:L204, L242, L519, L733`, `sql_agent.py:L55, L452, L472-L482, L538`, `mongo_query.py:L44-L45, L367-L370`):**
+     - All SQL schema/validation helpers (`get_db_schema_context`, `SchemaLinker._load_catalog`, `validate_ast_identifiers`, `execute_dry_run_rollback`, `validate_widget_sql`) evaluate `if allowed_tables:` and coerce `[]` to `None` (unrestricted), whereas `mongo_query.py:L44` checks `if allowed_tables is not None:` using case-sensitive unstripped matching and `execute_safe_sql` / `execute_mongo_query` accept/apply no `allowed_tables` guard directly.
+     - In `SQLAgent.validate_ast_identifiers` (`L472`), `raw_name = t.name.lower().strip()` drops `t.db` and `t.catalog` qualifiers—allowing `SELECT * FROM other_schema.orders` when `allowed_tables=["orders"]`. Conversely, when `allowed_tables` includes schema-qualified entries (e.g., `"public.orders"`), `validate_widget_sql` (`L519-L523`) expects `"public.orders"` while `get_db_schema_context` (`L213`) and `SchemaLinker._load_catalog` (`L58`) match against unqualified `tbl.table_name`, returning zero tables.
+     - `validate_read_only_sql` (`sql_engine.py:L330-L411`) does not restrict system catalogs (`sqlite_master`, `information_schema`, `pg_catalog`), leaving non-widget callers unguarded whenever `known_schema` is empty.
+- **Actual vs. Expected Behavior:**
+  - **Actual Behavior:** Aliased/computed PII columns bypass row-level masking; `execute_safe_sql` skips email and catalog `is_pii` masking; `POST /api/query` lacks `can_execute_queries` RBAC and display masking; `execute_mongo_query` skips value-level PII redaction; and schema-qualified or empty `allowed_tables` allowlists diverge across SQL/Mongo components.
+  - **Expected Behavior:** Under `Domain Guardrails`, PII protection tracks underlying selected/computed columns and value patterns regardless of SQL aliases, catalog `is_pii` and email masking apply uniformly, `can_execute_queries` is enforced consistently across all NL-to-SQL endpoints, and `allowed_tables` constraints enforce exact table/schema isolation across all execution layers.
+- **Impact:** Permits direct PII exfiltration via SQL column aliases/string expressions and `/api/query`, allows `Viewer`-role accounts with DB grants to run SQL queries, and weakens table-level isolation on schema-qualified or MongoDB paths.
+
+---
+
+#### SQL-03: `SchemaLinker` Substring Pruning Truncates 1-Hop Neighbors, Glossary Prompt Capping & Unenforced Expressions, and `validate_sql_joins_ast` Fan-Out/Subquery Bypasses
+- **ID:** `SQL-03`
+- **Title:** `SchemaLinker` Substring Pruning Truncates 1-Hop Neighbors, Glossary Prompt Capping & Unenforced Expressions, and `validate_sql_joins_ast` Fan-Out/Subquery Bypasses
+- **Severity:** `P1 High`
+- **Subsystem:** `NL-to-SQL & MongoDB Engine`
+- **Standard Violated:** `Query Accuracy`
+- **Source:** `White-Box`
+- **Code Location (file:line):**
+  - `backend/services/sql_agent.py:L39-L173` (`SchemaLinker`), `L659-L686`, `L809-L810` (`SQLAgent.run`)
+  - `backend/services/glossary_service.py:L8-L46` (`get_approved_glossary_context`)
+  - `backend/services/mongo_query.py:L304` (`generate_mongo_query`)
+  - `backend/services/join_service.py:L109` (`sync_joins_from_catalog`), `L289-L321` (`get_approved_joins_prompt_context`), `L395-L599` (`validate_sql_joins_ast`)
+- **Reproduction & Engine Trace:**
+  1. **`SchemaLinker` pruning drops join tables (`sql_agent.py:L103-L173`, `L659-L686`):**
+     - For schemas exceeding `max_tables=12`, `select_tables` scores tables using bare substring containment (`t_lower in text_blob` at `L130`, `c_lower in text_blob` at `L136`, matching substrings like `"age"` inside `"average"` or `"log"` inside `"catalog"`).
+     - Lines `L148-L153` fill up to all `limit=12` slots with `direct_matches` *before* expanding 1-hop FK/join neighbors (`L156-L162`), leaving zero slots for join partner tables when 12+ tables score > 0. Multi-hop join chains (`> 1` hop) are never expanded, and `joins_ctx = get_approved_joins_prompt_context(...)` (`L684`) is loaded *after* `select_tables` (`L660`) without filtering out pruned tables.
+  2. **Glossary truncation & unenforced expressions (`glossary_service.py:L22-L46`, `mongo_query.py:L304`):**
+     - `get_approved_glossary_context` queries `GlossaryTerm.term.asc()` capped at `limit=25` (`L34`) without matching against `user_question`; terms beyond the first 25 alphabetically are silently omitted even when explicitly requested.
+     - Tenant-wide glossary terms (`connection_id IS NULL`) are injected into every connection's prompt—including MongoDB (`mongo_query.py:L304`) with SQL expressions—and `sql_expression` is never verified deterministically in AST validation.
+  3. **`validate_sql_joins_ast` bypasses & fan-out blind spots (`join_service.py:L109`, `L486-L598`, `sql_agent.py:L809-L810`):**
+     - *CTE/subquery bypass (`L486-L508`):* Whenever either side of a `JOIN` is a CTE or subquery (`alias_to_table[...] is None`), `has_derived_ref = True` executes `continue` (`L507-L508`), skipping both approved-edge verification and 1:N fan-out checking—even if the CTE did not pre-aggregate (e.g., `WITH c AS (SELECT * FROM order_items) SELECT SUM(o.total) FROM orders o JOIN c ON o.id = c.order_id`).
+     - *Unconfigured edge bypass (`L514-L515`):* If neither `ApprovedJoin` rows nor declared FK metadata exists, `if not allowed_edges and not has_configured_policies: continue` allows arbitrary joins with no cardinality/fan-out checks.
+     - *Sibling-child `M x N` fan-out & `COUNT` blind spot (`L540-L597`):* Fan-out propagation flags only parent tables (`fanout_parent_tables`) and inspects only `exp.Sum` / `exp.Avg` (`L572`). Joining two 1:N child tables onto the same parent (e.g., `orders -> order_items` and `orders -> shipments`) multiplies rows across both child tables, inflating `SUM(order_items.line_total)` and `SUM(shipments.freight_cost)`, while `COUNT(*)` or `COUNT(parent.id)` over a 1:N join inflates entity counts undetected.
+     - *Partial composite FK match (`L522`):* `l_col in s_cs and r_col in t_cs` accepts a join matching only one column of a composite foreign key.
+     - *Silent fail-open (`sql_agent.py:L809-L810`):* Any unexpected exception inside `validate_sql_joins_ast` is caught and logged at debug level, allowing the unvalidated query to proceed.
+- **Actual vs. Expected Behavior:**
+  - **Actual Behavior:** Large schemas lose needed join partner tables to substring matches; glossary terms past entry 25 alphabetically are silently omitted; and unapproved joins, 1:N count inflation, M:N multi-child fan-out, and CTE-wrapped unaggregated joins pass `validate_sql_joins_ast`.
+  - **Expected Behavior:** Under `Query Accuracy`, schema linking retains required join paths, relevant approved glossary metrics are supplied regardless of total glossary count, and join/fan-out validation blocks double-counted aggregations across CTEs, multi-child joins, and `COUNT` queries.
+- **Impact:** Produces inflated revenue/count totals from unguarded fan-out joins and misses required tables or approved metric formulas on multi-table analytical queries.
+
+---
+
+#### SQL-04: Zero-Row Filter Repair Bypassed on `/api/query`, Blind to Non-`EQ` Operators & MongoDB, Corrupts True-Zero Aggregates, and Static Enum Cache Staleness
+- **ID:** `SQL-04`
+- **Title:** Zero-Row Filter Repair Bypassed on `/api/query`, Blind to Non-`EQ` Operators & MongoDB, Corrupts True-Zero Aggregates, and Static Enum Cache Staleness
+- **Severity:** `P1 High`
+- **Subsystem:** `NL-to-SQL & MongoDB Engine`
+- **Standard Violated:** `Query Accuracy`
+- **Source:** `White-Box`
+- **Code Location (file:line):**
+  - `backend/routers/query.py:L51, L118` (`execute_nl_to_sql_query`)
+  - `backend/services/sql_engine.py:L913-L986` (`_is_effectively_empty_result`, `execute_sql_with_zero_row_repair`)
+  - `backend/services/sql_agent.py:L871-L993` (`diagnose_zero_row_filters`)
+  - `backend/services/schema_profiler.py:L423-L586` (`profile_non_pii_enums`, `_COMMON_VALUE_SYNONYMS`, `get_enum_prompt_hints`)
+  - `backend/services/mongo_query.py:L174-L180` (`discover_catalog`)
+- **Reproduction & Engine Trace:**
+  1. **Endpoint & MongoDB bypasses (`query.py:L51, L118`, `sql_engine.py:L942-L943`, `mongo_query.py:L174-L180`):**
+     - `POST /api/query` invokes `execute_safe_sql` directly (`query.py:L118`) and never calls `execute_sql_with_zero_row_repair`, returning 0 rows on any natural-language-to-enum mismatch (e.g., `"California"` vs `"CA"`).
+     - MongoDB queries skip zero-row repair unconditionally (`sql_engine.py:L942-L943`), and `mongo_query.discover_catalog` (`L174-L180`) extracts only BSON type lists with zero distinct enum value samples for MongoDB prompts.
+  2. **True-zero scalar aggregate corruption (`sql_engine.py:L913-L921, L944-L986`):**
+     - `_is_effectively_empty_result` treats any single-cell result with `val == 0` or `0.0` as empty (`L917-L920`). If a valid query legitimately returns `0` (e.g., `"How many orders have status 'cancelled'?"` when 0 cancelled orders exist in the table), `diagnose_zero_row_filters` flags `'cancelled'` as absent from `distinct_vals` (`L985`) and feeds `[ZERO-ROW FILTER REPAIR HINT: ... actual values include ['delivered', 'pending']]` back into `SQLAgent(max_attempts=1)` (`L948, L957-L970`), allowing the repair loop to rewrite `'cancelled'` into `'delivered'` and return an inflated non-zero count.
+  3. **Operator, multi-table, probe-cap, and cache staleness gaps (`sql_agent.py:L871-L993`, `schema_profiler.py:L423-L586`):**
+     - `diagnose_zero_row_filters` inspects only `exp.EQ` string literals (`col = 'val'` or `LOWER(col) = 'val'` at `L936-L947`), ignoring `IN (...)`, `LIKE`, `ILIKE`, `!=`, and `UPPER(col)`.
+     - On multi-table joins with unqualified columns (`tbl_name == ""` at `L952`), it skips the filter when `col_meta_map` is empty (`L959`) or guesses the first table in `from_tables` (`L955-L958`).
+     - Uncached `SELECT DISTINCT` probes are hard-capped at `probes_run < 1` per query (`L971`) with `LIMIT 25` (`L977`), ignoring second filters and misdiagnosing valid values outside the arbitrary 25-row sample.
+     - `profile_non_pii_enums` skips primary/foreign key columns (`schema_profiler.py:L463`, omitting natural string PKs like `plan_code` or `country_code`) and non-string columns (`L465`), stores an `[]` sentinel when cardinality exceeds 50 (`L505`), and `get_enum_prompt_hints` calls `only_missing=True` (`L542`), never refreshing stale cached enum lists after new rows arrive and returning `""` when `DatabaseSchema` has not been synced (`L551`). `_COMMON_VALUE_SYNONYMS` (`L514-L526`) covers only 11 static strings.
+- **Actual vs. Expected Behavior:**
+  - **Actual Behavior:** `/api/query` and MongoDB never trigger zero-row enum repair; `IN`/`LIKE`/`UPPER` filters and multi-filter queries bypass diagnosis; stale `sample_data` is never refreshed; and legitimate `0` count/sum aggregates can be rewritten to unrelated enum values.
+  - **Expected Behavior:** Under `Query Accuracy`, enum hints and zero-row diagnostics cover all SQL filter operators and MongoDB catalogs, refresh stale profiles safely, and never alter valid user filter predicates when a legitimate zero aggregate is returned.
+- **Impact:** Causes silent 0-row misses on coded database filters across `/api/query` and MongoDB, and risks semantic filter substitution on true-zero analytical questions.
+
+---
+
+#### SQL-05: Cross-Dialect Validation/Lint Gaps, CTE `UNION`/Duplicate-Column Wrapper Failures, and MariaDB Dry-Run Guardrail Mismatches
+- **ID:** `SQL-05`
+- **Title:** Cross-Dialect Validation/Lint Gaps, CTE `UNION`/Duplicate-Column Wrapper Failures, and MariaDB Dry-Run Guardrail Mismatches
+- **Severity:** `P2 Medium`
+- **Subsystem:** `NL-to-SQL & MongoDB Engine`
+- **Standard Violated:** `Query Accuracy`
+- **Source:** `White-Box`
+- **Code Location (file:line):**
+  - `backend/services/sql_agent.py:L211-L335` (`lint_sql_semantics`), `L439-L450` (`validate_ast_identifiers`), `L555-L618` (`execute_dry_run_rollback`)
+  - `backend/services/sql_engine.py:L662-L708` (`wrap_sql_with_limit`), `L795-L826` (`execute_safe_sql`)
+- **Reproduction & Engine Trace:**
+  1. **Cross-dialect syntax leaks & incomplete semantic linting (`sql_agent.py:L211-L335, L441`):**
+     - Both `validate_ast_identifiers` (`L441`) and `lint_sql_semantics` (`L228`) loop across `[dialect, "postgres", "mysql", "sqlite", None]`, accepting SQL valid only in a foreign dialect (such as PostgreSQL `ILIKE`, `::numeric`, `STRING_AGG`, `FILTER (WHERE ...)` on SQLite/MySQL, or SQLite `strftime` on PostgreSQL).
+     - `lint_sql_semantics` rewrites only `exp.DateTrunc` (`L271-L286`), translating SQLite `DATE_TRUNC('month', col)` to `strftime('%Y-%m', col)` (`YYYY-MM`) vs PostgreSQL/MySQL `YYYY-MM-01`, while leaving `DATE_FORMAT`, `DATEDIFF`, `DATE_SUB`, and `INTERVAL` mismatches untouched.
+     - Its `GROUP BY` check (`L320`) skips any projection containing `exp.AggFunc` (`if target.find(exp.AggFunc) is not None: continue`)—letting ungrouped columns inside arithmetic/string expressions (e.g., `SELECT user_id, SUM(amount) + tax_rate FROM orders`) pass unchecked—and never inspects `HAVING` or `ORDER BY` clauses. Its `NULLIF` division rewrite (`L242-L266`) preserves integer division truncation (`SUM(a) / NULLIF(COUNT(*), 0)`) on SQLite and PostgreSQL.
+  2. **CTE hoisting & subquery wrapper edge cases (`sql_engine.py:L662-L708`, `sql_agent.py:L598-L613`):**
+     - `wrap_sql_with_limit` checks only root `parsed.args.get("with_")` (`L699`). Parenthesized CTE unions such as `(WITH c AS (SELECT 1 AS x) SELECT * FROM c) UNION ALL SELECT 2 AS x` (or SQL that fails `sqlglot.parse_one`) fall through to `L708`: `SELECT * FROM (...) AS _dataspeak_bounded_q LIMIT N`.
+     - Wrapping multi-table queries that select identically named columns without aliases (e.g., `SELECT a.id, b.id FROM a JOIN b ...`) inside `SELECT * FROM (...) AS _dataspeak_bounded_q` triggers duplicate-column-name errors in PostgreSQL and MySQL.
+     - In `execute_dry_run_rollback` (`sql_agent.py:L607-L612`), if `bounded_dry_sql` fails for any reason (including duplicate column names in the wrapper or syntax errors), `except Exception:` falls back to `conn.execute(text(sql_query))` with **no `LIMIT`**, executing full-table scans on SQLite/MySQL and masking wrapper failures that subsequently crash in `execute_safe_sql`.
+  3. **MariaDB/SQLite/PostgreSQL guardrail inconsistencies (`sql_agent.py:L557, L578, L585-L596`, `sql_engine.py:L795-L826`):**
+     - `execute_dry_run_rollback` checks `db_type_lower == "sqlite"` (`L557, L578`) rather than `"sqlite" in db_type_lower`, skipping timeout and `PRAGMA query_only` for `"sqlite3"`, and runs MySQL-only `SET SESSION max_execution_time = 6000` (`L594`) inside a `try/except: pass` for MariaDB (where `max_statement_time` is required), leaving MariaDB dry-runs without statement timeouts.
+     - Neither `execute_safe_sql` (`L806-L811`) nor `execute_dry_run_rollback` (`L586`) applies `ANSI_QUOTES` mode to `"mariadb"`, and on PostgreSQL a failure inside `SET LOCAL statement_timeout` (`sql_engine.py:L802-L804`) leaves the transaction aborted before `SET TRANSACTION READ ONLY` (`L805`).
+- **Actual vs. Expected Behavior:**
+  - **Actual Behavior:** Foreign-dialect SQL functions, ungrouped columns mixed with aggregates, parenthesized CTE unions, duplicate projected column names in `LIMIT` wrappers, and MariaDB dry-run timeouts fail inconsistently across dialects and dry-run vs. execution paths.
+  - **Expected Behavior:** Under `Query Accuracy`, SQL dialect validation rejects incompatible syntax before returning success, `LIMIT` wrappers handle all valid CTE/join shapes safely without masking errors in unbounded dry-run fallbacks, and dialect guardrails align between dry-run and execution.
+- **Impact:** Causes cross-dialect runtime crashes on PostgreSQL/MySQL/MariaDB connections, silent discrepancies between dry-run approval and `execute_safe_sql` execution, and unbounded dry-run queries when the `LIMIT 1` wrapper raises an exception.
+
+---
+
+### Subsystem 4: Chatbot Runtime, Context/Memory, Multi-Agent ReAct & Widget Parity (`CTX-*` / `AGENT-*` / `WIDGET-*`)
+
+#### CTX-01: Optimistic CAS Conflicts Silently Retain Competing State, Failed/Abstained Turns Persist Context, and Source Switches Retain Stale Filters
+- **ID:** `CTX-01`
+- **Title:** Optimistic CAS Conflicts Silently Retain Competing State, Failed/Abstained Turns Persist Context, and Source Switches Retain Stale Filters
+- **Severity:** `P1 High`
+- **Subsystem:** `Chatbot Runtime, Context/Memory & Multi-Agent Orchestration`
+- **Standard Violated:** `Multi-Turn Context`
+- **Source:** `White-Box`
+- **Code Location (file:line):**
+  - `backend/services/conversation_context_service.py:L77, L251-L282, L324-L352, L386-L547, L581-L624`
+  - `backend/routers/chat.py:L1420-L1442, L2423-L2517`
+  - `backend/routers/widget.py:L712-L719`
+- **Reproduction & Engine Trace:**
+  1. **CAS version mismatch & post-execution conflict swallowing (`conversation_context_service.py:L581-L624`, `chat.py:L1421-L1435, L2423-L2516`):**
+     - `commit_conversation_context` compares `models.Conversation.context_version == expected_version` (`L601`) without handling `NULL` `context_version` rows when `expected_version == 0`, causing persistent conflict failures (`rowcount == 0`, `latest=0`).
+     - `chat_endpoint` accepts `req.expected_context_version` (`L1421-L1425`) but never checks for staleness prior to executing LLM/SQL/RAG work; it creates `user_msg`, runs the full pipeline, creates `assistant_msg`, and only attempts CAS at `_finalize_context_on_success` (`L2495`).
+     - When `commit_conversation_context` reports `conflict=True` (`L2504-L2506`), `chat.py` refreshes `conv` and returns the competing writer's `conv.context_state` as `context_state` while storing the current turn's uncommitted `final_ctx` inside `msg_metadata["interpreted_context"]` (`L2512`).
+  2. **Failed/abstained turns and entity pollution (`chat.py:L2424-L2487`):**
+     - `_finalize_context_on_success` defines `execution_ok = sql_response_obj is None or sql_response_obj.status == "success"` (`L2424`), treating RAG zero-chunk abstentions (`L2075`) and missing-DB errors (`L1861`) as `execution_ok=True` and persisting `source_mode` / filters from failed turns.
+     - When SQL fails (`execution_ok=False`) and `revalidation_notices` is non-empty (`L2469-L2476`), `chat.py` still commits `final_ctx`, persisting candidate filters or date ranges from the failed turn.
+     - When `route_type == "hybrid"`, `L2429-L2434` neither sets `database_id` nor clears a stale `database_id` from a different database; and `L2435-L2465` auto-populates `final_ctx["entities"]` from the first string column of any `sql_response_obj.rows` (capturing status labels or month strings such as `"Active"` or `"2026-01"` as active entities).
+  3. **Stale filter carryover across source/database switches & widget omission (`conversation_context_service.py:L77, L251-L282, L341, L387-L539`, `widget.py:L712-L719`):**
+     - Switching to another database (`L392-L413`) or switching to documents (`L387-L391`) updates only `source_mode`/`database_id` while retaining all prior `metric`, `filters`, `date_range`, `comparison`, and `entities`. `revalidate_context` (`L341`) unconditionally retains any filter whose field is in `GENERIC_FILTER_FIELDS` (`"entity"`, `"region"`, `"category"`, etc.) even when switching to an unrelated database or RAG document store.
+     - `ONLY_FILTER_RE` (`L56-L58`) captures capitalized non-entity tokens (e.g., `"only Q1"`, `"only SQL"`) into `entity` filters alongside existing column filters; `_llm_extract_context_delta` (`L266-L272`) omits `user=current_user` (missing personal BYOK keys) and cannot clear stale filters (`L535-L537`). Embedded widget chats (`widget.py`) never invoke `conversation_context_service`.
+- **Actual vs. Expected Behavior:**
+  - **Actual Behavior:** Concurrent CAS conflicts silently split `context_state` and `interpreted_context`, failed/abstained turns persist context mutations, arbitrary string column values pollute `entities`, and source/database switches retain stale filters from prior topics.
+  - **Expected Behavior:** Under `Multi-Turn Context`, CAS conflicts are handled consistently without silent divergence, failed or abstained turns do not corrupt active state, source/database switches shed incompatible prior filters/metrics, and structured context tracking functions consistently across chat surfaces.
+- **Impact:** Causes subsequent turns after database switches, RAG pivots, or SQL errors to silently inherit invalid filters, entities, or competing session context.
+
+---
+
+#### CTX-02: 600-Character Message Truncation, Mid-Window Message Drop, and Destructive Rolling Summarization Past Turn 15 in `ConversationMemoryManager`
+- **ID:** `CTX-02`
+- **Title:** 600-Character Message Truncation, Mid-Window Message Drop, and Destructive Rolling Summarization Past Turn 15 in `ConversationMemoryManager`
+- **Severity:** `P1 High`
+- **Subsystem:** `Chatbot Runtime, Context/Memory & Multi-Agent Orchestration`
+- **Standard Violated:** `Multi-Turn Context`
+- **Source:** `White-Box`
+- **Code Location (file:line):**
+  - `backend/services/conversation_memory.py:L27-L300` (`ConversationMemoryManager`)
+  - `backend/routers/chat.py:L1360-L1388` (`chat_endpoint`)
+  - `backend/routers/widget.py:L713-L719, L1228-L1248, L1439-L1460` (`process_widget_chat`)
+- **Reproduction & Engine Trace:**
+  1. **600-character verbatim truncation (`conversation_memory.py:L97-L103`):**
+     - `ConversationMemoryManager.build_context` truncates every recent message (`messages[-max_recent_turns:]`) at `600` characters (`if len(snippet) > 600: snippet = snippet[:600] + "..."`), including the immediately preceding assistant response (`N-1`).
+     - Multi-row Markdown tables, policy bullet lists, and inline citations past character 600 are cut off before injection into follow-up synthesis or `SQLAgent` prompts. Prior execution metadata (`L118-L144`) injects only `sql_data["generated_sql"]` and `cols[:6]` (no result rows, no prior SQL queries from multi-step ReAct turns, and no widget metadata because `widget.py` omits `sql_data` and stores citations under `"citations"` instead of `"sources"`).
+  2. **Message-vs-turn count mismatch & mid-window gap (`conversation_memory.py:L32-L34, L58-L71, L94`, `chat.py:L1361-L1376`):**
+     - `MAX_RECENT_TURNS = 10` and `SUMMARY_TRIGGER_TURNS = 15` operate on `len(messages)` (individual user and assistant rows), so 10 messages represent only 5 conversational exchanges and 15 messages represent ~7.5 exchanges.
+     - Between 11 and 15 messages (`5 < turns <= 8`), `recent_messages = messages[-10:]` drops messages `1..5` without any summary having been generated yet.
+     - At turn 16+ (`len(past_messages) > 15`), `chat.py:L1366` builds `history_text` *before* scheduling `summarize_in_background` (`L1371-L1385`), so the triggering turn runs with the pre-summary truncated window.
+  3. **Destructive non-incremental summarization & tenant/loop defects (`conversation_memory.py:L37-L44, L149-L300`, `widget.py:L718`):**
+     - `summarize_older_turns` (`L201-L217`) ignores existing `conv.summary_text`, passes all `older_messages` verbatim, and instructs the LLM to compress the entire history into `2-4 sentences` (`L207`)—discarding exact numeric baselines, entity filters, table names, and database IDs established earlier in long sessions.
+     - `gateway.generate(prompt=prompt, purpose="conversation_summary")` (`L214-L217`) omits `tenant_id=tenant_id`, bypassing tenant-scoped BYOK/organization key routing.
+     - `cls.get_lock(conversation_id)` (`L37, L40-L44`) caches `asyncio.Lock` instances globally without eviction or event-loop scoping, causing cross-loop `RuntimeError` hazards across worker threads/loops, while `summarize_in_background` (`L283`) passes `conv.summary_turn_count` without `or 0` (raising `TypeError` on `None` values).
+     - `widget.py:L718` calls `build_conversation_history_text(past_messages, max_messages=8)` without passing `conversation=conv` and never triggers `summarize_in_background`, dropping all widget history older than 8 messages.
+- **Actual vs. Expected Behavior:**
+  - **Actual Behavior:** Recent assistant tables/clauses past 600 chars are truncated, messages 1–5 vanish silently during turns 6–8, Turn 16+ summaries overwrite earlier facts into 2–4 generic sentences without `tenant_id` scoping, and widget sessions drop all history past 8 messages.
+  - **Expected Behavior:** Under `Multi-Turn Context`, recent turn content preserves structured facts/tables cleanly without mid-window loss, rolling summarization incrementally retains key entities/metrics/filters within tenant LLM scope, and widget history benefits from consistent memory retention.
+- **Impact:** Causes severe amnesia on multi-turn policy comparisons, follow-ups referencing rows from the previous assistant table, and 15+ message conversations.
+
+---
+
+#### AGENT-01: `HybridAgentOrchestrator` Bypassed on `deep_analysis=False` Misroutes & Widget Requests, While `source_preference` Is Ignored When Escalated
+- **ID:** `AGENT-01`
+- **Title:** `HybridAgentOrchestrator` Bypassed on `deep_analysis=False` Misroutes & Widget Requests, While `source_preference` Is Ignored When Escalated
+- **Severity:** `P1 High`
+- **Subsystem:** `Chatbot Runtime, Context/Memory & Multi-Agent Orchestration`
+- **Standard Violated:** `Multi-Agent Value`
+- **Source:** `White-Box`
+- **Code Location (file:line):**
+  - `backend/services/query_router.py:L126-L135` (`_finalize_route_decision`), `L412-L421`, `L505-L521`, `L727-L737`
+  - `backend/routers/chat.py:L1555-L1568, L1740-L1754, L2154-L2367, L2688-L2705`
+  - `backend/routers/widget.py:L882-L1073` (`process_widget_chat`)
+- **Reproduction & Engine Trace:**
+  1. **`deep_analysis=False` hybrid & multi-step bypass (`query_router.py:L126-L135`, `chat.py:L1559-L1568`):**
+     - `_finalize_route_decision` escalates to `execution_mode="agentic_react"` only when `decision.route_type == "hybrid" or deep_analysis` (`L133`). Under default `deep_analysis=False`, any cross-source or multi-step analytical query misclassified as `"rag"` or `"sql"` (for example, via `ROUTER-01` sticky `source_mode == "rag"` at `L416`, `ROUTER-03` `prior_database_id` anaphora at `L508`, or `sql_score`/`rag_score` mutual exclusion at `L727, L733`) stays on `fast_path`, bypassing `HybridAgentOrchestrator` and executing single-pass Branch A (`sql`) or Branch B (`rag`).
+     - When `HYBRID_ENGINE_MODE="legacy"` (`chat.py:L1561, L1567`), even explicit `"hybrid"` routes fall back to Branch C (`L2154-L2367`), which caps RAG at `top_k=3`, omits `structured_ctx_text` in synthesis (`L2268-L2284`), skips glossary/enum tool inspection, and refuses multi-database queries (`L2300-L2309`).
+  2. **Widget ReAct parity absence (`widget.py:L882-L1073`):**
+     - `process_widget_chat` invokes `classify_query_route` (`L883`) without `deep_analysis` and never reads `route_decision.execution_mode`. Even when `classify_query_route` returns `route_type="hybrid"` with `execution_mode="agentic_react"`, `widget.py` never calls `HybridAgentOrchestrator` or `stream_hybrid_agent_response`, executing SQL-only or RAG-only single-pass execution instead.
+  3. **`source_preference` ignored when `deep_analysis=True` (`chat.py:L1740-L1754, L2688-L2702`, `hybrid_agent_service.py:L645-L659`):**
+     - When `req.source_preference` is `"documents"` or `"database"` and `req.deep_analysis=True`, `classify_query_route` preserves `execution_mode="agentic_react"` (`query_router.py:L408, L441, L133`). `chat_endpoint` enters `if use_agentic_react:` (`L1740`) and calls `HybridAgentOrchestrator.run` (`L1746`, `L2688`), which accepts no `source_preference` parameter and exposes all tools (`search_knowledge_base` and `query_structured_source`) plus `Connected databases` to the ReAct planner—allowing SQL queries when `source_preference="documents"` and RAG searches when `source_preference="database"`.
+- **Actual vs. Expected Behavior:**
+  - **Actual Behavior:** Misclassified hybrid queries with `deep_analysis=False` and all widget hybrid queries silently bypass the ReAct orchestrator, while `deep_analysis=True` overrides explicit `source_preference` isolation inside `HybridAgentOrchestrator`.
+  - **Expected Behavior:** Under `Multi-Agent Value` and `Domain Guardrails`, cross-source analytical questions invoke ReAct orchestration consistently across chat surfaces when permitted, and explicit `source_preference` constraints restrict which tools the orchestrator can invoke.
+- **Impact:** Drops one source of cross-source evidence on widget and misrouted dashboard queries, while violating user source-preference boundaries under `deep_analysis=True`.
+
+---
+
+#### AGENT-02: ReAct Planner JSON Fragility, Step-1 `finish` Zero-Evidence Hallucination Path, `_canonical_tool_key` Gaps, Observation Truncation, and `deadline_seconds=20.0` Starvation
+- **ID:** `AGENT-02`
+- **Title:** ReAct Planner JSON Fragility, Step-1 `finish` Zero-Evidence Hallucination Path, `_canonical_tool_key` Gaps, Observation Truncation, and `deadline_seconds=20.0` Starvation
+- **Severity:** `P1 High`
+- **Subsystem:** `Chatbot Runtime, Context/Memory & Multi-Agent Orchestration`
+- **Standard Violated:** `Multi-Agent Value`
+- **Source:** `White-Box`
+- **Code Location (file:line):**
+  - `backend/services/hybrid_agent_service.py:L97-L113, L185-L202, L247-L301, L311, L341-L385, L432-L495, L560-L619, L663, L692-L963`
+  - `backend/services/chat_stream.py:L416-L561` (`stream_hybrid_agent_response`)
+  - `backend/routers/chat.py:L1764-L1840, L2525-L2639`
+- **Reproduction & Engine Trace:**
+  1. **Fragile JSON parsing & Step-1 `finish` ungrounded escape (`hybrid_agent_service.py:L185-L202, L729-L764`, `chat.py:L1801-L1840, L2532`):**
+     - `_parse_planner_action` strips only leading/trailing markdown fences (`L187-L188`) and calls `json.loads(cleaned)` (`L197`). Any planner preamble/postscript text (e.g., `"Thought: ...\n{...}"`) returns `None`, immediately setting `truncated=True` (`truncation_reason="planner_malformed_json"`) and aborting the entire loop (`L730-L733`) with zero retry. Non-dict `args`, unknown tool names, or Pydantic `ValidationError` (such as `top_k > 20`) likewise terminate the loop immediately (`L742-L764`).
+     - Conversely, if the planner emits `{"action": "finish"}` on Step 1 before calling any tool (`L736-L738`), `finished_cleanly=True` and `truncated=False`, leaving `retrieved_chunks=[]`, `sql_results=[]`, and `fallback_answer=None` (`L946`). `chat.py:L1803-L1811` then generates a synthesis response with **zero retrieved evidence**, and `if grounding_chunks or hybrid_struct_ev:` (`chat.py:L1823`, streaming `L2532`) evaluates to `False`, bypassing `verify_grounding` and `enforce_output_policy` completely.
+  2. **`_canonical_tool_key` collisions, budget waste & auth ordering (`hybrid_agent_service.py:L97-L112, L767-L831`):**
+     - `_canonical_tool_key` fails to normalize punctuation, `SearchKnowledgeBaseArgs.top_k` (`5` vs `6`), `LookupGlossaryAndJoinsArgs.terms` ordering (`["A", "B"]` vs `["B", "A"]`), or `database_id=None` vs explicit `preferred_database_id`, letting redundant calls execute; meanwhile, blocked duplicates (`L768-L795`) consume 1 of only `max_steps=4` iterations.
+     - `seen_tool_keys.add(canon_key)` executes at `L796` *before* database authorization (`L804`) and tool execution (`L849`), blocking legitimate retries after transient tool errors.
+  3. **Planner observation blindness, dropped multi-step SQL outputs & unescaped synthesis (`hybrid_agent_service.py:L247-L301, L379-L384, L585-L619, L870`, `chat.py:L1764-L1800, L2552-L2595`):**
+     - `_exec_search_knowledge_base` surfaces only `snippets[:3]` truncated to `180` characters each (`L379, L383`) to the planner, hiding policy tables/numbers deeper in chunks or hits `4+`.
+     - `_exec_check_column_enum_values` uses case-sensitive `TableMetadata.table_name == args.table_name` (`L601-L602`), never triggers lazy enum profiling, and its output is omitted from `build_synthesis_prompt` (`L247-L301`).
+     - `build_synthesis_prompt` drops SQL rows past `[:25]` (`L287`), omits `sanitize_evidence_text` on `glossary_notes` (`L276`), interpolates `db_name` unescaped into XML attributes (`L291`), and serializes `json.dumps(rows)` without a character ceiling (`L295`).
+     - `last_sql_response` (`L870`) overwrites prior SQL steps, dropping earlier queries from `ChatResponse.sql_data`, `msg_metadata`, `ConversationMemoryManager`, and `_record_chat_usage` when ReAct executes 2+ structured queries.
+  4. **`deadline_seconds=20.0` starvation & thread-unsafe streaming session (`hybrid_agent_service.py:L311, L439-L447, L663, L697-L727`, `chat_stream.py:L421, L445-L499, L534`):**
+     - A fixed `20.0s` total budget (`L311`) covers up to 4 sequential planner LLM calls plus `SQLAgent` (up to 3 LLM calls + DB dry-run) and RAG retrieval/reranking, starving late steps (`deadline_exceeded` / `planner_error:TimeoutError`) under normal cloud LLM latency. `execute_sql_with_zero_row_repair` (`L439-L447`) omits `deadline_ts`, spawning a fresh `18.0s` timer (`sql_agent.py:L715`) outside the orchestrator budget.
+     - `stream_hybrid_agent_response` passes the request-scoped SQLAlchemy `Session` (`db`) into worker threads (`asyncio.to_thread(_run_agent)` at `L445` and `asyncio.to_thread(on_complete)` at `L534`), creating cross-thread `Session` concurrency hazards and leaving in-flight worker threads uncancellable mid-LLM/SQL call on client disconnect.
+- **Actual vs. Expected Behavior:**
+  - **Actual Behavior:** Planner JSON noise aborts the ReAct loop without retry; Step-1 `finish` synthesizes ungrounded answers bypassing verification; duplicate blocking wastes step budget while letting variant duplicates through; planner observations truncate chunk evidence at 180 chars; multi-step SQL outputs drop all but the last query; and the 20s deadline starves multi-step chains.
+  - **Expected Behavior:** Under `Multi-Agent Value` and `Zero Hallucination`, planner output parsing handles surrounding text and retries malformed calls, empty-evidence `finish` cannot bypass grounding verification, planner observations retain key context without dropping earlier SQL results, and step budgets accommodate multi-step tool chains safely.
+- **Impact:** Turns multi-step hybrid orchestration brittle under real LLM latency and formatting variance, risking early aborts, ungrounded Step-1 `finish` answers, or silent loss of multi-database query evidence.
+
+---
+
+#### WIDGET-01: Widget Turn-2+ FAQ Cache Collisions Across Distinct Conversation States, Citation Loss on Cache Hits, and Unverified Streaming Cache Writes
+- **ID:** `WIDGET-01`
+- **Title:** Widget Turn-2+ FAQ Cache Collisions Across Distinct Conversation States, Citation Loss on Cache Hits, and Unverified Streaming Cache Writes
+- **Severity:** `P1 High`
+- **Subsystem:** `Chatbot Runtime, Context/Memory & Multi-Agent Orchestration`
+- **Standard Violated:** `Multi-Turn Context`
+- **Source:** `White-Box`
+- **Code Location (file:line):**
+  - `backend/routers/widget.py:L1049-L1069, L1283-L1300, L1408-L1427` (`process_widget_chat`)
+  - `backend/services/llm_cache_service.py:L97-L150` (`_widget_faq_key`, `get_widget_faq`, `set_widget_faq`)
+  - `backend/search/hybrid.py:L97-L127` (`needs_query_rewrite`)
+- **Reproduction & Engine Trace:**
+  1. **Turn-2+ FAQ cache read/write collision (`widget.py:L1051-L1065`, `L1283-L1298`, `L1408-L1425`, `hybrid.py:L97-L127`):**
+     - `is_standalone_faq` evaluates `not allow_sql and len(user_query) <= 500 and not needs_query_rewrite(user_query)` (`widget.py:L1051-L1055`), never inspecting `len(past_messages)`.
+     - `needs_query_rewrite` (`hybrid.py:L97-L127`) checks only explicit pronouns/nouns in `_ANAPHORA_RE` and prefixes in `_ELLIPTICAL_PREFIX_RE`, missing standalone-looking follow-ups such as `"What is the cancellation penalty?"`, `"How much does that cost?"` (`"that"` without a trailing noun in the whitelist), `"What is the limit?"`, or `"Tell me more"`.
+     - On Turn 2+ of Conversation A (after Turn 1 established Product X), `widget.py` generates an answer conditioned on `safe_widget_history` (Product X) and caches it under `llm_cache._widget_faq_key(tenant_id, widget_key.id, epoch, normalize_query(user_query))` (`llm_cache_service.py:L97-L99`). When Conversation B asks the same Turn-2 question under Product Y's context—or as a Turn-1 question—`get_widget_faq` returns Conversation A's context-specific answer.
+  2. **Dropped citations/grounding & streaming unverified cache poisoning (`widget.py:L1061-L1065, L1283-L1298, L1408-L1417`, `llm_cache_service.py:L126-L150`):**
+     - `set_widget_faq` persists only `{"answer": ...}` (`L1297, L1424`), so cache hits (`L1061-L1065`) skip retrieval and return `sources=[]` and `grounding=None`.
+     - While the non-streaming path (`L1414-L1415`) checks `not sync_grounding_failed` and `grounding_data.get("status") != "unverified"` before caching, the streaming path (`L1283-L1290`) omits both checks—writing unverified or grounding-errored streamed responses into `llm_cache`.
+- **Actual vs. Expected Behavior:**
+  - **Actual Behavior:** Multi-turn widget queries on Turn 2+ collide in the shared FAQ cache across distinct conversation histories, cache hits strip citations and grounding status, and streaming persists unverified answers to cache.
+  - **Expected Behavior:** Under `Multi-Turn Context` and `Zero Hallucination`, FAQ caching applies strictly to context-free Turn-1 queries, preserves citation/grounding metadata, and never caches unverified responses.
+- **Impact:** Serves wrong-product/wrong-topic answers from another visitor's multi-turn session on Turn 2+, strips source citations on cached FAQ replies, and propagates unverified streamed answers across subsequent visitors.
+
+---
+
+#### WIDGET-02: Streaming (`/stream`) vs. Non-Streaming Parity Drift Across Dashboard Chat and Embedded Widget
+- **ID:** `WIDGET-02`
+- **Title:** Streaming (`/stream`) vs. Non-Streaming Parity Drift Across Dashboard Chat and Embedded Widget
+- **Severity:** `P2 Medium`
+- **Subsystem:** `Chatbot Runtime, Context/Memory & Multi-Agent Orchestration`
+- **Standard Violated:** `Query Accuracy`
+- **Source:** `White-Box`
+- **Code Location (file:line):**
+  - `backend/services/chat_stream.py:L76-L137, L219-L368` (`stream_chat_response`)
+  - `backend/routers/chat.py:L1893-L2050, L2525-L2852` (`chat_endpoint`)
+  - `backend/routers/widget.py:L564-L583, L810, L1186-L1337, L1340-L1510` (`process_widget_chat`)
+- **Reproduction & Engine Trace:**
+  1. **Streaming SQL error guidance overwrite & uncaught stream failures (`chat_stream.py:L76-L137, L322-L343`):**
+     - When `sql_response_obj.status == "failed"` (`chat.py:L1897, L2044`), `chat_stream.py:L97-L137` intercepts `is_sql_error=True`, ignores `static_fallback` (which holds `generate_sql_error_guidance` output), and persists/returns the generic string `"*(Error: Unable to execute query on the database. An internal database error occurred.)*"` (`L98, L103`).
+     - When `gateway.generate_stream` fails before emitting tokens and `static_fallback` is empty (`L322-L343`), `stream_chat_response` re-raises the raw exception rather than rendering Branch A–D non-streaming fallbacks.
+  2. **Post-token output policy & broken streaming title generation (`chat_stream.py:L219-L307`, `chat.py:L2598, L2652-L2665, L2736, L2786-L2799`):**
+     - On streaming routes, LLM tokens are sent directly to the client before `on_complete` executes `verify_grounding` and `enforce_output_policy` (`chat.py:L2543, L2723`; `widget.py:L1206`) and before `strip_suggested_followups` runs (`chat.py:L2598, L2736`).
+     - Because `chat_stream.py:L252, L534` invokes synchronous `on_stream_complete` / `on_hybrid_stream_complete` via `asyncio.to_thread(...)`, `asyncio.get_running_loop()` inside `chat.py:L2654, L2788` always raises `RuntimeError` (silently swallowed at `L2664, L2798`), preventing background LLM conversation title generation on all new streaming chats.
+  3. **Widget streaming lease, abort callback, and telemetry divergence (`widget.py:L564-L583, L810, L1278-L1337, L1486-L1510`):**
+     - Guardrail blocks with `stream=True` (`widget.py:L564-L583`) pass `public_key=public_key` with `stream_lease_id=None` without acquiring a lease, causing `chat_stream.py:L366-L367` to call `release_stream` on an unacquired counter.
+     - On streaming `connector_tool` requests (`widget.py:L810`), `on_abort=lambda: _safe_settle(...)` defines zero parameters, whereas `chat_stream.py:L359` invokes `on_abort("cancelled")` with one argument—raising `TypeError` (swallowed at `L360`) and leaving the usage reservation unsettled.
+     - Streaming widget requests pass `sql_data=None` (`L1325`), omit `sync_grounding_failed` / `"unverified"` FAQ cache checks (`L1283` vs `L1408`), and record different `_safe_settle` provider tags (`L1278` vs `L1490`).
+- **Actual vs. Expected Behavior:**
+  - **Actual Behavior:** Streaming diverges from non-streaming across SQL error messages, unverified token delivery, background conversation titles, widget stream lease accounting, `connector_tool` abort settlement, and FAQ cache gating.
+  - **Expected Behavior:** Streaming and non-streaming modes deliver equivalent error guidance, grounding enforcement, title generation, ledger settlement, and cache safety invariants.
+- **Impact:** Produces inconsistent client answers and corrupted usage/lease/cache telemetry when streaming is enabled on Dashboard Chat or Widget endpoints.
+
+---
+
+#### WIDGET-03: Shopify 2-Turn Pending Lookup State Machine Gaps on Polite Turn-2 Verifiers, Order-Number-Only Follow-Ups, and Missed Stock Intents
+- **ID:** `WIDGET-03`
+- **Title:** Shopify 2-Turn Pending Lookup State Machine Gaps on Polite Turn-2 Verifiers, Order-Number-Only Follow-Ups, and Missed Stock Intents
+- **Severity:** `P2 Medium`
+- **Subsystem:** `Chatbot Runtime, Context/Memory & Multi-Agent Orchestration`
+- **Standard Violated:** `Multi-Turn Context`
+- **Source:** `White-Box`
+- **Code Location (file:line):**
+  - `backend/services/connectors/widget_tools.py:L20-L29, L53-L90, L148-L315`
+  - `backend/services/connectors/lookup_guard.py:L41-L57, L125-L164`
+  - `backend/routers/widget.py:L769-L851`
+- **Reproduction & Engine Trace:**
+  1. **Polite Turn-2 verifier rejection & pending state wipe (`widget_tools.py:L67-L74, L226-L254`):**
+     - When `pending_order_lookup` is active from Turn 1, Turn 2 invokes `_extract_verifier(..., pending_turn=True)` (`L235`). Lines `L68-L71` return `None` whenever the message has more than 4 alphanumeric tokens and lacks a keyword in `{"phone", "last 4", "digits", "ending", "number", "verify"}`.
+     - A natural Turn-2 reply such as `"Sure, it is 4321, thanks!"` (6 words, no explicit cue word) fails extraction, executes `_set_pending_lookup(db, conv, None)` (`L253`), erases the pending order context, and falls through to RAG search.
+  2. **Missing pending state on order-number-less Turn 1 & rigid `ORDER_NUM_RE` (`widget_tools.py:L20, L259-L290`):**
+     - When Turn 1 expresses order intent without an order number (e.g., `"Where is my order?"`), `L284-L289` returns `ASK_BOTH_MESSAGE` without persisting any pending-lookup marker. If Turn 2 supplies `"1001 and 4321"` without `#` or the word `"order"` preceding `1001`, `ORDER_NUM_RE` (`L20`) fails to match, `ORDER_INTENT_RE` fails to match, and Turn 2 falls through to RAG. Similarly, phrasing such as `"my order is 1001"` fails `ORDER_NUM_RE`.
+     - If `pending_order_lookup` is active (`1001`) and Turn 2 enters a bare 4-digit replacement order number without `#` (e.g., `"1002"`), `_extract_verifier` treats `"1002"` as a phone last-4 verifier for `#1001`, burning a 3-strike lockout attempt.
+  3. **Stock-check silent RAG fallthrough & shared NAT lockout (`widget_tools.py:L26-L29, L291-L313`, `lookup_guard.py:L49-L56, L162`, `widget.py:L788-L841`):**
+     - `STOCK_INTENT_RE` (`L26-L29`) omits common stock phrases (`"is X available?"`, `"any X left"`), and when `check_product_stock` finds no matching SKU (`L305-L313`), it returns `None` instead of an explicit not-found response—handing off to `widget.py`'s open-ended fallback prompt (`L1135-L1145`).
+     - `LookupGuard._keys` (`lookup_guard.py:L51`) enforces a 3-strike lock across `(widget_key_id, client_ip)`, locking out unrelated visitors behind a shared NAT IP after 3 failed guesses by a single session, while `record_failure` (`L162`) calls `db.commit()` mid-request. `widget.py` (`L788-L841`) also settles 1 billable unit and logs `rows_returned=1` on failed clarification/lockout turns.
+- **Actual vs. Expected Behavior:**
+  - **Actual Behavior:** Multi-turn order lookups silently drop pending state on polite Turn-2 replies or bare `"1001 and 4321"` follow-ups, missed product stock lookups fall back to open-ended LLM generation, and failed lookups bill/log identically to fulfilled lookups.
+  - **Expected Behavior:** Under `Multi-Turn Context` and `Zero Hallucination`, 2-turn order verification preserves pending state across natural verifier and order-number follow-ups, unknown SKU checks report absence explicitly without open-ended fallback, and failed/clarification tool turns are metered accurately.
+- **Impact:** Breaks multi-turn Shopify self-service support flows on natural visitor replies and exposes stock-check misses to ungrounded fallback responses.
