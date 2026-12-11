@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { mergeWidgetConfig, type WidgetConfig } from '../api';
+import { normalizeAppearance } from '../appearance';
 
 const defaults: WidgetConfig = {
   publicKey: 'pk_live_test',
@@ -8,8 +9,6 @@ const defaults: WidgetConfig = {
   widgetTitle: 'AI Assistant',
   greetingMessage: 'Hello! How can I help you today?',
   position: 'bottom-right',
-  welcomeDelay: 1,
-  soundEnabled: false,
 };
 
 describe('mergeWidgetConfig', () => {
@@ -21,8 +20,6 @@ describe('mergeWidgetConfig', () => {
         widgetTitle: 'NorthStar Commerce Assistant',
         greetingMessage: 'Welcome to NorthStar Commerce.',
         position: 'bottom-left',
-        welcomeDelay: 3,
-        soundEnabled: true,
       },
       {}
     );
@@ -31,8 +28,6 @@ describe('mergeWidgetConfig', () => {
       widgetTitle: 'NorthStar Commerce Assistant',
       greetingMessage: 'Welcome to NorthStar Commerce.',
       position: 'bottom-left',
-      welcomeDelay: 3,
-      soundEnabled: true,
     });
   });
 
@@ -50,5 +45,35 @@ describe('mergeWidgetConfig', () => {
     const merged = mergeWidgetConfig(defaults, { widgetTitle: '', themeColor: undefined }, {});
     expect(merged.widgetTitle).toBe('AI Assistant');
     expect(merged.themeColor).toBe('#3b82f6');
+  });
+});
+
+describe('mergeWidgetConfig appearance', () => {
+  it('uses the saved appearance and syncs themeColor/position from it', () => {
+    const merged = mergeWidgetConfig(
+      defaults,
+      { themeColor: '#22c55e', appearance: normalizeAppearance({ colors: { primary: '#22c55e' }, shape: { position: 'bottom-left' } }) },
+      {}
+    );
+    expect(merged.appearance?.colors.primary).toBe('#22c55e');
+    expect(merged.themeColor).toBe('#22c55e');
+    expect(merged.position).toBe('bottom-left');
+  });
+
+  it('lets data-theme and data-position override the saved look', () => {
+    const merged = mergeWidgetConfig(
+      defaults,
+      { appearance: normalizeAppearance({ colors: { primary: '#22c55e' }, shape: { position: 'bottom-left' } }) },
+      { themeColor: '#ff0000', position: 'bottom-right' }
+    );
+    expect(merged.appearance?.colors.primary).toBe('#ff0000');
+    expect(merged.appearance?.colors.launcher_bg).toBe('#ff0000');
+    expect(merged.appearance?.shape.position).toBe('bottom-right');
+  });
+
+  it('falls back to the legacy position when the server sends no appearance', () => {
+    const merged = mergeWidgetConfig(defaults, { position: 'bottom-left', themeColor: '#2563eb' }, {});
+    expect(merged.appearance?.shape.position).toBe('bottom-left');
+    expect(merged.appearance?.colors.primary).toBe('#2563eb');
   });
 });

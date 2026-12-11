@@ -1,4 +1,5 @@
 import json
+import os
 from enum import Enum
 import re
 from pydantic import BaseModel, EmailStr, model_validator, field_validator, Field, ConfigDict
@@ -315,6 +316,8 @@ class WidgetKeyResponse(BaseModel):
     previous_key_expires_at: Optional[datetime] = None
     created_at: datetime
     updated_at: Optional[datetime] = None
+    # Only a flag: the widget's own look is read through /widget/{id}/appearance.
+    uses_own_look: bool = False
 
     class Config:
         from_attributes = True
@@ -357,6 +360,207 @@ class WidgetSessionResponse(BaseModel):
                 data["token"] = data["session_token"]
         return data
 
+# ---------------------------------------------------------------------------
+# Widget appearance (stored in chatbot_configs.appearance_json, served publicly)
+# Every value is bounded: the public widget renders it on customer websites.
+# Mirrors src/widget/appearance.ts (normalizeAppearance); keep the bounds in step.
+# ---------------------------------------------------------------------------
+
+WIDGET_GOOGLE_FONTS = (
+    "Inter", "Roboto", "Open Sans", "Lato", "Montserrat", "Poppins", "Nunito",
+    "Source Sans 3", "Raleway", "Work Sans", "DM Sans", "Manrope", "Plus Jakarta Sans",
+    "Outfit", "Rubik", "Merriweather", "Playfair Display", "Lora", "IBM Plex Sans",
+    "Space Grotesk",
+)
+WIDGET_SYSTEM_FONTS = ("system-sans", "system-serif", "system-mono")
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_SITE_FONT_RE = re.compile(r"^[A-Za-z0-9 \-]{1,40}$")
+WIDGET_ASSET_ID_RE = re.compile(r"^[0-9a-f]{32}\.(png|jpg|webp|gif)$")
+_WIDGET_ASSET_PATH_RE = re.compile(r"^/api/widget/assets/[0-9a-f]{32}\.(png|jpg|webp|gif)$")
+
+
+def _validate_widget_image_url(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return None
+    url = value.strip()
+    if not url:
+        return None
+    if len(url) > 500:
+        raise ValueError("Image URL must be at most 500 characters")
+    if _WIDGET_ASSET_PATH_RE.match(url):
+        return url
+    parsed = urlparse(url)
+    allowed_schemes = {"https"}
+    if os.getenv("ENVIRONMENT", "development").strip().lower() != "production":
+        allowed_schemes.add("http")  # local demo sites; mixed content is blocked by browsers anyway
+    if parsed.scheme.lower() not in allowed_schemes or not parsed.netloc:
+        raise ValueError("Image URL must be an https:// URL or an uploaded asset")
+    if parsed.username or parsed.password:
+        raise ValueError("Image URL must not contain credentials")
+    if any(ch in url for ch in ('"', "'", "<", ">", "\\", " ", "(", ")")):
+        raise ValueError("Image URL contains characters that are not allowed")
+    return url
+
+
+class _AppearanceModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class WidgetAppearanceColors(_AppearanceModel):
+    primary: str = "#3b82f6"
+    header_bg: str = "#3b82f6"
+    header_text: str = "#ffffff"
+    background: str = "#ffffff"
+    bot_bubble: str = "#f3f4f6"
+    bot_text: str = "#111827"
+    user_bubble: str = "#3b82f6"
+    user_text: str = "#ffffff"
+    input_bg: str = "#ffffff"
+    border: str = "#e5e7eb"
+    launcher_bg: str = "#3b82f6"
+    launcher_icon: str = "#ffffff"
+
+    @field_validator("*")
+    @classmethod
+    def _hex(cls, v: str) -> str:
+        if not isinstance(v, str) or not _HEX_COLOR_RE.match(v.strip()):
+            raise ValueError("Colors must be 6-digit hex values like #3b82f6")
+        return v.strip().lower()
+
+
+class WidgetAppearanceTypography(_AppearanceModel):
+    font: str = "system-sans"
+    base_size: int = Field(14, ge=13, le=17)
+    heading_weight: int = Field(650, ge=500, le=800)
+
+    @field_validator("font")
+    @classmethod
+    def _font(cls, v: str) -> str:
+        v = (v or "").strip()
+        if v in WIDGET_SYSTEM_FONTS:
+            return v
+        if v.startswith("google:") and v[len("google:"):] in WIDGET_GOOGLE_FONTS:
+            return v
+        if v.startswith("site:") and _SITE_FONT_RE.match(v[len("site:"):]):
+            return v
+        raise ValueError("Unsupported font")
+
+
+class WidgetAppearanceShape(_AppearanceModel):
+    panel_radius: int = Field(22, ge=0, le=28)
+    bubble_radius: int = Field(16, ge=0, le=24)
+    panel_width: int = Field(384, ge=320, le=480)
+    panel_height: int = Field(600, ge=480, le=720)
+    position: Literal["bottom-right", "bottom-left"] = "bottom-right"
+    offset_x: int = Field(24, ge=8, le=48)
+    offset_y: int = Field(24, ge=8, le=48)
+    launcher_shape: Literal["circle", "rounded", "square", "pill"] = "circle"
+    launcher_size: int = Field(58, ge=48, le=72)
+    launcher_icon: Literal["chat", "sparkle", "help", "headset", "logo"] = "chat"
+    launcher_label: str = Field("Chat with us", max_length=24)
+    header_style: Literal["solid", "gradient", "minimal"] = "gradient"
+    density: Literal["compact", "comfortable"] = "comfortable"
+    shadow: Literal["none", "soft", "strong"] = "soft"
+    panel_style: Literal["solid", "glass"] = "solid"
+
+
+class WidgetAppearanceAvatar(_AppearanceModel):
+    kind: Literal["initials", "logo", "image"] = "initials"
+    url: Optional[str] = None
+    initials: str = Field("AI", max_length=2)
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_widget_image_url(v)
+
+
+class WidgetAppearanceBranding(_AppearanceModel):
+    logo_url: Optional[str] = None
+    avatar: WidgetAppearanceAvatar = Field(default_factory=WidgetAppearanceAvatar)
+    subtitle: str = Field("Online", max_length=60)
+    input_placeholder: str = Field("Ask a question...", max_length=80)
+    starter_questions: List[str] = Field(default_factory=list, max_length=4)
+    show_branding: bool = True
+
+    @field_validator("logo_url")
+    @classmethod
+    def _logo(cls, v: Optional[str]) -> Optional[str]:
+        return _validate_widget_image_url(v)
+
+    @field_validator("starter_questions")
+    @classmethod
+    def _questions(cls, v: List[str]) -> List[str]:
+        cleaned = []
+        for q in v or []:
+            q = (q or "").strip()
+            if not q:
+                continue
+            if len(q) > 100:
+                raise ValueError("Starter questions must be at most 100 characters")
+            cleaned.append(q)
+        return cleaned
+
+
+# Page path patterns: "/", "/pricing", "/blog/*", "/checkout*". "*" matches any characters.
+WIDGET_PAGE_PATH_RE = re.compile(r"^/[A-Za-z0-9._~\-/%*]{0,199}$")
+WIDGET_MAX_PAGE_PATHS = 20
+
+
+class WidgetAppearanceTeaser(_AppearanceModel):
+    enabled: bool = False
+    delay_seconds: int = Field(5, ge=0, le=60)
+    text: str = Field("", max_length=140)
+    frequency: Literal["session", "day", "always"] = "session"
+
+    @field_validator("text")
+    @classmethod
+    def _text(cls, v: str) -> str:
+        return (v or "").strip()
+
+
+class WidgetAppearancePageRules(_AppearanceModel):
+    mode: Literal["all", "only", "except"] = "all"
+    paths: List[str] = Field(default_factory=list, max_length=WIDGET_MAX_PAGE_PATHS)
+
+    @field_validator("paths")
+    @classmethod
+    def _paths(cls, v: List[str]) -> List[str]:
+        cleaned: List[str] = []
+        for p in v or []:
+            p = (p or "").strip()
+            if not p:
+                continue
+            if not WIDGET_PAGE_PATH_RE.match(p):
+                raise ValueError(
+                    "Page paths must start with / and use only letters, digits, - _ . ~ % / and *"
+                )
+            if p not in cleaned:
+                cleaned.append(p)
+        return cleaned
+
+
+class WidgetAppearanceBehavior(_AppearanceModel):
+    """How the widget behaves on the page. Defaults change nothing on existing sites."""
+
+    teaser: WidgetAppearanceTeaser = Field(default_factory=WidgetAppearanceTeaser)
+    sound: bool = False
+    mobile_fullscreen: bool = True
+    hide_on_mobile: bool = False
+    page_rules: WidgetAppearancePageRules = Field(default_factory=WidgetAppearancePageRules)
+
+
+class WidgetAppearance(_AppearanceModel):
+    version: int = 1
+    preset: Optional[str] = Field(None, max_length=40)
+    mode: Literal["light", "dark", "auto"] = "light"
+    colors: WidgetAppearanceColors = Field(default_factory=WidgetAppearanceColors)
+    typography: WidgetAppearanceTypography = Field(default_factory=WidgetAppearanceTypography)
+    shape: WidgetAppearanceShape = Field(default_factory=WidgetAppearanceShape)
+    branding: WidgetAppearanceBranding = Field(default_factory=WidgetAppearanceBranding)
+    behavior: WidgetAppearanceBehavior = Field(default_factory=WidgetAppearanceBehavior)
+
+
 class ChatbotConfigBase(BaseModel):
     theme_color: str
     widget_title: str
@@ -368,15 +572,63 @@ class ChatbotConfigBase(BaseModel):
     sound_enabled: bool
 
 class ChatbotConfigCreate(ChatbotConfigBase):
-    pass
+    # Bounded on input only, so an old out-of-range stored value never breaks reading it back.
+    widget_title: str = Field(..., max_length=80)
+    greeting_message: str = Field(..., max_length=500)
+    welcome_delay: int = Field(..., ge=0, le=60)
+    max_history: int = Field(..., ge=2, le=50)
+    appearance: Optional[WidgetAppearance] = None
 
 class ChatbotConfigResponse(ChatbotConfigBase):
     id: int
     tenant_id: int
     created_at: datetime
+    appearance: Optional[Dict[str, Any]] = None
+    can_remove_branding: bool = False
 
     class Config:
         from_attributes = True
+
+
+class WidgetKeyAppearanceUpdate(BaseModel):
+    """A widget's own look: an independent full copy, plus its own header title and greeting."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    appearance: WidgetAppearance
+    widget_title: str = Field(..., min_length=1, max_length=80)
+    greeting_message: str = Field(..., min_length=1, max_length=500)
+
+    @field_validator("widget_title", "greeting_message")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = (v or "").strip()
+        if not v:
+            raise ValueError("Must not be blank")
+        return v
+
+
+class WidgetKeyAppearanceResponse(BaseModel):
+    widget_key_id: int
+    uses_own_look: bool
+    appearance: Dict[str, Any]
+    widget_title: str
+    greeting_message: str
+    can_remove_branding: bool = False
+
+
+class WidgetSiteSyncRequest(BaseModel):
+    origin: str = Field(..., min_length=1, max_length=300)
+
+
+class WidgetSiteSyncResponse(BaseModel):
+    appearance: Dict[str, Any]
+    report: Dict[str, Any]
+
+
+class WidgetAssetUploadResponse(BaseModel):
+    asset_id: str
+    url: str
 
 class DocumentBase(BaseModel):
     name: str
@@ -830,6 +1082,7 @@ class WidgetConfigResponse(BaseModel):
     position: str = "bottom-right"
     welcome_delay: int = 1
     sound_enabled: bool = False
+    appearance: Optional[Dict[str, Any]] = None
 
 
 

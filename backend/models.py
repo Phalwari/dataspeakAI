@@ -332,11 +332,19 @@ class WidgetKey(Base):
     allowed_tables = Column(JSON, nullable=True, default=list)
     previous_key = Column(String(64), nullable=True)
     previous_key_expires_at = Column(DateTime, nullable=True)
+    # A widget's own look (migration 030). NULL = follows the organization's ChatbotConfig.
+    appearance_json = Column(JSON, nullable=True)
+    widget_title = Column(String(80), nullable=True)
+    greeting_message = Column(Text, nullable=True)
     created_at = Column(DateTime, default=utc_now)
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     tenant = relationship("Tenant")
     document_associations = relationship("WidgetKeyDocument", back_populates="widget_key", cascade="all, delete-orphan")
+
+    @property
+    def uses_own_look(self) -> bool:
+        return self.appearance_json is not None
 
 class WidgetKeyDocument(Base):
     __tablename__ = "widget_key_documents"
@@ -365,8 +373,10 @@ class ChatbotConfig(Base):
     welcome_delay = Column(Integer, default=3)
     max_history = Column(Integer, default=10)
     sound_enabled = Column(Boolean, default=True)
+    # Full widget look (schemas.WidgetAppearance); NULL = defaults derived from theme_color.
+    appearance_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=utc_now)
-    
+
     tenant = relationship("Tenant")
 
 class Document(Base):

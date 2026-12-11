@@ -17,10 +17,39 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Added — Widget appearance phase 2: proactive greeting, phones, page rules, a look per widget (2026-12-12)
+- **Behavior settings** (`appearance.behavior`, mirrored in `schemas.WidgetAppearanceBehavior` and `src/widget/appearance.ts`): a proactive greeting bubble beside the launcher (`src/widget/ui/Teaser.tsx`, `teaser.ts`; delay, text, once per visit / day / page load; **off until enabled**), an optional notification chime (`chime.ts`, off by default), full screen or bottom sheet on phones with safe-area padding, hide on phones, and page rules (every page / only on / everywhere except, glob paths, `pageRules.ts`). Saving the organization look keeps `welcome_delay`/`sound_enabled` in step; a stored `welcome_delay` of 0 is now served as 0.
+- **A look per widget:** Alembic `030_widget_key_appearance` adds `widget_keys.appearance_json`, `widget_title` and `greeting_message`. `GET/PUT/DELETE /api/keys/widget/{id}/appearance` (`backend/routers/api_keys.py`) give a widget its own copy of the look, title and greeting, or send it back to the organization look; `/api/widget/config` serves it. Key responses carry only `uses_own_look`.
+- **Dashboard** (`ChatbotWidgetPage.tsx`): a widget switcher and "Add widget" dialog in the header (the selection is remembered), a look-scope bar ("Organization look" / "Its own look") with confirmation before deleting an own look, and a Behavior section with "Show it in the preview".
+- **Editor polish** (`AppearanceEditor.tsx`, `appearanceFile.ts`): Expand all / Collapse all, Export and Import (`widget-appearance.json`, ≤ 64 KB, normalized, free plans keep the footer), Reset to defaults (keeps behavior, nothing saved until Save), a Solid / Frosted glass panel style, and the "Glass" and "Rounded" presets (10 in all).
+
+### Fixed — Widget appearance phase 2 QA (2026-12-12)
+- `FloatingWidgetPreview.tsx`: the layout message now includes the teaser's place, so the greeting is no longer hidden in the dashboard preview, and the preview frame reports the launcher plus teaser box so it is not clipped.
+- `ChatbotWidgetPage.tsx`: the preview session is tagged with its widget key, so switching or creating a widget no longer loads the preview with the previous key's token (a `403` from `/api/widget/config`).
+- The greeting delay label showed "px"; the greeting's "Every page" frequency is now "Every page load", so it can't be confused with the page-rule option.
+- `src/widget/ui/WidgetApp.tsx`: a logo or avatar image that fails to load (moved file, hotlink blocking) falls back to the initials and the chat icon instead of an empty box; `public/widget.js` rebuilt.
+- `FloatingWidgetPreview.tsx`: when the launcher grows (for example to "Pill + label"), the preview moves it back inside the screen instead of leaving it cut off at the edge.
+
+### Added — Chatbot widget appearance upgrade and "Sync with website" (2026-12-12)
+- **Full appearance editor** (`src/app/pages/dashboard/widget-appearance/AppearanceEditor.tsx`, Chatbot Widget → Appearance): colors for every surface plus light/dark/auto mode and a contrast checker with one-click fix; typography (system stacks, 20 curated Google Fonts, or a font the site already loads); shape & layout (panel/bubble corners, panel size, position and offsets, launcher shape/size/icon/pill label, header style, density, shadow); branding & content (logo and avatar by upload or URL, subtitle, input placeholder, up to 4 starter-question chips, "Powered by" toggle). Eight one-click presets (`presets.ts`) keep the user's texts and placement.
+- **Live preview of unsaved edits:** `FloatingWidgetPreview.tsx` posts the draft look into the sandboxed preview frame; the bridge now reports the launcher's real size and the panel follows the configured width, height and radius.
+- **Sync with website:** `POST /api/chatbot-config/sync-from-site` reads one of the organization's allowed origins once (`services/site_theme_extractor.py`), extracts brand colors, fonts and logos by rules, lets the LLM choose among numbered candidates (indices only), fixes text contrast and returns an unsaved draft. Undo is available in the editor.
+- **Image assets:** `POST /api/chatbot-config/assets` and public `GET /api/widget/assets/{id}` for logos/avatars (`services/widget_asset_service.py`).
+- **Schema & migration:** `schemas.WidgetAppearance`, `chatbot_configs.appearance_json` (Alembic `029_widget_appearance`, also in the dev schema sync); `GET/PUT /api/chatbot-config` return `appearance` and `can_remove_branding`; public `GET /api/widget/config` returns `appearance`.
+
+### Changed — Widget runtime renders from the appearance (2026-12-12)
+- `src/widget/styles.ts`, `host.ts`, `api.ts`, `index.ts` and `ui/WidgetApp.tsx` now render from CSS variables built from the appearance; the voice call modal uses the brand color. `public/widget.js` rebuilt.
+- `services/oidc_service.py` reuses the shared SSRF helpers from the new `services/net_safety.py` (behavior unchanged).
+- `tests/test_platform_console.py` no longer assumes `028` is the Alembic head.
+
+### Security — Site sync and widget branding (2026-12-12)
+- Site sync fetches are https-only, pinned to a validated public IP (no DNS rebinding), redirect-checked and size-capped; `ALLOW_PRIVATE_SITE_SYNC_HOSTS` is for local demo sites only. Hiding "Powered by" is enforced server-side for paid plans at save and at read time. Uploaded images are magic-byte checked (no SVG) and served with `nosniff` and a locked-down CSP.
+
 ### Changed — Hourly activity chart, scrollbars and Settings layout (2026-12-11)
 - **Usage → Hourly Activity Pattern (`HourlyActivityCard.tsx`, `utils/hourlyActivity.ts`, `UsagePage.tsx`)**: replaced the six 4-hour UTC buckets with 24 hourly bars shown in the viewer's local time, a "Busiest HH:00–HH:00" pill, night/morning/afternoon/evening share tiles, an empty state, a hover tooltip with each hour's share, and a screen-reader table. `GET /api/usage` now also returns `hourly_utc` (24 counts, UTC; `TenantUsageResponse`), and the old buckets remain as a fallback. All Usage charts now use the shared chart theme and work in dark mode, including the token tiles that were light-only.
 - **Scrollbars (`theme.css`)**: thin scrollbars with no arrow buttons. The sidebar thumb stays faint until the pointer is over the sidebar and turns primary when hovered. Standard `scrollbar-width`/`scrollbar-color` apply only to browsers without `::-webkit-scrollbar`, because setting them makes Chromium ignore the custom styling and draw its native scrollbar with arrows.
 - **Settings (`SettingsPage.tsx`, `theme.css` `.settings-*`)**: a grouped side navigation (Account: My Account, Password & Security, Notifications; Workspace: Workspace, Team, AI & Privacy, Billing). The page is built from row cards: an identity card with photo controls and role chip, a profile details view and edit form, a password strength meter and mismatch hint, and a sign-out row. Workspace details and team invites are read-only for non-admins.
+- **Settings scrolling and responsiveness**: from 1024px wide (and at least 480px tall), the title and section menu stay fixed and only the right column scrolls; switching sections starts at the top. On short laptop screens the menu is compact enough that all seven sections fit. Below 1024px the page scrolls and the section strip stays pinned at the top. The form rows and indents now follow the width of their card (container queries) instead of the window, so the invite email field is no longer squeezed.
 
 ### Fixed — Settings, theme flash and AI Assistant history (2026-12-11)
 - **Settings**: saving the workspace now shows an error when it fails (previously silent). Invite failures show the server's reason. A failure to remove the photo is reported. Spinners no longer get stuck when the session token is missing.

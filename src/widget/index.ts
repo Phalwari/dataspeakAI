@@ -1,6 +1,8 @@
 import { h, render } from 'preact';
 import { WidgetConfig, fetchWidgetConfig, parsePreviewSession, setPreviewSession, mergeWidgetConfig } from './api';
 import { createWidgetHost } from './host';
+import { normalizeAppearance } from './appearance';
+import { isAllowedOnPage } from './pageRules';
 import { WidgetApp } from './ui/WidgetApp';
 
 /**
@@ -18,8 +20,6 @@ function parseScriptConfig(): { config: WidgetConfig; explicit: Partial<WidgetCo
   let widgetTitle = 'AI Assistant';
   let greetingMessage = 'Hello! How can I help you today?';
   let position = 'bottom-right';
-  let welcomeDelay = 1;
-  let soundEnabled = false;
 
   if (currentScript) {
     publicKey = currentScript.getAttribute('data-key') || '';
@@ -62,8 +62,6 @@ function parseScriptConfig(): { config: WidgetConfig; explicit: Partial<WidgetCo
       widgetTitle,
       greetingMessage,
       position,
-      welcomeDelay,
-      soundEnabled,
     },
     explicit,
   };
@@ -94,18 +92,89 @@ export function initWidget(overrideConfig?: Partial<WidgetConfig>) {
     return;
   }
 
-  const hostInstance = createWidgetHost(config.themeColor, config.position);
+  const preview = Boolean(previewSession);
+  const initial = mergeWidgetConfig(config, {}, explicitConfig);
+  const hostInstance = createWidgetHost(initial.appearance, { preview });
+
+  let serverCfg: Partial<WidgetConfig> = {};
+  // The saved behavior (teaser, page rules) is only known once the server config arrives.
+  let configReady = false;
+  let teaserPreviewNonce = 0;
+  let current: WidgetConfig = initial;
+
+  const pageAllowed = () =>
+    // Page rules never apply in the dashboard preview (its page is an about:srcdoc frame).
+    preview || isAllowedOnPage(current.appearance?.behavior.page_rules, window.location.pathname);
+
+  const renderApp = () => {
+    render(
+      h(WidgetApp, {
+        initialConfig: current,
+        configReady,
+        hiddenOnPage: !pageAllowed(),
+        preview,
+        teaserPreviewNonce,
+      }),
+      hostInstance.mountContainer,
+    );
+  };
+
+  const apply = () => {
+    current = mergeWidgetConfig(config, serverCfg, explicitConfig);
+    if (current.appearance) hostInstance.updateStyles(current.appearance);
+    renderApp();
+  };
 
   // Mount UI immediately
-  render(h(WidgetApp, { initialConfig: config }), hostInstance.mountContainer);
+  renderApp();
 
-  // Asynchronously apply the saved server branding (colour, position, title,
-  // greeting, delay, sound); script-tag attributes still take precedence.
+  // Page rules: re-check on navigation. A light pathname poll covers single-page apps
+  // without patching the host page's history.pushState.
+  if (!preview) {
+    let lastPath = window.location.pathname;
+    let lastAllowed = pageAllowed();
+    const recheck = () => {
+      const path = window.location.pathname;
+      const allowed = pageAllowed();
+      if (path === lastPath && allowed === lastAllowed) return;
+      lastPath = path;
+      lastAllowed = allowed;
+      renderApp();
+    };
+    window.addEventListener('popstate', recheck);
+    window.addEventListener('hashchange', recheck);
+    window.setInterval(recheck, 1000);
+  }
+
+  // Dashboard live preview only: the parent dashboard pushes unsaved appearance edits.
+  // Never registered on customer sites (they have no preview session).
+  if (preview) {
+    window.addEventListener('message', (event: MessageEvent) => {
+      if (event.source !== window.parent) return;
+      const data = event.data as Record<string, unknown> | null;
+      if (!data) return;
+      if (data.action === 'teaser-preview') {
+        teaserPreviewNonce += 1;
+        renderApp();
+        return;
+      }
+      if (data.action !== 'appearance') return;
+      const next: Partial<WidgetConfig> = { ...serverCfg, appearance: normalizeAppearance(data.appearance) };
+      if (typeof data.widgetTitle === 'string') next.widgetTitle = data.widgetTitle.slice(0, 80);
+      if (typeof data.greetingMessage === 'string') next.greetingMessage = data.greetingMessage.slice(0, 500);
+      serverCfg = next;
+      apply();
+    });
+  }
+
+  // Asynchronously apply the saved server branding (look, title, greeting, behavior);
+  // script-tag attributes still take precedence.
   fetchWidgetConfig(config.apiBase, config.publicKey)
-    .then((serverCfg) => {
-      const merged = mergeWidgetConfig(config, serverCfg, explicitConfig);
-      hostInstance.updateStyles(merged.themeColor, merged.position);
-      render(h(WidgetApp, { initialConfig: merged }), hostInstance.mountContainer);
+    .then((fetched) => {
+      // A preview edit that arrived first wins over the saved look.
+      serverCfg = { ...fetched, ...serverCfg };
+      configReady = true;
+      apply();
     })
     .catch(() => {
       // Offline / network failure graceful fallback

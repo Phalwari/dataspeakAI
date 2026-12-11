@@ -660,7 +660,7 @@ export function VoiceCallModal({
                 'button',
                 {
                   onClick: handleSendTakeoverReply,
-                  style: 'background:#3b82f6;color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;',
+                  style: 'background:var(--ds-primary,#3b82f6);color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;',
                 },
                 'Send'
               ),
@@ -682,7 +682,7 @@ export function VoiceCallModal({
               'button',
               {
                 onClick: handleRetry,
-                style: 'background:#2563eb;color:#fff;border:none;border-radius:6px;padding:8px 14px;font-size:12px;cursor:pointer;',
+                style: 'background:var(--ds-primary,#2563eb);color:#fff;border:none;border-radius:6px;padding:8px 14px;font-size:12px;cursor:pointer;',
               },
               status === 'mic_error' ? 'Retry Microphone' : 'Retry Call'
             ),

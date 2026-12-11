@@ -26,6 +26,7 @@ from services.widget_session_service import (
 )
 from services.widget_rate_limiter import EnforcementUnavailableError, widget_limiter
 from services import billing_service, usage_ledger_service
+from services import widget_appearance_service, widget_asset_service
 from services.billing_service import BudgetExceededError
 from services.usage_ledger_service import QuotaExceededError
 from services.sql_engine import validate_widget_sql, generate_sql_from_nl, execute_safe_sql
@@ -367,17 +368,60 @@ def get_widget_config(
     if response:
         response.headers["Vary"] = "Origin"
 
+    # A widget with its own look gets its own colors, texts and behavior (a full copy).
+    appearance = widget_appearance_service.effective_appearance(
+        db, cfg, widget_key.tenant_id, widget_key=widget_key
+    )
+    texts = widget_appearance_service.effective_texts(cfg, widget_key)
+
+    if widget_key.uses_own_look:
+        behavior = appearance.get("behavior") or {}
+        return schemas.WidgetConfigResponse(
+            theme_color=appearance["colors"]["primary"],
+            widget_title=texts["widget_title"],
+            greeting_message=texts["greeting_message"],
+            position=appearance["shape"]["position"],
+            welcome_delay=int((behavior.get("teaser") or {}).get("delay_seconds", 0)),
+            sound_enabled=bool(behavior.get("sound", False)),
+            appearance=appearance,
+        )
+
     if cfg:
         return schemas.WidgetConfigResponse(
             theme_color=cfg.theme_color or "#3b82f6",
-            widget_title=cfg.widget_title or "AI Assistant",
-            greeting_message=cfg.greeting_message or "Hello! How can I help you today?",
+            widget_title=texts["widget_title"],
+            greeting_message=texts["greeting_message"],
             position=cfg.position or "bottom-right",
-            welcome_delay=cfg.welcome_delay or 1,
-            sound_enabled=bool(cfg.sound_enabled)
+            # A stored 0 means "no delay"; only a missing value falls back.
+            welcome_delay=cfg.welcome_delay if cfg.welcome_delay is not None else 1,
+            sound_enabled=bool(cfg.sound_enabled),
+            appearance=appearance,
         )
 
-    return schemas.WidgetConfigResponse()
+    return schemas.WidgetConfigResponse(appearance=appearance)
+
+
+# -------------------------------------------------------------
+# Public widget image assets (logos / avatars uploaded from the dashboard)
+# -------------------------------------------------------------
+@router.get("/assets/{asset_id}")
+def get_widget_asset(asset_id: str):
+    """Serve an uploaded widget image. Content-addressed ids carry no tenant id."""
+    if not schemas.WIDGET_ASSET_ID_RE.match(asset_id or ""):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    data = widget_asset_service.load_asset(asset_id)
+    if data is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    return Response(
+        content=data,
+        media_type=widget_asset_service.content_type_for(asset_id),
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+            "Cross-Origin-Resource-Policy": "cross-origin",
+        },
+    )
 
 
 # -------------------------------------------------------------

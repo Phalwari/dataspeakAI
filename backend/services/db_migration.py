@@ -102,6 +102,11 @@ MIGRATION_COLUMNS = [
     # User Profile Columns (Avatar & Phone)
     ("users", "avatar_url", "VARCHAR(500)", "VARCHAR(500)"),
     ("users", "phone", "VARCHAR(50)", "VARCHAR(50)"),
+    # Widget appearance upgrade (Alembic 029_widget_appearance)
+    ("chatbot_configs", "appearance_json", "JSON", "JSON"),
+    ("widget_keys", "appearance_json", "JSON", "JSON"),
+    ("widget_keys", "widget_title", "VARCHAR(80)", "VARCHAR(80)"),
+    ("widget_keys", "greeting_message", "TEXT", "TEXT"),
 ]
 
 

@@ -34,7 +34,7 @@ ROLE_PRIORITY = {
 }
 ALLOWED_ASYMMETRIC_ALGS = {"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256"}
 ALLOWED_SYMMETRIC_ALGS = {"HS256", "HS384", "HS512"}
-_BLOCKED_HOSTNAMES = {"metadata.google.internal", "metadata", "169.254.169.254"}
+from services.net_safety import BLOCKED_HOSTNAMES as _BLOCKED_HOSTNAMES  # noqa: E402  (shared SSRF list)
 
 # Break-glass codes: each admin holds a set of single-use codes that last long enough to keep
 # in a password manager or safe, so an IdP outage while Enforce SSO is on never locks the
@@ -68,14 +68,9 @@ def _is_dev_or_test() -> bool:
 
 
 def _is_forbidden_ip(ip_obj: ipaddress._BaseAddress) -> bool:
-    return (
-        ip_obj.is_private
-        or ip_obj.is_loopback
-        or ip_obj.is_link_local
-        or ip_obj.is_multicast
-        or ip_obj.is_reserved
-        or ip_obj.is_unspecified
-    )
+    from services.net_safety import is_forbidden_ip
+
+    return is_forbidden_ip(ip_obj)
 
 
 def validate_oidc_url(url: str, *, allow_dev_localhost: bool = True) -> str:
