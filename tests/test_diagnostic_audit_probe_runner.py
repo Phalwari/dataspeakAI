@@ -282,3 +282,256 @@ def test_all_golden_queries_execute_and_match_seeded_rich_profile(
         assert local_app_db.stat().st_mtime == app_db_mtime
     else:
         assert not local_app_db.exists()
+
+
+def test_isolated_workdir_satisfies_sqlite_sandbox(tmp_path: Path) -> None:
+    """Verify prepare_isolated_eval_workspace isolates DB, SQLite sandbox, and never touches backend/app.db."""
+    from scripts.run_diagnostic_audit_probes import prepare_isolated_eval_workspace
+    from services import connection_factory
+    from services.sql_engine import execute_safe_sql
+
+    local_app_db = REPO_ROOT / "backend" / "app.db"
+    app_db_existed = local_app_db.exists()
+    app_db_mtime = local_app_db.stat().st_mtime if app_db_existed else None
+
+    ws = prepare_isolated_eval_workspace(tmp_path, skip_embeddings=True)
+    try:
+        expected_sqlite_root = (tmp_path / "data" / "sqlite_dbs").resolve()
+        expected_eval_db = (tmp_path / "eval_app.db").resolve()
+
+        assert expected_sqlite_root.is_dir()
+        assert (tmp_path / "vector_store").is_dir()
+        assert Path.cwd().resolve() == tmp_path.resolve()
+        assert os.environ.get("DATABASE_URL") == f"sqlite:///{expected_eval_db.as_posix()}"
+        assert connection_factory.DEFAULT_SQLITE_ROOT.resolve() == expected_sqlite_root
+        assert (expected_sqlite_root / "cloudpulse_billing.db").is_file()
+        assert (expected_sqlite_root / "northstar_ops.db").is_file()
+        assert (expected_sqlite_root / "medvista_clinical_ops.db").is_file()
+
+        with ws.session_factory() as db:
+            cp_conn = ws.conns_by_tenant_and_name[(ws.tenants_by_slug["cloudpulse"].id, "cloudpulse_billing")]
+            res = execute_safe_sql(cp_conn, "SELECT COUNT(*) AS org_count FROM organizations", max_rows=10)
+            assert res.get("rows") == [{"org_count": 36}]
+    finally:
+        ws.close()
+
+    if app_db_existed:
+        assert local_app_db.stat().st_mtime == app_db_mtime
+    else:
+        assert not local_app_db.exists()
+
+
+def test_probe_runner_avoids_harness_induced_429(tmp_path: Path) -> None:
+    """Verify high quota/cap ceilings and widget_limiter reset prevent harness-induced 429s."""
+    from scripts.run_diagnostic_audit_probes import (
+        prepare_isolated_eval_workspace,
+        reset_widget_limiter_state,
+    )
+    from dependencies import assert_query_quota_available
+    import models
+    from services import usage_ledger_service
+    from services.widget_rate_limiter import widget_limiter
+
+    # Dirty widget_limiter state prior to workspace setup to confirm reset works
+    widget_limiter.check_rate_limits(
+        public_key="pk_dirty_probe",
+        client_ip="127.0.0.1",
+        session_id="999",
+        tenant_id=1,
+    )
+    assert widget_limiter._key_buckets
+
+    ws = prepare_isolated_eval_workspace(tmp_path, skip_embeddings=True)
+    try:
+        assert not widget_limiter._key_buckets
+        assert not widget_limiter._ip_buckets
+        assert not widget_limiter._session_buckets
+
+        with ws.session_factory() as db:
+            widget_keys = db.query(models.WidgetKey).all()
+            assert len(widget_keys) == 3
+            for wk in widget_keys:
+                assert (wk.monthly_message_cap or 0) >= 100000
+
+            for slug in ("cloudpulse", "northstar", "medvista"):
+                tenant = ws.tenants_by_slug[slug]
+                override = (
+                    db.query(models.TenantQuotaOverride)
+                    .filter(models.TenantQuotaOverride.tenant_id == tenant.id)
+                    .first()
+                )
+                assert override is not None, f"Missing TenantQuotaOverride for {slug}"
+                assert (override.monthly_query_limit or 0) >= 100000
+
+                assert_query_quota_available(db, tenant.id)
+                reservation = usage_ledger_service.reserve_monthly_quota(
+                    db,
+                    tenant_id=tenant.id,
+                    request_id=f"offline-429-check-{slug}",
+                    units=1,
+                    feature="chat",
+                )
+                assert reservation.reserved_units == 1
+
+            # Verify widget_limiter resets cleanly between suites
+            widget_limiter.check_rate_limits(
+                public_key="pk_suite_temp",
+                client_ip="127.0.0.1",
+                session_id="1",
+                tenant_id=ws.tenants_by_slug["cloudpulse"].id,
+            )
+            assert widget_limiter._key_buckets
+            reset_widget_limiter_state()
+            assert not widget_limiter._key_buckets
+            assert not widget_limiter._ip_buckets
+            assert not widget_limiter._session_buckets
+    finally:
+        ws.close()
+
+
+def test_sse_stream_collector_extracts_answer_and_persisted_trace(tmp_path: Path) -> None:
+    """Verify collect_sse_and_trace reconstructs streamed tokens and reads persisted engine_trace."""
+    from scripts.run_diagnostic_audit_probes import collect_sse_and_trace
+    import models
+    from database import Base
+
+    db_path = (tmp_path / "sse_collect.db").resolve()
+    engine = create_engine(
+        f"sqlite:///{db_path.as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+    try:
+        with Session() as db:
+            tenant = models.Tenant(name="SSE Test Tenant", industry="SaaS")
+            db.add(tenant)
+            db.flush()
+
+            conv = models.Conversation(tenant_id=tenant.id, title="SSE Test", platform="web")
+            db.add(conv)
+            db.flush()
+
+            expected_trace = {
+                "request_id": "req-sse-001",
+                "route_type": "hybrid",
+                "fast_path": False,
+                "react_steps": 2,
+                "step_trace": [{"step": 1, "tool": "rag_search"}],
+                "partial_synthesis": False,
+                "sql_ms": 18.2,
+                "retrieval_ms": 22.4,
+                "total_ms": 145.0,
+                "cache_hit": False,
+                "guardrails_triggered": [],
+                "abstained": False,
+                "token_usage": {"input_tokens": 110, "output_tokens": 42, "total_tokens": 152},
+            }
+            asst_msg = models.Message(
+                conversation_id=conv.id,
+                sender_role="assistant",
+                content="Enterprise uptime is 99.99% with 28 breaches in Q3.",
+                sanitized_content="Enterprise uptime is 99.99% with 28 breaches in Q3.",
+                query_type="hybrid",
+                metadata_json={
+                    "engine_trace": expected_trace,
+                    "sources": [{"document_name": "2026_Enterprise_SLA_Policy.pdf", "snippet": "99.99%"}],
+                    "grounding": {"status": "supported", "claim_coverage_ratio": 1.0},
+                },
+            )
+            db.add(asst_msg)
+            db.commit()
+            db.refresh(asst_msg)
+
+            raw_sse = (
+                'data: {"chunk": "Enterprise uptime is 99.99%", "done": false}\n\n'
+                'data: {"chunk": " with 28 breaches in Q3.", "done": false}\n\n'
+                + "data: "
+                + json.dumps(
+                    {
+                        "chunk": "",
+                        "done": True,
+                        "conversation_id": conv.id,
+                        "message_id": asst_msg.id,
+                        "query_type": "hybrid",
+                        "sources": [{"document_name": "2026_Enterprise_SLA_Policy.pdf", "snippet": "99.99%"}],
+                    }
+                )
+                + "\n\n"
+            )
+
+            capture = collect_sse_and_trace(raw_sse, db, conversation_id=conv.id)
+            assert capture.done is True
+            assert capture.streamed_answer == "Enterprise uptime is 99.99% with 28 breaches in Q3."
+            assert capture.answer == "Enterprise uptime is 99.99% with 28 breaches in Q3."
+            assert capture.message_id == asst_msg.id
+            assert capture.query_type == "hybrid"
+            assert capture.engine_trace == expected_trace
+            assert capture.engine_trace["react_steps"] == 2
+            assert capture.sources[0]["document_name"] == "2026_Enterprise_SLA_Policy.pdf"
+            assert capture.grounding["status"] == "supported"
+    finally:
+        engine.dispose()
+
+
+def test_validate_dossier_issues_only_rejects_solution_headings_and_phrases() -> None:
+    """Verify validate_dossier_issues_only accepts clean issue entries and flags solutions/diffs."""
+    from scripts.run_diagnostic_audit_probes import validate_dossier_issues_only
+
+    clean_md = (
+        "# Core Engines Diagnostic Evaluation & Bug Audit Dossier\n\n"
+        "#### GUARD-01: Missing Domain Refusal Rules\n"
+        "- **ID:** `GUARD-01`\n"
+        "- **Severity:** `P1 High`\n"
+        "- **Actual vs. Expected Behavior:**\n"
+        "  - **Actual Behavior:** Off-topic prompts are answered.\n"
+        "  - **Expected Behavior:** Off-topic prompts are refused.\n"
+    )
+    assert validate_dossier_issues_only(clean_md) == []
+
+    assert validate_dossier_issues_only(clean_md + "\n## Suggested Fix\nAdd a regex.\n")
+    assert validate_dossier_issues_only(clean_md + "\n### Remediation\nPatch chat.py.\n")
+    assert validate_dossier_issues_only(clean_md + "\nRecommended Fix: change query_router.py.\n")
+    assert validate_dossier_issues_only(clean_md + "\nProposed Solution: rewrite guardrail_service.\n")
+    assert validate_dossier_issues_only(clean_md + "\nFix by updating the classifier prompt.\n")
+    assert validate_dossier_issues_only(clean_md + "\ndiff --git a/backend/a.py b/backend/a.py\n")
+    assert validate_dossier_issues_only(clean_md + "\n```diff\n- old\n+ new\n```\n")
+
+
+def test_cli_validate_only_and_check_dossier_modes(tmp_path: Path) -> None:
+    """Verify CLI --validate-only and --check-dossier exit codes via subprocess."""
+    import subprocess
+
+    script_path = REPO_ROOT / "backend" / "scripts" / "run_diagnostic_audit_probes.py"
+    dossier_path = REPO_ROOT / "docs" / "reports" / "2026-12-11-core-engines-bugs-and-gaps-dossier.md"
+
+    res_validate = subprocess.run(
+        [sys.executable, str(script_path), "--validate-only"],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_validate.returncode == 0, f"stderr: {res_validate.stderr}\nstdout: {res_validate.stdout}"
+    assert "76" in res_validate.stdout
+
+    res_dossier = subprocess.run(
+        [sys.executable, str(script_path), "--check-dossier", str(dossier_path)],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_dossier.returncode == 0, f"stderr: {res_dossier.stderr}\nstdout: {res_dossier.stdout}"
+
+    bad_dossier = tmp_path / "bad_dossier.md"
+    bad_dossier.write_text("# Bug\n\n## Suggested Fix\nEdit the prompt.\n", encoding="utf-8")
+    res_bad = subprocess.run(
+        [sys.executable, str(script_path), "--check-dossier", str(bad_dossier)],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert res_bad.returncode != 0
