@@ -6,7 +6,8 @@ import {
   TrendingUp,
   Database,
   Activity,
-  CreditCard,
+  Crown,
+  MessagesSquare,
   FileText,
   MessageSquare,
   PlusCircle,
@@ -21,6 +22,8 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
+import { StatCard } from "../../components/cosmic";
+import { KPI_ART, engineLogos, fileTypeLogos, logosOr, type SourceLogo } from "../../utils/sourceLogos";
 import { Button } from "../../components/ui/button";
 import {
   Select,
@@ -148,6 +151,7 @@ function toIsoLocal(date: Date): string {
 export function DashboardOverview() {
   const [data, setData] = useState<OverviewData | null>(null);
   const [datasetCount, setDatasetCount] = useState(0);
+  const [documentLogos, setDocumentLogos] = useState<SourceLogo[]>([]);
   const [dailyUsage, setDailyUsage] = useState<DailyUsagePoint[]>([]);
   const [hoveredSourceIndex, setHoveredSourceIndex] = useState<number | null>(null);
   const [selectedSourceIndex, setSelectedSourceIndex] = useState<number | null>(null);
@@ -202,6 +206,22 @@ export function DashboardOverview() {
 
   useEffect(() => {
     fetchOverview();
+  }, []);
+
+  // File-type logos for the documents card. Optional: if this fails the card keeps its icon.
+  useEffect(() => {
+    let cancelled = false;
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    fetch(`${API_BASE_URL}/api/documents`, { headers: { Authorization: `Bearer ${token}` } })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((docs) => {
+        if (!cancelled && Array.isArray(docs)) setDocumentLogos(fileTypeLogos(docs));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -420,7 +440,6 @@ export function DashboardOverview() {
               <CardContent className="p-5">
                 <div className="flex items-center justify-between mb-5">
                   <div className="w-10 h-10 rounded-xl bg-muted" />
-                  <div className="h-5 w-16 rounded-full bg-muted" />
                 </div>
                 <div className="h-4 w-24 rounded bg-muted/80 mb-2" />
                 <div className="h-8 w-16 rounded bg-muted mb-2" />
@@ -464,51 +483,50 @@ export function DashboardOverview() {
     );
   }
 
-  const statCards = [
+  const databaseLogos = engineLogos((data?.database_activity ?? []).map((d) => d.db_type));
+  const statCards: Array<{
+    title: string;
+    value: string;
+    detail: string;
+    icon: typeof Activity;
+    logos?: SourceLogo[];
+  }> = [
     {
       title: "Total Queries",
       value: (data?.total_queries ?? 0).toLocaleString(),
       detail: "All-time workspace activity",
-      badge: "LIVE",
-      liveDot: true,
-      accent: "#8b5cf6",
-      icon: TrendingUp,
+      icon: MessagesSquare,
+      logos: [KPI_ART.queries],
     },
     {
-      title: "Connected Databases",
+      title: "Total Databases",
       value: (data?.connected_databases ?? 0).toString(),
-      detail: "Active data engines",
-      badge: data?.connected_databases ? "CONNECTED" : "SET UP",
-      liveDot: Boolean(data?.connected_databases),
-      accent: "#2563eb",
+      detail: data?.connected_databases
+        ? databaseLogos.map((l) => l.alt).join(", ") || "Active data engines"
+        : "None connected yet",
       icon: Database,
+      logos: logosOr(data?.connected_databases ? databaseLogos : [], KPI_ART.database),
     },
     {
-      title: "Uploaded Documents",
+      title: "Total Documents",
       value: (data?.uploaded_documents ?? 0).toString(),
       detail: "Indexed for semantic search",
-      badge: data?.uploaded_documents ? "INDEXED" : "ADD FILES",
-      liveDot: false,
-      accent: "#e11d74",
       icon: FileText,
+      logos: logosOr(data?.uploaded_documents ? documentLogos : [], KPI_ART.documents),
     },
     {
       title: "API Calls Today",
       value: (data?.api_calls_today ?? 0).toLocaleString(),
       detail: "Requests today (UTC)",
-      badge: "TODAY",
-      liveDot: false,
-      accent: "#14b8a6",
       icon: Activity,
+      logos: [KPI_ART.api],
     },
     {
       title: "Subscription Plan",
       value: data?.subscription_plan || "Starter",
       detail: "Active workspace tier",
-      badge: "PLAN",
-      liveDot: false,
-      accent: "#f59e0b",
-      icon: CreditCard,
+      icon: Crown,
+      logos: [KPI_ART.plan],
     },
   ];
 
@@ -548,54 +566,15 @@ export function DashboardOverview() {
       {/* KPI Stats Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
         {statCards.map((stat) => (
-          <Card
+          <StatCard
             key={stat.title}
-            className="overview-kpi-card group overflow-hidden rounded-2xl border"
-          >
-            <CardContent className="relative p-5">
-              <div
-                className="pointer-events-none absolute -right-6 -top-6 h-24 w-24 rounded-full opacity-15 blur-xl transition-opacity duration-300 group-hover:opacity-30"
-                style={{ backgroundColor: stat.accent }}
-              />
-              <div className="relative flex items-start justify-between gap-3">
-                <div
-                  className="flex h-10 w-10 items-center justify-center rounded-xl border"
-                  style={{
-                    color: stat.accent,
-                    backgroundColor: `${stat.accent}18`,
-                    borderColor: `${stat.accent}35`,
-                  }}
-                >
-                  <stat.icon className="h-5 w-5" />
-                </div>
-                <span
-                  className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide"
-                  style={{
-                    color: stat.accent,
-                    backgroundColor: `${stat.accent}12`,
-                    borderColor: `${stat.accent}2e`,
-                  }}
-                >
-                  {stat.liveDot && (
-                    <span
-                      className="h-1.5 w-1.5 rounded-full animate-pulse"
-                      style={{ backgroundColor: stat.accent }}
-                    />
-                  )}
-                  {stat.badge}
-                </span>
-              </div>
-              <div className="relative mt-5">
-                <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
-                  {stat.title}
-                </p>
-                <p className="mt-1.5 text-3xl font-bold tracking-tight tabular-nums text-foreground">
-                  {stat.value}
-                </p>
-                <p className="mt-1 text-xs text-muted-foreground">{stat.detail}</p>
-              </div>
-            </CardContent>
-          </Card>
+            icon={<stat.icon />}
+            logos={stat.logos}
+            label={stat.title}
+            value={stat.value}
+            title={stat.value}
+            note={stat.detail}
+          />
         ))}
       </div>
 

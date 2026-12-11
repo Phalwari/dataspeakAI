@@ -20,6 +20,7 @@ import {
   Bot,
   Filter,
   ChevronDown,
+  Files,
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
@@ -43,6 +44,8 @@ import {
   DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu";
 import { Badge } from "../../components/ui/badge";
+import { StatCard } from "../../components/cosmic";
+import { KPI_ART, fileTypeLogos, logosOr } from "../../utils/sourceLogos";
 import {
   Dialog,
   DialogContent,
@@ -351,74 +354,31 @@ export function KnowledgeBasePage() {
       </div>
 
       {/* Overview Cards */}
-      <div className="grid md:grid-cols-4 gap-4">
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground mb-1">Total Documents</p>
-                <p className="text-2xl font-bold">{documents.length}</p>
-              </div>
-              <div className="w-12 h-12 rounded-lg bg-blue-100 flex items-center justify-center">
-                <FileText className="w-6 h-6 text-blue-600" />
-              </div>
-            </div>
-            <p className="text-xs text-green-600 mt-2">total files</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground mb-1">Total Embeddings</p>
-                <p className="text-2xl font-bold">
-                  {documents.reduce((acc, curr) => acc + (curr.embeddings_count || 0), 0).toLocaleString()}
-                </p>
-              </div>
-              <div className="w-12 h-12 rounded-lg bg-purple-100 flex items-center justify-center">
-                <Search className="w-6 h-6 text-purple-600" />
-              </div>
-            </div>
-            <p className="text-xs text-muted-foreground mt-2">Vector database</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground mb-1">Storage Used</p>
-                <p className="text-2xl font-bold">
-                  {(documents.reduce((acc, curr) => acc + (curr.size || 0), 0) / 1024 / 1024).toFixed(2)} MB
-                </p>
-              </div>
-              <div className="w-12 h-12 rounded-lg bg-green-100 flex items-center justify-center">
-                <FileText className="w-6 h-6 text-green-600" />
-              </div>
-            </div>
-            <p className="text-xs text-muted-foreground mt-2">of 5 GB limit</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardContent className="p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm text-muted-foreground mb-1">Indexing Status</p>
-                <p className="text-2xl font-bold">
-                  {documents.filter(d => d.status === "Completed").length} / {documents.length}
-                </p>
-              </div>
-              <div className="w-12 h-12 rounded-lg bg-yellow-100 flex items-center justify-center">
-                <RefreshCw className="w-6 h-6 text-yellow-600" />
-              </div>
-            </div>
-            <p className="text-xs text-muted-foreground mt-2">
-              {documents.filter(d => d.status === "Processing").length} processing
-            </p>
-          </CardContent>
-        </Card>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard
+          logos={logosOr(fileTypeLogos(documents), KPI_ART.documents)}
+          label="Total Documents"
+          value={documents.length.toLocaleString()}
+          note="Files in the knowledge base"
+        />
+        <StatCard
+          logos={[KPI_ART.embeddings]}
+          label="Total Embeddings"
+          value={documents.reduce((acc, curr) => acc + (curr.embeddings_count || 0), 0).toLocaleString()}
+          note="Vectors in the search index"
+        />
+        <StatCard
+          logos={[KPI_ART.storage]}
+          label="Storage Used"
+          value={`${(documents.reduce((acc, curr) => acc + (curr.size || 0), 0) / 1024 / 1024).toFixed(2)} MB`}
+          note="of 5 GB limit"
+        />
+        <StatCard
+          logos={[KPI_ART.checklist]}
+          label="Indexing Status"
+          value={`${documents.filter(d => d.status === "Completed").length} / ${documents.length}`}
+          note={`${documents.filter(d => d.status === "Processing").length} processing`}
+        />
       </div>
 
       {/* Documents Table */}

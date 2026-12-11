@@ -168,6 +168,14 @@ def generate_break_glass_recovery(
     return oidc_service.generate_recovery_code(db, current_user, ip_address=_client_ip(request))
 
 
+@enterprise_router.get("/oidc/recovery/status", response_model=schemas.OIDCRecoveryStatusOut)
+def break_glass_recovery_status(
+    current_user: models.User = Depends(require_tenant_admin),
+    db: Session = Depends(get_db),
+):
+    return oidc_service.recovery_code_status(db, current_user)
+
+
 @enterprise_router.post("/oidc/recovery/redeem", response_model=schemas.Token)
 def redeem_break_glass_recovery(
     payload: schemas.OIDCRecoveryRedeemRequest,

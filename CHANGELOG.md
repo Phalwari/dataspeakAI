@@ -17,6 +17,15 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Fixed — Logs page failed for organizations with document or widget answers (2026-12-11)
+- **`GET /api/logs` (`backend/schemas.py` `QueryLogItem.rows`, `LogsPage.tsx`)**: Document/RAG, widget and non-SQL chat answers store `rows_returned` as NULL on purpose, but the response schema required a number, so the endpoint returned 500 and the Logs page stayed empty for any organization that had asked a document question. `rows` is now optional and the page shows "—". Test: `test_query_logs_accepts_answers_without_row_counts` in `tests/test_phase1_dashboard_wiring_regression.py`.
+
+### Security — Enforce SSO can no longer lock an organization out (2026-12-11)
+- **Break-glass recovery codes (`backend/services/oidc_service.py`, `backend/routers/enterprise_identity.py`, `backend/schemas.py`, `EnterpriseIdentityPage.tsx`)**: A recovery code used to expire one hour after it was made, and only a signed-in admin could make one, so an identity-provider outage under Enforce SSO could leave nobody able to sign in. Admins now generate a set of 10 single-use codes valid for a year (`BREAK_GLASS_CODE_VALID_DAYS`, default 365, 1–730), shown once with Copy all and Download .txt. A new set cancels the old unused codes. Turning Enforce SSO on returns `409` until an active admin holds unused codes, and the check runs before anything is saved. New `GET /api/enterprise/oidc/recovery/status` (admins only) shows the unused count, expiry and whether the organization is covered. Tests: `tests/test_enterprise_identity.py`, `EnterpriseIdentityRecovery.test.tsx`.
+
+### Changed — Shorter KPI cards with real logos or drawn images (2026-12-11)
+- **Shared `StatCard` (`components/cosmic/StatCard.tsx`, `utils/sourceLogos.ts`, `public/assets/kpi/*.svg`)**: KPI cards on Overview, Knowledge Base, Usage, Logs, AI Insights and AI Credentials are shorter (icon and label on one row, then value and note). Cards show the workspace's real database and file-type logos (most-used first, up to 3 then +N), and a drawn illustration when there are none. Overview cards are now "Total Databases" and "Total Documents". Logs shows "No queries yet" instead of a green 0% success rate when nothing has run. Tests: `StatCard.test.tsx`, `sourceLogos.test.ts`, `KpiCards.pages.test.tsx`.
+
 ### Changed — NL-to-SQL query assistant on the app theme (2026-12-11)
 - The Databases page **AI Query Assistant** modal (`QueryChatPanel.tsx`) now uses the Calm Cosmic tokens instead of hardcoded white, blue and gray. Changes:
   - card surface with a faint primary glow in the header, and a primary icon;

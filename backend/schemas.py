@@ -929,7 +929,8 @@ class QueryLogItem(BaseModel):
     status: str
     executionTime: str
     timestamp: str
-    rows: int
+    # None for answers that returned no table rows (document/RAG and widget answers log NULL).
+    rows: Optional[int] = None
     tokens: Optional[int] = 0
     error: Optional[str] = None
 
@@ -2205,8 +2206,17 @@ class OIDCLinkRequest(BaseModel):
 
 
 class OIDCRecoveryGenerateOut(BaseModel):
-    recovery_code: str
+    recovery_code: str  # first code of the set, kept for older clients
+    recovery_codes: List[str]
+    count: int
     expires_at: datetime
+
+
+class OIDCRecoveryStatusOut(BaseModel):
+    unused_codes: int
+    expires_at: Optional[datetime] = None
+    generated_at: Optional[datetime] = None
+    organization_covered: bool
 
 
 class OIDCRecoveryRedeemRequest(BaseModel):

@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from "react";
 import { toast } from "sonner";
 import { API_BASE_URL } from "../../config/api";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
+import { StatCard } from "../../components/cosmic";
+import { KPI_ART } from "../../utils/sourceLogos";
 import { Button } from "../../components/ui/button";
 import {
   Select,
@@ -29,7 +31,6 @@ import {
   TrendingUp,
   Database,
   Zap,
-  DollarSign,
   RefreshCw,
   AlertCircle,
   ShieldCheck,
@@ -117,6 +118,13 @@ function currentMonthPeriod(): string {
   const m = String(now.getUTCMonth() + 1).padStart(2, "0");
   return `${y}-${m}`;
 }
+
+const PERIOD_LABELS: Record<string, string> = {
+  "24h": "last 24 hours",
+  "7d": "last 7 days",
+  "30d": "last 30 days",
+  "90d": "last 90 days",
+};
 
 export function UsagePage({
   initialData = null,
@@ -317,20 +325,20 @@ export function UsagePage({
 
       {loading ? (
         <div className="space-y-6 animate-pulse">
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {[1, 2, 3, 4].map((i) => (
-              <Card key={i}>
-                <CardContent className="p-6">
-                  <div className="h-10 w-10 bg-gray-200 rounded-lg mb-4" />
-                  <div className="h-4 w-24 bg-gray-100 rounded mb-2" />
-                  <div className="h-8 w-20 bg-gray-200 rounded" />
-                </CardContent>
-              </Card>
+              <div key={i} className="kpi-card">
+                <div className="flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-[10px] bg-muted" />
+                  <div className="h-4 w-24 rounded bg-muted" />
+                </div>
+                <div className="mt-2.5 h-7 w-20 rounded bg-muted" />
+              </div>
             ))}
           </div>
           <div className="grid lg:grid-cols-2 gap-6">
-            <Card className="h-[360px] bg-gray-100 rounded-xl" />
-            <Card className="h-[360px] bg-gray-100 rounded-xl" />
+            <Card className="h-[360px] bg-muted rounded-xl" />
+            <Card className="h-[360px] bg-muted rounded-xl" />
           </div>
         </div>
       ) : error && !data ? (
@@ -367,78 +375,31 @@ export function UsagePage({
           )}
 
           {/* Stats Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            <Card>
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="w-10 h-10 rounded-lg bg-blue-100 flex items-center justify-center">
-                    <TrendingUp className="w-5 h-5 text-blue-600" />
-                  </div>
-                  <span className="text-xs text-blue-600 font-medium">Period: {period}</span>
-                </div>
-                <p className="text-sm text-muted-foreground mb-1">Total Queries</p>
-                <p className="text-2xl font-bold text-foreground">
-                  {(data?.total_queries ?? 0).toLocaleString()}
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">Processed in selected timeframe</p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="w-10 h-10 rounded-lg bg-purple-100 flex items-center justify-center">
-                    <Zap className="w-5 h-5 text-purple-600" />
-                  </div>
-                  <span className="text-xs text-purple-600 font-medium">
-                    {tokenUsagePercent}% Used
-                  </span>
-                </div>
-                <p className="text-sm text-muted-foreground mb-1">Tokens Used</p>
-                <p className="text-2xl font-bold text-foreground">
-                  {((data?.tokens_used ?? 0) / 1000).toFixed(1)}K
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  Out of {((data?.token_limit ?? 500000) / 1000).toLocaleString()}K monthly limit
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="w-10 h-10 rounded-lg bg-green-100 flex items-center justify-center">
-                    <Database className="w-5 h-5 text-green-600" />
-                  </div>
-                  <span className="text-xs text-green-600 font-medium">
-                    {data?.databases_count ?? 0} active
-                  </span>
-                </div>
-                <p className="text-sm text-muted-foreground mb-1">Databases</p>
-                <p className="text-2xl font-bold text-foreground">
-                  {data?.databases_count ?? 0}
-                </p>
-                <p className="text-xs text-muted-foreground mt-1">Connected data sources</p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardContent className="p-6">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="w-10 h-10 rounded-lg bg-orange-100 flex items-center justify-center">
-                    <DollarSign className="w-5 h-5 text-orange-600" />
-                  </div>
-                  <span className="text-xs text-orange-600 font-medium">
-                    {data?.plan || "Starter"}
-                  </span>
-                </div>
-                <p className="text-sm text-muted-foreground mb-1">Estimated Cost</p>
-                <p className="text-2xl font-bold text-foreground">{data?.current_cost || "$29"}</p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  Billing period: {data?.billing_period || ledgerPeriod}
-                </p>
-              </CardContent>
-            </Card>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <StatCard
+              logos={[KPI_ART.queries]}
+              label="Total Queries"
+              value={(data?.total_queries ?? 0).toLocaleString()}
+              note={`Processed in the ${PERIOD_LABELS[period] ?? "selected period"}`}
+            />
+            <StatCard
+              logos={[KPI_ART.tokens]}
+              label="Tokens Used"
+              value={`${((data?.tokens_used ?? 0) / 1000).toFixed(1)}K`}
+              note={`Out of ${((data?.token_limit ?? 500000) / 1000).toLocaleString()}K monthly limit · ${tokenUsagePercent}% used`}
+            />
+            <StatCard
+              logos={[KPI_ART.database]}
+              label="Databases"
+              value={(data?.databases_count ?? 0).toLocaleString()}
+              note="Connected data sources"
+            />
+            <StatCard
+              logos={[KPI_ART.cost]}
+              label="Estimated Cost"
+              value={data?.current_cost || "$29"}
+              note={`${data?.plan || "Starter"} · ${data?.billing_period || ledgerPeriod}`}
+            />
           </div>
 
           {/* Atomic Quota Meter & Measured vs Estimated Breakdown */}

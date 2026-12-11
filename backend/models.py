@@ -1427,7 +1427,7 @@ class ScimToken(Base):
 
 
 class TenantRecoveryToken(Base):
-    """Single-use, short-lived, SHA-256 hashed break-glass admin recovery code."""
+    """Single-use, SHA-256 hashed break-glass admin recovery code, issued to an admin in a set of 10."""
     __tablename__ = "tenant_recovery_tokens"
 
     id = Column(Integer, primary_key=True, index=True)

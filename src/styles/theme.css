@@ -995,3 +995,84 @@
     animation: none !important;
   }
 }
+
+/* KPI card: icon tile and label on one row, then value and note. */
+.kpi-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  padding: 14px 16px;
+  box-shadow: var(--shadow-card);
+  transition: border-color 0.25s, box-shadow 0.25s, transform 0.25s;
+}
+.kpi-card:hover {
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
+  box-shadow: var(--shadow-md);
+  transform: translateY(-2px);
+}
+.kpi-card-icon {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: linear-gradient(150deg, color-mix(in srgb, var(--primary) 72%, white), var(--primary) 70%);
+  color: var(--primary-foreground);
+  box-shadow: 0 8px 16px -8px color-mix(in srgb, var(--primary) 80%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+.kpi-card-icon svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 2;
+}
+/* Real logos (engines, file types) in place of the icon tile, overlapped when there are several. */
+.kpi-card-logos {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+}
+.kpi-card-logo {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: #ffffff;
+  box-shadow: 0 0 0 2px var(--card), 0 4px 10px -6px rgba(11, 14, 31, 0.35);
+}
+.kpi-card-logo + .kpi-card-logo {
+  margin-left: -8px;
+}
+.kpi-card-logo img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+.dark .kpi-card-logo {
+  border-color: transparent;
+  background: #f4f6fb;
+}
+.kpi-card-logo-art img {
+  width: 26px;
+  height: 26px;
+}
+.kpi-card-logo-more {
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+}
+.dark .kpi-card-logo-more {
+  background: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .kpi-card:hover { transform: none; }
+}

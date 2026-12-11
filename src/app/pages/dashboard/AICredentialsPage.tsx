@@ -1,8 +1,21 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
-  Activity, AlertCircle, BarChart3, Building2, Clock, KeyRound, Loader2, Lock, Pause, Play,
-  Plus, RefreshCw, ShieldCheck, Sparkles, Star, Trash2, User, Zap,
+  AlertCircle,
+  BarChart3,
+  Building2,
+  Clock,
+  KeyRound,
+  Loader2,
+  Lock,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  Star,
+  Trash2,
+  User,
 } from "lucide-react";
 import { AreaChart, Area, XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid } from "recharts";
 import { API_BASE_URL } from "../../config/api";
@@ -12,6 +25,8 @@ import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Switch } from "../../components/ui/switch";
 import { Badge } from "../../components/ui/badge";
+import { StatCard } from "../../components/cosmic";
+import { KPI_ART } from "../../utils/sourceLogos";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -67,20 +82,6 @@ function ChoiceButton({
   );
 }
 
-function StatCard({ title, value, sub, icon }: { title: string; value: string | number; sub: string; icon: React.ReactNode }) {
-  return (
-    <Card className="border-border bg-card shadow-xs">
-      <CardContent className="flex items-start justify-between gap-3 p-4">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{title}</p>
-          <p className="mt-1 text-2xl font-bold text-foreground">{value}</p>
-          <p className="mt-0.5 text-xs text-muted-foreground">{sub}</p>
-        </div>
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-muted/60">{icon}</div>
-      </CardContent>
-    </Card>
-  );
-}
 
 export function AICredentialsPage() {
   const [config, setConfig] = useState<AICredentialConfig | null>(null);
@@ -522,10 +523,10 @@ export function AICredentialsPage() {
           {usage && (
             <>
               <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <StatCard title="AI requests" value={usage.totals.requests.toLocaleString()} sub={`Success rate ${usage.totals.success_rate}%`} icon={<BarChart3 className="h-5 w-5 text-indigo-500" />} />
-                <StatCard title="Tokens (est.)" value={usage.totals.total_tokens.toLocaleString()} sub="Estimated from text length" icon={<Zap className="h-5 w-5 text-amber-500" />} />
-                <StatCard title="On your keys" value={(usage.by_source.organization + usage.by_source.personal).toLocaleString()} sub={`${usage.by_source.system.toLocaleString()} on system keys`} icon={<ShieldCheck className="h-5 w-5 text-emerald-500" />} />
-                <StatCard title="Avg latency" value={`${usage.totals.average_latency_ms} ms`} sub={`${usage.totals.failed_requests} failed attempts`} icon={<Activity className="h-5 w-5 text-sky-500" />} />
+                <StatCard label="AI requests" value={usage.totals.requests.toLocaleString()} note={`Success rate ${usage.totals.success_rate}%`} logos={[KPI_ART.requests]} />
+                <StatCard label="Tokens (est.)" value={usage.totals.total_tokens.toLocaleString()} note="Estimated from text length" logos={[KPI_ART.tokens]} />
+                <StatCard label="On your keys" value={(usage.by_source.organization + usage.by_source.personal).toLocaleString()} note={`${usage.by_source.system.toLocaleString()} on system keys`} logos={[KPI_ART.key]} />
+                <StatCard label="Avg latency" value={`${usage.totals.average_latency_ms} ms`} note={`${usage.totals.failed_requests} failed attempts`} logos={[KPI_ART.latency]} />
               </div>
 
               <Card className="border-border bg-card shadow-sm">

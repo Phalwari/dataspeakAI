@@ -651,73 +651,158 @@ def test_scim_provisioning_deprovisioning_session_revoke_and_schedule_transfer(i
 
 
 def test_break_glass_recovery_and_enforce_sso_login_block(isolated_app, isolated_db):
-    """NR-5.2-A-T07: enforce_sso blocks password login (403); break-glass recovery code works once and expires."""
+    """NR-5.2-A-T07: enforce_sso blocks password login (403); break-glass codes come as a long-lived
+    set, each works once, a new set replaces unused codes, and expired codes fail."""
     tenant_a, admin_a = _seed_tenant_user(isolated_db, tenant_name="Acme", email="admin@acme.com", password="AdminSecret123!")
     _, member_a = _seed_tenant_user(isolated_db, tenant_name="Acme", email="member@acme.com", role="Analyst", password="MemberSecret123!", tenant=tenant_a)
+    provider_body = {
+        "name": "Enforced SSO",
+        "slug": "enforced-sso",
+        "issuer_url": "https://sso.acme.com",
+        "client_id": "acme-app",
+        "enforce_sso": True,
+        "is_enabled": True,
+    }
 
-    # Enable OIDC provider with enforce_sso=True
-    res = isolated_app.post(
-        "/api/enterprise/oidc/providers",
-        headers=_auth_header(admin_a),
-        json={
-            "name": "Enforced SSO",
-            "slug": "enforced-sso",
-            "issuer_url": "https://sso.acme.com",
-            "client_id": "acme-app",
-            "enforce_sso": True,
-            "is_enabled": True,
-        },
-    )
+    # Enforce SSO is refused until an admin holds break-glass codes (no self-lockout)
+    refused = isolated_app.post("/api/enterprise/oidc/providers", headers=_auth_header(admin_a), json=provider_body)
+    assert refused.status_code == 409
+    assert "break-glass" in refused.json()["detail"].lower()
+
+    # Non-admin cannot generate recovery codes
+    assert isolated_app.post("/api/enterprise/oidc/recovery/generate", headers=_auth_header(member_a)).status_code == 403
+
+    # Admin generates a set of codes that last long enough to store safely
+    gen_res = isolated_app.post("/api/enterprise/oidc/recovery/generate", headers=_auth_header(admin_a))
+    assert gen_res.status_code == 200
+    body = gen_res.json()
+    codes = body["recovery_codes"]
+    assert body["count"] == len(codes) == 10
+    assert len(set(codes)) == 10 and all(c.startswith("dsr_") for c in codes)
+    assert body["recovery_code"] == codes[0]
+    expires_at = datetime.fromisoformat(body["expires_at"].replace("Z", "+00:00"))
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    assert expires_at - datetime.now(timezone.utc) > timedelta(days=360)
+
+    # Only hashes are stored; plaintext never in DB rows or audit logs
+    stored = {r.token_hash for r in isolated_db.query(models.TenantRecoveryToken).filter_by(user_id=admin_a.id)}
+    assert not (stored & set(codes))
+    audit_rows = isolated_db.query(models.AuditLog).filter_by(tenant_id=tenant_a.id).all()
+    for row in audit_rows:
+        for code in codes:
+            assert code not in json.dumps(row.details or {})
+
+    # Now Enforce SSO can be turned on, and password login is blocked with 403
+    res = isolated_app.post("/api/enterprise/oidc/providers", headers=_auth_header(admin_a), json=provider_body)
     assert res.status_code == 201
-
-    # Password login is blocked with 403
     login_blocked = isolated_app.post(
         "/api/auth/login",
         json={"email": "admin@acme.com", "password": "AdminSecret123!"},
     )
     assert login_blocked.status_code == 403
 
-    # Non-admin cannot generate recovery code
-    assert isolated_app.post("/api/enterprise/oidc/recovery/generate", headers=_auth_header(member_a)).status_code == 403
-
-    # Admin generates recovery code
-    gen_res = isolated_app.post("/api/enterprise/oidc/recovery/generate", headers=_auth_header(admin_a))
-    assert gen_res.status_code == 200
-    recovery_code = gen_res.json()["recovery_code"]
-    assert recovery_code.startswith("dsr_")
-
-    # Ensure plaintext recovery code is NOT stored in DB or audit logs
-    audit_rows = isolated_db.query(models.AuditLog).filter_by(tenant_id=tenant_a.id).all()
-    for row in audit_rows:
-        assert recovery_code not in json.dumps(row.details or {})
-
     # Redeem succeeds once
     redeem_1 = isolated_app.post(
         "/api/enterprise/oidc/recovery/redeem",
-        json={"email": "admin@acme.com", "recovery_code": recovery_code},
+        json={"email": "admin@acme.com", "recovery_code": codes[0]},
     )
     assert redeem_1.status_code == 200
     assert redeem_1.json()["access_token"]
     assert redeem_1.json()["user"]["email"] == "admin@acme.com"
+    redeemed_audit = (
+        isolated_db.query(models.AuditLog)
+        .filter_by(tenant_id=tenant_a.id, action="oidc.recovery_redeemed")
+        .order_by(models.AuditLog.id.desc())
+        .first()
+    )
+    assert redeemed_audit.details["remaining_codes"] == 9
 
-    # Replay fails (single-use)
+    # Replay fails (single-use); another code of the set still works
     redeem_2 = isolated_app.post(
         "/api/enterprise/oidc/recovery/redeem",
-        json={"email": "admin@acme.com", "recovery_code": recovery_code},
+        json={"email": "admin@acme.com", "recovery_code": codes[0]},
     )
     assert redeem_2.status_code == 401
+    assert isolated_app.post(
+        "/api/enterprise/oidc/recovery/redeem",
+        json={"email": "admin@acme.com", "recovery_code": codes[1]},
+    ).status_code == 200
 
-    # Expired code fails
-    gen_exp = isolated_app.post("/api/enterprise/oidc/recovery/generate", headers=_auth_header(admin_a)).json()["recovery_code"]
-    rec_row = isolated_db.query(models.TenantRecoveryToken).order_by(models.TenantRecoveryToken.id.desc()).first()
-    rec_row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=5)
+    # A new set replaces the unused codes of the old set
+    new_codes = isolated_app.post("/api/enterprise/oidc/recovery/generate", headers=_auth_header(admin_a)).json()["recovery_codes"]
+    assert isolated_app.post(
+        "/api/enterprise/oidc/recovery/redeem",
+        json={"email": "admin@acme.com", "recovery_code": codes[2]},
+    ).status_code == 401
+
+    # Expired codes fail
+    for row in isolated_db.query(models.TenantRecoveryToken).filter_by(user_id=admin_a.id, used_at=None):
+        row.expires_at = datetime.now(timezone.utc) - timedelta(minutes=5)
     isolated_db.commit()
-
     redeem_exp = isolated_app.post(
         "/api/enterprise/oidc/recovery/redeem",
-        json={"email": "admin@acme.com", "recovery_code": gen_exp},
+        json={"email": "admin@acme.com", "recovery_code": new_codes[0]},
     )
     assert redeem_exp.status_code == 401
+
+
+def test_break_glass_status_and_enforce_sso_guard_on_update(isolated_app, isolated_db, monkeypatch):
+    """Turning Enforce SSO on later is guarded too; only live codes of active admins in the same
+    organization count; status reports what is left; validity follows BREAK_GLASS_CODE_VALID_DAYS."""
+    tenant_a, admin_a = _seed_tenant_user(isolated_db, tenant_name="Acme", email="admin@acme.com")
+    _, admin_b = _seed_tenant_user(isolated_db, tenant_name="Acme", email="admin2@acme.com", tenant=tenant_a)
+    _, other_admin = _seed_tenant_user(isolated_db, tenant_name="Other", email="admin@other.com")
+
+    status_0 = isolated_app.get("/api/enterprise/oidc/recovery/status", headers=_auth_header(admin_a)).json()
+    assert status_0["unused_codes"] == 0 and status_0["organization_covered"] is False
+
+    prov = isolated_app.post(
+        "/api/enterprise/oidc/providers",
+        headers=_auth_header(admin_a),
+        json={"name": "Acme SSO", "slug": "acme-guard", "issuer_url": "https://sso.acme.com", "client_id": "c"},
+    )
+    assert prov.status_code == 201
+    pid = prov.json()["id"]
+    patch = lambda body: isolated_app.patch(f"/api/enterprise/oidc/providers/{pid}", headers=_auth_header(admin_a), json=body)
+
+    # Codes held by another organization's admin do not count
+    isolated_app.post("/api/enterprise/oidc/recovery/generate", headers=_auth_header(other_admin))
+    assert patch({"enforce_sso": True}).status_code == 409
+
+    # Codes held by a deactivated admin do not count
+    isolated_app.post("/api/enterprise/oidc/recovery/generate", headers=_auth_header(admin_b))
+    admin_b.is_active = False
+    isolated_db.commit()
+    assert patch({"enforce_sso": True}).status_code == 409
+    assert isolated_db.get(models.TenantIdentityProvider, pid).enforce_sso is False
+
+    # Any active admin's live codes are enough
+    monkeypatch.setenv("BREAK_GLASS_CODE_VALID_DAYS", "30")
+    gen = isolated_app.post("/api/enterprise/oidc/recovery/generate", headers=_auth_header(admin_a)).json()
+    exp = datetime.fromisoformat(gen["expires_at"].replace("Z", "+00:00"))
+    if exp.tzinfo is None:
+        exp = exp.replace(tzinfo=timezone.utc)
+    assert timedelta(days=29) < exp - datetime.now(timezone.utc) <= timedelta(days=30)
+    assert patch({"enforce_sso": True}).status_code == 200
+
+    status_1 = isolated_app.get("/api/enterprise/oidc/recovery/status", headers=_auth_header(admin_a)).json()
+    assert status_1["unused_codes"] == 10 and status_1["organization_covered"] is True
+    assert status_1["expires_at"] is not None
+
+    # Already enforcing: editing other fields is not blocked even if codes later run out
+    for row in isolated_db.query(models.TenantRecoveryToken).filter_by(user_id=admin_a.id):
+        row.used_at = datetime.now(timezone.utc)
+    isolated_db.commit()
+    assert patch({"name": "Acme SSO (renamed)"}).status_code == 200
+    assert isolated_app.get("/api/enterprise/oidc/recovery/status", headers=_auth_header(admin_a)).json()["organization_covered"] is False
+
+    # Out-of-range validity settings are clamped
+    monkeypatch.setenv("BREAK_GLASS_CODE_VALID_DAYS", "99999")
+    from services import oidc_service
+    assert oidc_service.recovery_code_valid_days() == 730
+    monkeypatch.setenv("BREAK_GLASS_CODE_VALID_DAYS", "not-a-number")
+    assert oidc_service.recovery_code_valid_days() == 365
 
 
 def test_audit_log_redaction_search_export_and_retention_pruning(isolated_app, isolated_db):
@@ -1106,6 +1191,8 @@ def test_github_login_blocked_when_enforce_sso_and_oidc_code_exchange_invalid_js
         isolated_db, tenant_name="Acme", email="ghuser@acme.com", password="Password123!"
     )
     private_key, jwks = _generate_rsa_jwk_pair("code-ex-key")
+    # Enforce SSO needs an admin holding break-glass codes first
+    assert isolated_app.post("/api/enterprise/oidc/recovery/generate", headers=_auth_header(admin_a)).status_code == 200
 
     prov = isolated_app.post(
         "/api/enterprise/oidc/providers",

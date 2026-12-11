@@ -69,8 +69,16 @@ export interface AuditLogItem {
   timestamp: string;
 }
 
+export interface RecoveryCodeStatus {
+  unused_codes: number;
+  expires_at?: string | null;
+  generated_at?: string | null;
+  organization_covered: boolean;
+}
+
 export interface EnterpriseIdentityPageProps {
   initialTab?: EnterpriseIdentityTab;
+  initialRecoveryStatus?: RecoveryCodeStatus | null;
   initialProviders?: OIDCProvider[];
   initialScimTokens?: ScimToken[];
   initialMembers?: TenantMember[];
@@ -92,6 +100,7 @@ function getAuthToken(): string | null {
 
 export function EnterpriseIdentityPage({
   initialTab = "oidc",
+  initialRecoveryStatus = null,
   initialProviders = [],
   initialScimTokens = [],
   initialMembers = [],
@@ -130,9 +139,10 @@ export function EnterpriseIdentityPage({
   const [recoveryModalOpen, setRecoveryModalOpen] = useState(false);
   const [generatingRecovery, setGeneratingRecovery] = useState(false);
   const [generatedRecovery, setGeneratedRecovery] = useState<{
-    recovery_code: string;
+    recovery_codes: string[];
     expires_at: string;
   } | null>(null);
+  const [recoveryStatus, setRecoveryStatus] = useState<RecoveryCodeStatus | null>(initialRecoveryStatus);
 
   // SCIM & Sessions State
   const [scimTokens, setScimTokens] = useState<ScimToken[]>(initialScimTokens);
@@ -208,6 +218,17 @@ export function EnterpriseIdentityPage({
     }
   };
 
+  const fetchRecoveryStatus = async () => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/enterprise/oidc/recovery/status`, {
+        headers: { Authorization: `Bearer ${getAuthToken() ?? ""}` },
+      });
+      if (res.ok) setRecoveryStatus(await res.json());
+    } catch {
+      // Non-fatal: the page still works; the status line just stays hidden.
+    }
+  };
+
   const fetchScimAndMembers = async () => {
     setScimLoading(true);
     try {
@@ -266,6 +287,7 @@ export function EnterpriseIdentityPage({
   useEffect(() => {
     if (skipInitialFetch) return;
     fetchProviders();
+    fetchRecoveryStatus();
     fetchScimAndMembers();
     fetchAuditLogs(0);
   }, [skipInitialFetch]);
@@ -426,20 +448,40 @@ export function EnterpriseIdentityPage({
       if (res.ok) {
         const data = await res.json();
         setGeneratedRecovery({
-          recovery_code: data.recovery_code,
+          recovery_codes: Array.isArray(data.recovery_codes) ? data.recovery_codes : [data.recovery_code],
           expires_at: data.expires_at,
         });
         setRecoveryModalOpen(true);
-        toast.success("Break-glass recovery code generated");
+        fetchRecoveryStatus();
+        toast.success("Break-glass recovery codes generated");
       } else {
         const err = await res.json().catch(() => ({}));
-        toast.error(err.detail || "Failed to generate recovery code");
+        toast.error(err.detail || "Failed to generate recovery codes");
       }
     } catch {
-      toast.error("Failed to generate recovery code");
+      toast.error("Failed to generate recovery codes");
     } finally {
       setGeneratingRecovery(false);
     }
+  };
+
+  const downloadRecoveryCodes = () => {
+    if (!generatedRecovery) return;
+    const text = [
+      "DataSpeakAI break-glass recovery codes",
+      `Valid until: ${new Date(generatedRecovery.expires_at).toLocaleString()}`,
+      "Each code works once. Use one on the login page (Enterprise SSO > Break-glass recovery)",
+      "if your identity provider is down while Enforce SSO is on. Keep this file somewhere safe.",
+      "",
+      ...generatedRecovery.recovery_codes,
+      "",
+    ].join("\n");
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "dataspeak-recovery-codes.txt";
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const closeRecoveryModal = () => {
@@ -717,7 +759,11 @@ export function EnterpriseIdentityPage({
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-md border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 disabled:opacity-50"
               >
                 <ShieldAlert className="w-4 h-4" />
-                {generatingRecovery ? "Generating..." : "Break-Glass Recovery Code"}
+                {generatingRecovery
+                  ? "Generating..."
+                  : recoveryStatus && recoveryStatus.unused_codes > 0
+                    ? "New Break-Glass Recovery Codes"
+                    : "Break-Glass Recovery Codes"}
               </button>
               <button
                 type="button"
@@ -736,6 +782,31 @@ export function EnterpriseIdentityPage({
             </div>
           </div>
 
+          {recoveryStatus && (
+            <div
+              role="status"
+              className={`flex items-start gap-2 rounded-md border px-3 py-2 text-xs ${
+                recoveryStatus.organization_covered
+                  ? "border-border bg-muted/40 text-muted-foreground"
+                  : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+              }`}
+            >
+              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                {recoveryStatus.unused_codes > 0
+                  ? `You hold ${recoveryStatus.unused_codes} unused break-glass code${recoveryStatus.unused_codes === 1 ? "" : "s"}${
+                      recoveryStatus.expires_at
+                        ? `, valid until ${new Date(recoveryStatus.expires_at).toLocaleDateString()}`
+                        : ""
+                    }.`
+                  : "You hold no break-glass codes."}{" "}
+                {recoveryStatus.organization_covered
+                  ? "If your identity provider goes down while Enforce SSO is on, an admin can still sign in with one."
+                  : "No admin in your organization holds codes, so Enforce SSO cannot be turned on until one generates them."}
+              </span>
+            </div>
+          )}
+
           {/* Break-Glass Recovery Code Modal */}
           {recoveryModalOpen && generatedRecovery && (
             <div
@@ -748,33 +819,47 @@ export function EnterpriseIdentityPage({
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h3 id="recovery-modal-title" className="text-lg font-semibold">
-                      Break-Glass Recovery Code
+                      Break-Glass Recovery Codes
                     </h3>
                     <p className="text-xs text-muted-foreground mt-1">
-                      Use this single-use code on the login page if your OIDC Identity Provider is
-                      unreachable while Enforce SSO is active. It will not be shown again.
+                      If your identity provider is down while Enforce SSO is on, sign in on the login
+                      page with your email and one of these codes. Each code works once. Store them in
+                      a password manager or a safe place: they will not be shown again, and generating
+                      a new set replaces any unused codes.
                     </p>
                   </div>
                 </div>
-                <div className="p-3 rounded-md border bg-muted/50 flex items-center justify-between gap-2">
-                  <code className="text-sm font-mono font-semibold break-all">
-                    {generatedRecovery.recovery_code}
-                  </code>
+                <ol className="grid grid-cols-1 gap-1.5 rounded-md border bg-muted/50 p-3 sm:grid-cols-2">
+                  {generatedRecovery.recovery_codes.map((code) => (
+                    <li key={code} className="font-mono text-xs font-semibold break-all">
+                      {code}
+                    </li>
+                  ))}
+                </ol>
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => copyValue("Recovery code", generatedRecovery.recovery_code)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border bg-background hover:bg-muted shrink-0"
+                    onClick={() => copyValue("Recovery codes", generatedRecovery.recovery_codes.join("\n"))}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border bg-background hover:bg-muted"
                   >
-                    {copiedKey === "Recovery code" ? (
+                    {copiedKey === "Recovery codes" ? (
                       <Check className="w-3.5 h-3.5 text-emerald-600" />
                     ) : (
                       <Copy className="w-3.5 h-3.5" />
                     )}
-                    Copy
+                    Copy all
+                  </button>
+                  <button
+                    type="button"
+                    onClick={downloadRecoveryCodes}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border bg-background hover:bg-muted"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Download .txt
                   </button>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Expires at: {new Date(generatedRecovery.expires_at).toLocaleString()}
+                  Valid until: {new Date(generatedRecovery.expires_at).toLocaleString()}
                 </p>
                 <div className="flex justify-end">
                   <button
@@ -945,7 +1030,12 @@ export function EnterpriseIdentityPage({
                     checked={enforceSso}
                     onChange={(e) => setEnforceSso(e.target.checked)}
                   />
-                  <span>Enforce SSO (block password login)</span>
+                  <span>
+                    Enforce SSO (block password login)
+                    <span className="block text-xs text-muted-foreground">
+                      Needs an admin holding break-glass recovery codes first.
+                    </span>
+                  </span>
                 </label>
                 <label className="inline-flex items-center gap-2 text-sm cursor-pointer">
                   <input

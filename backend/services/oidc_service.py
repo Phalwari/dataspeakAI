@@ -36,6 +36,22 @@ ALLOWED_ASYMMETRIC_ALGS = {"RS256", "RS384", "RS512", "ES256", "ES384", "ES512",
 ALLOWED_SYMMETRIC_ALGS = {"HS256", "HS384", "HS512"}
 _BLOCKED_HOSTNAMES = {"metadata.google.internal", "metadata", "169.254.169.254"}
 
+# Break-glass codes: each admin holds a set of single-use codes that last long enough to keep
+# in a password manager or safe, so an IdP outage while Enforce SSO is on never locks the
+# organization out.
+RECOVERY_CODE_COUNT = 10
+_RECOVERY_DEFAULT_VALID_DAYS = 365
+_RECOVERY_MAX_VALID_DAYS = 730
+
+
+def recovery_code_valid_days() -> int:
+    """Validity of a new set of break-glass codes (BREAK_GLASS_CODE_VALID_DAYS, 1..730, default 365)."""
+    try:
+        days = int(os.getenv("BREAK_GLASS_CODE_VALID_DAYS", str(_RECOVERY_DEFAULT_VALID_DAYS)))
+    except ValueError:
+        days = _RECOVERY_DEFAULT_VALID_DAYS
+    return max(1, min(_RECOVERY_MAX_VALID_DAYS, days))
+
 
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -213,6 +229,8 @@ def create_provider(
     auth_ep = validate_oidc_url(payload.authorization_endpoint) if payload.authorization_endpoint else None
     token_ep = validate_oidc_url(payload.token_endpoint) if payload.token_endpoint else None
     jwks_uri = validate_oidc_url(payload.jwks_uri) if payload.jwks_uri else None
+    if payload.enforce_sso and payload.is_enabled:
+        require_break_glass_codes(db, tenant_id)
     slug = _generate_unique_slug(db, payload.name, payload.slug)
 
     encrypted_secret = encrypt_password(payload.client_secret) if payload.client_secret else None
@@ -268,6 +286,14 @@ def update_provider(
 ) -> models.TenantIdentityProvider:
     provider = get_tenant_provider(db, tenant_id, provider_id)
     updates = payload.model_dump(exclude_unset=True)
+    # Check the Enforce SSO guard before changing anything, so a refusal leaves no partial edit.
+    was_enforcing = bool(provider.enforce_sso and provider.is_enabled)
+    will_enforce = bool(
+        (updates["enforce_sso"] if updates.get("enforce_sso") is not None else provider.enforce_sso)
+        and (updates["is_enabled"] if updates.get("is_enabled") is not None else provider.is_enabled)
+    )
+    if will_enforce and not was_enforcing:
+        require_break_glass_codes(db, tenant_id)
 
     if "slug" in updates and updates["slug"]:
         existing = (
@@ -937,28 +963,89 @@ def link_oidc_account(
     return {"linked": True, "provider_id": provider.id, "subject": subject}
 
 
+def _live_recovery_rows(db: Session, tenant_id: int, user_id: Optional[int] = None) -> List[models.TenantRecoveryToken]:
+    """Unused, unexpired break-glass codes in a tenant (optionally for one admin)."""
+    query = db.query(models.TenantRecoveryToken).filter(
+        models.TenantRecoveryToken.tenant_id == tenant_id,
+        models.TenantRecoveryToken.used_at.is_(None),
+    )
+    if user_id is not None:
+        query = query.filter(models.TenantRecoveryToken.user_id == user_id)
+    now = _utc_now()
+    return [row for row in query.all() if _as_utc(row.expires_at) > now]
+
+
+def tenant_has_break_glass_codes(db: Session, tenant_id: int) -> bool:
+    """True when at least one active tenant admin holds an unused, unexpired break-glass code."""
+    holders = {row.user_id for row in _live_recovery_rows(db, tenant_id)}
+    if not holders:
+        return False
+    admins = db.query(models.User).filter(models.User.id.in_(holders), models.User.tenant_id == tenant_id).all()
+    return any(getattr(u, "is_active", True) and auth.can_manage_tenant(u) for u in admins)
+
+
+def require_break_glass_codes(db: Session, tenant_id: int) -> None:
+    """Refuse to start enforcing SSO when no admin could get back in during an IdP outage."""
+    if not tenant_has_break_glass_codes(db, tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Generate break-glass recovery codes before turning on Enforce SSO, so an admin can "
+                "still sign in if your identity provider is down."
+            ),
+        )
+
+
+def recovery_code_status(db: Session, current_user: models.User) -> Dict[str, Any]:
+    """How many break-glass codes this admin has left, and whether the organization is covered."""
+    if not current_user.tenant_id:
+        raise HTTPException(status_code=403, detail="User is not associated with a tenant")
+    mine = _live_recovery_rows(db, current_user.tenant_id, current_user.id)
+    return {
+        "unused_codes": len(mine),
+        "expires_at": min((_as_utc(r.expires_at) for r in mine), default=None),
+        "generated_at": max((_as_utc(r.created_at) for r in mine if r.created_at), default=None),
+        "organization_covered": tenant_has_break_glass_codes(db, current_user.tenant_id),
+    }
+
+
 def generate_recovery_code(
     db: Session,
     current_user: models.User,
     *,
     ip_address: Optional[str] = None,
 ) -> Dict[str, Any]:
+    """Issue a new set of single-use break-glass codes for this admin, replacing any unused ones.
+
+    Only SHA-256 hashes are stored; the plaintext codes are returned once.
+    """
     if not current_user.tenant_id:
         raise HTTPException(status_code=403, detail="User is not associated with a tenant")
-
-    raw_code = f"dsr_{secrets.token_urlsafe(24)}"
-    code_hash = hashlib.sha256(raw_code.encode("utf-8")).hexdigest()
-    expires_at = _utc_now() + timedelta(hours=1)
-
-    record = models.TenantRecoveryToken(
-        tenant_id=current_user.tenant_id,
-        user_id=current_user.id,
-        created_by_user_id=current_user.id,
-        token_prefix=raw_code[:10],
-        token_hash=code_hash,
-        expires_at=expires_at,
+    replaced = (
+        db.query(models.TenantRecoveryToken)
+        .filter(
+            models.TenantRecoveryToken.tenant_id == current_user.tenant_id,
+            models.TenantRecoveryToken.user_id == current_user.id,
+            models.TenantRecoveryToken.used_at.is_(None),
+        )
+        .delete(synchronize_session=False)
     )
-    db.add(record)
+    valid_days = recovery_code_valid_days()
+    expires_at = _utc_now() + timedelta(days=valid_days)
+    codes: List[str] = []
+    for _ in range(RECOVERY_CODE_COUNT):
+        raw_code = f"dsr_{secrets.token_urlsafe(24)}"
+        codes.append(raw_code)
+        db.add(
+            models.TenantRecoveryToken(
+                tenant_id=current_user.tenant_id,
+                user_id=current_user.id,
+                created_by_user_id=current_user.id,
+                token_prefix=raw_code[:10],
+                token_hash=hashlib.sha256(raw_code.encode("utf-8")).hexdigest(),
+                expires_at=expires_at,
+            )
+        )
     audit_service.record_audit_event(
         db=db,
         tenant_id=current_user.tenant_id,
@@ -968,11 +1055,21 @@ def generate_recovery_code(
         target_type="user",
         target_id=str(current_user.id),
         ip_address=ip_address,
-        details={"token_prefix": record.token_prefix, "expires_at": expires_at.isoformat()},
+        details={
+            "count": RECOVERY_CODE_COUNT,
+            "valid_days": valid_days,
+            "expires_at": expires_at.isoformat(),
+            "replaced_unused": int(replaced or 0),
+        },
         commit=False,
     )
     db.commit()
-    return {"recovery_code": raw_code, "expires_at": expires_at}
+    return {
+        "recovery_code": codes[0],
+        "recovery_codes": codes,
+        "count": RECOVERY_CODE_COUNT,
+        "expires_at": expires_at,
+    }
 
 
 def redeem_recovery_code(
@@ -1015,6 +1112,8 @@ def redeem_recovery_code(
         raise HTTPException(status_code=401, detail="Invalid, expired, or already used recovery code")
 
     token_row.used_at = _utc_now()
+    db.flush()
+    remaining = len(_live_recovery_rows(db, user.tenant_id, user.id))
     audit_service.record_audit_event(
         db=db,
         tenant_id=user.tenant_id,
@@ -1024,7 +1123,7 @@ def redeem_recovery_code(
         target_type="user",
         target_id=str(user.id),
         ip_address=ip_address,
-        details={"token_prefix": token_row.token_prefix},
+        details={"token_prefix": token_row.token_prefix, "remaining_codes": remaining},
         commit=False,
     )
     db.commit()
