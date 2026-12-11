@@ -151,12 +151,21 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
     }
   };
 
+  const voiceProbeKeyRef = useRef<string | null>(null);
+  const sessionRef = useRef<SessionData | null>(session);
+  sessionRef.current = session;
+
   useEffect(() => {
-    if (!isOpen) return;
+    const probeKey = `${config.apiBase}|${config.publicKey}`;
+    // Pre-fetch on mount so "Call Support" is visible immediately on open; retry on open only if session failed earlier.
+    if (voiceProbeKeyRef.current === probeKey && (!isOpen || sessionRef.current !== null)) {
+      return;
+    }
+    voiceProbeKeyRef.current = probeKey;
     let active = true;
     (async () => {
       try {
-        const currentSession = await ensureActiveWidgetSession(config.apiBase, config.publicKey, session);
+        const currentSession = await ensureActiveWidgetSession(config.apiBase, config.publicKey, sessionRef.current);
         if (!active) return;
         setSession(currentSession);
         const res = await fetch(`${config.apiBase.replace(/\/$/, '')}/api/voice/widget/config`, {

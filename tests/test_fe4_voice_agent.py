@@ -1318,3 +1318,115 @@ def test_review_promote_eval_and_byok_org_only_and_gemini_transcript_and_origin_
         app.dependency_overrides.clear()
         db.close()
         engine.dispose()
+
+
+def test_gemini_live_setup_complete_coalesced_user_turns_and_interrupted_flush():
+    """GeminiLiveVoiceProvider consumes setupComplete, coalesces user fragments, and flushes interrupted output."""
+    import asyncio
+    import json
+    from services.voice.providers import GeminiLiveVoiceProvider
+
+    class StreamingGeminiWS:
+        def __init__(self):
+            self._msgs = [
+                json.dumps({"setupComplete": {}}),
+                json.dumps({"serverContent": {"inputTranscription": {"text": "What is"}}}),
+                json.dumps({"serverContent": {"inputTranscription": {"text": "SEV1 SLA?"}}}),
+                json.dumps({"serverContent": {"outputTranscription": {"text": "SEV1 response"}}}),
+                json.dumps({"serverContent": {"outputTranscription": {"text": " is 15 mins"}, "interrupted": True}}),
+            ]
+
+        async def send(self, _payload: str):
+            return None
+
+        async def recv(self):
+            if self._msgs:
+                return self._msgs.pop(0)
+            raise StopAsyncIteration
+
+        async def close(self):
+            return None
+
+    async def _run():
+        gp = GeminiLiveVoiceProvider(api_keys=["k"], ws_connector=lambda _u: StreamingGeminiWS())
+        await gp.connect(system_prompt="hi", tools=[], voice_name="en-US-AriaNeural")
+        evts = [e async for e in gp.events()]
+        await gp.close()
+
+        user_finals = [e for e in evts if e.type == "transcript_final" and e.role == "user"]
+        assistant_finals = [e for e in evts if e.type == "transcript_final" and e.role == "assistant"]
+        assert len(user_finals) == 1
+        assert user_finals[0].text == "What is SEV1 SLA?"
+        assert len(assistant_finals) == 1
+        assert assistant_finals[0].text == "SEV1 response is 15 mins"
+        assert any(e.type == "speech_started" for e in evts)
+
+    asyncio.run(_run())
+
+
+def test_orchestrator_web_session_sets_caller_mask_and_summary(tmp_path):
+    """Normal web voice session finish populates caller_identifier_masked and deterministic summary_text."""
+    import asyncio
+    from services.voice.orchestrator import VoiceSessionOrchestrator
+    from services.voice.providers import VoiceEvent, VoiceProvider
+
+    class ScriptedProvider(VoiceProvider):
+        engine_name = "gemini_live"
+
+        async def connect(self, **kwargs):
+            return None
+
+        async def send_audio(self, pcm16_16k: bytes):
+            return None
+
+        async def send_tool_result(self, call_id: str, result: dict):
+            return None
+
+        async def cancel_output(self):
+            return None
+
+        async def events(self):
+            yield VoiceEvent(type="transcript_final", role="user", text="What is my SLA?")
+            yield VoiceEvent(type="transcript_final", role="assistant", text="SEV1 SLA is 15 minutes.")
+            yield VoiceEvent(type="turn_complete")
+
+        async def close(self):
+            return None
+
+    engine, Session = _make_voice_test_db(tmp_path, name="web_summary.db")
+    db = Session()
+    try:
+        t = models.Tenant(name="SumCo", status="active")
+        db.add(t)
+        db.flush()
+        wk = models.WidgetKey(tenant_id=t.id, public_key="pk_live_sum", name="S", allowed_origins=["https://sum.test"], enabled=True)
+        db.add(wk)
+        db.commit()
+
+        async def _noop_send(_payload):
+            return None
+
+        async def _run():
+            orch = VoiceSessionOrchestrator(
+                db=db,
+                tenant_id=t.id,
+                widget_key_id=wk.id,
+                channel="web",
+                provider=ScriptedProvider(),
+                send_outbound=_noop_send,
+                widget_session_id="ws_1234567890abcdef",
+            )
+            sess = await orch.start()
+            await orch.run_event_loop()
+            await orch.finish()
+            db.refresh(sess)
+            assert sess.caller_identifier_masked == "web-90abcdef"
+            assert sess.status == "completed"
+            assert sess.summary_text is not None
+            assert "1 user, 1 agent turns" in sess.summary_text
+            assert "What is my SLA?" in sess.summary_text
+
+        asyncio.run(_run())
+    finally:
+        db.close()
+        engine.dispose()

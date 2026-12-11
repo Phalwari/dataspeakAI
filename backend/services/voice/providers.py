@@ -139,6 +139,8 @@ class GeminiLiveVoiceProvider(VoiceProvider):
         self._closed = False
         self._cancelled = False
         self._assistant_text_buf: List[str] = []
+        self._user_text_buf: List[str] = []
+        self._prefetched_frames: List[Any] = []
 
     async def connect(
         self,
@@ -185,6 +187,15 @@ class GeminiLiveVoiceProvider(VoiceProvider):
                 if tools:
                     setup_payload["setup"]["tools"] = [{"functionDeclarations": tools}]
                 await ws.send(json.dumps(setup_payload))
+                self._prefetched_frames.clear()
+                try:
+                    ack_raw = await asyncio.wait_for(ws.recv(), timeout=3.0)
+                    if ack_raw is not None:
+                        ack_data = json.loads(ack_raw) if isinstance(ack_raw, (str, bytes)) else ack_raw
+                        if not (isinstance(ack_data, dict) and "setupComplete" in ack_data):
+                            self._prefetched_frames.append(ack_raw)
+                except (StopAsyncIteration, asyncio.TimeoutError):
+                    pass
                 self._ws = ws
                 self._closed = False
                 return
@@ -227,24 +238,36 @@ class GeminiLiveVoiceProvider(VoiceProvider):
     async def cancel_output(self) -> None:
         self._cancelled = True
 
+    def _flush_user_buf(self) -> Optional[VoiceEvent]:
+        if not self._user_text_buf:
+            return None
+        full_text = " ".join(part.strip() for part in self._user_text_buf if part and part.strip()).strip()
+        self._user_text_buf.clear()
+        if not full_text:
+            return None
+        return VoiceEvent(type="transcript_final", role="user", text=full_text)
+
     async def events(self) -> AsyncIterator[VoiceEvent]:
         if self._ws is None:
             return
         while not self._closed:
-            try:
-                raw = await self._ws.recv()
-            except StopAsyncIteration:
-                break
-            except Exception as exc:
-                msg = str(exc)
-                if "429" in msg or "quota" in msg.lower():
-                    yield VoiceEvent(
-                        type="error",
-                        error_code="rate_limit",
-                        error_message=msg,
-                        retryable=True,
-                    )
-                break
+            if self._prefetched_frames:
+                raw = self._prefetched_frames.pop(0)
+            else:
+                try:
+                    raw = await self._ws.recv()
+                except StopAsyncIteration:
+                    break
+                except Exception as exc:
+                    msg = str(exc)
+                    if "429" in msg or "quota" in msg.lower():
+                        yield VoiceEvent(
+                            type="error",
+                            error_code="rate_limit",
+                            error_message=msg,
+                            retryable=True,
+                        )
+                    break
 
             if raw is None:
                 break
@@ -252,22 +275,24 @@ class GeminiLiveVoiceProvider(VoiceProvider):
 
             server_content = data.get("serverContent")
             if isinstance(server_content, dict):
-                if server_content.get("interrupted"):
-                    self._cancelled = True
-                    self._assistant_text_buf.clear()
-                    yield VoiceEvent(type="speech_started", role="user")
-
                 in_tx = server_content.get("inputTranscription")
                 if isinstance(in_tx, dict) and in_tx.get("text"):
-                    yield VoiceEvent(type="transcript_final", role="user", text=str(in_tx["text"]).strip())
+                    self._user_text_buf.append(str(in_tx["text"]))
 
                 out_tx = server_content.get("outputTranscription")
                 if isinstance(out_tx, dict) and out_tx.get("text"):
+                    user_evt = self._flush_user_buf()
+                    if user_evt is not None:
+                        yield user_evt
                     txt = str(out_tx["text"])
                     self._assistant_text_buf.append(txt)
                     yield VoiceEvent(type="transcript_delta", role="assistant", text=txt)
 
                 model_turn = server_content.get("modelTurn") or {}
+                if model_turn.get("parts"):
+                    user_evt = self._flush_user_buf()
+                    if user_evt is not None:
+                        yield user_evt
                 for part in model_turn.get("parts") or []:
                     if not isinstance(part, dict):
                         continue
@@ -281,7 +306,22 @@ class GeminiLiveVoiceProvider(VoiceProvider):
                         self._assistant_text_buf.append(txt)
                         yield VoiceEvent(type="transcript_delta", role="assistant", text=txt)
 
+                if server_content.get("interrupted"):
+                    self._cancelled = True
+                    user_evt = self._flush_user_buf()
+                    if user_evt is not None:
+                        yield user_evt
+                    if self._assistant_text_buf:
+                        partial_text = "".join(self._assistant_text_buf).strip()
+                        self._assistant_text_buf.clear()
+                        if partial_text:
+                            yield VoiceEvent(type="transcript_final", role="assistant", text=partial_text)
+                    yield VoiceEvent(type="speech_started", role="user")
+
                 if server_content.get("turnComplete"):
+                    user_evt = self._flush_user_buf()
+                    if user_evt is not None:
+                        yield user_evt
                     if self._assistant_text_buf:
                         full_text = "".join(self._assistant_text_buf).strip()
                         self._assistant_text_buf.clear()
@@ -291,6 +331,9 @@ class GeminiLiveVoiceProvider(VoiceProvider):
 
             tool_call = data.get("toolCall")
             if isinstance(tool_call, dict):
+                user_evt = self._flush_user_buf()
+                if user_evt is not None:
+                    yield user_evt
                 for fc in tool_call.get("functionCalls") or []:
                     yield VoiceEvent(
                         type="tool_call",
@@ -298,6 +341,10 @@ class GeminiLiveVoiceProvider(VoiceProvider):
                         tool_name=str(fc.get("name") or ""),
                         tool_args=dict(fc.get("args") or {}),
                     )
+
+        user_evt = self._flush_user_buf()
+        if user_evt is not None:
+            yield user_evt
 
     async def close(self) -> None:
         self._closed = True
