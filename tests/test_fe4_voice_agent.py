@@ -1318,3 +1318,452 @@ def test_review_promote_eval_and_byok_org_only_and_gemini_transcript_and_origin_
         app.dependency_overrides.clear()
         db.close()
         engine.dispose()
+
+
+def test_gemini_live_setup_complete_coalesced_user_turns_and_interrupted_flush():
+    """GeminiLiveVoiceProvider consumes setupComplete, coalesces user fragments, and flushes interrupted output."""
+    import asyncio
+    import json
+    from services.voice.providers import GeminiLiveVoiceProvider
+
+    class StreamingGeminiWS:
+        def __init__(self):
+            self._msgs = [
+                json.dumps({"setupComplete": {}}),
+                json.dumps({"serverContent": {"inputTranscription": {"text": "What is"}}}),
+                json.dumps({"serverContent": {"inputTranscription": {"text": "SEV1 SLA?"}}}),
+                json.dumps({"serverContent": {"outputTranscription": {"text": "SEV1 response"}}}),
+                json.dumps({"serverContent": {"outputTranscription": {"text": " is 15 mins"}, "interrupted": True}}),
+            ]
+
+        async def send(self, _payload: str):
+            return None
+
+        async def recv(self):
+            if self._msgs:
+                return self._msgs.pop(0)
+            raise StopAsyncIteration
+
+        async def close(self):
+            return None
+
+    async def _run():
+        gp = GeminiLiveVoiceProvider(api_keys=["k"], ws_connector=lambda _u: StreamingGeminiWS())
+        await gp.connect(system_prompt="hi", tools=[], voice_name="en-US-AriaNeural")
+        evts = [e async for e in gp.events()]
+        await gp.close()
+
+        user_finals = [e for e in evts if e.type == "transcript_final" and e.role == "user"]
+        assistant_finals = [e for e in evts if e.type == "transcript_final" and e.role == "assistant"]
+        assert len(user_finals) == 1
+        assert user_finals[0].text == "What is SEV1 SLA?"
+        assert len(assistant_finals) == 1
+        assert assistant_finals[0].text == "SEV1 response is 15 mins"
+        assert any(e.type == "speech_started" for e in evts)
+
+    asyncio.run(_run())
+
+
+def test_orchestrator_web_session_sets_caller_mask_and_summary(tmp_path):
+    """Normal web voice session finish populates caller_identifier_masked and deterministic summary_text."""
+    import asyncio
+    from services.voice.orchestrator import VoiceSessionOrchestrator
+    from services.voice.providers import VoiceEvent, VoiceProvider
+
+    class ScriptedProvider(VoiceProvider):
+        engine_name = "gemini_live"
+
+        async def connect(self, **kwargs):
+            return None
+
+        async def send_audio(self, pcm16_16k: bytes):
+            return None
+
+        async def send_tool_result(self, call_id: str, result: dict):
+            return None
+
+        async def cancel_output(self):
+            return None
+
+        async def events(self):
+            yield VoiceEvent(type="transcript_final", role="user", text="What is my SLA?")
+            yield VoiceEvent(type="transcript_final", role="assistant", text="SEV1 SLA is 15 minutes.")
+            yield VoiceEvent(type="turn_complete")
+
+        async def close(self):
+            return None
+
+    engine, Session = _make_voice_test_db(tmp_path, name="web_summary.db")
+    db = Session()
+    try:
+        t = models.Tenant(name="SumCo", status="active")
+        db.add(t)
+        db.flush()
+        wk = models.WidgetKey(tenant_id=t.id, public_key="pk_live_sum", name="S", allowed_origins=["https://sum.test"], enabled=True)
+        db.add(wk)
+        db.commit()
+
+        async def _noop_send(_payload):
+            return None
+
+        async def _run():
+            orch = VoiceSessionOrchestrator(
+                db=db,
+                tenant_id=t.id,
+                widget_key_id=wk.id,
+                channel="web",
+                provider=ScriptedProvider(),
+                send_outbound=_noop_send,
+                widget_session_id="ws_1234567890abcdef",
+            )
+            sess = await orch.start()
+            await orch.run_event_loop()
+            await orch.finish()
+            db.refresh(sess)
+            assert sess.caller_identifier_masked == "web-90abcdef"
+            assert sess.status == "completed"
+            assert sess.summary_text is not None
+            assert "1 user, 1 agent turns" in sess.summary_text
+            assert "What is my SLA?" in sess.summary_text
+
+        asyncio.run(_run())
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_azure_realtime_provider_url_session_audio_tools_and_greeting():
+    import asyncio
+    import base64
+    import json
+    from services.voice.providers import (
+        AzureRealtimeVoiceProvider,
+        _build_azure_realtime_ws_url,
+        _map_azure_voice_name,
+    )
+
+    assert _build_azure_realtime_ws_url("https://myres.openai.azure.com/", "gpt-realtime-mini") == (
+        "wss://myres.openai.azure.com/openai/v1/realtime?model=gpt-realtime-mini"
+    )
+    assert _build_azure_realtime_ws_url(
+        "https://myres.openai.azure.com",
+        "gpt-realtime-mini",
+        "2025-04-01-preview",
+    ) == (
+        "wss://myres.openai.azure.com/openai/realtime?api-version=2025-04-01-preview&deployment=gpt-realtime-mini"
+    )
+    assert _map_azure_voice_name("en-US-AriaNeural") == "coral"
+    assert _map_azure_voice_name("echo") == "echo"
+
+    class FakeAzureWS:
+        def __init__(self):
+            self.sent = []
+            self.headers = None
+            self.incoming = [
+                json.dumps({"type": "session.created"}),
+                json.dumps({"type": "input_audio_buffer.speech_started"}),
+                json.dumps({"type": "conversation.item.input_audio_transcription.completed", "transcript": "Where is order 101?"}),
+                json.dumps({"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x01\x00" * 160).decode("ascii")}),
+                json.dumps({"type": "response.output_audio_transcript.delta", "delta": "Checking "}),
+                json.dumps({"type": "response.output_audio_transcript.done", "transcript": "Checking order 101."}),
+                json.dumps({"type": "response.function_call_arguments.done", "call_id": "call_1", "name": "lookup_order", "arguments": "{\"order_number\": \"101\"}"}),
+                json.dumps({"type": "response.done"}),
+            ]
+
+        async def send(self, payload: str):
+            self.sent.append(json.loads(payload))
+
+        async def recv(self):
+            if not self.incoming:
+                raise StopAsyncIteration
+            return self.incoming.pop(0)
+
+        async def close(self):
+            return None
+
+    fake_ws = FakeAzureWS()
+
+    def fake_connect(_url: str, headers: dict):
+        fake_ws.headers = headers
+        return fake_ws
+
+    async def _run():
+        p = AzureRealtimeVoiceProvider(
+            endpoint="https://myres.openai.azure.com",
+            api_keys=["az-key-1"],
+            deployment="gpt-realtime-mini",
+            ws_connector=fake_connect,
+        )
+        await p.connect(
+            system_prompt="Help callers",
+            tools=[{"name": "lookup_order", "description": "Find order", "parameters": {"type": "object"}}],
+            voice_name="en-US-AriaNeural",
+        )
+        assert fake_ws.headers == {"api-key": "az-key-1"}
+        setup = fake_ws.sent[0]
+        assert setup["type"] == "session.update"
+        assert setup["session"]["type"] == "realtime"
+        assert setup["session"]["audio"]["output"]["voice"] == "coral"
+        assert setup["session"]["audio"]["input"]["turn_detection"]["silence_duration_ms"] == 400
+
+        await p.trigger_greeting("Welcome to CloudPulse!")
+        assert fake_ws.sent[1]["type"] == "response.create"
+        assert "modalities" not in fake_ws.sent[1]["response"]
+
+        await p.send_audio(b"\x02\x00" * 240, sample_rate=24000)
+        assert fake_ws.sent[2]["type"] == "input_audio_buffer.append"
+
+        await p.send_tool_result("call_1", {"ok": True})
+        assert fake_ws.sent[3]["type"] == "conversation.item.create"
+        assert fake_ws.sent[4]["type"] == "response.create"
+
+        await p.cancel_output()
+        assert fake_ws.sent[5]["type"] == "response.cancel"
+
+        evts = [e async for e in p.events()]
+        await p.close()
+        assert any(e.type == "speech_started" for e in evts)
+        assert any(e.type == "transcript_final" and e.role == "user" and "101" in e.text for e in evts)
+        assert any(e.type == "audio_chunk" and e.sample_rate == 24000 for e in evts)
+        assert any(e.type == "tool_call" and e.tool_name == "lookup_order" and e.tool_args.get("order_number") == "101" for e in evts)
+        assert any(e.type == "turn_complete" for e in evts)
+
+    asyncio.run(_run())
+
+
+def test_gemini_live_provider_thinking_budget_vad_and_greeting():
+    import asyncio
+    import json
+    from services.voice.providers import GeminiLiveVoiceProvider
+
+    class FakeGeminiSetupWS:
+        def __init__(self):
+            self.sent = []
+            self.frames = [json.dumps({"setupComplete": {}})]
+
+        async def send(self, payload: str):
+            self.sent.append(json.loads(payload))
+
+        async def recv(self):
+            if not self.frames:
+                raise StopAsyncIteration
+            return self.frames.pop(0)
+
+        async def close(self):
+            return None
+
+    ws = FakeGeminiSetupWS()
+
+    async def _run():
+        p = GeminiLiveVoiceProvider(api_keys=["g1"], ws_connector=lambda _u: ws)
+        await p.connect(system_prompt="Support", tools=[], voice_name="en-US-AriaNeural")
+        setup = ws.sent[0]["setup"]
+        assert setup["generationConfig"]["thinkingConfig"]["thinkingBudget"] == 0
+        vad = setup["realtimeInputConfig"]["automaticActivityDetection"]
+        assert vad["disabled"] is False
+        assert vad["silenceDurationMs"] == 400
+
+        await p.trigger_greeting("Hello from CloudPulse")
+        assert "clientContent" in ws.sent[1]
+        await p.close()
+
+    asyncio.run(_run())
+
+
+def test_cascaded_provider_conversation_memory_and_sentence_streaming():
+    import asyncio
+    from services.voice.providers import CascadedZeroCostVoiceProvider
+
+    prompts = []
+    tts_calls = []
+
+    async def fake_stt(pcm: bytes) -> str:
+        return "Second question" if len(prompts) else "First question"
+
+    async def fake_llm(prompt: str, **_kw) -> str:
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            return "First sentence. Second sentence."
+        return "Remembered your first question."
+
+    async def fake_tts(text: str, voice_name: str):
+        tts_calls.append(text)
+        yield b"\x01\x00" * 80
+
+    async def _run():
+        p = CascadedZeroCostVoiceProvider(stt_fn=fake_stt, llm_fn=fake_llm, tts_fn=fake_tts)
+        await p.connect(system_prompt="Support", tools=[], voice_name="en-US-AriaNeural")
+        await p.send_audio(b"\x00\x20" * 320)
+        await p.flush_utterance()
+        await p.send_audio(b"\x00\x20" * 320)
+        await p.flush_utterance()
+        await p.close()
+
+        assert len(prompts) == 2
+        assert "Conversation so far:" in prompts[1]
+        assert "First question" in prompts[1]
+        assert "First sentence." in tts_calls
+        assert "Second sentence." in tts_calls
+
+    asyncio.run(_run())
+
+
+def test_voice_router_auto_priority_azure_to_gemini_to_cascaded(monkeypatch):
+    import asyncio
+    from services.voice.providers import (
+        AzureRealtimeVoiceProvider,
+        CascadedZeroCostVoiceProvider,
+        GeminiLiveVoiceProvider,
+        VoiceProviderRouter,
+        VoiceRateLimitError,
+    )
+
+    class OkAzure(AzureRealtimeVoiceProvider):
+        async def connect(self, **kwargs):
+            return None
+
+    class FailAzure(AzureRealtimeVoiceProvider):
+        async def connect(self, **kwargs):
+            raise VoiceRateLimitError("429 azure")
+
+    class OkGemini(GeminiLiveVoiceProvider):
+        async def connect(self, **kwargs):
+            return None
+
+    async def _run():
+        monkeypatch.setenv("VOICE_PRIMARY_ENGINE", "auto")
+        monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "https://res.openai.azure.com")
+        monkeypatch.setenv("AZURE_OPENAI_API_KEY", "az-k")
+        monkeypatch.setenv("AZURE_OPENAI_REALTIME_DEPLOYMENT", "gpt-realtime-mini")
+
+        r1 = VoiceProviderRouter(
+            azure_factory=lambda **kw: OkAzure(**kw),
+            gemini_factory=lambda keys: OkGemini(api_keys=keys or ["g1"]),
+            cascaded_factory=lambda **kw: CascadedZeroCostVoiceProvider(
+                stt_fn=lambda b: None, llm_fn=lambda t, **k: t, tts_fn=None, **kw
+            ),
+        )
+        p1 = await r1.open_session(tenant_id=1, strict_privacy_mode=False, system_prompt="hi", tools=[])
+        assert p1.engine_name == "azure_realtime"
+
+        # Azure failure fails over to Gemini Live
+        r2 = VoiceProviderRouter(
+            azure_factory=lambda **kw: FailAzure(**kw),
+            gemini_factory=lambda keys: OkGemini(api_keys=keys or ["g1"]),
+            cascaded_factory=lambda **kw: CascadedZeroCostVoiceProvider(
+                stt_fn=lambda b: None, llm_fn=lambda t, **k: t, tts_fn=None, **kw
+            ),
+        )
+        p2 = await r2.open_session(tenant_id=1, strict_privacy_mode=False, system_prompt="hi", tools=[])
+        assert p2.engine_name == "gemini_live"
+
+        # Strict privacy skips Gemini Live on Azure failure -> Cascaded
+        p3 = await r2.open_session(tenant_id=1, strict_privacy_mode=True, system_prompt="hi", tools=[])
+        assert p3.engine_name == "cascaded_zero_cost"
+
+    asyncio.run(_run())
+
+
+def test_web_voice_ws_immediate_accept_and_session_ready(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from main import app
+    from database import get_db
+    import routers.voice as voice_router
+    from services.voice.providers import VoiceProvider
+    from services.widget_session_service import create_widget_session_token
+
+    engine, Session = _make_voice_test_db(tmp_path, name="ws_ready.db")
+    db = Session()
+
+    def override_get_db():
+        try:
+            yield db
+        finally:
+            pass
+
+    class FastReadyProvider(VoiceProvider):
+        engine_name = "azure_realtime"
+        preferred_sample_rate = 24000
+
+        def __init__(self):
+            self.greeted = None
+
+        async def connect(self, **kwargs):
+            return None
+
+        async def send_audio(self, pcm16_16k: bytes, **kwargs):
+            return None
+
+        async def trigger_greeting(self, greeting_text: str):
+            self.greeted = greeting_text
+
+        async def send_tool_result(self, call_id: str, result: dict):
+            return None
+
+        async def cancel_output(self):
+            return None
+
+        async def events(self):
+            if False:
+                yield None
+
+        async def close(self):
+            return None
+
+    prov = FastReadyProvider()
+
+    async def fake_open(**kwargs):
+        return prov
+
+    try:
+        t = models.Tenant(name="ReadyCo", status="active")
+        db.add(t)
+        db.flush()
+        wk = models.WidgetKey(
+            tenant_id=t.id,
+            public_key="pk_live_ready",
+            name="R",
+            allowed_origins=["https://ready.test"],
+            enabled=True,
+        )
+        db.add(wk)
+        db.flush()
+        vc = models.VoiceConfig(
+            tenant_id=t.id,
+            widget_key_id=wk.id,
+            enabled=True,
+            web_voice_enabled=True,
+            greeting_text="Welcome to ReadyCo!",
+            voice_name="alloy",
+        )
+        db.add(vc)
+        db.commit()
+
+        token = create_widget_session_token(
+            tenant_id=t.id,
+            public_key=wk.public_key,
+            widget_key_id=wk.id,
+            origin="https://ready.test",
+            conversation_id=44,
+        )
+
+        app.dependency_overrides[get_db] = override_get_db
+        monkeypatch.setattr(voice_router, "SessionLocal", Session)
+        monkeypatch.setattr(voice_router._voice_router, "open_session", fake_open)
+
+        client = TestClient(app)
+        with client.websocket_connect(
+            f"/api/voice/web/ws?token={token}",
+            headers={"Origin": "https://ready.test"},
+        ) as ws:
+            msg1 = ws.receive_json()
+            msg2 = ws.receive_json()
+            assert msg1 == {"type": "session_status", "status": "connecting"}
+            assert msg2 == {"type": "session_ready", "engine": "azure_realtime", "sample_rate": 24000}
+            ws.send_json({"type": "stop"})
+
+        assert prov.greeted == "Welcome to ReadyCo!"
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+        engine.dispose()

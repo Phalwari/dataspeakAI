@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from html import escape
 from typing import Any, Dict, List, Optional
@@ -130,6 +131,9 @@ def _build_voice_system_prompt(tenant: models.Tenant, voice_cfg: Optional[models
     return (
         f"You are the AI customer support voice agent for {tenant.name}. "
         f"Greet the caller concisely ({greeting}). "
+        "Keep spoken replies natural, warm, and concise (1 to 3 short sentences per turn). "
+        "Before calling search_public_kb, lookup_order, or check_product_stock, briefly tell the caller you are checking "
+        "(for example, 'One moment while I check that for you'). "
         "Use search_public_kb for company documentation questions and lookup_order/check_product_stock for order or stock inquiries. "
         "Never fabricate order details or reveal unpublished internal documents. "
         "If the caller asks for a human or you cannot resolve their issue, call escalate_to_human."
@@ -275,6 +279,10 @@ async def web_voice_ws(websocket: WebSocket, token: str = Query(...)):
         runtime_cfg = tenant_llm_config_service.get_tenant_llm_config(tenant_id)
         strict_mode = bool(runtime_cfg.strict_privacy_mode) if runtime_cfg else False
 
+        await websocket.accept()
+        await websocket.send_json({"type": "session_status", "status": "connecting"})
+
+        t_connect = time.monotonic()
         try:
             provider = await _voice_router.open_session(
                 tenant_id=tenant_id,
@@ -285,10 +293,22 @@ async def web_voice_ws(websocket: WebSocket, token: str = Query(...)):
                 runtime_config=runtime_cfg,
             )
         except Exception as exc:
-            await websocket.close(code=1008, reason=f"Voice provider unavailable: {exc}")
+            try:
+                await websocket.send_json(
+                    {"type": "error", "code": "provider_unavailable", "message": f"Voice provider unavailable: {exc}"}
+                )
+            except Exception:
+                pass
+            await websocket.close(code=1011, reason=f"Voice provider unavailable: {exc}")
             return
 
-        await websocket.accept()
+        connect_ms = int(round((time.monotonic() - t_connect) * 1000))
+        logger.info(
+            "voice_latency_connect tenant_id=%s engine=%s connect_ms=%s",
+            tenant_id,
+            provider.engine_name,
+            connect_ms,
+        )
 
         async def _send_ws(payload: Any) -> None:
             if isinstance(payload, (bytes, bytearray)):
@@ -312,7 +332,25 @@ async def web_voice_ws(websocket: WebSocket, token: str = Query(...)):
             await websocket.close(code=1008, reason="Quota exceeded")
             return
 
+        await websocket.send_json(
+            {
+                "type": "session_ready",
+                "engine": provider.engine_name,
+                "sample_rate": orch.web_sample_rate,
+            }
+        )
+
         event_task = asyncio.create_task(orch.run_event_loop())
+
+        async def _trigger_greeting() -> None:
+            if cfg.greeting_text and hasattr(provider, "trigger_greeting"):
+                try:
+                    await provider.trigger_greeting(cfg.greeting_text)
+                except Exception as exc:
+                    logger.debug("Voice trigger_greeting notice: %s", exc)
+
+        if cfg.greeting_text:
+            asyncio.create_task(_trigger_greeting())
 
         try:
             while True:
@@ -333,7 +371,10 @@ async def web_voice_ws(websocket: WebSocket, token: str = Query(...)):
     finally:
         # Close provider & finish orchestrator BEFORE awaiting event_task to avoid teardown deadlock
         if orch is not None:
-            await orch.finish()
+            try:
+                await orch.finish()
+            except Exception as exc:
+                logger.warning("Voice orchestrator finish notice: %s", exc)
         if event_task is not None and not event_task.done():
             try:
                 await asyncio.wait_for(event_task, timeout=1.0)
