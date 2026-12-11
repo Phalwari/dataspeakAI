@@ -1,1 +1,6 @@
 deploy/hf-space/start.sh text eol=lf
+# Lightsail deploy files run on Linux: keep LF even on Windows checkouts with core.autocrlf=true
+# (tests/test_cloud_deployment_configs.py checks this).
+deploy/*.sh text eol=lf
+deploy/Caddyfile text eol=lf
+deploy/*.sql text eol=lf

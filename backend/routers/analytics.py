@@ -2095,11 +2095,15 @@ def get_tenant_usage(
         models.QueryLog.tenant_id == tenant_id,
         (models.QueryLog.created_at >= start_cutoff) | (models.QueryLog.created_at >= start_cutoff_naive)
     ).all()
+    hourly_utc = [0] * 24
     for (c_at,) in period_logs:
         if c_at:
+            if c_at.tzinfo is not None:
+                c_at = c_at.astimezone(timezone.utc)
             h = c_at.hour
             bin_idx = min(5, h // 4)
             hourly_data[bin_idx]["queries"] += 1
+            hourly_utc[h] += 1
 
     return {
         "total_queries": total_queries,
@@ -2121,7 +2125,8 @@ def get_tenant_usage(
         "accounting_cutover_at": accounting_cutover_at,
         "usage_data": usage_data,
         "database_type_data": database_type_data,
-        "hourly_data": hourly_data
+        "hourly_data": hourly_data,
+        "hourly_utc": hourly_utc,
     }
 
 

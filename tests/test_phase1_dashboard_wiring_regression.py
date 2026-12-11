@@ -350,6 +350,15 @@ def test_tenant_usage_endpoint(test_environment):
         assert len(data["database_type_data"]) >= 2
         assert len(data["hourly_data"]) == 6
 
+        # 24 per-hour UTC counts, so the page can show the viewer's local time.
+        hourly_utc = data["hourly_utc"]
+        assert len(hourly_utc) == 24
+        assert sum(hourly_utc) == sum(p["queries"] for p in data["hourly_data"]) == 3
+        expected = [0] * 24
+        for log in db.query(models.QueryLog).filter(models.QueryLog.tenant_id == 1):
+            expected[log.created_at.hour] += 1
+        assert hourly_utc == expected
+
         # Check 24h period query
         res_24h = client.get("/api/usage?period=24h")
         assert res_24h.status_code == 200

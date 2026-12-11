@@ -227,30 +227,450 @@
   }
 }
 
-/* Global Scrollbar Button Removal */
+/* Scrollbars: thin, no arrow buttons, faint until the pointer is over them.
+   Chromium ignores every ::-webkit-scrollbar rule on an element that sets the
+   standard scrollbar-width / scrollbar-color, and then draws its own scrollbar
+   with arrow buttons on Windows. So the standard properties are only used where
+   ::-webkit-scrollbar is not supported (Firefox). */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
 ::-webkit-scrollbar-button,
 *::-webkit-scrollbar-button {
   display: none !important;
   width: 0 !important;
   height: 0 !important;
 }
-
-.custom-sidebar-scroll {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
-}
-.custom-sidebar-scroll::-webkit-scrollbar {
-  width: 5px;
-}
-.custom-sidebar-scroll::-webkit-scrollbar-track {
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
   background: transparent;
 }
-.custom-sidebar-scroll::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.4);
+::-webkit-scrollbar-thumb {
+  background-color: color-mix(in oklab, var(--muted-foreground) 26%, transparent);
+  border: 3px solid transparent;
   border-radius: 9999px;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in oklab, var(--muted-foreground) 55%, transparent);
+}
+::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in oklab, var(--primary) 70%, transparent);
+}
+@supports not selector(::-webkit-scrollbar) {
+  html,
+  .custom-sidebar-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in oklab, var(--muted-foreground) 30%, transparent) transparent;
+  }
+}
+
+/* Sidebar: barely there at rest, lights up when the pointer is over the menu,
+   and takes the brand colour when the pointer is on the bar itself. */
+.custom-sidebar-scroll::-webkit-scrollbar {
+  width: 8px;
+}
+.custom-sidebar-scroll::-webkit-scrollbar-thumb {
+  background-color: color-mix(in oklab, var(--muted-foreground) 14%, transparent);
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 .custom-sidebar-scroll:hover::-webkit-scrollbar-thumb {
-  background: rgba(100, 116, 139, 0.65);
+  background-color: color-mix(in oklab, var(--muted-foreground) 42%, transparent);
+}
+.custom-sidebar-scroll::-webkit-scrollbar-thumb:hover,
+.custom-sidebar-scroll::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in oklab, var(--primary) 75%, transparent);
+}
+
+/* Usage page: hourly activity card and token tiles */
+.hourly-peak {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--muted) 60%, transparent);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.hourly-peak svg {
+  color: var(--primary);
+}
+.hourly-part {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--muted) 35%, transparent);
+}
+.hourly-part-track {
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--muted-foreground) 14%, transparent);
+  overflow: hidden;
+}
+.hourly-part-fill {
+  height: 100%;
+  border-radius: 9999px;
+  transition: width 0.4s ease;
+}
+.usage-token-tile {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--muted) 40%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .hourly-part-fill {
+    transition: none;
+  }
+}
+
+/* Settings: section menu on the left, setting cards on the right */
+.settings-layout {
+  display: grid;
+  gap: 24px;
+  align-items: start;
+}
+@media (min-width: 1024px) {
+  .settings-layout {
+    grid-template-columns: 236px minmax(0, 1fr);
+  }
+}
+.settings-nav[data-slot="tabs-list"] {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  width: 100%;
+  height: auto;
+  padding: 6px;
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  scrollbar-width: none;
+}
+.settings-nav::-webkit-scrollbar {
+  display: none;
+}
+.settings-nav-group {
+  display: flex;
+  flex-direction: row;
+  gap: 4px;
+}
+.settings-nav-label {
+  display: none;
+}
+.settings-nav [data-slot="tabs-trigger"].settings-nav-item {
+  flex: none;
+  justify-content: flex-start;
+  gap: 10px;
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  background: transparent;
+  box-shadow: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.settings-nav [data-slot="tabs-trigger"].settings-nav-item svg {
+  width: 18px;
+  height: 18px;
+}
+.settings-nav [data-slot="tabs-trigger"].settings-nav-item:hover {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--muted) 70%, transparent);
+}
+.settings-nav [data-slot="tabs-trigger"].settings-nav-item[data-state="active"] {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--primary) 13%, transparent);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.settings-nav [data-slot="tabs-trigger"].settings-nav-item[data-state="active"] svg {
+  color: var(--primary);
+}
+@media (min-width: 1024px) {
+  .settings-nav[data-slot="tabs-list"] {
+    position: sticky;
+    top: 88px;
+    flex-direction: column;
+    gap: 14px;
+    padding: 10px;
+    overflow: visible;
+  }
+  .settings-nav-group {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .settings-nav-label {
+    display: block;
+    padding: 4px 12px 6px;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 11px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--muted-foreground);
+  }
+  .settings-nav [data-slot="tabs-trigger"].settings-nav-item {
+    width: 100%;
+  }
+}
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.settings-heading {
+  margin-bottom: 2px;
+}
+.settings-row {
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card);
+  padding: 20px 22px;
+}
+.settings-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 16px;
+}
+.settings-row-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  color: var(--primary);
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+}
+.settings-row-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.settings-row-icon-sm {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+.settings-row-icon-sm svg {
+  width: 18px;
+  height: 18px;
+}
+.settings-row-icon-danger {
+  color: var(--destructive);
+  background: color-mix(in oklab, var(--destructive) 12%, transparent);
+}
+.settings-row-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.settings-row-body {
+  margin-top: 18px;
+}
+@media (min-width: 640px) {
+  .settings-row-body {
+    padding-left: 60px;
+  }
+}
+.settings-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 18px;
+}
+.settings-avatar[data-slot="avatar"] {
+  width: 64px;
+  height: 64px;
+  box-shadow: 0 0 0 3px var(--card), 0 0 0 5px color-mix(in oklab, var(--primary) 35%, transparent);
+}
+.settings-avatar-fallback[data-slot="avatar-fallback"] {
+  font-weight: 700;
+  color: #fff;
+  background: linear-gradient(135deg, var(--primary), var(--chart-2));
+}
+.settings-avatar-edit {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--card);
+  border-radius: 9999px;
+  color: var(--primary-foreground);
+  background: var(--primary);
+  cursor: pointer;
+}
+.settings-avatar-edit:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.settings-chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 1px solid color-mix(in oklab, var(--primary) 30%, var(--border));
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--primary) 9%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-details {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px 24px;
+}
+.settings-detail dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.settings-detail dt svg {
+  width: 14px;
+  height: 14px;
+}
+.settings-detail dd {
+  margin-top: 2px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.settings-detail dd.is-empty {
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 22px;
+}
+.settings-list-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 0;
+}
+.settings-list-item + .settings-list-item {
+  border-top: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+}
+.settings-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+}
+.settings-notice-success {
+  color: var(--success);
+  border: 1px solid color-mix(in oklab, var(--success) 35%, transparent);
+  background: color-mix(in oklab, var(--success) 10%, transparent);
+}
+.settings-notice-error {
+  color: var(--destructive);
+  border: 1px solid color-mix(in oklab, var(--destructive) 35%, transparent);
+  background: color-mix(in oklab, var(--destructive) 10%, transparent);
+}
+.settings-strength {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.settings-strength span {
+  height: 4px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--muted-foreground) 18%, transparent);
+}
+.settings-strength[data-level="1"] span.is-on {
+  background: var(--destructive);
+}
+.settings-strength[data-level="2"] span.is-on {
+  background: var(--warning);
+}
+.settings-strength[data-level="3"] span.is-on,
+.settings-strength[data-level="4"] span.is-on {
+  background: var(--success);
+}
+.settings-select {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 14px;
+  color: var(--foreground);
+  background: var(--input-background, var(--card));
+}
+.settings-select:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.settings-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 8px;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 14px;
+  color: var(--foreground);
+  cursor: pointer;
+}
+.settings-check:has(input:checked) {
+  border-color: color-mix(in oklab, var(--primary) 55%, var(--border));
+  background: color-mix(in oklab, var(--primary) 8%, transparent);
+}
+.settings-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--primary);
+}
+.settings-invite {
+  padding: 14px;
+  border: 1px solid color-mix(in oklab, var(--primary) 35%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in oklab, var(--primary) 7%, transparent);
+}
+.settings-invite-link {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+  background: var(--card);
+  overflow-wrap: anywhere;
 }
 
 /* Shared dashboard surfaces stay polished in both theme modes. */

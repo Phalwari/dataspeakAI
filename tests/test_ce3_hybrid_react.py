@@ -851,6 +851,11 @@ def test_sse_steps_emits_step_frames_and_persists_trace(isolated_db, tmp_path: P
     fake_request = MagicMock()
     fake_request.is_disconnected = AsyncMock(return_value=False)
 
+    # The app loads the embedding model at startup (off under tests). Loaded cold inside the agent's
+    # 20 s deadline it can take 30 s+ on a slow disk and truncate the run, so load it first.
+    from routers.chat import get_embeddings
+    get_embeddings()
+
     trace_builder = EngineTraceBuilder(route_type="hybrid")
     trace_builder.set_route("hybrid", fast_path=False, react_steps=0)
     orch = HybridAgentOrchestrator(max_steps=4, deadline_seconds=20.0)

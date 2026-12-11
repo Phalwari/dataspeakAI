@@ -985,6 +985,8 @@ class TenantUsageResponse(BaseModel):
     usage_data: List[UsageTimelinePoint]
     database_type_data: List[UsageDatabaseTypeDistribution]
     hourly_data: List[UsageHourlyPoint]
+    # Queries per UTC hour (index 0 = 00:00-00:59 UTC), so the page can show the viewer's local time.
+    hourly_utc: List[int] = Field(default_factory=lambda: [0] * 24)
 
 
 class AdminPlatformStat(BaseModel):

@@ -15,6 +15,10 @@ export default function App() {
       enableSystem={false}
       storageKey="dataspeak-theme"
       disableTransitionOnChange
+      // This app renders only in the browser, where a script React renders never runs. Marking it
+      // non-executable stops React 19's "Encountered a script tag" warning on every page; the
+      // saved theme is applied early by the inline script in index.html instead.
+      scriptProps={{ type: "text/plain" }}
     >
       <AnalyticsProvider>
         <RouterProvider router={router} />

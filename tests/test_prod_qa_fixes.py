@@ -92,6 +92,38 @@ def test_list_conversations_avoids_sql_union_and_returns_owned_shared_unowned(in
     assert {c.title for c in member_convs} == {"Shared", "Other Private"}
 
 
+def test_admin_conversation_list_excludes_widget_conversations(in_memory_db):
+    """Widget chats (website visitors and dashboard live-preview sessions) have no owner,
+    but they are not the admin's chats and must not fill the AI Assistant history."""
+    tenant = models.Tenant(name="CloudPulse")
+    in_memory_db.add(tenant)
+    in_memory_db.flush()
+
+    admin = models.User(
+        tenant_id=tenant.id,
+        email="admin@cloudpulse.io",
+        hashed_password="x",
+        role="Admin",
+        is_verified=True,
+    )
+    in_memory_db.add(admin)
+    in_memory_db.flush()
+
+    in_memory_db.add_all(
+        [
+            models.Conversation(tenant_id=tenant.id, user_id=None, title="Widget Preview", platform="widget"),
+            models.Conversation(tenant_id=tenant.id, user_id=None, title="Visitor chat", platform="widget"),
+            models.Conversation(tenant_id=tenant.id, user_id=None, title="Legacy web", platform="web"),
+            models.Conversation(tenant_id=tenant.id, user_id=None, title="Legacy null", platform=None),
+            models.Conversation(tenant_id=tenant.id, user_id=admin.id, title="Mine", platform="web"),
+        ]
+    )
+    in_memory_db.commit()
+
+    titles = {c.title for c in list_conversations(current_user=admin, db=in_memory_db)}
+    assert titles == {"Legacy web", "Legacy null", "Mine"}
+
+
 def test_input_guardrails_blocks_sql_mutations_without_false_positives():
     user = SimpleNamespace(id=1, email="admin@cloudpulse.io", role="Admin")
 

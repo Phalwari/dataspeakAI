@@ -7,6 +7,13 @@
       <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
       <title>DataSpeakAI</title>
       <style>html, body { height: 100%; margin: 0; } #root { height: 100%; }</style>
+      <script>
+        // Apply the saved theme before the app loads, so dark-mode users don't see a flash of the light theme.
+        // (next-themes' own script is rendered by React on the client, where scripts never run.)
+        try {
+          if (localStorage.getItem("dataspeak-theme") === "dark") document.documentElement.classList.add("dark");
+        } catch (e) {}
+      </script>
     </head>
 
     <body>

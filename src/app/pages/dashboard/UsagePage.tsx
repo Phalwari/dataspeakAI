@@ -4,6 +4,8 @@ import { API_BASE_URL } from "../../config/api";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import { StatCard } from "../../components/cosmic";
 import { KPI_ART } from "../../utils/sourceLogos";
+import { seriesColor, useChartTheme } from "../../utils/chartPalette";
+import { HourlyActivityCard } from "./HourlyActivityCard";
 import { Button } from "../../components/ui/button";
 import {
   Select,
@@ -25,7 +27,6 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  Legend,
 } from "recharts";
 import {
   TrendingUp,
@@ -60,6 +61,8 @@ export interface UsageDataResponse {
   usage_data: Array<{ date: string; queries: number; tokens: number }>;
   database_type_data: Array<{ name: string; value: number; color: string }>;
   hourly_data: Array<{ hour: string; queries: number }>;
+  /** 24 per-hour counts in UTC (newer backends). */
+  hourly_utc?: number[];
 }
 
 export interface UsageLedgerEntryOut {
@@ -133,6 +136,15 @@ export function UsagePage({
   skipInitialFetch = false,
 }: UsagePageProps) {
   const [period, setPeriod] = useState<string>("7d");
+  const chart = useChartTheme();
+  const tooltipStyle = {
+    background: chart.tooltipBg,
+    border: `1px solid ${chart.tooltipBorder}`,
+    borderRadius: 8,
+    color: chart.text,
+    fontSize: 12,
+  };
+  const axisTick = { fill: chart.axis, fontSize: 12 };
   const [data, setData] = useState<UsageDataResponse | null>(initialData);
   const [loading, setLoading] = useState(!skipInitialFetch);
   const [error, setError] = useState<string | null>(null);
@@ -546,18 +558,19 @@ export function UsagePage({
                     <AreaChart data={data?.usage_data || []}>
                       <defs>
                         <linearGradient id="colorUsageQueries" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
-                          <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                          <stop offset="5%" stopColor={chart.accent} stopOpacity={0.3} />
+                          <stop offset="95%" stopColor={chart.accent} stopOpacity={0} />
                         </linearGradient>
                       </defs>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                      <XAxis dataKey="date" stroke="#9ca3af" />
-                      <YAxis stroke="#9ca3af" allowDecimals={false} />
-                      <Tooltip formatter={(val: any) => [`${val} queries`, "Volume"]} />
+                      <CartesianGrid vertical={false} stroke={chart.grid} />
+                      <XAxis dataKey="date" tick={axisTick} tickLine={false} axisLine={{ stroke: chart.grid }} />
+                      <YAxis tick={axisTick} tickLine={false} axisLine={false} allowDecimals={false} />
+                      <Tooltip contentStyle={tooltipStyle} labelStyle={{ color: chart.text }} formatter={(val: any) => [`${val} queries`, "Volume"]} />
                       <Area
                         type="monotone"
                         dataKey="queries"
-                        stroke="#3b82f6"
+                        stroke={chart.accent}
+                        strokeWidth={2}
                         fillOpacity={1}
                         fill="url(#colorUsageQueries)"
                       />
@@ -565,7 +578,7 @@ export function UsagePage({
                   </ResponsiveContainer>
                 ) : (
                   <div className="h-[300px] flex flex-col items-center justify-center text-center text-muted-foreground p-6">
-                    <TrendingUp className="w-10 h-10 text-gray-300 mb-2" />
+                    <TrendingUp className="w-10 h-10 text-muted-foreground/50 mb-2" />
                     <p className="font-medium">No Query Activity in Selected Period</p>
                     <p className="text-xs text-muted-foreground mt-1">
                       Execute queries to monitor timeline distributions.
@@ -593,19 +606,20 @@ export function UsagePage({
                           `${name} ${((percent || 0) * 100).toFixed(0)}%`
                         }
                         outerRadius={100}
-                        fill="#8884d8"
                         dataKey="value"
+                        stroke={chart.dark ? "#0A0D1C" : "#FFFFFF"}
+                        strokeWidth={2}
                       >
                         {(data?.database_type_data || []).map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={entry.color} />
+                          <Cell key={`cell-${entry.name}-${index}`} fill={seriesColor(chart, index)} />
                         ))}
                       </Pie>
-                      <Tooltip formatter={(val: any) => [`${val} queries`, "Queries"]} />
+                      <Tooltip contentStyle={tooltipStyle} itemStyle={{ color: chart.text }} formatter={(val: any) => [`${val} queries`, "Queries"]} />
                     </PieChart>
                   </ResponsiveContainer>
                 ) : (
                   <div className="h-[300px] flex flex-col items-center justify-center text-center text-muted-foreground p-6">
-                    <Database className="w-10 h-10 text-gray-300 mb-2" />
+                    <Database className="w-10 h-10 text-muted-foreground/50 mb-2" />
                     <p className="font-medium">No Database Distribution Data</p>
                     <p className="text-xs text-muted-foreground mt-1">
                       Queries will be categorized by database type once executed.
@@ -625,24 +639,23 @@ export function UsagePage({
               {hasData ? (
                 <ResponsiveContainer width="100%" height={300}>
                   <LineChart data={data?.usage_data || []}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                    <XAxis dataKey="date" stroke="#9ca3af" />
-                    <YAxis stroke="#9ca3af" />
-                    <Tooltip formatter={(val: any) => [`${val.toLocaleString()} tokens`, "Tokens"]} />
-                    <Legend />
+                    <CartesianGrid vertical={false} stroke={chart.grid} />
+                    <XAxis dataKey="date" tick={axisTick} tickLine={false} axisLine={{ stroke: chart.grid }} />
+                    <YAxis tick={axisTick} tickLine={false} axisLine={false} />
+                    <Tooltip contentStyle={tooltipStyle} labelStyle={{ color: chart.text }} formatter={(val: any) => [`${Number(val).toLocaleString()} tokens`, "Tokens"]} />
                     <Line
                       type="monotone"
                       dataKey="tokens"
-                      stroke="#8b5cf6"
+                      stroke={chart.series[1]}
                       strokeWidth={2}
-                      dot={{ fill: "#8b5cf6", r: 4 }}
+                      dot={{ fill: chart.series[1], r: 4, stroke: chart.dark ? "#0A0D1C" : "#FFFFFF", strokeWidth: 2 }}
                       activeDot={{ r: 6 }}
                     />
                   </LineChart>
                 </ResponsiveContainer>
               ) : (
                 <div className="h-[300px] flex flex-col items-center justify-center text-center text-muted-foreground p-6">
-                  <Zap className="w-10 h-10 text-gray-300 mb-2" />
+                  <Zap className="w-10 h-10 text-muted-foreground/50 mb-2" />
                   <p className="font-medium">No Token Consumption Recorded</p>
                   <p className="text-xs text-muted-foreground mt-1">
                     AI generation tokens will be tracked chronologically here.
@@ -651,21 +664,21 @@ export function UsagePage({
               )}
 
               <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-purple-50 rounded-lg p-4 border border-purple-100">
-                  <p className="text-xs text-purple-700 font-medium mb-1">Total Tokens Used</p>
-                  <p className="text-xl font-bold text-purple-950">
+                <div className="usage-token-tile">
+                  <p className="text-xs text-muted-foreground font-medium mb-1">Total Tokens Used</p>
+                  <p className="text-xl font-bold text-foreground tabular-nums">
                     {(data?.tokens_used ?? 0).toLocaleString()}
                   </p>
                 </div>
-                <div className="bg-blue-50 rounded-lg p-4 border border-blue-100">
-                  <p className="text-xs text-blue-700 font-medium mb-1">Available Tokens</p>
-                  <p className="text-xl font-bold text-blue-950">
+                <div className="usage-token-tile">
+                  <p className="text-xs text-muted-foreground font-medium mb-1">Available Tokens</p>
+                  <p className="text-xl font-bold text-foreground tabular-nums">
                     {(data?.available_tokens ?? 0).toLocaleString()}
                   </p>
                 </div>
-                <div className="bg-green-50 rounded-lg p-4 border border-green-100">
-                  <p className="text-xs text-green-700 font-medium mb-1">Average per Query</p>
-                  <p className="text-xl font-bold text-green-950">
+                <div className="usage-token-tile">
+                  <p className="text-xs text-muted-foreground font-medium mb-1">Average per Query</p>
+                  <p className="text-xl font-bold text-foreground tabular-nums">
                     {data?.avg_tokens_per_query ?? 0}
                   </p>
                 </div>
@@ -830,34 +843,11 @@ export function UsagePage({
           </Card>
 
           {/* Hourly Activity */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-base font-semibold">Hourly Activity Pattern</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ResponsiveContainer width="100%" height={250}>
-                <AreaChart data={data?.hourly_data || []}>
-                  <defs>
-                    <linearGradient id="colorHourly" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#ec4899" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#ec4899" stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                  <XAxis dataKey="hour" stroke="#9ca3af" />
-                  <YAxis stroke="#9ca3af" allowDecimals={false} />
-                  <Tooltip formatter={(val: any) => [`${val} queries`, "Hourly Pattern"]} />
-                  <Area
-                    type="monotone"
-                    dataKey="queries"
-                    stroke="#ec4899"
-                    fillOpacity={1}
-                    fill="url(#colorHourly)"
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </CardContent>
-          </Card>
+          <HourlyActivityCard
+            hourlyUtc={data?.hourly_utc}
+            hourlyBuckets={data?.hourly_data}
+            periodLabel={PERIOD_LABELS[period] ?? "selected period"}
+          />
         </>
       )}
     </div>

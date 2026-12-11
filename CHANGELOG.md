@@ -17,6 +17,17 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Changed — Hourly activity chart, scrollbars and Settings layout (2026-12-11)
+- **Usage → Hourly Activity Pattern (`HourlyActivityCard.tsx`, `utils/hourlyActivity.ts`, `UsagePage.tsx`)**: replaced the six 4-hour UTC buckets with 24 hourly bars shown in the viewer's local time, a "Busiest HH:00–HH:00" pill, night/morning/afternoon/evening share tiles, an empty state, a hover tooltip with each hour's share, and a screen-reader table. `GET /api/usage` now also returns `hourly_utc` (24 counts, UTC; `TenantUsageResponse`), and the old buckets remain as a fallback. All Usage charts now use the shared chart theme and work in dark mode, including the token tiles that were light-only.
+- **Scrollbars (`theme.css`)**: thin scrollbars with no arrow buttons. The sidebar thumb stays faint until the pointer is over the sidebar and turns primary when hovered. Standard `scrollbar-width`/`scrollbar-color` apply only to browsers without `::-webkit-scrollbar`, because setting them makes Chromium ignore the custom styling and draw its native scrollbar with arrows.
+- **Settings (`SettingsPage.tsx`, `theme.css` `.settings-*`)**: a grouped side navigation (Account: My Account, Password & Security, Notifications; Workspace: Workspace, Team, AI & Privacy, Billing). The page is built from row cards: an identity card with photo controls and role chip, a profile details view and edit form, a password strength meter and mismatch hint, and a sign-out row. Workspace details and team invites are read-only for non-admins.
+
+### Fixed — Settings, theme flash and AI Assistant history (2026-12-11)
+- **Settings**: saving the workspace now shows an error when it fails (previously silent). Invite failures show the server's reason. A failure to remove the photo is reported. Spinners no longer get stuck when the session token is missing.
+- **Theme**: an inline script in `index.html` applies the dark class before React mounts, which removes the flash of light theme. `ThemeProvider` passes `scriptProps={{ type: "text/plain" }}` to silence React 19's "Encountered a script tag" warning.
+- **`GET /api/conversations` (`routers/chat.py`)**: admins no longer see ownerless widget conversations in the AI Assistant history. These are website visitor chats and the "Widget Preview" sessions that each dashboard live preview creates. Older ownerless dashboard chats are still shown. Test: `test_admin_conversation_list_excludes_widget_conversations` in `tests/test_prod_qa_fixes.py`.
+- **Tests and line endings**: `test_secret_key_fail_close.py` stops python-dotenv from loading a developer `backend/.env`. The outdated API-key hashing test is replaced with a check on publishable widget keys and secret redaction. `test_ce3_hybrid_react.py` warms the embedding model before its 20 s deadline. `.gitattributes` keeps the `deploy/` scripts, Caddyfile and SQL files on LF.
+
 ### Fixed — Logs page failed for organizations with document or widget answers (2026-12-11)
 - **`GET /api/logs` (`backend/schemas.py` `QueryLogItem.rows`, `LogsPage.tsx`)**: Document/RAG, widget and non-SQL chat answers store `rows_returned` as NULL on purpose, but the response schema required a number, so the endpoint returned 500 and the Logs page stayed empty for any organization that had asked a document question. `rows` is now optional and the page shows "—". Test: `test_query_logs_accepts_answers_without_row_counts` in `tests/test_phase1_dashboard_wiring_regression.py`.
 
