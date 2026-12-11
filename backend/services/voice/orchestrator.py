@@ -71,6 +71,9 @@ class VoiceSessionOrchestrator:
         self._audio_queue: asyncio.Queue[Optional[bytes]] = asyncio.Queue()
         self._outbound_task: Optional[asyncio.Task] = None
         self._last_user_question: str = ""
+        self._first_user_question: str = ""
+        self._user_turn_count: int = 0
+        self._assistant_turn_count: int = 0
         self._last_citations: List[Dict[str, Any]] = []
         self._last_grounding_status: Optional[str] = None
         self._pending_tool_calls: List[Dict[str, Any]] = []
@@ -89,7 +92,11 @@ class VoiceSessionOrchestrator:
             ttl_seconds=1800,
         )
         self._reservation_active = True
-        masked_caller = pii_service.mask_pii_text(self.caller_phone) if self.caller_phone else None
+        masked_caller = (
+            pii_service.mask_pii_text(self.caller_phone)
+            if self.caller_phone
+            else (f"web-{self.widget_session_id[-8:]}" if self.channel == "web" else None)
+        )
         sess = models.VoiceCallSession(
             tenant_id=self.tenant_id,
             widget_key_id=self.widget_key_id,
@@ -339,6 +346,11 @@ class VoiceSessionOrchestrator:
         g_status = evt.grounding_status or (self._last_grounding_status if evt.role == "assistant" else None)
         if evt.role == "user":
             self._last_user_question = evt.text or ""
+            self._user_turn_count += 1
+            if not self._first_user_question and (evt.text or "").strip():
+                self._first_user_question = (evt.text or "").strip()
+        elif evt.role == "assistant":
+            self._assistant_turn_count += 1
 
         turn = models.VoiceCallTurn(
             session_id=self.session.id,
@@ -456,6 +468,13 @@ class VoiceSessionOrchestrator:
             self.session.duration_seconds = duration
             if self.session.status == "active":
                 self.session.status = "escalated" if self._escalated else "completed"
+            if not self.session.summary_text:
+                turn_summary = f"{self.channel.capitalize()} voice call ({self._user_turn_count} user, {self._assistant_turn_count} agent turns)"
+                if self._first_user_question:
+                    topic = pii_service.mask_pii_text(self._first_user_question)[:160]
+                    self.session.summary_text = f"{turn_summary}: {topic}"
+                else:
+                    self.session.summary_text = turn_summary
             self.session.ended_at = _utc_now()
             self.db.commit()
 

@@ -70,6 +70,9 @@ export function VoiceCallModal({
   const [captions, setCaptions] = useState<CaptionLine[]>(
     greetingText ? [{ id: 'greet', role: 'assistant', text: greetingText }] : []
   );
+  const [streamingCaption, setStreamingCaption] = useState('');
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [isAgentSpeaking, setIsAgentSpeaking] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [escalationId, setEscalationId] = useState<number | null>(initialEscalationId);
   const [takeoverMsgs, setTakeoverMsgs] = useState<EscalationMsg[]>([]);
@@ -81,11 +84,20 @@ export function VoiceCallModal({
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const nextPlayTimeRef = useRef<number>(0);
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const bargeInFramesRef = useRef(0);
   const isMutedRef = useRef(false);
 
   useEffect(() => {
     isMutedRef.current = isMuted;
   }, [isMuted]);
+
+  useEffect(() => {
+    if (status !== 'connected') return;
+    const timer = setInterval(() => {
+      setElapsedSec((prev) => prev + 1);
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [status]);
 
   const stopPlayback = () => {
     for (const src of activeSourcesRef.current) {
@@ -96,6 +108,7 @@ export function VoiceCallModal({
       }
     }
     activeSourcesRef.current = [];
+    setIsAgentSpeaking(false);
     if (audioCtxRef.current) {
       nextPlayTimeRef.current = audioCtxRef.current.currentTime;
     }
@@ -118,8 +131,12 @@ export function VoiceCallModal({
     src.start(startAt);
     nextPlayTimeRef.current = startAt + audioBuf.duration;
     activeSourcesRef.current.push(src);
+    setIsAgentSpeaking(true);
     src.onended = () => {
       activeSourcesRef.current = activeSourcesRef.current.filter((s) => s !== src);
+      if (activeSourcesRef.current.length === 0) {
+        setIsAgentSpeaking(false);
+      }
     };
   };
 
@@ -156,8 +173,17 @@ export function VoiceCallModal({
       try {
         const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
         const ctx = new AudioCtx();
+        if (ctx.state === 'suspended') {
+          await ctx.resume();
+        }
         audioCtxRef.current = ctx;
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
         mediaStreamRef.current = stream;
         const source = ctx.createMediaStreamSource(sourceStreamOrFallback(stream));
         const processor = ctx.createScriptProcessor(2048, 1, 1);
@@ -166,9 +192,15 @@ export function VoiceCallModal({
         processor.onaudioprocess = (ev) => {
           if (isMutedRef.current || ws.readyState !== WebSocket.OPEN) return;
           const samples = ev.inputBuffer.getChannelData(0);
-          if (activeSourcesRef.current.length > 0 && computeFloatRms(samples) >= 0.03) {
-            stopPlayback();
-            ws.send(JSON.stringify({ type: 'barge_in' }));
+          if (activeSourcesRef.current.length > 0 && computeFloatRms(samples) >= 0.08) {
+            bargeInFramesRef.current += 1;
+            if (bargeInFramesRef.current >= 2) {
+              bargeInFramesRef.current = 0;
+              stopPlayback();
+              ws.send(JSON.stringify({ type: 'barge_in' }));
+            }
+          } else {
+            bargeInFramesRef.current = 0;
           }
           const pcm = downsampleTo16kPcm(samples, ctx.sampleRate);
           ws.send(pcm);
@@ -187,13 +219,22 @@ export function VoiceCallModal({
           const msg = JSON.parse(ev.data);
           if (msg.type === 'clear_audio') {
             stopPlayback();
+            setStreamingCaption('');
+          } else if (msg.type === 'transcript_delta' && msg.text && msg.role !== 'user') {
+            setStreamingCaption((prev) => prev + String(msg.text));
           } else if (msg.type === 'transcript_final' && msg.text) {
+            if ((msg.role || 'assistant') !== 'user') {
+              setStreamingCaption('');
+            }
             setCaptions((prev) => [...prev.slice(-12), { id: `c-${Date.now()}-${Math.random()}`, role: msg.role || 'assistant', text: msg.text }]);
+          } else if (msg.type === 'turn_complete') {
+            setStreamingCaption('');
           } else if (msg.type === 'escalation_started' && msg.escalation_id) {
             const escId = Number(msg.escalation_id);
             setEscalationId(escId);
             onEscalationChange?.(escId);
             setStatus('escalated');
+            setStreamingCaption('');
             cleanupMedia();
           } else if (msg.type === 'error') {
             setErrorText(msg.message || 'Voice service error');
@@ -293,12 +334,26 @@ export function VoiceCallModal({
     }
   };
 
+  const formattedDuration = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
+  const activityLabel =
+    status === 'connecting'
+      ? 'Connecting...'
+      : status === 'error'
+        ? 'Connection error'
+        : status === 'ended'
+          ? 'Call ended'
+          : isMuted
+            ? 'Muted'
+            : isAgentSpeaking
+              ? 'Speaking'
+              : 'Listening';
+
   return h(
     'div',
     {
       class: 'dataspeak-voice-modal',
       style:
-        'position:absolute;inset:0;z-index:20;background:rgba(15,23,42,0.96);color:#f8fafc;display:flex;flex-direction:column;padding:16px;border-radius:inherit;',
+        'position:absolute;inset:0;z-index:20;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column;padding:16px;border-radius:inherit;',
     },
     [
       h('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;' }, [
@@ -321,7 +376,32 @@ export function VoiceCallModal({
         ),
       status !== 'escalated'
         ? h('div', { style: 'flex:1;display:flex;flex-direction:column;gap:8px;overflow-y:auto;' }, [
-            h('div', { style: 'font-size:12px;color:#94a3b8;' }, `Status: ${status}`),
+            h('div', { style: 'display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#94a3b8;padding-bottom:4px;border-bottom:1px solid rgba(148,163,184,0.16);' }, [
+              h(
+                'span',
+                {
+                  style: `display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:500;background:${
+                    isAgentSpeaking
+                      ? 'rgba(59,130,246,0.2)'
+                      : isMuted
+                        ? 'rgba(245,158,11,0.18)'
+                        : status === 'connected'
+                          ? 'rgba(16,185,129,0.18)'
+                          : 'rgba(148,163,184,0.16)'
+                  };color:${
+                    isAgentSpeaking
+                      ? '#93c5fd'
+                      : isMuted
+                        ? '#fcd34d'
+                        : status === 'connected'
+                          ? '#6ee7b7'
+                          : '#cbd5e1'
+                  };`,
+                },
+                activityLabel
+              ),
+              h('span', { style: 'font-variant-numeric:tabular-nums;' }, formattedDuration),
+            ]),
             ...captions.map((c) =>
               h(
                 'div',
@@ -334,6 +414,15 @@ export function VoiceCallModal({
                 `${c.role === 'user' ? 'You: ' : 'Agent: '}${c.text}`
               )
             ),
+            streamingCaption &&
+              h(
+                'div',
+                {
+                  key: 'streaming-agent',
+                  style: 'padding:8px 10px;border-radius:8px;font-size:12px;background:rgba(255,255,255,0.12);border:1px solid rgba(148,163,184,0.25);',
+                },
+                `Agent: ${streamingCaption}`
+              ),
           ])
         : h('div', { style: 'flex:1;display:flex;flex-direction:column;gap:8px;overflow:hidden;' }, [
             h(

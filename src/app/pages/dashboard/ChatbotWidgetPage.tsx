@@ -1250,7 +1250,23 @@ export function ChatbotWidgetPage() {
                             disabled={!userCanManageKeys}
                           />
                         </div>
-                        <div className="space-y-1 md:col-span-2">
+                        <div className="space-y-1">
+                          <Label htmlFor="voice-name-select" className="text-xs">Voice</Label>
+                          <select
+                            id="voice-name-select"
+                            value={voiceName || "en-US-AriaNeural"}
+                            onChange={(e) => setVoiceName(e.target.value)}
+                            disabled={!userCanManageKeys}
+                            className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <option value="en-US-AriaNeural">Aria (US Female · Gemini Aoede)</option>
+                            <option value="en-US-GuyNeural">Guy (US Male · Gemini Puck)</option>
+                            <option value="en-US-JennyNeural">Jenny (US Female · Gemini Kore)</option>
+                            <option value="en-GB-SoniaNeural">Sonia (UK Female · Gemini Aoede)</option>
+                            <option value="en-AU-NatashaNeural">Natasha (AU Female · Gemini Kore)</option>
+                          </select>
+                        </div>
+                        <div className="space-y-1">
                           <Label className="text-xs">Voice Greeting</Label>
                           <Input
                             value={voiceGreeting}
