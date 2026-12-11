@@ -248,22 +248,47 @@ class AzureRealtimeVoiceProvider(VoiceProvider):
                             timeout=5.0,
                         )
 
-                session_cfg: Dict[str, Any] = {
-                    "modalities": ["audio", "text"],
-                    "instructions": system_prompt,
-                    "voice": azure_voice,
-                    "input_audio_format": "pcm16",
-                    "output_audio_format": "pcm16",
-                    "input_audio_transcription": {"model": "whisper-1"},
-                    "turn_detection": {
-                        "type": "server_vad",
-                        "threshold": 0.5,
-                        "prefix_padding_ms": 250,
-                        "silence_duration_ms": 400,
-                        "create_response": True,
-                        "interrupt_response": True,
-                    },
-                }
+                if self.api_version.strip():
+                    session_cfg: Dict[str, Any] = {
+                        "modalities": ["audio", "text"],
+                        "instructions": system_prompt,
+                        "voice": azure_voice,
+                        "input_audio_format": "pcm16",
+                        "output_audio_format": "pcm16",
+                        "input_audio_transcription": {"model": "whisper-1"},
+                        "turn_detection": {
+                            "type": "server_vad",
+                            "threshold": 0.5,
+                            "prefix_padding_ms": 250,
+                            "silence_duration_ms": 400,
+                            "create_response": True,
+                            "interrupt_response": True,
+                        },
+                    }
+                else:
+                    session_cfg = {
+                        "type": "realtime",
+                        "instructions": system_prompt,
+                        "output_modalities": ["audio"],
+                        "audio": {
+                            "input": {
+                                "format": {"type": "audio/pcm", "rate": 24000},
+                                "transcription": {"model": "whisper-1"},
+                                "turn_detection": {
+                                    "type": "server_vad",
+                                    "threshold": 0.5,
+                                    "prefix_padding_ms": 250,
+                                    "silence_duration_ms": 400,
+                                    "create_response": True,
+                                    "interrupt_response": True,
+                                },
+                            },
+                            "output": {
+                                "format": {"type": "audio/pcm", "rate": 24000},
+                                "voice": azure_voice,
+                            },
+                        },
+                    }
                 oa_tools = _to_openai_realtime_tools(tools)
                 if oa_tools:
                     session_cfg["tools"] = oa_tools
@@ -315,7 +340,6 @@ class AzureRealtimeVoiceProvider(VoiceProvider):
                 {
                     "type": "response.create",
                     "response": {
-                        "modalities": ["audio", "text"],
                         "instructions": f"Warmly and concisely greet the caller by saying: {text}",
                     },
                 }
@@ -382,7 +406,7 @@ class AzureRealtimeVoiceProvider(VoiceProvider):
                 txt = str(data.get("transcript") or "").strip()
                 if txt:
                     yield VoiceEvent(type="transcript_final", role="user", text=txt)
-            elif etype == "response.audio.delta":
+            elif etype in ("response.output_audio.delta", "response.audio.delta"):
                 delta = data.get("delta")
                 if delta:
                     yield VoiceEvent(
@@ -390,11 +414,11 @@ class AzureRealtimeVoiceProvider(VoiceProvider):
                         audio=base64.b64decode(delta),
                         sample_rate=24000,
                     )
-            elif etype == "response.audio_transcript.delta":
+            elif etype in ("response.output_audio_transcript.delta", "response.audio_transcript.delta"):
                 delta = str(data.get("delta") or "")
                 if delta:
                     yield VoiceEvent(type="transcript_delta", role="assistant", text=delta)
-            elif etype == "response.audio_transcript.done":
+            elif etype in ("response.output_audio_transcript.done", "response.audio_transcript.done"):
                 txt = str(data.get("transcript") or "").strip()
                 if txt:
                     yield VoiceEvent(type="transcript_final", role="assistant", text=txt)
