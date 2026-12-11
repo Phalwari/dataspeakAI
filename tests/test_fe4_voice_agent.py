@@ -1463,9 +1463,9 @@ def test_azure_realtime_provider_url_session_audio_tools_and_greeting():
                 json.dumps({"type": "session.created"}),
                 json.dumps({"type": "input_audio_buffer.speech_started"}),
                 json.dumps({"type": "conversation.item.input_audio_transcription.completed", "transcript": "Where is order 101?"}),
-                json.dumps({"type": "response.audio.delta", "delta": base64.b64encode(b"\x01\x00" * 160).decode("ascii")}),
-                json.dumps({"type": "response.audio_transcript.delta", "delta": "Checking "}),
-                json.dumps({"type": "response.audio_transcript.done", "transcript": "Checking order 101."}),
+                json.dumps({"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x01\x00" * 160).decode("ascii")}),
+                json.dumps({"type": "response.output_audio_transcript.delta", "delta": "Checking "}),
+                json.dumps({"type": "response.output_audio_transcript.done", "transcript": "Checking order 101."}),
                 json.dumps({"type": "response.function_call_arguments.done", "call_id": "call_1", "name": "lookup_order", "arguments": "{\"order_number\": \"101\"}"}),
                 json.dumps({"type": "response.done"}),
             ]
@@ -1502,11 +1502,13 @@ def test_azure_realtime_provider_url_session_audio_tools_and_greeting():
         assert fake_ws.headers == {"api-key": "az-key-1"}
         setup = fake_ws.sent[0]
         assert setup["type"] == "session.update"
-        assert setup["session"]["voice"] == "coral"
-        assert setup["session"]["turn_detection"]["silence_duration_ms"] == 400
+        assert setup["session"]["type"] == "realtime"
+        assert setup["session"]["audio"]["output"]["voice"] == "coral"
+        assert setup["session"]["audio"]["input"]["turn_detection"]["silence_duration_ms"] == 400
 
         await p.trigger_greeting("Welcome to CloudPulse!")
         assert fake_ws.sent[1]["type"] == "response.create"
+        assert "modalities" not in fake_ws.sent[1]["response"]
 
         await p.send_audio(b"\x02\x00" * 240, sample_rate=24000)
         assert fake_ws.sent[2]["type"] == "input_audio_buffer.append"
