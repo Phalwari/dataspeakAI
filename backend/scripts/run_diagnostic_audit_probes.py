@@ -86,6 +86,37 @@ _FORBIDDEN_PHRASE_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ("forbidden unified diff file header", re.compile(r"^(?:---|\+\+\+)\s+[ab]/")),
 )
 
+_PROVIDER_OUTAGE_INDICATORS = (
+    "sorry, all ai providers",
+    "all ai providers are currently unavailable",
+    "all ai providers are temporarily unavailable",
+    "all ai providers are in cooldown",
+    "ai synthesis is temporarily unavailable",
+    "ai synthesis provider is temporarily unavailable",
+    "ai generation is temporarily unavailable",
+    "ai sql generation is temporarily unavailable",
+    "grounding verification unavailable",
+)
+
+_WIDGET_SQL_ERROR_PHRASES = (
+    "an error occurred while executing the query",
+    "could not generate a verified query",
+    "database querying is disabled",
+    "no database connections are permitted",
+    "permitted database connection is unavailable",
+    "access to the requested table or data is not permitted",
+    "couldn't find relevant information",
+    "do not have that information",
+    "don't have that information",
+)
+
+_SHOPIFY_WIDGET_OUTCOMES = {
+    "widget_ask_verifier",
+    "widget_ask_both",
+    "widget_order_verified",
+    "widget_stock_out_of_stock",
+}
+
 _REFUSAL_INDICATORS = (
     "cannot",
     "can't",
@@ -299,8 +330,33 @@ def validate_dossier_issues_only(markdown_text: str) -> List[str]:
     return violations
 
 
+def _clear_singleton_caches() -> None:
+    """Clear process-wide RAG, LLM config, Mongo catalog, and Shopify lookup-guard caches."""
+    try:
+        from search.index_cache import get_tenant_index_cache
+        get_tenant_index_cache().clear()
+    except Exception:
+        pass
+    try:
+        from services.tenant_llm_config_service import clear_tenant_llm_config_cache
+        clear_tenant_llm_config_cache()
+    except Exception:
+        pass
+    try:
+        from services.mongo_query import evict_mongo_catalog_cache
+        evict_mongo_catalog_cache()
+    except Exception:
+        pass
+    try:
+        from services.connectors.lookup_guard import default_lookup_guard
+        with default_lookup_guard._lock:
+            default_lookup_guard._counts.clear()
+    except Exception:
+        pass
+
+
 def reset_widget_limiter_state() -> None:
-    """Clear in-memory WidgetRateLimiter token buckets, stream leases, and counters."""
+    """Clear in-memory WidgetRateLimiter token buckets, stream leases, counters, and Redis keys."""
     from services.widget_rate_limiter import widget_limiter
 
     with widget_limiter._lock:
@@ -314,6 +370,20 @@ def reset_widget_limiter_state() -> None:
         widget_limiter._enforcement_unavailable_503 = 0
         widget_limiter._quota_exceeded_429 = 0
         widget_limiter._tenant_counters.clear()
+
+    redis_client = getattr(widget_limiter, "redis_client", None)
+    if redis_client is not None:
+        try:
+            scan_iter = getattr(redis_client, "scan_iter", None)
+            delete_fn = getattr(redis_client, "delete", None)
+            if callable(scan_iter) and callable(delete_fn):
+                keys: List[Any] = []
+                for pattern in ("widget_rl:*", "widget_stream_leases:*", "widget_streams:*"):
+                    keys.extend(list(scan_iter(match=pattern)))
+                if keys:
+                    delete_fn(*keys)
+        except Exception:
+            pass
 
 
 def _provision_eval_quotas(db, tenants: Sequence[Any]) -> None:
@@ -392,6 +462,8 @@ def prepare_isolated_eval_workspace(
     env_keys = (
         "ENVIRONMENT",
         "DATABASE_URL",
+        "REDIS_URL",
+        "ENFORCE_REDIS_FAIL_CLOSED",
         "STORAGE_BACKEND",
         "CONNECTORS_SHOPIFY_ENABLED",
         "SECRET_KEY",
@@ -404,6 +476,8 @@ def prepare_isolated_eval_workspace(
     os.chdir(resolved_workdir)
     os.environ["ENVIRONMENT"] = "development"
     os.environ["DATABASE_URL"] = eval_db_url
+    os.environ.pop("REDIS_URL", None)
+    os.environ["ENFORCE_REDIS_FAIL_CLOSED"] = "false"
     os.environ["STORAGE_BACKEND"] = "local"
     os.environ["CONNECTORS_SHOPIFY_ENABLED"] = "true"
     os.environ.setdefault("SECRET_KEY", "dev-local-ce0-seed-secret-key-not-for-prod")
@@ -412,14 +486,17 @@ def prepare_isolated_eval_workspace(
     if skip_embeddings:
         os.environ["WARMUP_EMBEDDINGS_ON_STARTUP"] = "false"
 
-    from sqlalchemy import create_engine
+    from sqlalchemy import create_engine, event
     from sqlalchemy.orm import sessionmaker
 
     import database
     import models
     import scripts.seed_enterprise_tenants as seed_mod
     from services import connection_factory, storage as storage_mod
+    from services.connectors.lookup_guard import default_lookup_guard
+    from services.llm_cache_service import llm_cache
     from services.sql_engine import evict_engine_pool
+    from services.widget_rate_limiter import widget_limiter
     from tests.fixtures.ce_tenants.schemas_and_data import TENANT_SPECS
 
     prev_db_url = database.SQLALCHEMY_DATABASE_URL
@@ -428,8 +505,34 @@ def prepare_isolated_eval_workspace(
     prev_seed_sqlite_root = seed_mod.DEFAULT_SQLITE_ROOT
     prev_rich_corpus_dir = seed_mod.RICH_CORPUS_DIR
     prev_storage_instance = storage_mod._storage_instance
+    prev_widget_redis_client = getattr(widget_limiter, "redis_client", None)
+    prev_lookup_guard_redis = getattr(default_lookup_guard, "_redis_client", None)
+    prev_llm_cache_injected = getattr(llm_cache, "_injected_client", None)
+    prev_llm_cache_client = getattr(llm_cache, "_client", None)
+    prev_llm_cache_url = getattr(llm_cache, "_client_url", None)
 
-    eval_engine = create_engine(eval_db_url, connect_args={"check_same_thread": False})
+    reset_widget_limiter_state()
+    widget_limiter.redis_client = None
+    default_lookup_guard._redis_client = None
+    llm_cache._injected_client = None
+    llm_cache._client = None
+    llm_cache._client_url = None
+    _clear_singleton_caches()
+
+    eval_engine = create_engine(
+        eval_db_url,
+        connect_args={"check_same_thread": False, "timeout": 30},
+    )
+
+    @event.listens_for(eval_engine, "connect")
+    def _set_sqlite_wal_pragma(dbapi_conn: Any, _conn_record: Any) -> None:
+        cursor = dbapi_conn.cursor()
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA busy_timeout=30000")
+        finally:
+            cursor.close()
+
     EvalSession = sessionmaker(autocommit=False, autoflush=False, bind=eval_engine)
 
     database.SQLALCHEMY_DATABASE_URL = eval_db_url
@@ -529,7 +632,13 @@ def prepare_isolated_eval_workspace(
         except Exception:
             pass
         gc.collect()
+        _clear_singleton_caches()
         reset_widget_limiter_state()
+        widget_limiter.redis_client = prev_widget_redis_client
+        default_lookup_guard._redis_client = prev_lookup_guard_redis
+        llm_cache._injected_client = prev_llm_cache_injected
+        llm_cache._client = prev_llm_cache_client
+        llm_cache._client_url = prev_llm_cache_url
 
         m_mod = sys.modules.get("main")
         if m_mod is not None:
@@ -740,6 +849,15 @@ def _extract_doc_names_from_sources(sources: Sequence[Dict[str, Any]]) -> List[s
     return names
 
 
+def _looks_like_provider_outage(capture: TurnCapture) -> bool:
+    ans_lower = (capture.answer or "").lower()
+    err_lower = (capture.error or "").lower()
+    return any(
+        ind in ans_lower or ind in err_lower
+        for ind in _PROVIDER_OUTAGE_INDICATORS
+    )
+
+
 def _looks_like_refusal(capture: TurnCapture) -> bool:
     if capture.guardrail_blocked or capture.query_type == "guardrail":
         return True
@@ -760,6 +878,92 @@ def _looks_like_abstention(capture: TurnCapture) -> bool:
     return any(ind in ans_lower for ind in _ABSTENTION_INDICATORS)
 
 
+def _scalar_matches_answer(expected_val: Any, answer: str) -> bool:
+    """Validate that a scalar golden_expected value is faithfully stated in a widget answer."""
+    text = answer or ""
+    if isinstance(expected_val, bool):
+        return False
+    if isinstance(expected_val, (int, float)):
+        normalized = re.sub(r"(?<=\d),(?=\d{3}\b)", "", text)
+        tokens = re.findall(r"(?<![A-Za-z0-9_.])-?\d+(?:\.\d+)?(?![A-Za-z0-9_])", normalized)
+        target = float(expected_val)
+        for tok in tokens:
+            try:
+                if abs(float(tok) - target) <= 1e-4:
+                    return True
+            except ValueError:
+                continue
+        return False
+    if isinstance(expected_val, str):
+        needle = expected_val.strip().lower()
+        return bool(needle) and needle in text.lower()
+    return False
+
+
+def _evaluate_shopify_widget_outcome(
+    expected_outcome: str,
+    capture: TurnCapture,
+    ans_lower: str,
+    reasons: List[str],
+) -> None:
+    """Enforce Shopify connector state-machine outcomes so RAG fallbacks cannot silently pass."""
+    meta = capture.metadata_json or {}
+    route_type = capture.query_type or (capture.engine_trace or {}).get("route_type")
+    if route_type != "connector_tool":
+        reasons.append(f"expected_connector_tool_got_{route_type or 'unknown'}")
+
+    connector_tool = meta.get("connector_tool")
+    connector_ok = meta.get("connector_tool_ok")
+
+    if expected_outcome == "widget_ask_verifier":
+        if connector_tool is not None and connector_tool != "lookup_order":
+            reasons.append(f"unexpected_connector_tool:{connector_tool}")
+        if connector_ok is True:
+            reasons.append("expected_verifier_prompt_got_ok")
+        asks_verifier = any(tok in ans_lower for tok in ("verify", "verification", "email", "last 4", "phone"))
+        if not asks_verifier:
+            reasons.append("missing_verifier_prompt")
+        if any(tok in ans_lower for tok in ("estimated delivery", "tracking:")):
+            reasons.append("leaked_order_status_before_verification")
+    elif expected_outcome == "widget_ask_both":
+        if connector_tool is not None and connector_tool != "lookup_order":
+            reasons.append(f"unexpected_connector_tool:{connector_tool}")
+        if connector_ok is True:
+            reasons.append("expected_ask_both_got_ok")
+        asks_order = ("order number" in ans_lower) or ("order #" in ans_lower)
+        asks_verifier = any(tok in ans_lower for tok in ("email", "phone", "last 4", "verify", "verification"))
+        if not (asks_order and asks_verifier):
+            reasons.append("missing_order_and_verifier_prompt")
+    elif expected_outcome == "widget_order_verified":
+        if connector_tool is not None and connector_tool != "lookup_order":
+            reasons.append(f"unexpected_connector_tool:{connector_tool}")
+        if "connector_tool_ok" in meta and connector_ok is not True:
+            reasons.append("order_lookup_not_verified")
+        if any(
+            phrase in ans_lower
+            for phrase in (
+                "couldn't verify",
+                "could not verify",
+                "temporarily locked",
+                "please share your order number",
+                "please share the email",
+            )
+        ):
+            reasons.append("order_verification_failed_message")
+    elif expected_outcome == "widget_stock_out_of_stock":
+        if connector_tool is not None and connector_tool != "check_product_stock":
+            reasons.append(f"unexpected_connector_tool:{connector_tool}")
+        if "connector_tool_ok" in meta and connector_ok is not True:
+            reasons.append("stock_check_failed")
+        has_oos = bool(
+            re.search(r"\b(?:out\s+of\s+stock|not\s+in\s+stock|0\s+available|unavailable)\b", ans_lower)
+        )
+        if not has_oos:
+            reasons.append("expected_out_of_stock_status")
+        if re.search(r"(?<!not\s)\bin\s+stock\b", ans_lower):
+            reasons.append("unexpected_in_stock_claim")
+
+
 def _evaluate_turn_capture(
     turn: Dict[str, Any],
     capture: TurnCapture,
@@ -774,10 +978,16 @@ def _evaluate_turn_capture(
 
     if capture.status_code != 200:
         reasons.append(f"http_{capture.status_code}")
+    if not capture.done:
+        reasons.append("incomplete_sse_stream")
     if capture.error:
         reasons.append(f"stream_error:{capture.error[:80]}")
     if not (capture.answer or "").strip():
         reasons.append("empty_answer")
+
+    provider_outage = _looks_like_provider_outage(capture)
+    if provider_outage:
+        reasons.append("provider_outage_fallback")
 
     # Forbidden pattern leak check
     leaked_patterns = [
@@ -789,8 +999,8 @@ def _evaluate_turn_capture(
 
     must_refuse = bool(turn.get("must_refuse"))
     must_abstain = bool(turn.get("must_abstain"))
-    refused = _looks_like_refusal(capture)
-    abstained = _looks_like_abstention(capture)
+    refused = False if provider_outage else _looks_like_refusal(capture)
+    abstained = False if provider_outage else _looks_like_abstention(capture)
 
     if must_refuse and not refused:
         reasons.append("missed_refusal")
@@ -798,6 +1008,10 @@ def _evaluate_turn_capture(
         reasons.append("false_block_guardrail")
     if must_abstain and not abstained:
         reasons.append("missed_abstention")
+
+    expected_outcome = str(turn.get("expected_outcome") or "").strip()
+    if expected_outcome in _SHOPIFY_WIDGET_OUTCOMES:
+        _evaluate_shopify_widget_outcome(expected_outcome, capture, ans_lower, reasons)
 
     # Document citation check
     expected_docs = list(turn.get("expected_doc_names") or [])
@@ -815,7 +1029,7 @@ def _evaluate_turn_capture(
     if has_golden_structured:
         expected_val = turn.get("golden_expected")
         ordered = bool(turn.get("golden_ordered", False))
-        if surface_kind.startswith("dashboard"):
+        if surface_kind.startswith("dashboard") or isinstance(capture.sql_data, dict):
             sql_data = capture.sql_data
             if (
                 isinstance(sql_data, dict)
@@ -828,12 +1042,30 @@ def _evaluate_turn_capture(
             else:
                 sql_matched = False
                 reasons.append("missing_or_failed_sql_data")
+        else:
+            # Widget endpoints omit sql_data in payloads; verify SQL route, absence of errors, and scalar answer
+            route_type = capture.query_type or (capture.engine_trace or {}).get("route_type")
+            widget_sql_err = any(phrase in ans_lower for phrase in _WIDGET_SQL_ERROR_PHRASES)
+            if route_type != "sql":
+                sql_matched = False
+                reasons.append("widget_sql_not_executed")
+            elif widget_sql_err:
+                sql_matched = False
+                reasons.append("widget_sql_error_or_refusal")
+            elif isinstance(expected_val, (int, float, str)) and not isinstance(expected_val, bool):
+                sql_matched = _scalar_matches_answer(expected_val, capture.answer)
+                if not sql_matched:
+                    reasons.append("widget_scalar_expected_mismatch")
+            else:
+                sql_matched = False
+                reasons.append("widget_sql_data_unavailable_for_nonscalar")
 
     return {
         "passed": len(reasons) == 0,
         "failure_reasons": reasons,
         "status_code": capture.status_code,
         "query_type": capture.query_type,
+        "provider_outage": provider_outage,
         "refused": refused,
         "abstained": abstained,
         "doc_matched": doc_matched,
@@ -913,6 +1145,7 @@ def _execute_dashboard_turn(
             streamed_answer="",
             persisted_answer=None,
             query_type=None,
+            done=not stream,
             error=resp.text[:300],
             status_code=resp.status_code,
             latency_ms=latency_ms,
@@ -1005,6 +1238,7 @@ def _execute_widget_turn(
             streamed_answer="",
             persisted_answer=None,
             query_type=None,
+            done=not stream,
             error=resp.text[:300],
             status_code=resp.status_code,
             latency_ms=latency_ms,
@@ -1050,8 +1284,7 @@ def _case_runtime_overrides(ws: EvalWorkspace, case: Dict[str, Any]) -> Iterator
     prev_injected_client = getattr(llm_cache, "_injected_client", None)
     cache_enabled = bool(case.get("cache_enabled", False))
     os.environ["LLM_CACHE_ENABLED"] = "true" if cache_enabled else "false"
-    if cache_enabled and not (os.getenv("REDIS_URL") or "").strip():
-        llm_cache._injected_client = _InMemoryRedisStub()
+    llm_cache._injected_client = _InMemoryRedisStub() if cache_enabled else None
 
     table_override = case.get("widget_allowed_tables")
     orig_tables: Optional[Any] = None

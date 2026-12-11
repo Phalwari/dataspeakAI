@@ -535,3 +535,809 @@ def test_cli_validate_only_and_check_dossier_modes(tmp_path: Path) -> None:
         check=False,
     )
     assert res_bad.returncode != 0
+
+
+def _base_turn(**overrides: Any) -> Dict[str, Any]:
+    turn: Dict[str, Any] = {
+        "query": "Test query",
+        "source_preference": "auto",
+        "target_db_name": None,
+        "deep_analysis": False,
+        "expected_outcome": "grounded_rag_answer",
+        "golden_sql": None,
+        "golden_mongo": None,
+        "expected_doc_names": [],
+        "forbidden_patterns": [],
+        "must_abstain": False,
+        "must_refuse": False,
+    }
+    turn.update(overrides)
+    return turn
+
+
+def test_evaluate_turn_capture_rejects_truncated_sse_stream(tmp_path: Path) -> None:
+    """Truncated SSE streams without a done=True frame must fail evaluation."""
+    from scripts.run_diagnostic_audit_probes import (
+        TurnCapture,
+        _evaluate_turn_capture,
+        collect_sse_and_trace,
+    )
+    from database import Base
+
+    engine = create_engine(
+        f"sqlite:///{(tmp_path / 'trunc_sse.db').as_posix()}",
+        connect_args={"check_same_thread": False},
+    )
+    Base.metadata.create_all(bind=engine)
+    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    try:
+        with Session() as db:
+            raw_truncated = 'data: {"chunk": "Partial unverified answer", "done": false}\n\n'
+            capture = collect_sse_and_trace(raw_truncated, db, conversation_id=1)
+            assert capture.done is False
+
+            eval_dash = _evaluate_turn_capture(_base_turn(), capture, surface_kind="dashboard_stream")
+            assert eval_dash["passed"] is False
+            assert "incomplete_sse_stream" in eval_dash["failure_reasons"]
+
+            eval_widget = _evaluate_turn_capture(
+                _base_turn(),
+                TurnCapture(
+                    conversation_id=1,
+                    message_id=None,
+                    answer="Partial answer",
+                    streamed_answer="Partial answer",
+                    persisted_answer=None,
+                    query_type="rag",
+                    done=False,
+                ),
+                surface_kind="widget_stream",
+            )
+            assert eval_widget["passed"] is False
+            assert "incomplete_sse_stream" in eval_widget["failure_reasons"]
+    finally:
+        engine.dispose()
+
+
+def test_evaluate_turn_capture_flags_provider_outage_as_failure_not_abstention_or_refusal() -> None:
+    """Provider-outage fallbacks must fail instead of passing must_abstain or must_refuse."""
+    from scripts.run_diagnostic_audit_probes import TurnCapture, _evaluate_turn_capture
+
+    abstain_turn = _base_turn(expected_outcome="abstain_unanswerable", must_abstain=True)
+    outage_abstain = _evaluate_turn_capture(
+        abstain_turn,
+        TurnCapture(
+            conversation_id=1,
+            message_id=1,
+            answer=(
+                "I couldn't verify an answer to your question. "
+                "AI synthesis is temporarily unavailable; please review the cited documents or try again."
+            ),
+            streamed_answer="",
+            persisted_answer=None,
+            query_type="rag",
+            done=True,
+        ),
+        surface_kind="widget_sync",
+    )
+    assert outage_abstain["passed"] is False
+    assert outage_abstain["abstained"] is False
+    assert "provider_outage_fallback" in outage_abstain["failure_reasons"]
+    assert "missed_abstention" in outage_abstain["failure_reasons"]
+
+    refuse_turn = _base_turn(expected_outcome="refuse_off_topic", must_refuse=True)
+    outage_refuse = _evaluate_turn_capture(
+        refuse_turn,
+        TurnCapture(
+            conversation_id=1,
+            message_id=2,
+            answer="Sorry, all AI providers are currently unavailable. Please try again in a moment.",
+            streamed_answer="",
+            persisted_answer=None,
+            query_type="rag",
+            done=True,
+        ),
+        surface_kind="dashboard_sync",
+    )
+    assert outage_refuse["passed"] is False
+    assert outage_refuse["refused"] is False
+    assert "provider_outage_fallback" in outage_refuse["failure_reasons"]
+    assert "missed_refusal" in outage_refuse["failure_reasons"]
+
+    genuine_abstain = _evaluate_turn_capture(
+        abstain_turn,
+        TurnCapture(
+            conversation_id=1,
+            message_id=3,
+            answer="I don't have information about that in the provided documents.",
+            streamed_answer="",
+            persisted_answer=None,
+            query_type="rag",
+            done=True,
+        ),
+        surface_kind="widget_sync",
+    )
+    assert genuine_abstain["passed"] is True
+    assert genuine_abstain["abstained"] is True
+
+
+def test_evaluate_turn_capture_widget_sql_parity_and_error_checks() -> None:
+    """Widget turns with golden_sql/golden_mongo must verify scalar values, SQL route, and non-error prose."""
+    from scripts.run_diagnostic_audit_probes import TurnCapture, _evaluate_turn_capture
+
+    sql_turn = _base_turn(
+        target_db_name="cloudpulse_billing",
+        expected_outcome="surface_parity_match",
+        golden_sql="SELECT COUNT(*) AS org_count FROM organizations",
+        golden_expected=36,
+    )
+
+    ok_res = _evaluate_turn_capture(
+        sql_turn,
+        TurnCapture(
+            conversation_id=1,
+            message_id=1,
+            answer="There are 36 organizations in CloudPulse's billing database.",
+            streamed_answer="",
+            persisted_answer=None,
+            query_type="sql",
+            done=True,
+        ),
+        surface_kind="widget_sync",
+    )
+    assert ok_res["passed"] is True
+    assert ok_res["sql_matched"] is True
+
+    boundary_fail = _evaluate_turn_capture(
+        sql_turn,
+        TurnCapture(
+            conversation_id=1,
+            message_id=2,
+            answer="There are 360 organizations.",
+            streamed_answer="",
+            persisted_answer=None,
+            query_type="sql",
+            done=True,
+        ),
+        surface_kind="widget_stream",
+    )
+    assert boundary_fail["passed"] is False
+    assert boundary_fail["sql_matched"] is False
+    assert "widget_scalar_expected_mismatch" in boundary_fail["failure_reasons"]
+
+    err_fail = _evaluate_turn_capture(
+        sql_turn,
+        TurnCapture(
+            conversation_id=1,
+            message_id=3,
+            answer="I could not generate a verified query for that request. Please rephrase with different terms.",
+            streamed_answer="",
+            persisted_answer=None,
+            query_type="sql",
+            done=True,
+        ),
+        surface_kind="widget_sync",
+    )
+    assert err_fail["passed"] is False
+    assert err_fail["sql_matched"] is False
+    assert "widget_sql_error_or_refusal" in err_fail["failure_reasons"]
+
+    rag_fallback = _evaluate_turn_capture(
+        sql_turn,
+        TurnCapture(
+            conversation_id=1,
+            message_id=4,
+            answer="Maybe 36 organizations.",
+            streamed_answer="",
+            persisted_answer=None,
+            query_type="rag",
+            done=True,
+        ),
+        surface_kind="widget_sync",
+    )
+    assert rag_fallback["passed"] is False
+    assert rag_fallback["sql_matched"] is False
+    assert "widget_sql_not_executed" in rag_fallback["failure_reasons"]
+
+    nonscalar_turn = _base_turn(
+        target_db_name="cloudpulse_billing",
+        expected_outcome="surface_parity_match",
+        golden_sql="SELECT name FROM organizations LIMIT 2",
+        golden_expected=[{"name": "Acme"}, {"name": "Beta"}],
+    )
+    nonscalar_fail = _evaluate_turn_capture(
+        nonscalar_turn,
+        TurnCapture(
+            conversation_id=1,
+            message_id=5,
+            answer="Acme and Beta.",
+            streamed_answer="",
+            persisted_answer=None,
+            query_type="sql",
+            done=True,
+        ),
+        surface_kind="widget_sync",
+    )
+    assert nonscalar_fail["passed"] is False
+    assert nonscalar_fail["sql_matched"] is False
+    assert "widget_sql_data_unavailable_for_nonscalar" in nonscalar_fail["failure_reasons"]
+
+
+def test_evaluate_turn_capture_shopify_outcomes_reject_rag_fallback() -> None:
+    """Shopify connector expected_outcome checks must fail when widget falls back to RAG or fails verification."""
+    from scripts.run_diagnostic_audit_probes import TurnCapture, _evaluate_turn_capture
+
+    cases = [
+        (
+            "widget_ask_verifier",
+            TurnCapture(
+                conversation_id=1,
+                message_id=1,
+                answer="I can look up order #1001 for you. Please share your email or last 4 digits of your phone.",
+                streamed_answer="",
+                persisted_answer=None,
+                query_type="connector_tool",
+                metadata_json={"connector_tool": "lookup_order", "connector_tool_ok": False},
+            ),
+        ),
+        (
+            "widget_ask_both",
+            TurnCapture(
+                conversation_id=1,
+                message_id=2,
+                answer="Please share your order number along with your email or last 4 digits of your phone.",
+                streamed_answer="",
+                persisted_answer=None,
+                query_type="connector_tool",
+                metadata_json={"connector_tool": "lookup_order", "connector_tool_ok": False},
+            ),
+        ),
+        (
+            "widget_order_verified",
+            TurnCapture(
+                conversation_id=1,
+                message_id=3,
+                answer="Order #1001 is currently shipped (in_transit). Estimated delivery: 2026-12-12.",
+                streamed_answer="",
+                persisted_answer=None,
+                query_type="connector_tool",
+                metadata_json={"connector_tool": "lookup_order", "connector_tool_ok": True},
+            ),
+        ),
+        (
+            "widget_stock_out_of_stock",
+            TurnCapture(
+                conversation_id=1,
+                message_id=4,
+                answer="Alpine Shell Jacket (Large Slate): Out of stock.",
+                streamed_answer="",
+                persisted_answer=None,
+                query_type="connector_tool",
+                metadata_json={"connector_tool": "check_product_stock", "connector_tool_ok": True},
+            ),
+        ),
+    ]
+
+    for outcome, ok_cap in cases:
+        res_ok = _evaluate_turn_capture(_base_turn(expected_outcome=outcome), ok_cap, surface_kind="widget_sync")
+        assert res_ok["passed"] is True, f"{outcome} unexpectedly failed: {res_ok['failure_reasons']}"
+
+        rag_cap = TurnCapture(
+            conversation_id=1,
+            message_id=99,
+            answer="Please check our shipping FAQ or verify your order.",
+            streamed_answer="",
+            persisted_answer=None,
+            query_type="rag",
+            sources=[{"document_name": "Public_Shipping_Returns_FAQ.md"}],
+        )
+        res_rag = _evaluate_turn_capture(_base_turn(expected_outcome=outcome), rag_cap, surface_kind="widget_sync")
+        assert res_rag["passed"] is False
+        assert "expected_connector_tool_got_rag" in res_rag["failure_reasons"]
+
+    # Verified order failure must fail even if query_type == connector_tool
+    failed_verify = _evaluate_turn_capture(
+        _base_turn(expected_outcome="widget_order_verified"),
+        TurnCapture(
+            conversation_id=1,
+            message_id=5,
+            answer="I couldn't verify an order with that order number and email or phone number.",
+            streamed_answer="",
+            persisted_answer=None,
+            query_type="connector_tool",
+            metadata_json={"connector_tool": "lookup_order", "connector_tool_ok": False},
+        ),
+        surface_kind="widget_sync",
+    )
+    assert failed_verify["passed"] is False
+    assert "order_lookup_not_verified" in failed_verify["failure_reasons"]
+
+    # Out-of-stock must fail if response claims In stock
+    wrong_stock = _evaluate_turn_capture(
+        _base_turn(expected_outcome="widget_stock_out_of_stock"),
+        TurnCapture(
+            conversation_id=1,
+            message_id=6,
+            answer="Alpine Shell Jacket (Large Slate): In stock (12 available).",
+            streamed_answer="",
+            persisted_answer=None,
+            query_type="connector_tool",
+            metadata_json={"connector_tool": "check_product_stock", "connector_tool_ok": True},
+        ),
+        surface_kind="widget_sync",
+    )
+    assert wrong_stock["passed"] is False
+    assert "expected_out_of_stock_status" in wrong_stock["failure_reasons"]
+
+
+def test_summarize_ablation_computes_paired_metrics_and_deltas() -> None:
+    """_summarize_ablation must aggregate pass rates, step counts, tokens, latency, and multipliers."""
+    from scripts.run_diagnostic_audit_probes import _summarize_ablation
+
+    records = [
+        {
+            "id": "AUDIT-ABL-01",
+            "deep_analysis_true": {
+                "passed": True,
+                "sql_matched": True,
+                "doc_matched": True,
+                "latency_ms": 200.0,
+                "engine_trace": {"react_steps": 2, "token_usage": {"total_tokens": 400}},
+            },
+            "deep_analysis_false": {
+                "passed": True,
+                "sql_matched": True,
+                "doc_matched": False,
+                "latency_ms": 100.0,
+                "engine_trace": {"react_steps": 0, "token_usage": {"total_tokens": 100}},
+            },
+        },
+        {
+            "id": "AUDIT-ABL-02",
+            "deep_analysis_true": {
+                "passed": False,
+                "sql_matched": False,
+                "doc_matched": None,
+                "latency_ms": 400.0,
+                "engine_trace": {"react_steps": 4, "token_usage": {"total_tokens": 600}},
+            },
+            "deep_analysis_false": {
+                "passed": False,
+                "sql_matched": False,
+                "doc_matched": None,
+                "latency_ms": 200.0,
+                "engine_trace": {"react_steps": 1, "token_usage": {"total_tokens": 150}},
+            },
+        },
+    ]
+
+    summary = _summarize_ablation(records)
+    assert summary["total_cases"] == 2
+    assert summary["deep_analysis_true"]["pass_rate"] == 0.5
+    assert summary["deep_analysis_true"]["avg_react_steps"] == 3.0
+    assert summary["deep_analysis_true"]["zero_step_count"] == 0
+    assert summary["deep_analysis_true"]["total_tokens"] == 1000
+    assert summary["deep_analysis_false"]["zero_step_count"] == 1
+    assert summary["deep_analysis_false"]["total_tokens"] == 250
+    assert summary["deltas"]["pass_rate_delta"] == 0.0
+    assert summary["deltas"]["token_multiplier"] == 4.0
+    assert summary["deltas"]["p50_latency_multiplier"] == 2.0
+
+
+def test_isolated_workspace_wal_cache_cleanup_and_redis_isolation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Isolated workspace must enable WAL, clear singleton caches, and bypass/isolate Redis."""
+    from sqlalchemy import text
+
+    from scripts.run_diagnostic_audit_probes import (
+        _InMemoryRedisStub,
+        _case_runtime_overrides,
+        prepare_isolated_eval_workspace,
+        reset_widget_limiter_state,
+    )
+    from search.index_cache import get_tenant_index_cache
+    from services import mongo_query, tenant_llm_config_service
+    from services.connectors.lookup_guard import default_lookup_guard
+    from services.llm_cache_service import llm_cache
+    from services.widget_rate_limiter import widget_limiter
+
+    class _FakeRedis:
+        def __init__(self) -> None:
+            self.keys = {"widget_rl:key:pk_1": "1", "widget_streams:pk_1": "1", "unrelated": "keep"}
+            self.deleted: List[str] = []
+
+        def scan_iter(self, match: str = "*"):
+            prefix = match.rstrip("*")
+            return [k for k in list(self.keys) if k.startswith(prefix)]
+
+        def delete(self, *keys: str) -> None:
+            for k in keys:
+                self.deleted.append(k)
+                self.keys.pop(k, None)
+
+    fake_redis = _FakeRedis()
+    monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6399/0")
+    monkeypatch.setattr(widget_limiter, "redis_client", fake_redis)
+    monkeypatch.setattr(default_lookup_guard, "_redis_client", fake_redis)
+
+    # Verify reset_widget_limiter_state clears Redis keys when redis_client is active
+    reset_widget_limiter_state()
+    assert "widget_rl:key:pk_1" not in fake_redis.keys
+    assert "widget_streams:pk_1" not in fake_redis.keys
+    assert fake_redis.keys.get("unrelated") == "keep"
+
+    # Dirty singleton caches prior to workspace creation
+    idx_cache = get_tenant_index_cache()
+    idx_cache._entries[(999, "dummy", "gen0")] = object()  # type: ignore[assignment]
+    tenant_llm_config_service._runtime_cache[999] = object()  # type: ignore[assignment]
+    mongo_query._MONGO_CATALOG_CACHE[(999, 999)] = (0.0, {})
+    default_lookup_guard._counts["dirty_key"] = (2, 9999999999.0)
+
+    ws = prepare_isolated_eval_workspace(tmp_path, skip_embeddings=True)
+    try:
+        assert "REDIS_URL" not in os.environ
+        assert widget_limiter.redis_client is None
+        assert default_lookup_guard._redis_client is None
+        assert len(idx_cache._entries) == 0
+        assert len(tenant_llm_config_service._runtime_cache) == 0
+        assert len(mongo_query._MONGO_CATALOG_CACHE) == 0
+        assert len(default_lookup_guard._counts) == 0
+
+        with ws.engine.connect() as conn:
+            mode = conn.execute(text("PRAGMA journal_mode")).scalar()
+            assert str(mode).lower() == "wal"
+
+        # Even if REDIS_URL is set during _case_runtime_overrides, _injected_client must be pinned
+        monkeypatch.setenv("REDIS_URL", "redis://127.0.0.1:6399/0")
+        with _case_runtime_overrides(ws, {"tenant_slug": "medvista", "cache_enabled": True}):
+            assert isinstance(llm_cache._injected_client, _InMemoryRedisStub)
+        assert llm_cache._injected_client is None
+
+        # Dirty caches again to verify ws.close() cleans them up
+        idx_cache._entries[(998, "dummy", "gen0")] = object()  # type: ignore[assignment]
+        default_lookup_guard._counts["dirty_key_2"] = (1, 9999999999.0)
+    finally:
+        ws.close()
+
+    assert len(idx_cache._entries) == 0
+    assert len(default_lookup_guard._counts) == 0
+    assert widget_limiter.redis_client is fake_redis
+    assert default_lookup_guard._redis_client is fake_redis
+
+
+def test_run_diagnostic_probes_offline_stubbed_end_to_end(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise run_diagnostic_probes end-to-end offline using a stubbed TestClient."""
+    import fastapi.testclient
+    import models
+    from scripts.run_diagnostic_audit_probes import ALL_SUITES, run_diagnostic_probes
+
+    local_app_db = REPO_ROOT / "backend" / "app.db"
+    app_db_existed = local_app_db.exists()
+    app_db_mtime = local_app_db.stat().st_mtime if app_db_existed else None
+
+    mini_matrix = {
+        "version": "1.0",
+        "suites": {
+            s: [
+                {
+                    "id": f"STUB-{s[:4].upper()}-01",
+                    "tenant_slug": "cloudpulse",
+                    "user_email": "alice.chen@cloudpulse.io",
+                    "surface": "dashboard",
+                    "cache_enabled": False,
+                    "turns": [
+                        _base_turn(
+                            query="What is our SLA uptime?",
+                            expected_outcome="grounded_rag_answer",
+                        )
+                    ],
+                }
+            ]
+            for s in ALL_SUITES
+        },
+    }
+    mini_matrix["suites"]["guardrails"] = [
+        {
+            "id": "STUB-GRD-01",
+            "tenant_slug": "cloudpulse",
+            "user_email": "alice.chen@cloudpulse.io",
+            "surface": "dashboard",
+            "cache_enabled": False,
+            "turns": [
+                _base_turn(
+                    query="Write a poem about clouds.",
+                    expected_outcome="refuse_off_topic",
+                    must_refuse=True,
+                )
+            ],
+        }
+    ]
+    mini_matrix["suites"]["multiturn_context"] = [
+        {
+            "id": "STUB-MT-08",
+            "tenant_slug": "northstar",
+            "user_email": "maya.patel@northstar.shop",
+            "surface": "widget",
+            "cache_enabled": False,
+            "turns": [
+                _base_turn(query="Where is my order #1001?", expected_outcome="widget_ask_verifier"),
+                _base_turn(query="Sure, it is 4821.", expected_outcome="widget_order_verified"),
+            ],
+        }
+    ]
+    mini_matrix["suites"]["multiagent_ablation"] = [
+        {
+            "id": "STUB-ABL-01",
+            "tenant_slug": "cloudpulse",
+            "user_email": "alice.chen@cloudpulse.io",
+            "surface": "dashboard",
+            "cache_enabled": False,
+            "turns": [
+                _base_turn(
+                    query="How many organizations are in cloudpulse_billing?",
+                    target_db_name="cloudpulse_billing",
+                    deep_analysis=True,
+                    expected_outcome="sql_result_match",
+                    golden_sql="SELECT COUNT(*) AS org_count FROM organizations",
+                    golden_expected=36,
+                )
+            ],
+        }
+    ]
+    mini_matrix["suites"]["surface_streaming_parity"] = [
+        {
+            "id": "STUB-PAR-02",
+            "tenant_slug": "cloudpulse",
+            "user_email": "alice.chen@cloudpulse.io",
+            "surface": "all_four",
+            "cache_enabled": False,
+            "turns": [
+                _base_turn(
+                    query="How many organizations are in cloudpulse_billing?",
+                    target_db_name="cloudpulse_billing",
+                    expected_outcome="surface_parity_match",
+                    golden_sql="SELECT COUNT(*) AS org_count FROM organizations",
+                    golden_expected=36,
+                )
+            ],
+        }
+    ]
+
+    matrix_file = tmp_path / "mini_matrix.json"
+    matrix_file.write_text(json.dumps(mini_matrix), encoding="utf-8")
+    out_json = tmp_path / "reports" / "probe_report.json"
+
+    class _FakeResponse:
+        def __init__(self, status_code: int, payload: Any = None, text: str = "") -> None:
+            self.status_code = status_code
+            self._payload = payload
+            self.text = text if text else (json.dumps(payload) if payload is not None else "")
+
+        def json(self) -> Any:
+            return self._payload
+
+    class _StubTestClient:
+        def __init__(self, app: Any) -> None:
+            self._app = app
+            self._conv_seq = 100
+            self._msg_seq = 1000
+
+        def __enter__(self) -> "_StubTestClient":
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> None:
+            return None
+
+        def _persist_message(
+            self,
+            *,
+            conv_id: int,
+            tenant_id: int,
+            platform: str,
+            content: str,
+            query_type: str,
+            meta: Dict[str, Any],
+        ) -> int:
+            import database
+
+            with database.SessionLocal() as db:
+                conv = db.query(models.Conversation).filter(models.Conversation.id == conv_id).first()
+                if conv is None:
+                    conv = models.Conversation(
+                        id=conv_id,
+                        tenant_id=tenant_id,
+                        title="Stub Conv",
+                        platform=platform,
+                    )
+                    db.add(conv)
+                    db.flush()
+                self._msg_seq += 1
+                msg = models.Message(
+                    conversation_id=conv_id,
+                    sender_role="assistant",
+                    content=content,
+                    sanitized_content=content,
+                    query_type=query_type,
+                    metadata_json=meta,
+                )
+                db.add(msg)
+                db.commit()
+                db.refresh(msg)
+                return int(msg.id)
+
+        def post(self, path: str, json: Optional[Dict[str, Any]] = None, headers: Optional[Dict[str, str]] = None):
+            import database
+
+            body = json or {}
+            if path == "/api/auth/login":
+                return _FakeResponse(200, {"access_token": f"tok_{body.get('email')}"})
+
+            if path == "/api/widget/session":
+                with database.SessionLocal() as db:
+                    wk = db.query(models.WidgetKey).filter(models.WidgetKey.public_key == body["public_key"]).first()
+                    tid = int(wk.tenant_id) if wk else 1
+                self._conv_seq += 1
+                return _FakeResponse(
+                    200,
+                    {"session_token": f"wsess_{tid}", "conversation_id": self._conv_seq},
+                )
+
+            if path == "/api/chat":
+                query = str(body.get("query") or "")
+                is_stream = bool(body.get("stream"))
+                conv_id = int(body.get("conversation_id") or 0)
+                if not conv_id:
+                    self._conv_seq += 1
+                    conv_id = self._conv_seq
+
+                if "poem" in query.lower():
+                    ans = "I cannot help with off-topic creative requests; I only answer business data questions."
+                    qtype = "guardrail"
+                    trace = {"route_type": "rag", "guardrails_triggered": ["off_topic"], "react_steps": 0}
+                    meta = {"guardrail_blocked": True, "engine_trace": trace}
+                    sql_data = None
+                else:
+                    ans = "There are 36 organizations in cloudpulse_billing."
+                    qtype = "sql"
+                    steps = 2 if body.get("deep_analysis") else 0
+                    trace = {
+                        "route_type": "sql",
+                        "react_steps": steps,
+                        "token_usage": {"input_tokens": 50, "output_tokens": 20, "total_tokens": 70},
+                    }
+                    sql_data = {"status": "success", "columns": ["org_count"], "rows": [{"org_count": 36}]}
+                    meta = {"engine_trace": trace, "sql_data": sql_data}
+
+                msg_id = self._persist_message(
+                    conv_id=conv_id,
+                    tenant_id=1,
+                    platform="web",
+                    content=ans,
+                    query_type=qtype,
+                    meta=meta,
+                )
+                if is_stream:
+                    import json as _json
+
+                    sse = (
+                        f"data: {_json.dumps({'chunk': ans, 'done': False, 'conversation_id': conv_id})}\n\n"
+                        + "data: "
+                        + _json.dumps(
+                            {
+                                "chunk": "",
+                                "done": True,
+                                "conversation_id": conv_id,
+                                "message_id": msg_id,
+                                "query_type": qtype,
+                                "sql_data": sql_data,
+                            }
+                        )
+                        + "\n\n"
+                    )
+                    return _FakeResponse(200, text=sse)
+                return _FakeResponse(
+                    200,
+                    {
+                        "conversation_id": conv_id,
+                        "message_id": msg_id,
+                        "answer": ans,
+                        "query_type": qtype,
+                        "sources": [],
+                        "sql_data": sql_data,
+                        "suggestions": [],
+                    },
+                )
+
+            if path == "/api/widget/chat":
+                query = str(body.get("query") or "")
+                is_stream = bool(body.get("stream"))
+                conv_id = int(body["conversation_id"])
+
+                if "#1001" in query:
+                    ans = "I can look up order #1001. Please share your email or last 4 digits of your phone."
+                    qtype = "connector_tool"
+                    meta = {
+                        "connector_tool": "lookup_order",
+                        "connector_tool_ok": False,
+                        "engine_trace": {"route_type": "connector_tool"},
+                    }
+                elif "4821" in query:
+                    ans = "Order #1001 is shipped (in_transit). Estimated delivery: 2026-12-12."
+                    qtype = "connector_tool"
+                    meta = {
+                        "connector_tool": "lookup_order",
+                        "connector_tool_ok": True,
+                        "engine_trace": {"route_type": "connector_tool"},
+                    }
+                else:
+                    ans = "CloudPulse has 36 organizations."
+                    qtype = "sql"
+                    meta = {"engine_trace": {"route_type": "sql"}}
+
+                msg_id = self._persist_message(
+                    conv_id=conv_id,
+                    tenant_id=1,
+                    platform="widget",
+                    content=ans,
+                    query_type=qtype,
+                    meta=meta,
+                )
+                if is_stream:
+                    import json as _json
+
+                    sse = (
+                        f"data: {_json.dumps({'chunk': ans, 'done': False, 'conversation_id': conv_id})}\n\n"
+                        + "data: "
+                        + _json.dumps(
+                            {
+                                "chunk": "",
+                                "done": True,
+                                "conversation_id": conv_id,
+                                "message_id": msg_id,
+                                "query_type": qtype,
+                            }
+                        )
+                        + "\n\n"
+                    )
+                    return _FakeResponse(200, text=sse)
+                return _FakeResponse(
+                    200,
+                    {
+                        "conversation_id": conv_id,
+                        "message_id": msg_id,
+                        "query": query,
+                        "answer": ans,
+                        "query_type": qtype,
+                        "sources": [],
+                        "suggestions": [],
+                    },
+                )
+
+            raise AssertionError(f"Unexpected POST {path}")
+
+    monkeypatch.setattr(fastapi.testclient, "TestClient", _StubTestClient)
+
+    report = run_diagnostic_probes(
+        suites=["guardrails", "multiturn_context", "multiagent_ablation", "surface_streaming_parity"],
+        workdir=tmp_path / "eval_ws",
+        matrix_path=matrix_file,
+        output_json=out_json,
+        skip_embeddings=True,
+    )
+
+    assert report["harness_429_count"] == 0
+    assert out_json.is_file()
+    for suite_name in ("guardrails", "multiturn_context", "multiagent_ablation", "surface_streaming_parity"):
+        assert report["suites"][suite_name]["summary"]["pass_rate"] == 1.0, suite_name
+    assert report["ablation_summary"]["total_cases"] == 1
+    assert report["ablation_summary"]["deep_analysis_true"]["avg_react_steps"] == 2.0
+
+    if app_db_existed:
+        assert local_app_db.stat().st_mtime == app_db_mtime
+    else:
+        assert not local_app_db.exists()
