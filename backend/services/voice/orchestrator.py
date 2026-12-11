@@ -80,6 +80,8 @@ class VoiceSessionOrchestrator:
         self._escalated: bool = False
         self._finished: bool = False
         self._output_active: bool = False
+        self._first_audio_logged: bool = False
+        self.web_sample_rate: int = int(getattr(provider, "preferred_sample_rate", 16000)) if channel == "web" else 16000
 
     async def start(self) -> models.VoiceCallSession:
         usage_ledger_service.check_voice_minutes_quota(self.db, self.tenant_id)
@@ -147,14 +149,19 @@ class VoiceSessionOrchestrator:
             return
         if self.channel == "twilio":
             pcm_8k = ulaw_to_pcm16(raw_audio)
-            pcm_16k = resample_pcm16(pcm_8k, 8000, 16000)
+            pcm_in = resample_pcm16(pcm_8k, 8000, 16000)
+            in_rate = 16000
         else:
-            pcm_16k = raw_audio
+            pcm_in = raw_audio
+            in_rate = self.web_sample_rate
 
-        if self._output_active and is_speech_rms(pcm_16k):
+        if self._output_active and is_speech_rms(pcm_in):
             await self.handle_barge_in()
 
-        await self.provider.send_audio(pcm_16k)
+        try:
+            await self.provider.send_audio(pcm_in, sample_rate=in_rate)
+        except TypeError:
+            await self.provider.send_audio(pcm_in)
 
     async def handle_barge_in(self) -> None:
         """Idempotent instant barge-in: drain outbound queue, cancel active output, clear channel."""
@@ -191,12 +198,23 @@ class VoiceSessionOrchestrator:
             if evt.type == "speech_started":
                 await self.handle_barge_in()
             elif evt.type == "audio_chunk" and evt.audio:
-                pcm_16k = (
-                    resample_pcm16(evt.audio, evt.sample_rate, 16000)
-                    if evt.sample_rate != 16000
+                target_rate = self.web_sample_rate if self.channel == "web" else 16000
+                pcm_out = (
+                    resample_pcm16(evt.audio, evt.sample_rate, target_rate)
+                    if evt.sample_rate != target_rate
                     else evt.audio
                 )
-                await self._audio_queue.put(pcm_16k)
+                if not self._first_audio_logged:
+                    self._first_audio_logged = True
+                    first_ms = int(round((time.monotonic() - self._started_mono) * 1000))
+                    logger.info(
+                        "voice_latency_first_audio tenant_id=%s engine=%s first_audio_ms=%s sample_rate=%s",
+                        self.tenant_id,
+                        self.provider.engine_name,
+                        first_ms,
+                        target_rate,
+                    )
+                await self._audio_queue.put(pcm_out)
             elif evt.type == "transcript_delta":
                 if self.channel == "web" and evt.text:
                     await self.send_outbound(
@@ -213,8 +231,23 @@ class VoiceSessionOrchestrator:
                             "grounding_status": evt.grounding_status or self._last_grounding_status,
                         }
                     )
+                    if evt.role == "user":
+                        await self.send_outbound({"type": "agent_state", "state": "thinking"})
             elif evt.type == "tool_call":
+                if self.channel == "web":
+                    await self.send_outbound({"type": "agent_state", "state": "searching", "tool": evt.tool_name})
+                t0 = time.monotonic()
                 result = await self._execute_tool(evt.tool_name, evt.tool_args)
+                tool_ms = int(round((time.monotonic() - t0) * 1000))
+                logger.info(
+                    "voice_latency_tool tenant_id=%s engine=%s tool=%s tool_ms=%s",
+                    self.tenant_id,
+                    self.provider.engine_name,
+                    evt.tool_name,
+                    tool_ms,
+                )
+                if self.channel == "web":
+                    await self.send_outbound({"type": "agent_state", "state": "thinking"})
                 await self.provider.send_tool_result(evt.call_id, result)
             elif evt.type == "turn_complete":
                 while not self._audio_queue.empty() and not self._finished:
@@ -308,7 +341,8 @@ class VoiceSessionOrchestrator:
                         "ok": False,
                         "message": "Too many failed order verification attempts. Please try again later.",
                     }
-                res = tools["lookup_order"](
+                res = await asyncio.to_thread(
+                    tools["lookup_order"],
                     order_number=order_num,
                     verifier=verifier,
                     verified_caller_phone=self.caller_phone if self.channel == "twilio" else None,
@@ -331,7 +365,7 @@ class VoiceSessionOrchestrator:
                         order_number=order_num,
                     )
                 return {"ok": res.ok, "message": res.message, "data": res.data}
-            res = tools["check_product_stock"](query=str(args.get("query") or ""))
+            res = await asyncio.to_thread(tools["check_product_stock"], query=str(args.get("query") or ""))
             return {"ok": res.ok, "message": res.message, "data": res.data}
 
         if tool_name == "escalate_to_human":
