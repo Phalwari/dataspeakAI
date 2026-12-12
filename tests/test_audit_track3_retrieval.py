@@ -177,3 +177,92 @@ def test_cross_encoder_failure_applies_abstention_floor_and_no_top40_starvation(
         assert subset_hits[0]["metadata"]["document_id"] == target_doc.id
     finally:
         db.close()
+
+
+def test_search_documents_single_modality_fallback_keeps_rank1(tmp_path, monkeypatch):
+    import schemas
+    import routers.documents as documents_router
+    from search import hybrid
+    from search.generation_manager import IndexGenerationManager
+    from search.index_cache import get_tenant_index_cache
+
+    monkeypatch.chdir(tmp_path)
+    get_tenant_index_cache().clear()
+    emb = DeterministicTestEmbeddings()
+    monkeypatch.setattr(documents_router, "_document_embeddings", lambda model_name=None: emb)
+    monkeypatch.setattr(
+        documents_router,
+        "resolve_tenant_vector_index_path",
+        lambda tenant_id, model_name: IndexGenerationManager(
+            tenant_id, model_name, base_dir="vector_store"
+        ).get_active_generation()[::2],
+    )
+
+    db = SessionLocal()
+    try:
+        tenant = models.Tenant(name="RAG03_SingleModality_Tenant")
+        db.add(tenant)
+        db.flush()
+        user = models.User(
+            email="rag03_single@example.com",
+            hashed_password="x",
+            role="admin",
+            tenant_id=tenant.id,
+            is_verified=True,
+        )
+        db.add(user)
+        doc = models.Document(
+            tenant_id=tenant.id,
+            name="SLA_Policy.pdf",
+            file_type="PDF",
+            size=100,
+            status="Completed",
+            version=1,
+            embedding_model="all-MiniLM-L6-v2",
+            is_deleted=False,
+        )
+        db.add(doc)
+        db.flush()
+        chunk = models.DocumentChunk(
+            document_id=doc.id,
+            content="Enterprise SLA guarantees 99.9% uptime.",
+            chunk_index=0,
+            page_number=1,
+            content_type="text",
+            hierarchy_level=1,
+        )
+        db.add(chunk)
+        db.commit()
+
+        mgr = IndexGenerationManager(tenant.id, "all-MiniLM-L6-v2", base_dir="vector_store")
+        meta = {
+            "chunk_id": chunk.id,
+            "document_id": doc.id,
+            "version": 1,
+            "raw_content": chunk.content,
+            "source": doc.name,
+        }
+        mgr.build_and_publish_generation(
+            emb,
+            [chunk.content],
+            [meta],
+            [{"id": chunk.id, "content": chunk.content, "metadata": meta}],
+        )
+
+        class BrokenCE:
+            def predict(self, pairs):
+                raise RuntimeError("CrossEncoder unavailable")
+
+        monkeypatch.setattr(hybrid, "get_cross_encoder", lambda: BrokenCE())
+        req = schemas.SearchQuery(
+            query="Enterprise SLA guarantees 99.9% uptime.",
+            top_k=5,
+            search_mode="semantic",
+            re_rank=True,
+            synthesize=False,
+        )
+        res = documents_router.search_documents(req, current_user=user, db=db)
+        assert len(res["results"]) == 1
+        assert res["results"][0]["metadata"]["document_id"] == doc.id
+    finally:
+        db.close()
