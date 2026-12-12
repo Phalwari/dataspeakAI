@@ -159,7 +159,7 @@ class LookupGuard:
                 },
             )
         )
-        db.commit()
+        db.flush()
         return locked
 
     def reset_on_success(

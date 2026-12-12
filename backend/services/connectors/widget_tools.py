@@ -24,7 +24,7 @@ ORDER_INTENT_RE = re.compile(
     re.IGNORECASE,
 )
 STOCK_INTENT_RE = re.compile(
-    r"\b(?:in\s+stock|out\s+of\s+stock|stock\s+(?:level|check|of|for)|check\s+stock|inventory\s+(?:of|for|level)|available\s+(?:to\s+buy|in\s+stock))\b",
+    r"\b(?:in\s+stock|out\s+of\s+stock|stock\s+(?:level|check|of|for)|check\s+stock|inventory\s+(?:of|for|level)|available\s+(?:to\s+buy|in\s+stock|for\s+purchase|now)|how\s+many\s+.+\s+left|any\s+.+\s+left)\b",
     re.IGNORECASE,
 )
 
@@ -63,11 +63,25 @@ def _extract_verifier(
     cleaned = ORDER_NUM_RE.sub(" ", text or "")
     if exclude_order_number:
         cleaned = re.sub(rf"#?\b{re.escape(exclude_order_number)}\b", " ", cleaned)
-    # On Turn 2, avoid treating a 4-digit year in a long unrelated question as a phone suffix
+    # On Turn 2, accept short replies, explicit phone cues, or polite replies with a 4-digit code;
+    # avoid treating a 4-digit year in an unrelated topic-switch question as a phone suffix.
     if pending_turn:
         word_count = len(re.findall(r"[A-Za-z0-9]+", cleaned))
         has_phone_cue = bool(re.search(r"\b(phone|last\s*4|digits|ending|number|verify)\b", cleaned, re.IGNORECASE))
-        if word_count > 4 and not has_phone_cue:
+        is_polite_reply = bool(
+            re.search(
+                r"\b(sure|yes|yeah|yep|ok|okay|here|it\s+is|it's|its|mine\s+is|thanks|thank\s+you|please)\b",
+                cleaned,
+                re.IGNORECASE,
+            )
+            and "?" not in cleaned
+            and not re.search(
+                r"\b(policy|return|refund|shipping|price|cost|hours|warranty|year)\b",
+                cleaned,
+                re.IGNORECASE,
+            )
+        )
+        if word_count > 4 and not has_phone_cue and not is_polite_reply:
             return None
     m_4 = PHONE_LAST4_RE.search(cleaned)
     if m_4:
@@ -127,9 +141,15 @@ def _active_shopify_installations(db: Session, tenant_id: int) -> List[models.Co
     )
 
 
-def _set_pending_lookup(db: Session, conv: models.Conversation, order_number: Optional[str]) -> None:
+def _set_pending_lookup(
+    db: Session,
+    conv: models.Conversation,
+    order_number: Optional[str],
+    *,
+    awaiting_both: bool = False,
+) -> None:
     state = dict(conv.context_state or {})
-    if order_number is None:
+    if order_number is None and not awaiting_both:
         if "pending_order_lookup" in state:
             state.pop("pending_order_lookup", None)
             conv.context_state = state
@@ -137,7 +157,8 @@ def _set_pending_lookup(db: Session, conv: models.Conversation, order_number: Op
             db.commit()
     else:
         state["pending_order_lookup"] = {
-            "order_number": order_number,
+            "order_number": order_number or "",
+            "awaiting": "order_and_verifier" if awaiting_both else "verifier",
             "created_at": time.time(),
         }
         conv.context_state = state
@@ -281,6 +302,7 @@ def maybe_handle_widget_connector_tool(
                 ok=False,
             )
 
+        _set_pending_lookup(db, conv, None, awaiting_both=True)
         return WidgetToolOutcome(
             handled=True,
             answer=ASK_BOTH_MESSAGE,
@@ -310,6 +332,15 @@ def maybe_handle_widget_connector_tool(
                 tool_name="check_product_stock",
                 ok=True,
             )
-        return None
+        query_label = stock_q or user_query.strip()
+        return WidgetToolOutcome(
+            handled=True,
+            answer=(
+                f"I couldn't find any matching product or SKU in our catalog for \"{query_label}\". "
+                "Please double-check the product name or SKU and try again."
+            ),
+            tool_name="check_product_stock",
+            ok=False,
+        )
 
     return None

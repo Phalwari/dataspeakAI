@@ -851,7 +851,7 @@ def process_widget_chat(
                         sql_data=None,
                         query_type="connector_tool",
                         on_complete=on_widget_tool_complete,
-                        on_abort=lambda: _safe_settle(outcome="cancelled", billable_units=0),
+                        on_abort=lambda reason="cancelled": _safe_settle(outcome=reason or "cancelled", billable_units=0),
                         static_fallback=tool_outcome.answer,
                     ),
                     media_type="text/event-stream",
@@ -907,9 +907,19 @@ def process_widget_chat(
         effective_allowed_tables = widget_key.allowed_tables or None
         sql_executed = False
 
-        # Detect if query explicitly requests database operations
-        db_keywords = ["sql", "database", "table", "records", "query", "select", "rows"]
-        is_asking_db = any(kw in user_query.lower() for kw in db_keywords)
+        # Detect if query explicitly requests database operations (word-boundary, not substring)
+        _db_keyword_re = re.compile(
+            r"\b(?:sql|database|db\s+table|database\s+table|data\s+table|records|query|select\s+.+\s+from|rows)\b",
+            re.IGNORECASE,
+        )
+        is_asking_db = bool(_db_keyword_re.search(user_query))
+        cached_grounding: Optional[Dict[str, Any]] = None
+        prior_database_id: Optional[int] = None
+        if isinstance(conv.context_state, dict) and conv.context_state.get("database_id") is not None:
+            try:
+                prior_database_id = int(conv.context_state["database_id"])
+            except (TypeError, ValueError):
+                prior_database_id = None
 
         if is_asking_db and not allow_sql:
             route_type = "rag"
@@ -929,11 +939,48 @@ def process_widget_chat(
                         tenant_id,
                         db,
                         source_preference="auto",
+                        prior_database_id=prior_database_id,
                         allowed_database_ids=allowed_db_ids,
                         allow_llm_fallback=True,
                     )
 
-                should_query_db = is_asking_db or route_decision.route_type in ("sql", "hybrid")
+                if route_decision.route_type == "conversational" and not is_asking_db:
+                    route_type = "conversational"
+                elif route_decision.route_type == "hybrid":
+                    try:
+                        from services.hybrid_agent_service import HybridAgentOrchestrator
+                        hybrid_orch = HybridAgentOrchestrator()
+                        agent_res = hybrid_orch.run(
+                            query=user_query,
+                            tenant_id=tenant_id,
+                            db=db,
+                            current_user=None,
+                            history_text=history_text,
+                            preferred_database_id=route_decision.database_id,
+                            allowed_tables=effective_allowed_tables,
+                        )
+                        route_type = "hybrid"
+                        if getattr(agent_res, "citations", None):
+                            citations = agent_res.citations
+                        if getattr(agent_res, "fallback_answer", None):
+                            assistant_answer = agent_res.fallback_answer
+                        elif getattr(agent_res, "synthesis_prompt", None):
+                            hybrid_ans = call_gemini_api(
+                                agent_res.synthesis_prompt,
+                                gemini_api_key or "",
+                                tenant_id=tenant_id,
+                                provider=effective_provider,
+                                model=effective_model,
+                            )
+                            if hybrid_ans:
+                                assistant_answer = hybrid_ans
+                    except Exception as hyb_err:
+                        print(f"Widget hybrid orchestrator error: {hyb_err}")
+
+                should_query_db = (
+                    route_type not in ("conversational", "hybrid")
+                    and (is_asking_db or route_decision.route_type == "sql")
+                )
                 if should_query_db:
                     db_conn = None
                     if route_decision.database_id and route_decision.database_id in allowed_db_ids:
@@ -1120,14 +1167,15 @@ def process_widget_chat(
                                     route_type = "sql"
                                     assistant_answer = "An error occurred while executing the query. Please try again or rephrase your request."
 
-        # Check Redis FAQ cache for stateless/standalone public RAG queries before retrieval/LLM
+        # Check Redis FAQ cache for Turn-1 stateless/standalone public RAG queries before retrieval/LLM
         from search.hybrid import needs_query_rewrite
         is_standalone_faq = (
             not allow_sql
+            and len(past_messages) == 0
             and len(user_query) <= 500
             and not needs_query_rewrite(user_query)
         )
-        if not sql_executed and not assistant_answer and is_standalone_faq:
+        if not sql_executed and not assistant_answer and route_type != "conversational" and is_standalone_faq:
             try:
                 from services.llm_cache_service import llm_cache
                 from services.llm_metrics import llm_metrics
@@ -1137,13 +1185,21 @@ def process_widget_chat(
                     llm_metrics.record_cache_hit("widget_faq")
                     route_type = "rag"
                     assistant_answer = str(cached_faq["answer"])
+                    cached_sources = cached_faq.get("sources") or []
+                    if cached_sources:
+                        citations = [
+                            schemas.SourceCitation(**s) if isinstance(s, dict) else s
+                            for s in cached_sources
+                        ]
+                    if isinstance(cached_faq.get("grounding"), dict):
+                        cached_grounding = cached_faq["grounding"]
                 else:
                     llm_metrics.record_cache_miss("widget_faq")
             except Exception:
                 pass
 
-        # Fallback to RAG if SQL was not executed and no answer set
-        if not sql_executed and not assistant_answer:
+        # Fallback to RAG if SQL/hybrid/conversational was not executed and no answer set
+        if not sql_executed and not assistant_answer and route_type not in ("conversational", "hybrid"):
             route_type = "rag"
             # Fetch document publication assignments for this widget key (NR-1.1-B-T05 / NR-1.1-B-T06)
             published_doc_rows = db.query(models.WidgetKeyDocument.document_id).filter(
@@ -1206,6 +1262,13 @@ def process_widget_chat(
                 f"Visitor Question: {user_query}\n\n"
                 f"Context:\n{context_text}"
             )
+        elif route_type == "conversational" and not assistant_answer:
+            prompt = (
+                "You are DataSpeakAI, a friendly and concise assistant embedded on a website.\n"
+                f"{safe_widget_history}\n"
+                f"Visitor Message: {user_query}\n\n"
+                "Respond warmly and concisely. Offer to help answer questions about this organization's products, documentation, or data."
+            )
         elif not assistant_answer:
             prompt = (
                 "You are DataSpeakAI, a helpful, secure, and professional conversational AI assistant embedded on a website.\n"
@@ -1261,9 +1324,10 @@ def process_widget_chat(
             def on_stream_complete(full_answer: str) -> Dict[str, Any]:
                 exec_duration_ms = round((time.time() - start_time) * 1000, 2)
                 verified_citations = citations
-                grounding_data = None
+                grounding_data = cached_grounding
                 persisted_answer = full_answer
                 guardrail_blocked = False
+                stream_grounding_failed = False
                 if (route_type == "rag" and rag_hits) or (route_type == "sql" and structured_evidence):
                     try:
                         from services.citation_service import citation_service
@@ -1289,6 +1353,7 @@ def process_widget_chat(
                             guardrail_blocked = True
                             trace_builder.add_guardrail(policy_res.get("reason") or "output_contradiction_blocked")
                     except Exception as g_err:
+                        stream_grounding_failed = True
                         print(f"Widget stream grounding error: {g_err}")
                         from services.guardrail_service import enforce_output_policy
                         policy_res = enforce_output_policy(
@@ -1373,6 +1438,8 @@ def process_widget_chat(
                     route_type == "rag"
                     and is_standalone_faq
                     and not guardrail_blocked
+                    and not stream_grounding_failed
+                    and (grounding_data or {}).get("status") != "unverified"
                     and citations
                     and persisted_answer
                     and "temporarily unavailable" not in persisted_answer.lower()
@@ -1383,7 +1450,14 @@ def process_widget_chat(
                             tenant_id,
                             widget_key.id,
                             user_query,
-                            {"answer": persisted_answer},
+                            {
+                                "answer": persisted_answer,
+                                "sources": [
+                                    c.model_dump() if hasattr(c, "model_dump") else c
+                                    for c in verified_citations
+                                ],
+                                "grounding": grounding_data,
+                            },
                         )
                     except Exception:
                         pass
@@ -1449,7 +1523,7 @@ def process_widget_chat(
                 assistant_answer = "I'm sorry, I couldn't find relevant information in our knowledge base. Please feel free to ask another question or contact support."
 
         verified_citations = citations
-        grounding_data = None
+        grounding_data = cached_grounding
         sync_guardrail_blocked = False
         sync_grounding_failed = False
         if assistant_answer and ((route_type == "rag" and rag_hits) or (route_type == "sql" and structured_evidence)):
@@ -1522,7 +1596,14 @@ def process_widget_chat(
                     tenant_id,
                     widget_key.id,
                     user_query,
-                    {"answer": assistant_answer},
+                    {
+                        "answer": assistant_answer,
+                        "sources": [
+                            c.model_dump() if hasattr(c, "model_dump") else c
+                            for c in verified_citations
+                        ],
+                        "grounding": grounding_data,
+                    },
                 )
             except Exception:
                 pass
@@ -1592,7 +1673,7 @@ def process_widget_chat(
             provider=(
                 effective_provider
                 if budget_eval.get("decision") == "downgrade"
-                else ("gemini" if prompt else "deterministic")
+                else ("llm_gateway" if prompt else "deterministic")
             ),
             model_name=effective_model,
             input_tokens=in_toks,

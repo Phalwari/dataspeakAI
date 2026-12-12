@@ -95,12 +95,18 @@ async def stream_chat_response(
         )
 
         if is_sql_error:
-            user_safe_err = "Unable to execute query on the database. An internal database error occurred."
+            user_safe_err = (
+                static_fallback.strip()
+                if isinstance(static_fallback, str) and static_fallback.strip()
+                else "Unable to execute query on the database. An internal database error occurred."
+            )
             returned_msg_id = message_id
             err_extra_fields: Dict[str, Any] = {}
+            if static_fallback and isinstance(static_fallback, str) and static_fallback.strip():
+                yield f"data: {json.dumps({'chunk': user_safe_err, 'done': False})}\n\n"
             if on_complete:
                 try:
-                    err_text = f"*(Error: {user_safe_err})*"
+                    err_text = user_safe_err if (static_fallback and isinstance(static_fallback, str) and static_fallback.strip()) else f"*(Error: {user_safe_err})*"
                     if inspect.iscoroutinefunction(on_complete):
                         res = await on_complete(err_text)
                     else:
@@ -204,6 +210,8 @@ async def stream_chat_response(
                 final_payload["suggestions"] = static_suggestions
             final_payload.update(static_extra_fields)
             completed_normally = True
+            if static_extra_fields.get("guardrail_blocked") and static_extra_fields.get("replaced_answer"):
+                yield f"data: {json.dumps({'event': 'replace', 'replaced_answer': static_extra_fields['replaced_answer'], 'guardrail_blocked': True, 'conversation_id': conversation_id, 'done': False})}\n\n"
             yield f"data: {json.dumps(final_payload)}\n\n"
             return
 
@@ -303,6 +311,9 @@ async def stream_chat_response(
         if callback_suggestions is not None:
             final_payload["suggestions"] = callback_suggestions
         final_payload.update(callback_extra_fields)
+
+        if callback_extra_fields.get("guardrail_blocked") and callback_extra_fields.get("replaced_answer"):
+            yield f"data: {json.dumps({'event': 'replace', 'replaced_answer': callback_extra_fields['replaced_answer'], 'guardrail_blocked': True, 'conversation_id': conversation_id, 'done': False})}\n\n"
 
         yield f"data: {json.dumps(final_payload)}\n\n"
 
