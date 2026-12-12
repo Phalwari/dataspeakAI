@@ -215,28 +215,25 @@ def _canonical_calendar_variants(token: str) -> Set[str]:
     return variants
 
 
-def _percent_decimal_match(claim_tok: str, ev_str: str) -> bool:
-    """True when a claimed percent/decimal equals the evidence value (e.g. 42.86% <-> 0.4286)."""
+def _percent_decimal_match(
+    claim_tok: str,
+    ev_str: str,
+    claim_nums: Optional[Set[str]] = None,
+) -> bool:
+    """True when a claimed percentage equals a decimal evidence value (e.g. 42.86% <-> 0.4286)."""
     ev = _parse_number(ev_str)
     if ev is None:
         return False
     ev_val, _ = ev
     if claim_tok.endswith("%"):
-        c_num = _parse_number(claim_tok)
-        if c_num is None:
+        if _parse_number(claim_tok) is None:
             return False
-        c_val, c_dec = c_num
-        # Compare 42.86 against ev*100 (0.4286*100 = 42.86)
+        if not (0.0 <= ev_val <= 1.0):
+            return False
         return _numbers_match(claim_tok.rstrip("%"), ev_val * 100.0)
-    c_num = _parse_number(claim_tok)
-    if c_num is None:
-        return False
-    c_val, _ = c_num
-    # If claim is plain number matching percent-scaled decimal (e.g., "42.86" from "42.86%")
-    if 0.0 <= ev_val <= 1.0 and abs(c_val - ev_val * 100.0) <= 1e-6:
-        return True
-    if _numbers_match(claim_tok, ev_val * 100.0) and 0.0 < abs(ev_val) <= 1.0:
-        return True
+    # Only allow the paired bare number (e.g. "42.86") when "42.86%" is also in claim_nums.
+    if claim_nums and f"{claim_tok}%" in claim_nums and 0.0 < ev_val < 1.0:
+        return _numbers_match(claim_tok, ev_val * 100.0)
     return False
 
 
@@ -342,7 +339,7 @@ def verify_numerical_and_negation(claim: str, chunk_content: str) -> Tuple[bool,
             if evidence_numbers is None:
                 evidence_numbers = _EVIDENCE_NUMBER_RE.findall(chunk_content)
             num_has_match = any(
-                _numbers_match(num_clean, ev) or _percent_decimal_match(num_clean, ev)
+                _numbers_match(num_clean, ev) or _percent_decimal_match(num_clean, ev, claim_nums)
                 for ev in evidence_numbers
             )
             if not num_has_match and "%" in chunk_content:
@@ -629,9 +626,7 @@ class CitationService:
         if overlap <= 0:
             return 0.35
         ratio = overlap / max(1, claim_word_count)
-        if strict and (ratio < 0.5 or (claim_word_count >= 4 and overlap < 2)):
-            return round(0.35 + 0.5 * ratio, 3)
-        if claim_word_count >= 4 and overlap < 2:
+        if (strict and ratio < 0.5) or (claim_word_count >= 4 and overlap < 2):
             return round(0.35 + 0.5 * ratio, 3)
         return min(0.95, 0.70 + 0.25 * ratio)
 

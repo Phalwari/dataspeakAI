@@ -31,6 +31,13 @@ def test_single_digit_and_word_boundary_numeric_verification():
     assert ok2 is False
     assert reason2 is not None
 
+    ok3, reason3 = verify_numerical_and_negation(
+        "Cost is $100.",
+        "Includes 1 seat.",
+    )
+    assert ok3 is False
+    assert reason3 is not None
+
 
 def test_no_false_contradiction_on_calendar_percent_or_benign_negation():
     ok1, reason1 = verify_numerical_and_negation(
