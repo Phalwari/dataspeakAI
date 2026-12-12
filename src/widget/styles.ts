@@ -189,6 +189,227 @@ export interface WidgetStyleOptions {
   preview?: boolean;
 }
 
+/**
+ * The voice call screen. It sits over the chat panel and takes every color, font and radius
+ * from the widget's look, so a call looks like the rest of the brand's widget. Its header
+ * also carries the .dataspeak-header class, so the header style (gradient, solid, minimal)
+ * applies to it as well.
+ */
+function voiceCallCss(): string {
+  const brand = (v: string) =>
+    `background-color: var(${v}); background-image: linear-gradient(140deg, color-mix(in srgb, var(${v}) 82%, #ffffff) 0%, var(${v}) 50%, color-mix(in srgb, var(${v}) 78%, #000000) 100%);`;
+  return `
+.dataspeak-voice-modal {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  background: var(--ds-bg);
+  color: var(--ds-bot-text);
+  border-radius: inherit;
+  overflow: hidden;
+  --ds-state: var(--ds-bot-text);
+}
+.dataspeak-voice-modal[data-state="listening"] { --ds-state: #10b981; }
+.dataspeak-voice-modal[data-state="speaking"],
+.dataspeak-voice-modal[data-state="thinking"] { --ds-state: var(--ds-primary); }
+.dataspeak-voice-modal[data-state="muted"] { --ds-state: #f59e0b; }
+.dataspeak-voice-modal[data-state="error"] { --ds-state: #ef4444; }
+
+.dataspeak-voice-head { gap: 12px; }
+.dataspeak-voice-title { font-weight: var(--ds-heading-weight); font-size: calc(var(--ds-font-size) + 1px); }
+.dataspeak-voice-timer { font-variant-numeric: tabular-nums; font-size: calc(var(--ds-font-size) - 1px); opacity: 0.85; }
+
+.dataspeak-voice-error {
+  margin: 12px 16px 0;
+  padding: 8px 12px;
+  border-radius: min(12px, var(--ds-radius-bubble));
+  font-size: calc(var(--ds-font-size) - 1px);
+  background: color-mix(in srgb, #ef4444 12%, var(--ds-bg));
+  color: color-mix(in srgb, #ef4444 75%, var(--ds-bot-text));
+  border: 1px solid color-mix(in srgb, #ef4444 35%, transparent);
+}
+
+.dataspeak-voice-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 16px 0;
+}
+.dataspeak-voice-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0 16px;
+  flex-shrink: 0;
+}
+.dataspeak-voice-orb-wrap { position: relative; width: 88px; height: 88px; }
+.dataspeak-voice-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--ds-state) 18%, transparent);
+  transition: transform 90ms linear, background-color 0.2s;
+}
+.dataspeak-voice-orb {
+  position: absolute;
+  inset: 12px;
+  border-radius: 50%;
+  ${brand('--ds-primary')}
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 10px 24px color-mix(in srgb, var(--ds-primary) 35%, transparent);
+}
+.dataspeak-voice-orb svg { width: 26px; height: 26px; }
+.dataspeak-voice-modal[data-state="speaking"] .dataspeak-voice-ring { animation: ds-voice-pulse 1.3s ease-in-out infinite; }
+.dataspeak-voice-modal[data-state="thinking"] .dataspeak-voice-ring { animation: ds-voice-breathe 1.6s ease-in-out infinite; }
+@keyframes ds-voice-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.28); } }
+@keyframes ds-voice-breathe { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+
+.dataspeak-voice-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: calc(var(--ds-font-size) - 2px);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--ds-state) 14%, transparent);
+  color: color-mix(in srgb, var(--ds-state) 72%, var(--ds-bot-text));
+}
+.dataspeak-voice-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ds-state);
+}
+
+.dataspeak-voice-captions {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 10px;
+}
+.dataspeak-voice-line {
+  max-width: 85%;
+  padding: var(--ds-bubble-pad);
+  border-radius: var(--ds-radius-bubble);
+  font-size: calc(var(--ds-font-size) - 1px);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.dataspeak-voice-line.agent { align-self: flex-start; background: var(--ds-bot-bubble); color: var(--ds-bot-text); }
+.dataspeak-voice-line.user { align-self: flex-end; background: var(--ds-user-bubble); color: var(--ds-user-text); }
+.dataspeak-voice-line.streaming { opacity: 0.8; }
+.dataspeak-voice-sender { display: block; font-size: calc(var(--ds-font-size) - 3px); font-weight: 600; opacity: 0.7; margin-bottom: 2px; }
+.dataspeak-voice-hint {
+  align-self: center;
+  font-size: calc(var(--ds-font-size) - 1px);
+  color: color-mix(in srgb, var(--ds-bot-text) 60%, var(--ds-bg));
+  padding: 8px 0;
+}
+.dataspeak-voice-note {
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: min(12px, var(--ds-radius-bubble));
+  font-size: calc(var(--ds-font-size) - 1px);
+  background: color-mix(in srgb, #10b981 12%, var(--ds-bg));
+  border: 1px solid color-mix(in srgb, #10b981 35%, transparent);
+}
+.dataspeak-voice-reply { display: flex; gap: 8px; padding: 8px 0 4px; }
+.dataspeak-voice-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: var(--ds-font-size);
+  padding: 9px 12px;
+  border-radius: min(14px, var(--ds-radius-bubble));
+  border: 1px solid var(--ds-border);
+  background: var(--ds-input-bg);
+  color: var(--ds-bot-text);
+}
+.dataspeak-voice-input:focus { outline: 2px solid color-mix(in srgb, var(--ds-primary) 45%, transparent); outline-offset: 1px; }
+
+.dataspeak-voice-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 14px 16px calc(18px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--ds-border);
+  flex-shrink: 0;
+}
+.dataspeak-voice-round {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1px solid var(--ds-border);
+  background: color-mix(in srgb, var(--ds-bot-text) 6%, var(--ds-bg));
+  color: var(--ds-bot-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s, transform 0.15s;
+}
+.dataspeak-voice-round:hover { background: color-mix(in srgb, var(--ds-bot-text) 12%, var(--ds-bg)); }
+.dataspeak-voice-round.active {
+  background: color-mix(in srgb, #f59e0b 18%, var(--ds-bg));
+  color: color-mix(in srgb, #f59e0b 70%, var(--ds-bot-text));
+  border-color: color-mix(in srgb, #f59e0b 45%, transparent);
+}
+.dataspeak-voice-round.hangup {
+  width: 60px;
+  height: 60px;
+  border: none;
+  background: #ef4444;
+  color: #ffffff;
+  box-shadow: 0 8px 20px rgba(239, 68, 68, 0.35);
+}
+.dataspeak-voice-round.hangup:hover { background: #dc2626; transform: translateY(-1px); }
+.dataspeak-voice-round.hangup svg { width: 24px; height: 24px; }
+.dataspeak-voice-btn {
+  font: inherit;
+  font-size: calc(var(--ds-font-size) - 1px);
+  font-weight: 600;
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 1px solid var(--ds-border);
+  background: transparent;
+  color: var(--ds-bot-text);
+  cursor: pointer;
+}
+.dataspeak-voice-btn:hover { background: color-mix(in srgb, var(--ds-bot-text) 8%, transparent); }
+.dataspeak-voice-btn.primary { ${brand('--ds-primary')} color: #ffffff; border-color: transparent; }
+.dataspeak-voice-btn.primary:hover { filter: brightness(1.06); }
+.dataspeak-voice-round:focus-visible,
+.dataspeak-voice-btn:focus-visible { outline: 3px solid color-mix(in srgb, var(--ds-primary) 45%, transparent); outline-offset: 2px; }
+
+.dataspeak-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dataspeak-voice-ring { transition: none; animation: none !important; transform: none !important; }
+  .dataspeak-voice-round.hangup:hover { transform: none; }
+}`;
+}
+
 export function getWidgetStyles(
   appearance: WidgetAppearance = defaultAppearance(),
   options: WidgetStyleOptions = {},
@@ -856,5 +1077,5 @@ ${mobileCss(appearance, Boolean(options.preview), posCss)}
   outline: 2px solid var(--ds-primary);
   outline-offset: 2px;
 }
-` + headerCss(appearance) + launcherCss(appearance) + glassCss(appearance);
+` + voiceCallCss() + headerCss(appearance) + launcherCss(appearance) + glassCss(appearance);
 }

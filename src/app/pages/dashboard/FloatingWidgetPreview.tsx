@@ -11,7 +11,8 @@ import type { WidgetAppearance } from "../../../widget/appearance";
  * which side of the launcher the panel opens on (wherever there is room) and tells the
  * frame where to draw the launcher and panel. The srcdoc bridge reports open/closed and
  * drag movement with postMessage. The launcher and the panel header can be dragged
- * anywhere on the page; a click elsewhere, a page scroll or Esc closes the chat.
+ * anywhere on the page. Like the real widget, the open chat closes only from its own close
+ * buttons or Esc; clicking or scrolling elsewhere on the dashboard leaves it open.
  *
  * Unsaved appearance edits are pushed into the frame (`action: "appearance"`), which the
  * widget applies only in preview mode, so the preview follows the editor without a reload.
@@ -135,8 +136,6 @@ export const PREVIEW_BRIDGE_SCRIPT = `
       try { handle.setPointerCapture(e.pointerId); } catch (err) {}
       return;
     }
-    // A click on the transparent part of the frame counts as a click on the page.
-    if (!(e.target && e.target.shadowRoot)) close();
   });
   // Positions are absolute screen coordinates: once the pointer leaves this small frame
   // the dashboard tracks it with its own overlay, and both sides agree on the result.
@@ -149,6 +148,7 @@ export const PREVIEW_BRIDGE_SCRIPT = `
       drag.moved = true;
       send({ dragStart: { screenX: drag.x, screenY: drag.y } });
       document.documentElement.style.cursor = "grabbing";
+      try { window.getSelection().removeAllRanges(); } catch (err) {}
     }
     send({ drag: { screenX: e.screenX, screenY: e.screenY } });
   });
@@ -158,6 +158,8 @@ export const PREVIEW_BRIDGE_SCRIPT = `
     document.documentElement.style.cursor = "";
     drag = null;
   }
+  // Dragging the card never selects the chat text under the pointer.
+  document.addEventListener("selectstart", function (e) { if (drag) e.preventDefault(); });
   document.addEventListener("pointerup", endDrag);
   document.addEventListener("pointercancel", endDrag);
   // A drag must not also toggle the launcher.
@@ -170,6 +172,8 @@ export const PREVIEW_BRIDGE_SCRIPT = `
 const PAD = 40; // room around the launcher and panel so their shadows are not clipped
 const GAP = 12;
 const EDGE = 8; // keep at least this much of the page visible around the widget
+const PANEL_SHARE = 0.7; // the open card is at most this share of the window height
+const MIN_PANEL_H = 280; // ...but never shorter than this (tiny windows clamp the frame instead)
 const PANEL_CLOSE_MS = 280;
 const POS_KEY = "dataspeak_widget_preview_pos";
 
@@ -184,6 +188,8 @@ type Layout = {
   panel: { left: number; top: number; width: number; height: number; origin: string } | null;
   /** The proactive greeting beside the closed launcher. */
   teaser: { left: number; top: number } | null;
+  /** The side the panel or teaser is on (it can differ from the placement asked for). */
+  above: boolean;
 };
 type Box = { width: number; height: number };
 
@@ -219,6 +225,16 @@ function placementFor(pos: Point, d: Dims): Placement {
   return { above: pos.y + d.lh / 2 > h / 2, alignRight: pos.x + d.lw / 2 > w / 2 };
 }
 
+/**
+ * The open card's fixed height: the saved height, capped at PANEL_SHARE of the window so a
+ * premium-sized card always leaves room to move it. It depends only on the window, never on
+ * where the card is, so the card keeps its size while it is dragged.
+ */
+function cardHeight(d: Dims): number {
+  const { h } = viewport();
+  return Math.max(Math.min(d.ph, Math.round(h * PANEL_SHARE)), Math.min(MIN_PANEL_H, d.ph));
+}
+
 function layoutFor(
   pos: Point,
   open: boolean,
@@ -230,7 +246,13 @@ function layoutFor(
   const { w, h } = viewport();
   if (open && phone) {
     // The widget goes full screen on phones; give it the whole viewport.
-    return { frame: { left: 0, top: 0, width: w, height: h }, launcher: { left: pos.x, top: pos.y }, panel: null, teaser: null };
+    return {
+      frame: { left: 0, top: 0, width: w, height: h },
+      launcher: { left: pos.x, top: pos.y },
+      panel: null,
+      teaser: null,
+      above: placement.above,
+    };
   }
   if (!open && !teaser) {
     return {
@@ -238,44 +260,53 @@ function layoutFor(
       launcher: { left: PAD, top: PAD },
       panel: null,
       teaser: null,
+      above: placement.above,
     };
   }
-  // The open panel, or the teaser bubble, sits on the roomier side of the launcher.
+  // The open panel, or the teaser bubble, sits on one side of the launcher.
+  let above = placement.above;
+  let boxH: number;
+  if (open) {
+    // A fixed-size card on whichever side of the launcher it fits (the placement asked for
+    // first). Dragging moves the card itself; see moveDrag.
+    boxH = cardHeight(d);
+    const fits = (panelAbove: boolean) =>
+      panelAbove ? pos.y - GAP - EDGE >= boxH : h - (pos.y + d.lh) - GAP - EDGE >= boxH;
+    if (!fits(above) && fits(!above)) above = !above;
+  } else {
+    boxH = (teaser as Box).height;
+  }
   const boxW = open ? d.pw : (teaser as Box).width;
-  const panelH = open ? Math.max(280, Math.min(d.ph, h - d.lh - GAP - EDGE * 2)) : (teaser as Box).height;
   const frameW = Math.max(boxW, d.lw) + PAD * 2;
-  const frameH = panelH + GAP + d.lh + PAD * 2;
+  const frameH = boxH + GAP + d.lh + PAD * 2;
   const left = clamp(
     placement.alignRight ? pos.x + d.lw + PAD - frameW : pos.x - PAD,
     EDGE - PAD,
     w - frameW + PAD - EDGE,
   );
-  const top = clamp(
-    placement.above ? pos.y + d.lh + PAD - frameH : pos.y - PAD,
-    EDGE - PAD,
-    h - frameH + PAD - EDGE,
-  );
+  const top = clamp(above ? pos.y + d.lh + PAD - frameH : pos.y - PAD, EDGE - PAD, h - frameH + PAD - EDGE);
   return {
     frame: { left, top, width: frameW, height: frameH },
     launcher: {
       left: placement.alignRight ? frameW - PAD - d.lw : PAD,
-      top: placement.above ? frameH - PAD - d.lh : PAD,
+      top: above ? frameH - PAD - d.lh : PAD,
     },
     panel: open
       ? {
           left: placement.alignRight ? frameW - PAD - d.pw : PAD,
-          top: placement.above ? PAD : PAD + d.lh + GAP,
+          top: above ? PAD : PAD + d.lh + GAP,
           width: d.pw,
-          height: panelH,
-          origin: `${placement.above ? "bottom" : "top"} ${placement.alignRight ? "right" : "left"}`,
+          height: boxH,
+          origin: `${above ? "bottom" : "top"} ${placement.alignRight ? "right" : "left"}`,
         }
       : null,
     teaser: open
       ? null
       : {
           left: placement.alignRight ? frameW - PAD - boxW : PAD,
-          top: placement.above ? PAD : PAD + d.lh + GAP,
+          top: above ? PAD : PAD + d.lh + GAP,
         },
+    above,
   };
 }
 
@@ -384,20 +415,55 @@ export function FloatingWidgetPreview({
 
   // Dragging works from absolute screen coordinates, so the frame's reports and the page
   // overlay's own pointer events give the same position and are never double counted.
-  const dragRef = useRef<{ screenX: number; screenY: number; from: Point } | null>(null);
+  const dragRef = useRef<{ screenX: number; screenY: number; from: Point; card: Point | null } | null>(null);
   const startDrag = useCallback((screenX: number, screenY: number) => {
     const current = layoutRef.current;
     if (!current) return;
-    dragRef.current = { screenX, screenY, from: launcherOnScreen(current) };
+    dragRef.current = {
+      screenX,
+      screenY,
+      from: launcherOnScreen(current),
+      card: current.panel
+        ? { x: current.frame.left + current.panel.left, y: current.frame.top + current.panel.top }
+        : null,
+    };
     setDragging(true);
   }, []);
   const moveDrag = useCallback((screenX: number, screenY: number) => {
     const start = dragRef.current;
     if (!start) return;
     const { expanded: isOpen, placement: side, isPhone: phone, dims: d, teaserBox: t } = stateRef.current;
-    const wanted = { x: start.from.x + screenX - start.screenX, y: start.from.y + screenY - start.screenY };
+    const dx = screenX - start.screenX;
+    const dy = screenY - start.screenY;
+    if (isOpen && !phone && start.card) {
+      // The open card follows the pointer at a fixed size, kept inside the window. The small
+      // launcher sits below the card, or above it when the card is near the bottom edge.
+      const { w, h } = viewport();
+      const cardH = cardHeight(d);
+      const card = {
+        x: clamp(start.card.x + dx, EDGE, w - d.pw - EDGE),
+        y: clamp(start.card.y + dy, EDGE, h - cardH - EDGE),
+      };
+      const fitsBelow = card.y + cardH + GAP + d.lh + EDGE <= h;
+      const fitsAbove = card.y - GAP - d.lh >= EDGE;
+      // Stay on the current side while it fits, so the launcher does not hop back and forth.
+      const launcherBelow = side.above ? fitsBelow || !fitsAbove : !fitsAbove && fitsBelow;
+      if (launcherBelow !== side.above) {
+        const flipped = { ...side, above: launcherBelow };
+        stateRef.current = { ...stateRef.current, placement: flipped };
+        setPlacement(flipped);
+      }
+      setPos({
+        x: side.alignRight ? card.x + d.pw - d.lw : card.x,
+        y: launcherBelow ? card.y + cardH + GAP : card.y - GAP - d.lh,
+      });
+      return;
+    }
+    const wanted = { x: start.from.x + dx, y: start.from.y + dy };
     // Snap to what fits on screen, so a widget pushed against an edge moves back at once.
-    setPos(launcherOnScreen(layoutFor(wanted, isOpen, side, phone, d, isOpen ? null : t)));
+    const next = layoutFor(wanted, isOpen, side, phone, d, isOpen ? null : t);
+    // An open panel that flipped sides stays on its new side until that side gets too short.
+    setPos(launcherOnScreen(next));
   }, []);
   const endDrag = useCallback(() => {
     if (!dragRef.current) return;
@@ -491,22 +557,17 @@ export function FloatingWidgetPreview({
     });
   }, [launcherBox.width, launcherBox.height]);
 
-  // While open: any click elsewhere on the page, a scroll, or Esc closes the chat.
+  // While open, only the chat's own close buttons or Esc close it (as on a real website):
+  // clicking or scrolling elsewhere on the dashboard keeps it open, so edits can be watched live.
   useEffect(() => {
     if (!open) return;
-    const requestClose = () =>
-      iframeRef.current?.contentWindow?.postMessage({ source: DASHBOARD_MESSAGE_SOURCE, action: "close" }, "*");
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") requestClose();
+      if (event.key === "Escape") {
+        iframeRef.current?.contentWindow?.postMessage({ source: DASHBOARD_MESSAGE_SOURCE, action: "close" }, "*");
+      }
     };
-    document.addEventListener("pointerdown", requestClose, true);
-    document.addEventListener("scroll", requestClose, true);
     document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("pointerdown", requestClose, true);
-      document.removeEventListener("scroll", requestClose, true);
-      document.removeEventListener("keydown", onKey);
-    };
+    return () => document.removeEventListener("keydown", onKey);
   }, [open]);
 
   if (typeof document === "undefined" || !layout) return null;

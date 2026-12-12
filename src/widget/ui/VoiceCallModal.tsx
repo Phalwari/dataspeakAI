@@ -125,6 +125,7 @@ export function VoiceCallModal({
   const [micLevel, setMicLevel] = useState(0);
   const [captions, setCaptions] = useState<CaptionLine[]>([]);
   const [streamingCaption, setStreamingCaption] = useState('');
+  const captionsRef = useRef<HTMLDivElement | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [isAgentSpeaking, setIsAgentSpeaking] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -153,6 +154,12 @@ export function VoiceCallModal({
   useEffect(() => {
     statusRef.current = status;
   }, [status]);
+
+  // Keep the newest caption in view.
+  useEffect(() => {
+    const el = captionsRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [captions, streamingCaption, takeoverMsgs]);
 
   useEffect(() => {
     if (status !== 'connected') return;
@@ -520,182 +527,139 @@ export function VoiceCallModal({
   const formattedDuration = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(elapsedSec % 60).padStart(2, '0')}`;
   const activityLabel = getVoiceActivityLabel({ status, isMuted, isAgentSpeaking, agentState });
 
-  const badgeBg =
+  // The call screen follows the widget's look: every color, font and radius comes from the
+  // widget's CSS variables (see voiceCallCss in styles.ts), so it matches each brand.
+  const badgeState =
     status === 'mic_error' || status === 'error'
-      ? 'rgba(239,68,68,0.2)'
+      ? 'error'
       : isAgentSpeaking
-        ? 'rgba(59,130,246,0.2)'
+        ? 'speaking'
         : agentState !== 'idle'
-          ? 'rgba(139,92,246,0.22)'
+          ? 'thinking'
           : isMuted
-            ? 'rgba(245,158,11,0.18)'
+            ? 'muted'
             : status === 'connected'
-              ? 'rgba(16,185,129,0.18)'
-              : 'rgba(148,163,184,0.16)';
+              ? 'listening'
+              : 'idle';
+  const isLive = status === 'connecting' || status === 'connected';
+  const isOver = status === 'mic_error' || status === 'ended' || status === 'error';
+  // The ring around the orb grows with the caller's voice while the mic is live.
+  const ringScale = status === 'connected' && !isMuted ? 1 + Math.min(micLevel, 1) * 0.35 : 1;
 
-  const badgeColor =
-    status === 'mic_error' || status === 'error'
-      ? '#fca5a5'
-      : isAgentSpeaking
-        ? '#93c5fd'
-        : agentState !== 'idle'
-          ? '#c4b5fd'
-          : isMuted
-            ? '#fcd34d'
-            : status === 'connected'
-              ? '#6ee7b7'
-              : '#cbd5e1';
+  const icon = (d: string) =>
+    h(
+      'svg',
+      { viewBox: '0 0 24 24', width: 20, height: 20, fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' },
+      h('path', { d })
+    );
+  const MIC = 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3';
+  const MIC_OFF = 'M2 2l20 20M9 9v3a3 3 0 0 0 5.1 2.1M15 9.3V5a3 3 0 0 0-5.9-.7M17 16.9A7 7 0 0 1 5 12v-2m14 0v2c0 .8-.1 1.5-.4 2.2M12 19v3';
+  const HANG_UP =
+    'M10.7 13.3a16 16 0 0 0 3.4 2.6l1.3-1.3a2 2 0 0 1 2.1-.4c.8.3 1.7.5 2.6.6a2 2 0 0 1 1.7 2v3a2 2 0 0 1-2.2 2A19.8 19.8 0 0 1 3 5.2 2 2 0 0 1 5 3h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.6 2.6a2 2 0 0 1-.4 2.1L8.9 10.7M22 2 2 22';
 
   return h(
     'div',
-    {
-      class: 'dataspeak-voice-modal',
-      style:
-        'position:absolute;inset:0;z-index:20;background:#0f172a;color:#f8fafc;display:flex;flex-direction:column;padding:16px;border-radius:inherit;',
-    },
+    { class: 'dataspeak-voice-modal', 'data-state': badgeState },
     [
-      h('div', { style: 'display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;' }, [
-        h('div', { style: 'font-weight:600;font-size:14px;' }, status === 'escalated' ? 'Human Support Takeover' : 'AI Voice Support'),
-        h(
-          'button',
-          {
-            onClick: handleHangup,
-            style: 'background:#ef4444;color:#fff;border:none;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;',
-            'aria-label': 'Hang up call',
-          },
-          escalationId ? 'End Chat' : status === 'mic_error' || status === 'ended' || status === 'error' ? 'Close' : 'Hang Up'
-        ),
+      h('div', { class: 'dataspeak-header dataspeak-voice-head' }, [
+        h('div', { class: 'dataspeak-voice-title' }, status === 'escalated' ? 'Human support' : 'Voice support'),
+        h('span', { class: 'dataspeak-voice-timer' }, formattedDuration),
       ]),
-      errorText &&
-        h(
-          'div',
-          { style: 'background:rgba(239,68,68,0.2);border:1px solid rgba(239,68,68,0.5);padding:8px 10px;border-radius:6px;font-size:12px;margin-bottom:8px;' },
-          errorText
-        ),
+      errorText && h('div', { class: 'dataspeak-voice-error', role: 'alert' }, errorText),
       status !== 'escalated'
-        ? h('div', { style: 'flex:1;display:flex;flex-direction:column;gap:8px;overflow-y:auto;' }, [
-            h('div', { style: 'display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#94a3b8;padding-bottom:6px;border-bottom:1px solid rgba(148,163,184,0.16);' }, [
-              h('div', { style: 'display:flex;align-items:center;gap:8px;' }, [
-                h(
-                  'span',
-                  {
-                    'data-testid': 'voice-activity-badge',
-                    style: `display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:500;background:${badgeBg};color:${badgeColor};`,
-                  },
-                  activityLabel
-                ),
-                status === 'connected' &&
-                  !isMuted &&
-                  h('div', {
-                    title: 'Microphone level',
-                    style: 'width:36px;height:6px;background:rgba(148,163,184,0.2);border-radius:9999px;overflow:hidden;',
-                  }, [
-                    h('div', {
-                      style: `height:100%;width:${Math.round(micLevel * 100)}%;background:#34d399;transition:width 60ms linear;`,
-                    }),
-                  ]),
+        ? h('div', { class: 'dataspeak-voice-body' }, [
+            h('div', { class: 'dataspeak-voice-stage' }, [
+              h('div', { class: 'dataspeak-voice-orb-wrap' }, [
+                h('div', { class: 'dataspeak-voice-ring', style: `transform:scale(${ringScale.toFixed(3)});` }),
+                h('div', { class: 'dataspeak-voice-orb' }, icon(isMuted ? MIC_OFF : MIC)),
               ]),
-              h('span', { style: 'font-variant-numeric:tabular-nums;' }, formattedDuration),
+              h(
+                'span',
+                { class: 'dataspeak-voice-badge', 'data-testid': 'voice-activity-badge', 'aria-live': 'polite' },
+                activityLabel
+              ),
             ]),
-            status === 'connecting' &&
-              captions.length === 0 &&
-              h(
-                'div',
-                { style: 'font-size:12px;color:#94a3b8;padding:12px 4px;' },
-                'Connecting to voice agent...'
+            h('div', { class: 'dataspeak-voice-captions', ref: captionsRef }, [
+              status === 'connecting' &&
+                captions.length === 0 &&
+                h('div', { class: 'dataspeak-voice-hint' }, 'Connecting to the voice assistant…'),
+              ...captions.map((c) =>
+                h('div', { key: c.id, class: `dataspeak-voice-line ${c.role === 'user' ? 'user' : 'agent'}` }, [
+                  h('span', { class: 'dataspeak-sr' }, c.role === 'user' ? 'You: ' : 'Assistant: '),
+                  c.text,
+                ])
               ),
-            ...captions.map((c) =>
-              h(
-                'div',
-                {
-                  key: c.id,
-                  style: `padding:8px 10px;border-radius:8px;font-size:12px;background:${
-                    c.role === 'user' ? 'rgba(59,130,246,0.25)' : 'rgba(255,255,255,0.08)'
-                  };`,
-                },
-                `${c.role === 'user' ? 'You: ' : 'Agent: '}${c.text}`
-              )
-            ),
-            streamingCaption &&
-              h(
-                'div',
-                {
-                  key: 'streaming-agent',
-                  style: 'padding:8px 10px;border-radius:8px;font-size:12px;background:rgba(255,255,255,0.12);border:1px solid rgba(148,163,184,0.25);',
-                },
-                `Agent: ${streamingCaption}`
-              ),
+              streamingCaption &&
+                h('div', { key: 'streaming-agent', class: 'dataspeak-voice-line agent streaming' }, [
+                  h('span', { class: 'dataspeak-sr' }, 'Assistant: '),
+                  streamingCaption,
+                ]),
+            ]),
           ])
-        : h('div', { style: 'flex:1;display:flex;flex-direction:column;gap:8px;overflow:hidden;' }, [
+        : h('div', { class: 'dataspeak-voice-body' }, [
+            h('div', { class: 'dataspeak-voice-note' }, 'Connected to a support specialist. Replies appear here automatically.'),
             h(
               'div',
-              { style: 'background:rgba(16,185,129,0.2);border:1px solid rgba(16,185,129,0.4);padding:8px;border-radius:6px;font-size:12px;' },
-              'Connected to human support inbox. Replies appear automatically.'
-            ),
-            h(
-              'div',
-              { style: 'flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;' },
+              { class: 'dataspeak-voice-captions', ref: captionsRef },
               takeoverMsgs.map((m) =>
                 h(
                   'div',
-                  {
-                    key: m.id,
-                    style: `padding:8px;border-radius:8px;font-size:12px;background:${
-                      m.sender_role === 'visitor' ? 'rgba(59,130,246,0.25)' : 'rgba(255,255,255,0.1)'
-                    };`,
-                  },
-                  `${m.sender_role === 'visitor' ? 'You' : m.sender_role === 'agent' ? 'Support' : 'System'}: ${m.content_masked}`
+                  { key: m.id, class: `dataspeak-voice-line ${m.sender_role === 'visitor' ? 'user' : 'agent'}` },
+                  [
+                    m.sender_role !== 'visitor' &&
+                      h('span', { class: 'dataspeak-voice-sender' }, m.sender_role === 'agent' ? 'Support' : 'System'),
+                    m.content_masked,
+                  ]
                 )
               )
             ),
-            h('div', { style: 'display:flex;gap:6px;' }, [
+            h('div', { class: 'dataspeak-voice-reply' }, [
               h('input', {
                 type: 'text',
+                class: 'dataspeak-voice-input',
                 value: replyInput,
                 onInput: (e: Event) => setReplyInput((e.target as HTMLInputElement).value),
-                placeholder: 'Message support...',
-                style: 'flex:1;padding:6px 8px;border-radius:6px;border:1px solid #334155;background:#0f172a;color:#fff;font-size:12px;',
-              }),
-              h(
-                'button',
-                {
-                  onClick: handleSendTakeoverReply,
-                  style: 'background:var(--ds-primary,#3b82f6);color:#fff;border:none;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;',
+                onKeyDown: (e: KeyboardEvent) => {
+                  if (e.key === 'Enter') handleSendTakeoverReply();
                 },
-                'Send'
-              ),
+                placeholder: 'Message support…',
+                'aria-label': 'Message support',
+              }),
+              h('button', { class: 'dataspeak-voice-btn primary', onClick: handleSendTakeoverReply }, 'Send'),
             ]),
           ]),
-      status !== 'escalated' &&
-        h('div', { style: 'display:flex;justify-content:center;gap:10px;margin-top:12px;flex-wrap:wrap;' }, [
-          (status === 'connecting' || status === 'connected') &&
-            h(
+      h('div', { class: 'dataspeak-voice-actions' }, [
+        isLive &&
+          h(
+            'button',
+            {
+              class: `dataspeak-voice-round ${isMuted ? 'active' : ''}`,
+              onClick: () => setIsMuted((m) => !m),
+              'aria-pressed': isMuted ? 'true' : 'false',
+              'aria-label': isMuted ? 'Unmute microphone' : 'Mute microphone',
+              title: isMuted ? 'Unmute' : 'Mute',
+            },
+            icon(isMuted ? MIC_OFF : MIC)
+          ),
+        isOver &&
+          h(
+            'button',
+            { class: 'dataspeak-voice-btn primary', onClick: handleRetry },
+            status === 'mic_error' ? 'Retry microphone' : 'Call again'
+          ),
+        isOver
+          ? h('button', { class: 'dataspeak-voice-btn', onClick: handleHangup, 'aria-label': 'Hang up call' }, 'Back to chat')
+          : h(
               'button',
               {
-                onClick: () => setIsMuted((m) => !m),
-                style: 'background:#334155;color:#fff;border:none;border-radius:6px;padding:8px 14px;font-size:12px;cursor:pointer;',
-              },
-              isMuted ? 'Unmute Mic' : 'Mute Mic'
-            ),
-          (status === 'mic_error' || status === 'ended' || status === 'error') &&
-            h(
-              'button',
-              {
-                onClick: handleRetry,
-                style: 'background:var(--ds-primary,#2563eb);color:#fff;border:none;border-radius:6px;padding:8px 14px;font-size:12px;cursor:pointer;',
-              },
-              status === 'mic_error' ? 'Retry Microphone' : 'Retry Call'
-            ),
-          (status === 'mic_error' || status === 'ended' || status === 'error') &&
-            h(
-              'button',
-              {
+                class: 'dataspeak-voice-round hangup',
                 onClick: handleHangup,
-                style: 'background:#334155;color:#fff;border:none;border-radius:6px;padding:8px 14px;font-size:12px;cursor:pointer;',
+                'aria-label': 'Hang up call',
+                title: escalationId ? 'End chat' : 'Hang up',
               },
-              'Switch to Text Chat'
+              icon(HANG_UP)
             ),
-        ]),
+      ]),
     ]
   );
 }
