@@ -402,7 +402,7 @@ def get_table_profiles_for_agents(db_conn: models.DatabaseConnection, db: Sessio
 
 
 _CANONICAL_PII_PATTERN = re.compile(
-    r"(email|e.?mail|password|passwd|secret|token|ssn|phone|credit|card|cvv|hash|salary|auth|"
+    r"(email|e.?mail|password|passwd|secret|token|ssn|phone|credit.?card|card_number|card_no|cvv|cvc|(?:^|_)pan(?:$|_)|hash|salary|auth|"
     r"address|street_address|dob|date.?of.?birth|api.?key|private.?key)",
     re.IGNORECASE,
 )

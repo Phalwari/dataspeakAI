@@ -34,6 +34,13 @@ OPERATORS = {"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin",
 PRIVATE = re.compile(r"password|passwd|secret|token|ssn|credit.?card|cvv|api.?key|private.?key|phone|e.?mail|salary|address|date.of.birth", re.I)
 
 
+def _normalize_allowed_tables(allowed_tables: list[str] | None) -> list[str] | None:
+    if not allowed_tables:
+        return None
+    cleaned = [str(t).strip() for t in allowed_tables if t and str(t).strip()]
+    return cleaned or None
+
+
 def validate_plan(raw: str | dict, catalog: dict | None = None,
                   allowed_tables: list[str] | None = None) -> MongoReadPlan:
     if isinstance(raw, str) and len(raw) > 16000:
@@ -41,7 +48,8 @@ def validate_plan(raw: str | dict, catalog: dict | None = None,
     plan = MongoReadPlan.model_validate(json.loads(raw) if isinstance(raw, str) else raw)
     if plan.collection.startswith(("system.", "$")) or plan.collection in {"admin", "local", "config"}:
         raise ValueError("System collections cannot be queried")
-    if allowed_tables is not None and plan.collection not in allowed_tables:
+    normalized_allowed = _normalize_allowed_tables(allowed_tables)
+    if normalized_allowed is not None and plan.collection not in normalized_allowed:
         raise ValueError("Collection is not published for this widget")
     if catalog is not None and plan.collection not in catalog:
         raise ValueError("Collection is not in the accessible catalog")
@@ -298,8 +306,9 @@ def generate_mongo_query(connection, question, *, allowed_tables=None, conversat
     from services.glossary_service import get_approved_glossary_context
     try:
         catalog = get_cached_mongo_catalog(connection)
-        if allowed_tables is not None:
-            catalog = {name:info for name, info in catalog.items() if name in allowed_tables}
+        normalized_allowed = _normalize_allowed_tables(allowed_tables)
+        if normalized_allowed is not None:
+            catalog = {name:info for name, info in catalog.items() if name in normalized_allowed}
         t_id = tenant_id or getattr(connection, "tenant_id", None)
         glossary_text = get_approved_glossary_context(db_session, t_id, getattr(connection, "id", None))
         glossary_ctx = f"{glossary_text}\n" if glossary_text else ""
@@ -384,7 +393,10 @@ def execute_mongo_query(connection, query, max_rows=100, timeout_ceiling=10):
                 return [serialize(item) for item in value]
             if isinstance(value,(datetime,date)):
                 return value.isoformat()
-            if value is None or isinstance(value,(str,int,float,bool)):
+            if isinstance(value, str):
+                from services.pii_service import mask_pii_text
+                return mask_pii_text(value, mask_emails=True)
+            if value is None or isinstance(value,(int,float,bool)):
                 return value
             return str(value)
         clean = [serialize(row) for row in rows[:limit]]

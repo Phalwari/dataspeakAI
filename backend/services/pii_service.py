@@ -76,6 +76,90 @@ def is_pii_field_name(
     return False
 
 
+def _normalize_sqlglot_dialect(dialect: Optional[str]) -> Optional[str]:
+    d = (dialect or "").lower()
+    if "postgres" in d:
+        return "postgres"
+    if "mysql" in d or "mariadb" in d:
+        return "mysql"
+    if "sqlite" in d:
+        return "sqlite"
+    return None
+
+
+def extract_pii_output_columns(
+    sql: str,
+    known_pii_columns: Optional[Set[str]] = None,
+    dialect: Optional[str] = None,
+) -> Set[str]:
+    """Return output column names/aliases in ``sql`` derived from PII columns.
+
+    Uses ``sqlglot`` AST walking over SELECT projections (including aliases and
+    function/transform expressions such as ``REPLACE(ssn, '-', '') AS raw_code``).
+    Propagates derived PII aliases bottom-up across CTEs and subqueries.
+    """
+    if not sql or not sql.strip():
+        return set()
+
+    import sqlglot
+    from sqlglot import exp
+
+    clean_sql = sql.strip().rstrip(";").strip()
+    glot_dialect = _normalize_sqlglot_dialect(dialect)
+    parsed = None
+    for candidate in (glot_dialect, None, "postgres", "mysql", "sqlite"):
+        try:
+            parsed = sqlglot.parse_one(clean_sql, read=candidate)
+            if parsed is not None:
+                break
+        except Exception:
+            continue
+
+    if parsed is None:
+        return set()
+
+    known_lower: Set[str] = {str(c).lower().strip() for c in (known_pii_columns or set()) if c}
+    flagged: Set[str] = set()
+
+    root_selects: Set[int] = set()
+    if isinstance(parsed, exp.Select):
+        root_selects.add(id(parsed))
+    elif isinstance(parsed, exp.Union):
+        for branch in (parsed.this, parsed.expression):
+            if isinstance(branch, exp.Select):
+                root_selects.add(id(branch))
+
+    # Walk inner SELECTs (CTEs/subqueries) before outer SELECTs so aliases propagate.
+    all_selects = list(reversed(list(parsed.find_all(exp.Select))))
+    if not root_selects and all_selects:
+        root_selects.add(id(all_selects[-1]))
+
+    for select_node in all_selects:
+        is_root = id(select_node) in root_selects
+        for proj in select_node.expressions:
+            if isinstance(proj, exp.Star):
+                continue
+            if isinstance(proj, exp.Alias):
+                out_name = proj.alias
+            elif isinstance(proj, exp.Column):
+                out_name = proj.name
+            else:
+                out_name = proj.alias_or_name or ""
+
+            references_pii = False
+            for col in proj.find_all(exp.Column):
+                if col.name and is_pii_field_name(col.name, known_lower):
+                    references_pii = True
+                    break
+
+            if references_pii and out_name:
+                known_lower.add(out_name.lower().strip())
+                if is_root:
+                    flagged.add(out_name)
+
+    return flagged
+
+
 def mask_pii_text(text: str, *, mask_emails: bool = True) -> str:
     """Redact SSN, email, credit card, and phone patterns inside free-form text."""
     if not isinstance(text, str) or not text:

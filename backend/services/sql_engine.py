@@ -201,7 +201,10 @@ def get_db_schema_context(
     Checks persistent catalog cache (DatabaseSchema) if db_session is provided.
     Filters tables strictly to allowed_tables if specified (NR-1.1-B-T07).
     """
-    allowed_set = {t.lower().strip() for t in allowed_tables} if allowed_tables else None
+    allowed_set = (
+        {str(t).lower().strip() for t in allowed_tables if t and str(t).strip()}
+        if allowed_tables else None
+    ) or None
 
     if db_session:
         cached_schema = db_session.query(models.DatabaseSchema).filter(
@@ -408,6 +411,28 @@ def validate_read_only_sql(sql_query: str, dialect: Optional[str] = None) -> Tup
             op_name = node.key.upper() if hasattr(node, "key") else type(node).__name__.upper()
             return False, f"Forbidden write expression detected: '{op_name}'. Read-only SELECT operations only."
 
+    # Block system catalog tables (SQL-06)
+    _SYSTEM_CATALOG_SCHEMAS = {"information_schema", "pg_catalog", "performance_schema", "sys"}
+    _SYSTEM_CATALOG_TABLES = {
+        "sqlite_master",
+        "sqlite_temp_master",
+        "sqlite_schema",
+        "sqlite_sequence",
+        "sysobjects",
+        "syscolumns",
+    }
+    for tbl in root_stmt.find_all(exp.Table):
+        t_name = (tbl.name or "").lower().strip()
+        t_db = (tbl.db or "").lower().strip()
+        t_catalog = (tbl.catalog or "").lower().strip()
+        if (
+            t_name in _SYSTEM_CATALOG_TABLES
+            or t_name.startswith("pg_")
+            or t_db in _SYSTEM_CATALOG_SCHEMAS
+            or t_catalog in _SYSTEM_CATALOG_SCHEMAS
+        ):
+            return False, "Access to system catalog tables is prohibited."
+
     return True, ""
 
 
@@ -517,10 +542,11 @@ def validate_widget_sql(sql_query: str, allowed_tables: Optional[List[str]] = No
 
     # If allowed_tables is provided and non-empty, verify all referenced tables with strict exact matching (SEC-01)
     if allowed_tables:
-        allowed_set = {t.lower().strip() for t in allowed_tables}
-        for tbl in referenced_tables:
-            if tbl not in allowed_set:
-                return False, f"Access to table '{tbl}' is not permitted for this widget key."
+        allowed_set = {str(t).lower().strip() for t in allowed_tables if t and str(t).strip()}
+        if allowed_set:
+            for tbl in referenced_tables:
+                if tbl not in allowed_set:
+                    return False, f"Access to table '{tbl}' is not permitted for this widget key."
 
     return True, ""
 
@@ -736,6 +762,7 @@ def execute_safe_sql(
     max_rows: int = 100,
     timeout_ceiling: float = 12.0,
     return_error_class: bool = False,
+    db_session=None,
 ) -> Dict[str, Any]:
     """
     Validates, caps with outer LIMIT wrapper, and safely executes a read-only SQL query
@@ -857,7 +884,36 @@ def execute_safe_sql(
                     {col: _make_json_serializable(val) for col, val in zip(columns, row)}
                     for row in raw_rows
                 ]
-                rows = mask_pii_rows(columns, rows)
+                from services.pii_service import (
+                    extract_pii_output_columns,
+                    get_pii_columns_for_database,
+                    mask_pii_rows as _unified_mask_pii_rows,
+                )
+                known_pii: set[str] = set()
+                active_session = db_session
+                if active_session is None:
+                    try:
+                        from sqlalchemy.orm import object_session
+                        active_session = object_session(db_conn)
+                    except Exception:
+                        active_session = None
+                if active_session is not None and getattr(db_conn, "id", None):
+                    try:
+                        known_pii = get_pii_columns_for_database(active_session, db_conn.id)
+                    except Exception:
+                        known_pii = set()
+                lineage_pii = extract_pii_output_columns(
+                    clean_sql,
+                    known_pii_columns=known_pii,
+                    dialect=dialect_val,
+                )
+                combined_pii = known_pii | lineage_pii
+                rows = _unified_mask_pii_rows(
+                    columns,
+                    rows,
+                    pii_columns=combined_pii,
+                    mask_emails=True,
+                )
 
             exec_time_ms = round((time.time() - start_time) * 1000, 2)
             return {

@@ -8,6 +8,7 @@ backend_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if backend_dir not in sys.path:
     sys.path.insert(0, backend_dir)
 
+import auth
 import models
 import schemas
 import logging
@@ -15,6 +16,11 @@ from database import get_db
 from services.llm_scope import set_llm_scope
 from dependencies import assert_query_quota_available, get_current_user
 from services import sql_engine
+from services.pii_service import (
+    extract_pii_output_columns,
+    get_pii_columns_for_database,
+    mask_for_display,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +37,12 @@ def execute_nl_to_sql_query(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User does not belong to an active tenant."
+        )
+
+    if not auth.can_execute_queries(current_user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your role does not have permission to execute database queries."
         )
 
     # FE-1 follow-up: platform-operator monthly query limit (no-op without an override)
@@ -118,13 +130,29 @@ def execute_nl_to_sql_query(
         exec_res = sql_engine.execute_safe_sql(db_conn, generated_sql)
         exec_ms = exec_res.get("execution_time_ms", 0.0)
         row_cnt = exec_res.get("row_count", 0)
+        known_pii = get_pii_columns_for_database(db, db_conn.id)
+        lineage_pii = extract_pii_output_columns(
+            generated_sql,
+            known_pii_columns=known_pii,
+            dialect=getattr(db_conn, "db_type", None),
+        )
+        combined_pii = set(known_pii) | set(lineage_pii)
+        display_rows = mask_for_display(
+            exec_res.get("rows", []),
+            columns=exec_res.get("columns", []),
+            pii_columns=combined_pii,
+            user=current_user,
+            db=db,
+            tenant_id=current_user.tenant_id,
+            database_id=db_conn.id,
+        )
         log_query(status_str="success", exec_ms=exec_ms, rows_cnt=row_cnt)
         return schemas.NLQueryResponse(
             query=payload.query,
             generated_sql=generated_sql,
             explanation=explanation,
             columns=exec_res.get("columns", []),
-            rows=exec_res.get("rows", []),
+            rows=display_rows,
             row_count=row_cnt,
             execution_time_ms=exec_ms,
             status="success",
