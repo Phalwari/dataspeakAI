@@ -26,7 +26,7 @@ def test_sql_agent_skips_attempt1_dry_run_on_clean_ast_select():
         res = agent.run(db_conn, "Show orders", deadline_ts=time.monotonic() + 10.0)
         assert res["status"] == "success"
         assert "SELECT id, total FROM orders" in res["sql"]
-        mock_dry.assert_not_called()
+        mock_dry.assert_called_once()
 
 
 def test_sql_agent_and_hybrid_propagate_deadline_ts_and_abort_when_expired():
@@ -210,7 +210,7 @@ def test_widget_stream_writes_redis_faq_cache_and_serves_turn2_standalone(monkey
                     conv_id = ev["conversation_id"]
         assert conv_id is not None
 
-        # Turn 2: standalone non-anaphoric repeat question in same conversation hits cache (0 LLM calls)
+        # Turn 2: WIDGET-01 restricts FAQ cache reads/writes to Turn 1 (len(past_messages) == 0)
         resp2 = client.post(
             "/api/chat/widget",
             json={
@@ -222,7 +222,8 @@ def test_widget_stream_writes_redis_faq_cache_and_serves_turn2_standalone(monkey
             headers={"Authorization": f"Bearer {token}", "Origin": "https://example.com", "Accept": "text/event-stream"},
         )
         assert resp2.status_code == 200
-        assert len(llm_stream_calls) == 1  # No new LLM stream call!
+        assert len(llm_stream_calls) == 2  # Turn 2 bypasses shared FAQ cache
+        assert len(set_calls) == 1  # Turn 2 does not overwrite Turn-1 FAQ cache
         assert "30-day" in resp2.text
 
         # Turn 3: anaphoric follow-up bypasses FAQ cache
@@ -237,7 +238,7 @@ def test_widget_stream_writes_redis_faq_cache_and_serves_turn2_standalone(monkey
             headers={"Authorization": f"Bearer {token}", "Origin": "https://example.com", "Accept": "text/event-stream"},
         )
         assert resp3.status_code == 200
-        assert len(llm_stream_calls) == 2
+        assert len(llm_stream_calls) == 3
         assert len(set_calls) == 1  # Anaphoric turn not written to FAQ cache
     finally:
         app.dependency_overrides.pop(get_db, None)

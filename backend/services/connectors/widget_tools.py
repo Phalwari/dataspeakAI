@@ -247,6 +247,35 @@ def maybe_handle_widget_connector_tool(
     if isinstance(pending, dict):
         created_at = float(pending.get("created_at") or 0)
         pending_order = str(pending.get("order_number") or "").strip().lstrip("#")
+        awaiting = str(pending.get("awaiting") or "")
+        # Turn 2 after order-number-less Turn 1 ("Where is my order?"): accept bare order # (and optional verifier)
+        if not pending_order and awaiting == "order_and_verifier" and (time.time() - created_at) <= 900:
+            bare_digits = re.findall(r"\b(\d{4,10})\b", user_query or "")
+            if bare_digits:
+                cand_order = m_order_early.group(1) if m_order_early else bare_digits[0]
+                cand_verifier = _extract_verifier(user_query, exclude_order_number=cand_order, pending_turn=True)
+                if cand_verifier:
+                    _set_pending_lookup(db, conv, None)
+                    ok, msg = _execute_lookup_across_stores(
+                        db,
+                        tenant_id=tenant_id,
+                        installations=installations,
+                        widget_key_id=widget_key.id,
+                        client_ip=client_ip,
+                        session_id=session_id,
+                        order_number=cand_order,
+                        verifier=cand_verifier,
+                        guard=guard,
+                    )
+                    answer = _phrase_with_llm(msg, user_query, tenant_id) if ok else msg
+                    return WidgetToolOutcome(handled=True, answer=answer, tool_name="lookup_order", ok=ok)
+                _set_pending_lookup(db, conv, cand_order)
+                return WidgetToolOutcome(
+                    handled=True,
+                    answer=ASK_VERIFIER_TEMPLATE.format(order_number=cand_order),
+                    tool_name="lookup_order",
+                    ok=False,
+                )
         # If the user supplied a different explicit order number on Turn 2, switch to the new order
         if (
             pending_order

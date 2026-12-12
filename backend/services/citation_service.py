@@ -685,6 +685,9 @@ class CitationService:
             meta = matched_chunk.get("metadata", {}) or {}
             num_ok, num_err = verify_numerical_and_negation(claim_text, chunk_content)
 
+            if not num_ok and self._clauses_verified_per_chunk(claim_text, chunk_texts):
+                num_ok, num_err = True, None
+
             if not num_ok:
                 is_grounded = False
                 effective_score = 0.0
@@ -713,6 +716,31 @@ class CitationService:
                 "reason": claim_reason,
             })
         return verified_claims, contradicted_claims, chunk_claim_scores, dropped
+
+    @staticmethod
+    def _clauses_verified_per_chunk(claim_text: str, evidence_texts: List[str]) -> bool:
+        if not re.search(r",\s+(?:and|while|whereas|but)\s+|;\s+", claim_text, flags=re.IGNORECASE):
+            return False
+        sub_clauses = [
+            sc.strip()
+            for sc in re.split(r",\s+(?:and|while|whereas|but)\s+|;\s+", claim_text, flags=re.IGNORECASE)
+            if sc.strip()
+        ]
+        if len(sub_clauses) < 2:
+            return False
+        ev_words = [get_sentence_words(t) for t in evidence_texts]
+        for sc in sub_clauses:
+            sc_words = get_sentence_words(sc)
+            sc_matched = False
+            for idx, ev_text in enumerate(evidence_texts):
+                if len(sc_words & ev_words[idx]) >= 1:
+                    sc_ok, _ = verify_numerical_and_negation(sc, ev_text)
+                    if sc_ok:
+                        sc_matched = True
+                        break
+            if not sc_matched:
+                return False
+        return True
 
     def verify_grounding(
         self,
@@ -890,6 +918,11 @@ class CitationService:
                             any_valid = True
                             break
 
+                    if not any_valid and self._clauses_verified_per_chunk(
+                        cl, [ev for _, _, ev in candidates_to_check]
+                    ):
+                        any_valid = True
+
                     if not any_valid:
                         _, num_err = verify_numerical_and_negation(cl, best_ev)
                         meta = best_chunk.get("metadata", {}) or {}
@@ -983,6 +1016,12 @@ class CitationService:
             # Perform deterministic numerical and negation checks (no cross-chunk union masking)
             num_ok, num_err = verify_numerical_and_negation(claim_text, chunk_content)
             
+            if not num_ok and self._clauses_verified_per_chunk(
+                claim_text,
+                [ch.get("evidence_content") or ch.get("content", "") for ch in chunks],
+            ):
+                num_ok, num_err = True, None
+
             if not num_ok:
                 # Contradiction or hallucination detected
                 is_grounded = False

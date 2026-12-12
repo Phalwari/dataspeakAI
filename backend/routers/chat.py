@@ -2664,6 +2664,10 @@ def chat_endpoint(
         return committed_state, new_ver, conflict
 
     if is_stream:
+        try:
+            _req_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            _req_loop = None
         if use_agentic_react:
             from services.chat_stream import stream_hybrid_agent_response
             from services.hybrid_agent_service import HybridAgentOrchestrator
@@ -2819,19 +2823,20 @@ def chat_endpoint(
                 )
 
                 if is_new_conversation:
-                    try:
-                        loop = asyncio.get_running_loop()
-                        loop.create_task(
-                            generate_and_set_conversation_title_in_background(
-                                conversation_id=conv_id,
-                                tenant_id=tenant_id,
-                                user_query=user_query,
-                                assistant_answer=persisted_answer,
-                                initial_heuristic_title=initial_title,
-                            )
-                        )
-                    except RuntimeError:
-                        pass
+                    _title_coro = generate_and_set_conversation_title_in_background(
+                        conversation_id=conv_id,
+                        tenant_id=tenant_id,
+                        user_query=user_query,
+                        assistant_answer=persisted_answer,
+                        initial_heuristic_title=initial_title,
+                    )
+                    if _req_loop is not None and not _req_loop.is_closed():
+                        _req_loop.call_soon_threadsafe(_req_loop.create_task, _title_coro)
+                    else:
+                        try:
+                            asyncio.get_running_loop().create_task(_title_coro)
+                        except RuntimeError:
+                            _title_coro.close()
 
                 hybrid_complete_payload = {
                     "message_id": int(assistant_msg.id),
@@ -2961,19 +2966,20 @@ def chat_endpoint(
 
             # Task 7.1.5: Trigger dynamic background title generation on initial turn
             if is_new_conversation:
-                try:
-                    loop = asyncio.get_running_loop()
-                    loop.create_task(
-                        generate_and_set_conversation_title_in_background(
-                            conversation_id=conv_id,
-                            tenant_id=tenant_id,
-                            user_query=user_query,
-                            assistant_answer=persisted_answer,
-                            initial_heuristic_title=initial_title
-                        )
-                    )
-                except RuntimeError:
-                    pass
+                _title_coro = generate_and_set_conversation_title_in_background(
+                    conversation_id=conv_id,
+                    tenant_id=tenant_id,
+                    user_query=user_query,
+                    assistant_answer=persisted_answer,
+                    initial_heuristic_title=initial_title
+                )
+                if _req_loop is not None and not _req_loop.is_closed():
+                    _req_loop.call_soon_threadsafe(_req_loop.create_task, _title_coro)
+                else:
+                    try:
+                        asyncio.get_running_loop().create_task(_title_coro)
+                    except RuntimeError:
+                        _title_coro.close()
 
             complete_payload = {
                 "message_id": int(assistant_msg.id),
