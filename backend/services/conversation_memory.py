@@ -15,7 +15,7 @@ Conversation Memory Management for Phase 7 Task 7.1.4:
 import logging
 import asyncio
 import json
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Tuple
 from sqlalchemy.orm import Session
 
 import models
@@ -32,16 +32,22 @@ class ConversationMemoryManager:
     MAX_RECENT_TURNS: int = 10
     SUMMARY_TRIGGER_TURNS: int = 15
     SUMMARY_STEP: int = 5
+    MAX_MESSAGE_SNIPPET_CHARS: int = 2000
 
-    # In-memory per-conversation asyncio locks to serialize concurrent background jobs
-    _locks: Dict[int, asyncio.Lock] = {}
+    # In-memory per-(loop, conversation) asyncio locks to serialize concurrent background jobs
+    _locks: Dict[Tuple[int, int], asyncio.Lock] = {}
 
     @classmethod
     def get_lock(cls, conversation_id: int) -> asyncio.Lock:
-        """Retrieves or creates an asyncio.Lock for a specific conversation."""
-        if conversation_id not in cls._locks:
-            cls._locks[conversation_id] = asyncio.Lock()
-        return cls._locks[conversation_id]
+        """Retrieves or creates an asyncio.Lock scoped to the running event loop and conversation."""
+        try:
+            loop_id = id(asyncio.get_running_loop())
+        except RuntimeError:
+            loop_id = 0
+        key = (loop_id, conversation_id)
+        if key not in cls._locks:
+            cls._locks[key] = asyncio.Lock()
+        return cls._locks[key]
 
     @staticmethod
     def estimate_tokens(text: str) -> int:
@@ -87,19 +93,24 @@ class ConversationMemoryManager:
         context_blocks = []
 
         # 1. Rolling Summary block if present
-        if conversation and conversation.summary_text and conversation.summary_text.strip():
+        has_summary = bool(conversation and conversation.summary_text and conversation.summary_text.strip())
+        if has_summary:
             context_blocks.append(f"[Conversation Summary: {conversation.summary_text.strip()}]")
 
         # 2. Verbatim sliding window of recent messages
-        recent_messages = messages[-max_recent_turns:] if len(messages) > max_recent_turns else messages
+        # Close the 11-15 message gap: keep all messages until a summary actually exists.
+        if has_summary and len(messages) > max_recent_turns:
+            recent_messages = messages[-max_recent_turns:]
+        else:
+            recent_messages = messages
         if recent_messages:
             context_blocks.append("--- RECENT CONVERSATION HISTORY ---")
             for msg in recent_messages:
                 role_label = "User" if msg.sender_role == "user" else "Assistant"
                 snippet = msg.content.strip()
                 # Truncate very long historical messages to avoid individual message bloat
-                if len(snippet) > 600:
-                    snippet = snippet[:600] + "..."
+                if len(snippet) > cls.MAX_MESSAGE_SNIPPET_CHARS:
+                    snippet = snippet[:cls.MAX_MESSAGE_SNIPPET_CHARS] + "..."
                 context_blocks.append(f"{role_label}: {snippet}")
 
                 # Inject prior execution metadata into multi-turn context (R2: Multi-Turn Anaphora & Context Continuity)
@@ -191,36 +202,52 @@ class ConversationMemoryManager:
             async with lock:
                 # Re-verify in-database version under lock
                 db.refresh(conv)
-                if conv.summary_turn_count >= target_turn_count:
+                current_turn_count = int(conv.summary_turn_count or 0)
+                if current_turn_count >= target_turn_count:
                     logger.info(
-                        f"[CONV_MEMORY] Version guard: current {conv.summary_turn_count} >= target {target_turn_count} for conv {conversation_id}"
+                        f"[CONV_MEMORY] Version guard: current {current_turn_count} >= target {target_turn_count} for conv {conversation_id}"
                     )
                     return conv.summary_text
 
-                # Build prompt for summarization
+                # Build incremental prompt for summarization (incorporate existing summary if present)
+                existing_summary = (conv.summary_text or "").strip()
+                messages_to_summarize = (
+                    older_messages[current_turn_count:]
+                    if existing_summary and 0 < current_turn_count < len(older_messages)
+                    else older_messages
+                )
                 older_turns_text = "\n".join([
                     f"{'User' if m.sender_role == 'user' else 'Assistant'}: {m.content.strip()}"
-                    for m in older_messages
+                    for m in messages_to_summarize
                 ])
 
-                prompt = (
-                    "Summarize the following earlier conversation turns concisely in 2-4 sentences. "
-                    "Focus strictly on key facts, questions, user preferences, and business context. "
-                    "Do not include conversational pleasantries or filler.\n\n"
-                    f"{older_turns_text}"
-                )
+                if existing_summary:
+                    prompt = (
+                        "Update the existing conversation summary to incorporate the newly elapsed turns concisely in 2-4 sentences. "
+                        "Preserve critical facts, constraints, user preferences, and business context. "
+                        "Do not include conversational pleasantries or filler.\n\n"
+                        f"Existing Summary:\n{existing_summary}\n\n"
+                        f"Newer Turns to Incorporate:\n{older_turns_text}"
+                    )
+                else:
+                    prompt = (
+                        "Summarize the following earlier conversation turns concisely in 2-4 sentences. "
+                        "Focus strictly on key facts, questions, user preferences, and business context. "
+                        "Do not include conversational pleasantries or filler.\n\n"
+                        f"{older_turns_text}"
+                    )
 
                 try:
                     summary = await gateway.generate(
                         prompt=prompt,
-                        purpose="conversation_summary"
+                        purpose="conversation_summary",
+                        tenant_id=tenant_id,
                     )
                     summary = (summary or "").strip()
                     if not summary:
                         raise ValueError("Empty summary returned by LLM")
 
                     from sqlalchemy import text
-                    current_turn_count = int(conv.summary_turn_count or 0)
                     cas_res = db.execute(
                         text(
                             "UPDATE conversations SET summary_text = :summary, summary_turn_count = :new_count "
@@ -280,7 +307,7 @@ class ConversationMemoryManager:
                 models.Message.conversation_id == conversation_id
             ).order_by(models.Message.created_at.asc()).all()
 
-            if not cls.should_trigger_summary(len(messages), conv.summary_turn_count):
+            if not cls.should_trigger_summary(len(messages), int(conv.summary_turn_count or 0)):
                 return
 
             older_messages = messages[:-cls.MAX_RECENT_TURNS]

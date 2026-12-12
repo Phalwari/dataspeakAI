@@ -402,7 +402,7 @@ def get_table_profiles_for_agents(db_conn: models.DatabaseConnection, db: Sessio
 
 
 _CANONICAL_PII_PATTERN = re.compile(
-    r"(email|e.?mail|password|passwd|secret|token|ssn|phone|credit|card|cvv|hash|salary|auth|"
+    r"(email|e.?mail|password|passwd|secret|token|ssn|phone|credit.?card|card_number|card_no|cvv|cvc|(?:^|_)pan(?:$|_)|hash|salary|auth|"
     r"address|street_address|dob|date.?of.?birth|api.?key|private.?key)",
     re.IGNORECASE,
 )
@@ -426,13 +426,17 @@ def profile_non_pii_enums(
     max_distinct: int = 50,
     only_missing: bool = False,
     table_names: Optional[List[str]] = None,
+    max_age_hours: Optional[float] = 24.0,
 ) -> dict[str, list[str]]:
     """
     Profile distinct values for non-PII categorical columns (<= max_distinct) and store in
     ColumnMetadata.sample_data. PII columns (is_pii=True or matching PII regex) are never queried
     and keep sample_data=None. High-cardinality (> max_distinct) or empty columns store [] as a
-    profiled sentinel so lazy backfill (only_missing=True) does not re-probe them.
+    profiled sentinel so lazy backfill (only_missing=True) does not re-probe them unless the
+    schema's last_sync timestamp is older than max_age_hours.
     """
+    from datetime import datetime, timedelta, timezone
+
     if not db_session or not getattr(db_conn, "id", None):
         return {}
     if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
@@ -446,6 +450,19 @@ def profile_non_pii_enums(
     if not schemas:
         return {}
 
+    stale_schema_ids: set[int] = set()
+    now_utc = datetime.now(timezone.utc)
+    if max_age_hours is not None and max_age_hours >= 0:
+        cutoff = now_utc - timedelta(hours=max_age_hours)
+        for s in schemas:
+            ls = getattr(s, "last_sync", None)
+            if ls is None:
+                stale_schema_ids.add(s.id)
+            else:
+                ls_aware = ls if ls.tzinfo is not None else ls.replace(tzinfo=timezone.utc)
+                if ls_aware < cutoff:
+                    stale_schema_ids.add(s.id)
+
     schema_ids = [s.id for s in schemas]
     tbl_query = db_session.query(models.TableMetadata).filter(models.TableMetadata.schema_id.in_(schema_ids))
     tbl_rows = tbl_query.all()
@@ -455,6 +472,7 @@ def profile_non_pii_enums(
 
     candidates: list[tuple[models.TableMetadata, models.ColumnMetadata]] = []
     for tbl in tbl_rows:
+        schema_is_stale = getattr(tbl, "schema_id", None) in stale_schema_ids
         for col in tbl.columns:
             if col.is_pii or is_pii_column_name(col.column_name):
                 if col.sample_data is not None:
@@ -464,7 +482,7 @@ def profile_non_pii_enums(
                 continue
             if not _is_categorical_type(col.data_type):
                 continue
-            if only_missing and col.sample_data is not None:
+            if only_missing and col.sample_data is not None and not schema_is_stale:
                 continue
             candidates.append((tbl, col))
 
@@ -505,6 +523,9 @@ def profile_non_pii_enums(
                         col.sample_data = []
                 except Exception as col_err:
                     logger.debug("Enum profile skipped for %s.%s: %s", tbl.table_name, col.column_name, col_err)
+        for s in schemas:
+            if s.id in stale_schema_ids:
+                s.last_sync = now_utc
         db_session.commit()
     except Exception as err:
         logger.debug("Enum profiling failed (%s)", type(err).__name__)

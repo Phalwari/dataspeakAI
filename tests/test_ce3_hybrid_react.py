@@ -1339,6 +1339,13 @@ def test_chat_endpoint_multi_source_postgres_mongo_enters_hybrid_orchestrator(is
             ],
             synthesis_prompt="",
             fallback_answer="Compared Postgres orders and MongoDB events.",
+            structured_evidence_chunks=[
+                {
+                    "id": "sql_1",
+                    "content": "Postgres orders: 12; MongoDB events: 34.",
+                    "metadata": {"source": "Postgres & MongoDB", "source_type": "database"},
+                }
+            ],
         )
 
     monkeypatch.setattr(HybridAgentOrchestrator, "run", fake_run)

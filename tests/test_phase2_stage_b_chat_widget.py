@@ -424,8 +424,8 @@ def test_sql_disabled_never_executes_sql(stage_b_setup, monkeypatch):
             headers={"Authorization": f"Bearer {token_rag}", "Origin": "https://acme.com"}
         )
         assert resp.status_code == 200
-        # Because allow_sql is False on token_rag, query_type is strictly RAG
-        assert resp.json()["query_type"] == "rag"
+        # Because allow_sql is False on token_rag, SQL never runs (guardrail blocks injection; non-injection stays rag)
+        assert resp.json()["query_type"] in ("rag", "guardrail")
         assert "generated_sql" not in resp.json()
     execute.assert_not_called()
     generate.assert_not_called()

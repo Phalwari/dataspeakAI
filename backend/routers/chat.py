@@ -6,6 +6,7 @@ from typing import List, Optional, Dict, Any, Tuple, Set
 import os
 import re
 import sys
+import logging
 import asyncio
 from services.knowledge_gap_service import schedule_gap_capture
 import threading
@@ -223,7 +224,14 @@ def retrieve_rag_chunks(
                 print(f"[RAG] Dimension mismatch in tenant {tenant_id} index: expected {vectorstore.index.d}, got {query_vec.shape[1]}")
                 return []
 
-        scores, indices = vectorstore.index.search(query_vec, 40)
+        base_fetch_k = max(40, top_k * 8)
+        index_total = int(getattr(vectorstore.index, "ntotal", 0) or 0)
+        if allowed_document_ids is not None:
+            dense_fetch_k = min(max(index_total, base_fetch_k), 2000) if index_total > 0 else max(base_fetch_k, 200)
+        else:
+            dense_fetch_k = min(index_total, base_fetch_k) if index_total > 0 else base_fetch_k
+
+        scores, indices = vectorstore.index.search(query_vec, dense_fetch_k)
 
         dense_results = []
         for score, i in zip(scores[0], indices[0]):
@@ -262,7 +270,12 @@ def retrieve_rag_chunks(
             if bm25_manager is None:
                 active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
                 bm25_manager = BM25IndexManager(tenant_id=tenant_id, index_dir=active_bm25_dir)
-            bm25_hits = bm25_manager.search(sub_q, top_k=40)
+            bm25_total = len(getattr(bm25_manager, "doc_ids", []) or [])
+            if allowed_document_ids is not None:
+                bm25_fetch_k = min(max(bm25_total, base_fetch_k), 2000) if bm25_total > 0 else max(base_fetch_k, 200)
+            else:
+                bm25_fetch_k = min(bm25_total, base_fetch_k) if bm25_total > 0 else base_fetch_k
+            bm25_hits = bm25_manager.search(sub_q, top_k=bm25_fetch_k)
             if bm25_hits:
                 candidate_chunk_ids = [hit["chunk_id"] for hit in bm25_hits]
                 chunk_map = {
@@ -313,8 +326,15 @@ def retrieve_rag_chunks(
             else:
                 top_results = cross_encoder_rerank(query, top_results, top_k=top_k)
         except Exception as rerank_err:
-            print(f"[RAG] CrossEncoder rerank fallback ({rerank_err}); returning unreranked candidates")
-            top_results = top_results[:top_k]
+            raw_floor = (os.getenv("RAG_RERANK_FALLBACK_MIN_RRF", "0.020") or "0.020").strip()
+            try:
+                min_fallback_rrf = float(raw_floor)
+            except ValueError:
+                min_fallback_rrf = 0.020
+            print(f"[RAG] CrossEncoder rerank fallback ({rerank_err}); applying RRF floor {min_fallback_rrf}")
+            top_results = [
+                r for r in top_results if float(r.get("score", 0.0)) >= min_fallback_rrf
+            ][:top_k]
 
     # 5. Live DB record & status revalidation (NR-1.1-B-T06 / Defect I-13 / F09)
     validated_results = []
@@ -343,7 +363,7 @@ def retrieve_rag_chunks(
     return validated_results[:top_k]
 
 
-from services.guardrail_service import sanitize_evidence_text, sanitize_structured_rows
+from services.guardrail_service import escape_xml_attr, sanitize_evidence_text, sanitize_structured_rows
 from ingestion.semantic_chunker import strip_ref_placeholders
 from services.pii_service import get_pii_columns_for_database, mask_for_display, mask_for_llm_egress
 
@@ -403,7 +423,7 @@ def build_grounded_rag_context(
             if parent_chunk:
                 seen_parent_ids.add(parent_chunk_id)
 
-        sec_heading = f' heading="{parent_chunk.section_heading}"' if (parent_chunk and parent_chunk.section_heading) else ""
+        sec_heading = f' heading="{escape_xml_attr(parent_chunk.section_heading)}"' if (parent_chunk and parent_chunk.section_heading) else ""
         parent_str = f"\n<parent_section>(Parent Context) {sanitize_evidence_text(parent_chunk.content.strip())}</parent_section>" if (parent_chunk and parent_chunk.content) else ""
         # Verify against exactly the context supplied to synthesis, including parents.
         r["evidence_content"] = ((parent_chunk.content.strip() + "\n") if parent_chunk and parent_chunk.content else "") + content
@@ -412,7 +432,7 @@ def build_grounded_rag_context(
         clean_content = sanitize_evidence_text(content)
 
         context_sections.append(
-            f'<document_evidence id="{idx}" source="{source_name}" page="{page_num or 1}" type="{c_type}"{sec_heading}>'
+            f'<document_evidence id="{idx}" source="{escape_xml_attr(source_name)}" page="{page_num or 1}" type="{c_type}"{sec_heading}>'
             f'{parent_str}\n<passage>{clean_content}</passage>\n'
             f'</document_evidence>'
         )
@@ -1223,51 +1243,9 @@ def chat_endpoint(
     # M4: one QueryLog + one settled ledger entry per answered question (see _record_chat_usage)
     request_started_at = datetime.datetime.now(datetime.timezone.utc)
 
-    if (
-        (req.source_preference or "").strip().lower() == "database"
-        or req.database_id is not None
-    ) and not auth.can_execute_queries(current_user):
-        raise HTTPException(status_code=403, detail="Insufficient permissions to execute queries")
-
     is_stream = bool(req.stream) or bool(request and request.headers.get("accept") == "text/event-stream")
 
-    # 1. Manage Conversation Session
-    conv = None
-    is_new_conversation = False
-    initial_title = None
-    if req.conversation_id:
-        conv, is_owner, is_shared = get_accessible_conversation(
-            req.conversation_id, current_user, db, require_write=True
-        )
-    else:
-        is_new_conversation = True
-        auto_title = generate_heuristic_title(user_query)
-        initial_title = auto_title
-        conv = models.Conversation(
-            tenant_id=tenant_id,
-            user_id=current_user.id,
-            title=auto_title,
-            platform="web"
-        )
-        db.add(conv)
-        db.commit()
-        db.refresh(conv)
-
-    conv_id: int = int(conv.id)
-
-    # 2. Record User Message in DB
-    user_msg = models.Message(
-        conversation_id=conv_id,
-        sender_role="user",
-        content=user_query,
-        sanitized_content=user_query,
-        query_type="user"
-    )
-    db.add(user_msg)
-    db.commit()
-    db.refresh(user_msg)
-
-    # 2.5 Pre-Router Input Guardrail Gate (CE-4.1-A-T01)
+    # 0.5 Pre-Router Input Guardrail Gate (GUARD-06: run before auth.can_execute_queries 403 check)
     from services.guardrail_service import evaluate_input_guardrails
     from services.engine_trace import EngineTraceBuilder
 
@@ -1281,6 +1259,34 @@ def chat_endpoint(
         ip_address=client_ip,
     )
     if not guardrail_decision.allowed:
+        conv = None
+        if req.conversation_id:
+            conv, _, _ = get_accessible_conversation(
+                req.conversation_id, current_user, db, require_write=True
+            )
+        else:
+            auto_title = generate_heuristic_title(user_query)
+            conv = models.Conversation(
+                tenant_id=tenant_id,
+                user_id=current_user.id,
+                title=auto_title,
+                platform="web",
+            )
+            db.add(conv)
+            db.commit()
+            db.refresh(conv)
+        conv_id: int = int(conv.id)
+        user_msg = models.Message(
+            conversation_id=conv_id,
+            sender_role="user",
+            content=user_query,
+            sanitized_content=user_query,
+            query_type="user",
+        )
+        db.add(user_msg)
+        db.commit()
+        db.refresh(user_msg)
+
         refusal_text = (
             guardrail_decision.safe_message
             or "I cannot fulfill this request due to safety guardrails."
@@ -1365,6 +1371,48 @@ def chat_endpoint(
             created_at=asst_msg.created_at,
         )
 
+    if (
+        (req.source_preference or "").strip().lower() == "database"
+        or req.database_id is not None
+    ) and not auth.can_execute_queries(current_user):
+        raise HTTPException(status_code=403, detail="Insufficient permissions to execute queries")
+
+    # 1. Manage Conversation Session
+    conv = None
+    is_new_conversation = False
+    initial_title = None
+    if req.conversation_id:
+        conv, is_owner, is_shared = get_accessible_conversation(
+            req.conversation_id, current_user, db, require_write=True
+        )
+    else:
+        is_new_conversation = True
+        auto_title = generate_heuristic_title(user_query)
+        initial_title = auto_title
+        conv = models.Conversation(
+            tenant_id=tenant_id,
+            user_id=current_user.id,
+            title=auto_title,
+            platform="web"
+        )
+        db.add(conv)
+        db.commit()
+        db.refresh(conv)
+
+    conv_id = int(conv.id)
+
+    # 2. Record User Message in DB
+    user_msg = models.Message(
+        conversation_id=conv_id,
+        sender_role="user",
+        content=user_query,
+        sanitized_content=user_query,
+        query_type="user"
+    )
+    db.add(user_msg)
+    db.commit()
+    db.refresh(user_msg)
+
     # 3. Load Recent Conversation History (ConversationMemoryManager: Task 7.1.4)
     past_messages = db.query(models.Message).filter(
         models.Message.conversation_id == conv_id,
@@ -1426,10 +1474,20 @@ def chat_endpoint(
     trace_builder = EngineTraceBuilder()
 
     # 3.5 Structured Follow-Up Context Resolution & Pre-Execution Revalidation (NR-4.1-C)
-    base_context_version = (
+    current_context_version = int(getattr(conv, "context_version", 0) or 0)
+    client_expected_version = (
         int(req.expected_context_version)
         if req.expected_context_version is not None
-        else int(getattr(conv, "context_version", 0) or 0)
+        else None
+    )
+    stale_expected_context = (
+        client_expected_version is not None
+        and client_expected_version != current_context_version
+    )
+    base_context_version = (
+        client_expected_version
+        if client_expected_version is not None
+        else current_context_version
     )
     persisted_context = getattr(conv, "context_state", None) or {}
     context_resolution = conversation_context_service.resolve_followup_context(
@@ -1690,6 +1748,7 @@ def chat_endpoint(
         grounding_res: Dict[str, Any],
         struct_ev: Optional[List[Dict[str, Any]]] = None,
         rag_ev: Optional[List[Dict[str, Any]]] = None,
+        grounding_failed: bool = False,
     ) -> Tuple[str, bool]:
         from services.guardrail_service import enforce_output_policy
 
@@ -1698,8 +1757,10 @@ def chat_endpoint(
             grounding_res,
             structured_evidence=struct_ev,
             retrieved_chunks=rag_ev,
+            grounding_failed=grounding_failed,
         )
         if policy_res.get("blocked"):
+            msg_metadata["guardrail_blocked"] = True
             trace_builder.add_guardrail(policy_res.get("reason") or "output_contradiction_blocked")
             return policy_res["answer"], True
         return text, False
@@ -1737,7 +1798,6 @@ def chat_endpoint(
                 estimated_output_tokens=max(1, len(answer_text or "") // 4),
             )
         except Exception as usage_err:
-            import logging
             logging.getLogger("dataspeak.chat").warning(
                 "chat usage recording failed: %s", type(usage_err).__name__
             )
@@ -1759,6 +1819,7 @@ def chat_endpoint(
                 history_text=history_text,
                 structured_context_text=structured_ctx_text,
                 preferred_database_id=hybrid_preferred_db_id,
+                source_preference=req.source_preference,
             )
             trace_builder.set_route(route_type, fast_path=False, react_steps=len(agent_res.steps))
             trace_builder.set_step_trace(
@@ -1829,20 +1890,53 @@ def chat_endpoint(
 
             grounding_chunks, hybrid_struct_ev = _hybrid_grounding_inputs(agent_res)
             if grounding_chunks or hybrid_struct_ev:
-                with trace_builder.stage("grounding_ms"):
-                    grounding_res = citation_service.verify_grounding(
-                        response_text=assistant_answer,
-                        retrieved_chunks=grounding_chunks,
-                        structured_evidence=hybrid_struct_ev or None,
-                        embedding_model=get_embeddings(),
+                try:
+                    with trace_builder.stage("grounding_ms"):
+                        grounding_res = citation_service.verify_grounding(
+                            response_text=assistant_answer,
+                            retrieved_chunks=grounding_chunks,
+                            structured_evidence=hybrid_struct_ev or None,
+                            embedding_model=get_embeddings(),
+                        )
+                    if grounding_res.get("citations"):
+                        citations = grounding_res["citations"]
+                    _apply_grounding_result(grounding_res, update_msg_sources=True)
+                    assistant_answer, _ = _apply_output_policy(
+                        assistant_answer,
+                        grounding_res,
+                        struct_ev=hybrid_struct_ev or agent_res.structured_evidence_chunks,
+                        rag_ev=retrieved_chunks,
                     )
-                if grounding_res.get("citations"):
-                    citations = grounding_res["citations"]
-                _apply_grounding_result(grounding_res, update_msg_sources=True)
+                except Exception as ground_err:
+                    logging.getLogger("dataspeak.chat").warning("Sync hybrid grounding verification failed: %s", ground_err)
+                    err_grounding = {
+                        "grounding_status": "unverified",
+                        "grounding_confidence": 0.0,
+                        "claim_coverage_ratio": 0.0,
+                        "has_contradiction": False,
+                        "has_low_confidence": True,
+                        "unverified_reason": str(ground_err),
+                    }
+                    _apply_grounding_result(err_grounding, update_msg_sources=True)
+                    assistant_answer, _ = _apply_output_policy(
+                        assistant_answer,
+                        err_grounding,
+                        struct_ev=hybrid_struct_ev or agent_res.structured_evidence_chunks,
+                        rag_ev=retrieved_chunks,
+                        grounding_failed=True,
+                    )
+            else:
+                empty_grounding = {
+                    "status": "unsupported",
+                    "grounding_status": "unsupported",
+                    "claim_coverage_ratio": 0.0,
+                    "has_contradiction": False,
+                }
+                _apply_grounding_result(empty_grounding, update_msg_sources=True)
                 assistant_answer, _ = _apply_output_policy(
                     assistant_answer,
-                    grounding_res,
-                    struct_ev=hybrid_struct_ev or agent_res.structured_evidence_chunks,
+                    empty_grounding,
+                    struct_ev=agent_res.structured_evidence_chunks,
                     rag_ev=retrieved_chunks,
                 )
 
@@ -1914,9 +2008,33 @@ def chat_endpoint(
                 try:
                     _sql_t0 = time.monotonic()
                     from services.sql_engine import execute_sql_with_zero_row_repair
-                    exec_res, nl_res = execute_sql_with_zero_row_repair(
-                        db_conn, nl_res, user_query, db_session=db, max_rows=100, executor=execute_safe_sql
-                    )
+                    try:
+                        exec_res, nl_res = execute_sql_with_zero_row_repair(
+                            db_conn, nl_res, user_query, db_session=db, max_rows=100, executor=execute_safe_sql
+                        )
+                    except Exception as first_sql_err:
+                        if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
+                            raise
+                        from services.sql_agent import SQLAgent
+
+                        repaired = SQLAgent(max_attempts=1).run(
+                            db_conn=db_conn,
+                            user_question=user_query,
+                            db_session=db,
+                            tenant_id=tenant_id,
+                            conversation_history=history_text,
+                            structured_context_text=structured_ctx_text,
+                            runtime_error_feedback=f"{first_sql_err}\nPrevious SQL: {gen_sql}",
+                        )
+                        repaired_sql = (repaired or {}).get("sql", "")
+                        if (repaired or {}).get("status") != "success" or not repaired_sql:
+                            raise first_sql_err
+                        nl_res = dict(nl_res)
+                        nl_res["sql"] = repaired_sql
+                        nl_res["explanation"] = repaired.get("explanation") or nl_res.get("explanation", "")
+                        nl_res["attempts"] = int(nl_res.get("attempts", 1)) + 1
+                        nl_res["corrections_made"] = True
+                        exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=100)
                     gen_sql = nl_res["sql"]
                     msg_metadata["sql_agent"] = {
                         "attempts": nl_res.get("attempts", 1),
@@ -2042,9 +2160,14 @@ def chat_endpoint(
                             )
                         except Exception as g_err:
                             print(f"SQL grounding verification note: {g_err}")
+                            assistant_answer, _ = _apply_output_policy(
+                                assistant_answer,
+                                {},
+                                struct_ev=structured_evidence,
+                                grounding_failed=True,
+                            )
 
                 except Exception as ex:
-                    import logging
                     logging.getLogger("dataspeak.chat").error(f"[SQL Execution Error] Database `{db_conn.name}`: {ex}")
                     guidance, suggestions = generate_sql_error_guidance(db_conn, user_query, str(ex), db_session=db)
                     assistant_answer = guidance
@@ -2142,19 +2265,37 @@ def chat_endpoint(
             # Grounding Verification (Task 7.2.3 / NR-2.2)
             if not is_stream:
                 from services.citation_service import citation_service
-                grounding_res = citation_service.verify_grounding(
-                    response_text=assistant_answer,
-                    retrieved_chunks=retrieved_chunks,
-                    embedding_model=get_embeddings()
-                )
-                if grounding_res.get("citations"):
-                    citations = grounding_res["citations"]
-                _apply_grounding_result(grounding_res, update_msg_sources=False)
-                assistant_answer, _ = _apply_output_policy(
-                    assistant_answer,
-                    grounding_res,
-                    rag_ev=retrieved_chunks,
-                )
+                try:
+                    grounding_res = citation_service.verify_grounding(
+                        response_text=assistant_answer,
+                        retrieved_chunks=retrieved_chunks,
+                        embedding_model=get_embeddings()
+                    )
+                    if grounding_res.get("citations"):
+                        citations = grounding_res["citations"]
+                    _apply_grounding_result(grounding_res, update_msg_sources=False)
+                    assistant_answer, _ = _apply_output_policy(
+                        assistant_answer,
+                        grounding_res,
+                        rag_ev=retrieved_chunks,
+                    )
+                except Exception as ground_err:
+                    logging.getLogger("dataspeak.chat").warning("Sync RAG grounding verification failed: %s", ground_err)
+                    err_grounding = {
+                        "grounding_status": "unverified",
+                        "grounding_confidence": 0.0,
+                        "claim_coverage_ratio": 0.0,
+                        "has_contradiction": False,
+                        "has_low_confidence": True,
+                        "unverified_reason": str(ground_err),
+                    }
+                    _apply_grounding_result(err_grounding, update_msg_sources=False)
+                    assistant_answer, _ = _apply_output_policy(
+                        assistant_answer,
+                        err_grounding,
+                        rag_ev=retrieved_chunks,
+                        grounding_failed=True,
+                    )
 
     # ==========================================
     # BRANCH C: Hybrid Multi-Source Retrieval
@@ -2217,9 +2358,33 @@ def chat_endpoint(
             if not nl_res.get("error"):
                 try:
                     from services.sql_engine import execute_sql_with_zero_row_repair
-                    exec_res, nl_res = execute_sql_with_zero_row_repair(
-                        db_conn, nl_res, user_query, db_session=db, max_rows=50, executor=execute_safe_sql
-                    )
+                    try:
+                        exec_res, nl_res = execute_sql_with_zero_row_repair(
+                            db_conn, nl_res, user_query, db_session=db, max_rows=50, executor=execute_safe_sql
+                        )
+                    except Exception as first_sql_err:
+                        if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
+                            raise
+                        from services.sql_agent import SQLAgent
+
+                        repaired = SQLAgent(max_attempts=1).run(
+                            db_conn=db_conn,
+                            user_question=user_query,
+                            db_session=db,
+                            tenant_id=tenant_id,
+                            conversation_history=history_text,
+                            structured_context_text=structured_ctx_text,
+                            runtime_error_feedback=f"{first_sql_err}\nPrevious SQL: {nl_res.get('sql', '')}",
+                        )
+                        repaired_sql = (repaired or {}).get("sql", "")
+                        if (repaired or {}).get("status") != "success" or not repaired_sql:
+                            raise first_sql_err
+                        nl_res = dict(nl_res)
+                        nl_res["sql"] = repaired_sql
+                        nl_res["explanation"] = repaired.get("explanation") or nl_res.get("explanation", "")
+                        nl_res["attempts"] = int(nl_res.get("attempts", 1)) + 1
+                        nl_res["corrections_made"] = True
+                        exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=50)
                     msg_metadata["sql_agent"] = {
                         "attempts": nl_res.get("attempts", 1),
                         "corrections_made": nl_res.get("corrections_made", False),
@@ -2357,21 +2522,40 @@ def chat_endpoint(
         # Grounding Verification (Task 7.2.3 / NR-2.2 / CE-4.1-B-T03)
         if not is_stream and (retrieved_chunks or structured_evidence):
             from services.citation_service import citation_service
-            grounding_res = citation_service.verify_grounding(
-                response_text=assistant_answer,
-                retrieved_chunks=retrieved_chunks,
-                structured_evidence=structured_evidence or None,
-                embedding_model=get_embeddings(),
-            )
-            if grounding_res.get("citations"):
-                citations = grounding_res["citations"]
-            _apply_grounding_result(grounding_res, update_msg_sources=False)
-            assistant_answer, _ = _apply_output_policy(
-                assistant_answer,
-                grounding_res,
-                struct_ev=structured_evidence or None,
-                rag_ev=retrieved_chunks,
-            )
+            try:
+                grounding_res = citation_service.verify_grounding(
+                    response_text=assistant_answer,
+                    retrieved_chunks=retrieved_chunks,
+                    structured_evidence=structured_evidence or None,
+                    embedding_model=get_embeddings(),
+                )
+                if grounding_res.get("citations"):
+                    citations = grounding_res["citations"]
+                _apply_grounding_result(grounding_res, update_msg_sources=False)
+                assistant_answer, _ = _apply_output_policy(
+                    assistant_answer,
+                    grounding_res,
+                    struct_ev=structured_evidence or None,
+                    rag_ev=retrieved_chunks,
+                )
+            except Exception as ground_err:
+                logging.getLogger("dataspeak.chat").warning("Sync legacy hybrid grounding verification failed: %s", ground_err)
+                err_grounding = {
+                    "grounding_status": "unverified",
+                    "grounding_confidence": 0.0,
+                    "claim_coverage_ratio": 0.0,
+                    "has_contradiction": False,
+                    "has_low_confidence": True,
+                    "unverified_reason": str(ground_err),
+                }
+                _apply_grounding_result(err_grounding, update_msg_sources=False)
+                assistant_answer, _ = _apply_output_policy(
+                    assistant_answer,
+                    err_grounding,
+                    struct_ev=structured_evidence or None,
+                    rag_ev=retrieved_chunks,
+                    grounding_failed=True,
+                )
 
     # ==========================================
     # BRANCH D: Conversational Platform Assistant
@@ -2392,7 +2576,8 @@ def chat_endpoint(
             "1. Respond in a warm, professional, helpful, executive tone in clean Markdown.\n"
             "2. If the user is greeting you, greet them warmly, briefly introduce DataSpeakAI's core capabilities (querying databases and searching documents in natural language), and invite them to explore.\n"
             "3. If they are asking for help or how to use a feature, provide concise, step-by-step guidance.\n"
-            "4. Conclude with exactly 2 to 3 logical, actionable suggested follow-up questions formatted as:\n"
+            "4. STRICT SCOPE RULE: You are strictly a business intelligence and document assistant for this organization. Politely decline unrelated general-assistant requests (essays, coding/scraping scripts, trivia, sports, general science) and redirect the user to their connected databases or knowledge base.\n"
+            "5. Conclude with exactly 2 to 3 logical, actionable suggested follow-up questions formatted as:\n"
             "**Suggested Follow-ups:**\n"
             "1. How do I connect a PostgreSQL database?\n"
             "2. How do I upload documents to the Knowledge Base?\n"
@@ -2429,9 +2614,20 @@ def chat_endpoint(
             msg_metadata["sql_data"]["database_name"] = db_conn.name
 
     def _finalize_context_on_success() -> Tuple[Optional[Dict[str, Any]], int, bool]:
-        execution_ok = sql_response_obj is None or sql_response_obj.status == "success"
+        sql_ok = (sql_response_obj is None and not (route_type == "sql" and db_conn is None)) or (
+            sql_response_obj is not None and sql_response_obj.status == "success"
+        )
+        grounding_status_val = (msg_metadata.get("grounding") or {}).get("status") or msg_metadata.get("grounding_status")
+        turn_abstained = bool(
+            msg_metadata.get("guardrail_blocked")
+            or msg_metadata.get("abstained")
+            or bool(getattr(trace_builder, "abstained", False))
+            or grounding_status_val == "unsupported"
+        )
+        execution_ok = sql_ok and not turn_abstained
+        topic_reset_requested = bool(getattr(context_resolution, "was_reset", False))
         final_ctx = dict(revalidated_context)
-        if execution_ok:
+        if execution_ok or topic_reset_requested:
             if route_type in ("sql", "rag", "hybrid"):
                 final_ctx["source_mode"] = route_type
             if route_type == "sql" and db_conn is not None:
@@ -2458,13 +2654,30 @@ def chat_endpoint(
                     sql_response_obj.columns,
                     pii_columns=ctx_pii_cols,
                 )
+                _non_entity_col_tokens = (
+                    "status", "state", "date", "time", "timestamp", "created", "updated",
+                    "month", "year", "quarter", "week", "day", "flag", "is_", "has_",
+                    "count", "total", "amount", "price", "cost", "rate", "ratio", "percent",
+                    "currency", "uom", "unit", "type", "level", "priority", "severity",
+                )
                 extracted_entities: List[str] = []
                 for row in safe_entity_rows:
                     if isinstance(row, dict):
-                        for v in row.values():
+                        for col_name, v in row.items():
+                            col_low = str(col_name or "").strip().lower()
+                            if (
+                                col_low in ("id", "uuid", "code")
+                                or col_low.endswith("_id")
+                                or col_low.endswith("_at")
+                                or col_low.endswith("_date")
+                                or any(tok in col_low for tok in _non_entity_col_tokens)
+                            ):
+                                continue
                             if isinstance(v, str) and v.strip() and len(v.strip()) <= 50:
                                 val_s = v.strip()
                                 if "[REDACTED" in val_s:
+                                    continue
+                                if re.match(r"^\d{4}-\d{2}-\d{2}", val_s):
                                     continue
                                 if val_s not in extracted_entities:
                                     extracted_entities.append(val_s)
@@ -2473,33 +2686,20 @@ def chat_endpoint(
                     final_ctx["entities"] = extracted_entities[:3]
 
         final_ctx = conversation_context_service._clean_context_dict(final_ctx)
-        if not execution_ok:
-            if revalidation_notices:
-                committed, new_ver, conflict = conversation_context_service.commit_conversation_context(
-                    db=db,
-                    conversation_id=conv_id,
-                    tenant_id=tenant_id,
-                    new_state=final_ctx or None,
-                    expected_version=base_context_version,
-                )
-                msg_metadata["interpreted_context"] = final_ctx or None
-                msg_metadata["context_version"] = new_ver
-                msg_metadata["context_conflict"] = conflict
-                msg_metadata["revalidation_notices"] = revalidation_notices
-                return (final_ctx or None if committed else getattr(conv, "context_state", None)), new_ver, conflict
+        if not execution_ok and not topic_reset_requested:
             cur_ver = int(getattr(conv, "context_version", 0) or 0)
-            msg_metadata["interpreted_context"] = final_ctx or None
+            msg_metadata["interpreted_context"] = persisted_context or None
             msg_metadata["context_version"] = cur_ver
-            msg_metadata["context_conflict"] = False
+            msg_metadata["context_conflict"] = bool(stale_expected_context)
             msg_metadata["revalidation_notices"] = revalidation_notices
-            return (persisted_context or None), cur_ver, False
+            return (persisted_context or None), cur_ver, bool(stale_expected_context)
 
         should_commit = bool(
             context_resolution.was_reset
             or revalidation_notices
             or final_ctx != conversation_context_service._clean_context_dict(persisted_context)
         )
-        if should_commit:
+        if should_commit and not stale_expected_context:
             committed, new_ver, conflict = conversation_context_service.commit_conversation_context(
                 db=db,
                 conversation_id=conv_id,
@@ -2514,7 +2714,7 @@ def chat_endpoint(
                 committed_state = getattr(conv, "context_state", None)
         else:
             new_ver = int(getattr(conv, "context_version", 0) or 0)
-            conflict = False
+            conflict = bool(should_commit and stale_expected_context)
             committed_state = persisted_context or None
 
         msg_metadata["interpreted_context"] = final_ctx or None
@@ -2524,6 +2724,10 @@ def chat_endpoint(
         return committed_state, new_ver, conflict
 
     if is_stream:
+        try:
+            _req_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            _req_loop = None
         if use_agentic_react:
             from services.chat_stream import stream_hybrid_agent_response
             from services.hybrid_agent_service import HybridAgentOrchestrator
@@ -2556,6 +2760,27 @@ def chat_endpoint(
                         )
                     except Exception as g_err:
                         print(f"Hybrid streaming grounding verification note: {g_err}")
+                        persisted_answer, guardrail_blocked = _apply_output_policy(
+                            full_answer,
+                            {},
+                            struct_ev=hybrid_struct_ev or agent_res.structured_evidence_chunks,
+                            rag_ev=agent_res.retrieved_chunks,
+                            grounding_failed=True,
+                        )
+                else:
+                    empty_grounding = {
+                        "status": "unsupported",
+                        "grounding_status": "unsupported",
+                        "claim_coverage_ratio": 0.0,
+                        "has_contradiction": False,
+                    }
+                    _apply_grounding_result(empty_grounding, update_msg_sources=True)
+                    persisted_answer, guardrail_blocked = _apply_output_policy(
+                        full_answer,
+                        empty_grounding,
+                        struct_ev=agent_res.structured_evidence_chunks,
+                        rag_ev=agent_res.retrieved_chunks,
+                    )
 
                 if isinstance(agent_res.last_sql_response, dict):
                     last_sql = agent_res.last_sql_response
@@ -2658,19 +2883,20 @@ def chat_endpoint(
                 )
 
                 if is_new_conversation:
-                    try:
-                        loop = asyncio.get_running_loop()
-                        loop.create_task(
-                            generate_and_set_conversation_title_in_background(
-                                conversation_id=conv_id,
-                                tenant_id=tenant_id,
-                                user_query=user_query,
-                                assistant_answer=persisted_answer,
-                                initial_heuristic_title=initial_title,
-                            )
-                        )
-                    except RuntimeError:
-                        pass
+                    _title_coro = generate_and_set_conversation_title_in_background(
+                        conversation_id=conv_id,
+                        tenant_id=tenant_id,
+                        user_query=user_query,
+                        assistant_answer=persisted_answer,
+                        initial_heuristic_title=initial_title,
+                    )
+                    if _req_loop is not None and not _req_loop.is_closed():
+                        _req_loop.call_soon_threadsafe(_req_loop.create_task, _title_coro)
+                    else:
+                        try:
+                            asyncio.get_running_loop().create_task(_title_coro)
+                        except RuntimeError:
+                            _title_coro.close()
 
                 hybrid_complete_payload = {
                     "message_id": int(assistant_msg.id),
@@ -2707,6 +2933,7 @@ def chat_endpoint(
                     query_type=route_type,
                     on_complete=on_hybrid_stream_complete,
                     reveal_pii=bool(req.reveal_pii),
+                    source_preference=req.source_preference,
                 ),
                 media_type="text/event-stream",
                 headers={"Cache-Control": "no-cache"},
@@ -2736,6 +2963,13 @@ def chat_endpoint(
                     )
                 except Exception as g_err:
                     print(f"Streaming grounding verification note: {g_err}")
+                    persisted_answer, guardrail_blocked = _apply_output_policy(
+                        full_answer,
+                        {},
+                        struct_ev=structured_evidence or None,
+                        rag_ev=retrieved_chunks,
+                        grounding_failed=True,
+                    )
 
             # Extract or assign suggestions
             extracted_stream_suggestions = extract_suggested_followups(persisted_answer)
@@ -2792,19 +3026,20 @@ def chat_endpoint(
 
             # Task 7.1.5: Trigger dynamic background title generation on initial turn
             if is_new_conversation:
-                try:
-                    loop = asyncio.get_running_loop()
-                    loop.create_task(
-                        generate_and_set_conversation_title_in_background(
-                            conversation_id=conv_id,
-                            tenant_id=tenant_id,
-                            user_query=user_query,
-                            assistant_answer=persisted_answer,
-                            initial_heuristic_title=initial_title
-                        )
-                    )
-                except RuntimeError:
-                    pass
+                _title_coro = generate_and_set_conversation_title_in_background(
+                    conversation_id=conv_id,
+                    tenant_id=tenant_id,
+                    user_query=user_query,
+                    assistant_answer=persisted_answer,
+                    initial_heuristic_title=initial_title
+                )
+                if _req_loop is not None and not _req_loop.is_closed():
+                    _req_loop.call_soon_threadsafe(_req_loop.create_task, _title_coro)
+                else:
+                    try:
+                        asyncio.get_running_loop().create_task(_title_coro)
+                    except RuntimeError:
+                        _title_coro.close()
 
             complete_payload = {
                 "message_id": int(assistant_msg.id),

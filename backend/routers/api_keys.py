@@ -410,7 +410,8 @@ def assign_widget_key_documents(
 
     tenant_docs = db.query(models.Document.id).filter(
         models.Document.id.in_(target_ids),
-        models.Document.tenant_id == current_user.tenant_id
+        models.Document.tenant_id == current_user.tenant_id,
+        models.Document.is_deleted == False,
     ).all()
     valid_doc_ids = {d[0] for d in tenant_docs}
 
@@ -440,6 +441,11 @@ def assign_widget_key_documents(
             db.add(assoc)
 
     db.commit()
+    try:
+        from services.llm_cache_service import llm_cache
+        llm_cache.bump_tenant_doc_epoch(current_user.tenant_id)
+    except Exception:
+        pass
 
     docs = db.query(models.WidgetKeyDocument.document_id).join(
         models.Document, models.WidgetKeyDocument.document_id == models.Document.id
@@ -473,6 +479,11 @@ def unpublish_all_widget_key_documents(
         models.WidgetKeyDocument.widget_key_id == key_id
     ).delete(synchronize_session=False)
     db.commit()
+    try:
+        from services.llm_cache_service import llm_cache
+        llm_cache.bump_tenant_doc_epoch(current_user.tenant_id)
+    except Exception:
+        pass
 
     return {"message": f"Unpublished {deleted_count} documents from widget key {key_id}", "deleted_count": deleted_count}
 
@@ -501,6 +512,11 @@ def unpublish_widget_key_document(
     if assoc:
         db.delete(assoc)
         db.commit()
+        try:
+            from services.llm_cache_service import llm_cache
+            llm_cache.bump_tenant_doc_epoch(current_user.tenant_id)
+        except Exception:
+            pass
 
     return {"message": f"Document {document_id} unpublished from widget key {key_id}"}
 

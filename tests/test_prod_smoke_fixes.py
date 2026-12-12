@@ -520,7 +520,9 @@ def test_citation_service_allows_multi_chunk_synthesis_and_abstentions_but_block
     )
     res_ok = svc.verify_grounding(response_text=good_answer, retrieved_chunks=chunks, embedding_model=_OfflineEmbed())
     assert res_ok["has_contradiction"] is False, res_ok["contradicted_claims"]
-    assert enforce_output_policy(good_answer, res_ok, mode="enforce")["blocked"] is False
+    # GUARD-03: offline/unverified (0% verified claims) hard-abstains; supported multi-chunk synthesis is allowed
+    assert enforce_output_policy(good_answer, res_ok, mode="enforce")["blocked"] is True
+    assert enforce_output_policy(good_answer, {**res_ok, "grounding_status": "supported", "claim_coverage_ratio": 1.0}, mode="enforce")["blocked"] is False
 
     # 2. Fabricated number not in any chunk -> still strictly blocked
     bad_answer = "Enterprise Gold offers a 99.95% uptime target with a $999,999 SLA credit."

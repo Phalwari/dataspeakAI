@@ -571,7 +571,7 @@ def process_widget_chat(
             or "I cannot fulfill this request due to safety guardrails."
         )
         guardrail_trace = EngineTraceBuilder()
-        guardrail_trace.set_route("rag", fast_path=True, react_steps=0)
+        guardrail_trace.set_route("guardrail", fast_path=True, react_steps=0)
         if guardrail_decision.reason_code:
             guardrail_trace.add_guardrail(guardrail_decision.reason_code)
         guardrail_trace.set_abstained(True)
@@ -596,7 +596,7 @@ def process_widget_chat(
                     sender_role="assistant",
                     content=full_answer,
                     sanitized_content=full_answer,
-                    query_type="rag",
+                    query_type="guardrail",
                     metadata_json=guardrail_meta,
                 )
                 db.add(asst_msg)
@@ -612,10 +612,10 @@ def process_widget_chat(
                     user_query=user_query,
                     prompt="",
                     tenant_id=tenant_id,
-                    public_key=public_key,
+                    public_key=None,
                     citations=[],
                     sql_data=None,
-                    query_type="rag",
+                    query_type="guardrail",
                     on_complete=on_widget_guardrail_complete,
                     static_fallback=refusal_text,
                 ),
@@ -631,7 +631,7 @@ def process_widget_chat(
             sender_role="assistant",
             content=refusal_text,
             sanitized_content=refusal_text,
-            query_type="rag",
+            query_type="guardrail",
             metadata_json=guardrail_meta,
         )
         db.add(asst_msg)
@@ -643,7 +643,7 @@ def process_widget_chat(
             message_id=int(asst_msg.id),
             query=user_query,
             answer=refusal_text,
-            query_type="rag",
+            query_type="guardrail",
             sources=[],
             suggestions=[],
             created_at=asst_msg.created_at,
@@ -829,13 +829,16 @@ def process_widget_chat(
                             status="success",
                             execution_time_ms=int((time.time() - start_time) * 1000),
                             tokens_used=0,
-                            rows_returned=1,
+                            rows_returned=1 if tool_outcome.ok else 0,
                         )
                     )
                     conv.updated_at = datetime.now(timezone.utc)
                     db.commit()
                     db.refresh(asst_msg)
-                    _safe_settle(outcome="completed", billable_units=1)
+                    _safe_settle(
+                        outcome="completed" if tool_outcome.ok else "unfulfilled",
+                        billable_units=1 if tool_outcome.ok else 0,
+                    )
                     return int(asst_msg.id)
 
                 return StreamingResponse(
@@ -851,7 +854,7 @@ def process_widget_chat(
                         sql_data=None,
                         query_type="connector_tool",
                         on_complete=on_widget_tool_complete,
-                        on_abort=lambda: _safe_settle(outcome="cancelled", billable_units=0),
+                        on_abort=lambda reason="cancelled": _safe_settle(outcome=reason or "cancelled", billable_units=0),
                         static_fallback=tool_outcome.answer,
                     ),
                     media_type="text/event-stream",
@@ -876,13 +879,16 @@ def process_widget_chat(
                     status="success",
                     execution_time_ms=int((time.time() - start_time) * 1000),
                     tokens_used=0,
-                    rows_returned=1,
+                    rows_returned=1 if tool_outcome.ok else 0,
                 )
             )
             conv.updated_at = datetime.now(timezone.utc)
             db.commit()
             db.refresh(asst_msg)
-            _safe_settle(outcome="completed", billable_units=1)
+            _safe_settle(
+                outcome="completed" if tool_outcome.ok else "unfulfilled",
+                billable_units=1 if tool_outcome.ok else 0,
+            )
             return schemas.WidgetChatResponse(
                 conversation_id=conv_id,
                 message_id=int(asst_msg.id),
@@ -907,9 +913,19 @@ def process_widget_chat(
         effective_allowed_tables = widget_key.allowed_tables or None
         sql_executed = False
 
-        # Detect if query explicitly requests database operations
-        db_keywords = ["sql", "database", "table", "records", "query", "select", "rows"]
-        is_asking_db = any(kw in user_query.lower() for kw in db_keywords)
+        # Detect if query explicitly requests database operations (word-boundary, not substring)
+        _db_keyword_re = re.compile(
+            r"\b(?:sql|database|db\s+table|database\s+table|data\s+table|records|query|select\s+.+\s+from|rows)\b",
+            re.IGNORECASE,
+        )
+        is_asking_db = bool(_db_keyword_re.search(user_query))
+        cached_grounding: Optional[Dict[str, Any]] = None
+        prior_database_id: Optional[int] = None
+        if isinstance(conv.context_state, dict) and conv.context_state.get("database_id") is not None:
+            try:
+                prior_database_id = int(conv.context_state["database_id"])
+            except (TypeError, ValueError):
+                prior_database_id = None
 
         if is_asking_db and not allow_sql:
             route_type = "rag"
@@ -929,11 +945,60 @@ def process_widget_chat(
                         tenant_id,
                         db,
                         source_preference="auto",
+                        prior_database_id=prior_database_id,
                         allowed_database_ids=allowed_db_ids,
                         allow_llm_fallback=True,
                     )
 
-                should_query_db = is_asking_db or route_decision.route_type in ("sql", "hybrid")
+                if route_decision.route_type == "conversational" and not is_asking_db:
+                    route_type = "conversational"
+                elif route_decision.route_type == "hybrid":
+                    try:
+                        from services.hybrid_agent_service import HybridAgentOrchestrator
+                        widget_pub_rows = (
+                            db.query(models.WidgetKeyDocument.document_id)
+                            .filter(models.WidgetKeyDocument.widget_key_id == widget_key.id)
+                            .all()
+                        )
+                        widget_allowed_doc_ids = [int(r[0]) for r in widget_pub_rows]
+                        hybrid_orch = HybridAgentOrchestrator()
+                        agent_res = hybrid_orch.run(
+                            query=user_query,
+                            tenant_id=tenant_id,
+                            db=db,
+                            current_user=None,
+                            history_text=history_text,
+                            preferred_database_id=route_decision.database_id,
+                            allowed_tables=effective_allowed_tables,
+                            allowed_document_ids=widget_allowed_doc_ids,
+                            allowed_database_ids=allowed_db_ids,
+                        )
+                        route_type = "hybrid"
+                        if getattr(agent_res, "retrieved_chunks", None):
+                            rag_hits = list(agent_res.retrieved_chunks)
+                        if getattr(agent_res, "structured_evidence", None):
+                            structured_evidence = list(agent_res.structured_evidence)
+                        if getattr(agent_res, "citations", None):
+                            citations = agent_res.citations
+                        if getattr(agent_res, "fallback_answer", None):
+                            assistant_answer = agent_res.fallback_answer
+                        elif getattr(agent_res, "synthesis_prompt", None):
+                            hybrid_ans = call_gemini_api(
+                                agent_res.synthesis_prompt,
+                                gemini_api_key or "",
+                                tenant_id=tenant_id,
+                                provider=effective_provider,
+                                model=effective_model,
+                            )
+                            if hybrid_ans:
+                                assistant_answer = hybrid_ans
+                    except Exception as hyb_err:
+                        print(f"Widget hybrid orchestrator error: {hyb_err}")
+
+                should_query_db = (
+                    route_type not in ("conversational", "hybrid")
+                    and (is_asking_db or route_decision.route_type == "sql")
+                )
                 if should_query_db:
                     db_conn = None
                     if route_decision.database_id and route_decision.database_id in allowed_db_ids:
@@ -1053,15 +1118,45 @@ def process_widget_chat(
                                 try:
                                     with trace_builder.stage("sql_ms"):
                                         from services.sql_engine import execute_sql_with_zero_row_repair
-                                        exec_res, nl_res = execute_sql_with_zero_row_repair(
-                                            db_conn,
-                                            nl_res,
-                                            user_query,
-                                            db_session=db,
-                                            allowed_tables=effective_allowed_tables,
-                                            max_rows=50,
-                                            executor=execute_safe_sql,
-                                        )
+                                        try:
+                                            exec_res, nl_res = execute_sql_with_zero_row_repair(
+                                                db_conn,
+                                                nl_res,
+                                                user_query,
+                                                db_session=db,
+                                                allowed_tables=effective_allowed_tables,
+                                                max_rows=50,
+                                                executor=execute_safe_sql,
+                                            )
+                                        except Exception as first_sql_err:
+                                            if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
+                                                raise
+                                            from services.sql_agent import SQLAgent
+
+                                            repaired = SQLAgent(max_attempts=1).run(
+                                                db_conn=db_conn,
+                                                user_question=user_query,
+                                                db_session=db,
+                                                tenant_id=tenant_id,
+                                                allowed_tables=effective_allowed_tables,
+                                                conversation_history=history_text,
+                                                runtime_error_feedback=f"{first_sql_err}\nPrevious SQL: {gen_sql}",
+                                            )
+                                            repaired_sql = (repaired or {}).get("sql", "")
+                                            if (repaired or {}).get("status") != "success" or not repaired_sql:
+                                                raise first_sql_err
+                                            is_rep_valid, rep_err = validate_widget_sql(
+                                                repaired_sql, allowed_tables=effective_allowed_tables
+                                            )
+                                            if not is_rep_valid:
+                                                raise ValueError(f"Widget SQL Guardrail Violation: {rep_err}")
+                                            nl_res = dict(nl_res)
+                                            nl_res["sql"] = repaired_sql
+                                            nl_res["explanation"] = repaired.get("explanation") or nl_res.get("explanation", "")
+                                            nl_res["attempts"] = int(nl_res.get("attempts", 1)) + 1
+                                            nl_res["corrections_made"] = True
+                                            gen_sql = repaired_sql
+                                            exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=50)
                                     sql_executed = True
                                     route_type = "sql"
 
@@ -1090,14 +1185,15 @@ def process_widget_chat(
                                     route_type = "sql"
                                     assistant_answer = "An error occurred while executing the query. Please try again or rephrase your request."
 
-        # Check Redis FAQ cache for stateless/standalone public RAG queries before retrieval/LLM
+        # Check Redis FAQ cache for Turn-1 stateless/standalone public RAG queries before retrieval/LLM
         from search.hybrid import needs_query_rewrite
         is_standalone_faq = (
             not allow_sql
+            and len(past_messages) == 0
             and len(user_query) <= 500
             and not needs_query_rewrite(user_query)
         )
-        if not sql_executed and not assistant_answer and is_standalone_faq:
+        if not sql_executed and not assistant_answer and route_type != "conversational" and is_standalone_faq:
             try:
                 from services.llm_cache_service import llm_cache
                 from services.llm_metrics import llm_metrics
@@ -1107,13 +1203,21 @@ def process_widget_chat(
                     llm_metrics.record_cache_hit("widget_faq")
                     route_type = "rag"
                     assistant_answer = str(cached_faq["answer"])
+                    cached_sources = cached_faq.get("sources") or []
+                    if cached_sources:
+                        citations = [
+                            schemas.SourceCitation(**s) if isinstance(s, dict) else s
+                            for s in cached_sources
+                        ]
+                    if isinstance(cached_faq.get("grounding"), dict):
+                        cached_grounding = cached_faq["grounding"]
                 else:
                     llm_metrics.record_cache_miss("widget_faq")
             except Exception:
                 pass
 
-        # Fallback to RAG if SQL was not executed and no answer set
-        if not sql_executed and not assistant_answer:
+        # Fallback to RAG if SQL/hybrid/conversational was not executed and no answer set
+        if not sql_executed and not assistant_answer and route_type not in ("conversational", "hybrid"):
             route_type = "rag"
             # Fetch document publication assignments for this widget key (NR-1.1-B-T05 / NR-1.1-B-T06)
             published_doc_rows = db.query(models.WidgetKeyDocument.document_id).filter(
@@ -1176,6 +1280,13 @@ def process_widget_chat(
                 f"Visitor Question: {user_query}\n\n"
                 f"Context:\n{context_text}"
             )
+        elif route_type == "conversational" and not assistant_answer:
+            prompt = (
+                "You are DataSpeakAI, a friendly and concise assistant embedded on a website.\n"
+                f"{safe_widget_history}\n"
+                f"Visitor Message: {user_query}\n\n"
+                "Respond warmly and concisely. Offer to help answer questions about this organization's products, documentation, or data."
+            )
         elif not assistant_answer:
             prompt = (
                 "You are DataSpeakAI, a helpful, secure, and professional conversational AI assistant embedded on a website.\n"
@@ -1185,6 +1296,7 @@ def process_widget_chat(
                 "- Answer the visitor's question politely, clearly, and concisely.\n"
                 "- If the visitor is asking for specific private business records or internal documents that are not in your context, "
                 "politely let them know that no internal records were found on that topic, and provide helpful general guidance.\n"
+                "- STRICT SCOPE RULE: Only answer questions related to this organization's products, services, documentation, or data. Politely decline unrelated general-assistant requests (essays, scraping/coding scripts, trivia, sports, general science).\n"
                 "- Keep answers concise and suitable for a website chatbot widget."
             )
 
@@ -1230,10 +1342,15 @@ def process_widget_chat(
             def on_stream_complete(full_answer: str) -> Dict[str, Any]:
                 exec_duration_ms = round((time.time() - start_time) * 1000, 2)
                 verified_citations = citations
-                grounding_data = None
+                grounding_data = cached_grounding
                 persisted_answer = full_answer
                 guardrail_blocked = False
-                if (route_type == "rag" and rag_hits) or (route_type == "sql" and structured_evidence):
+                stream_grounding_failed = False
+                if (
+                    (route_type == "rag" and rag_hits)
+                    or (route_type == "sql" and structured_evidence)
+                    or (route_type == "hybrid" and (rag_hits or structured_evidence))
+                ):
                     try:
                         from services.citation_service import citation_service
                         from services.guardrail_service import enforce_output_policy
@@ -1258,7 +1375,20 @@ def process_widget_chat(
                             guardrail_blocked = True
                             trace_builder.add_guardrail(policy_res.get("reason") or "output_contradiction_blocked")
                     except Exception as g_err:
+                        stream_grounding_failed = True
                         print(f"Widget stream grounding error: {g_err}")
+                        from services.guardrail_service import enforce_output_policy
+                        policy_res = enforce_output_policy(
+                            full_answer,
+                            {},
+                            structured_evidence=structured_evidence or None,
+                            retrieved_chunks=rag_hits,
+                            grounding_failed=True,
+                        )
+                        if policy_res.get("blocked"):
+                            persisted_answer = policy_res["answer"]
+                            guardrail_blocked = True
+                            trace_builder.add_guardrail(policy_res.get("reason") or "output_unsupported_abstention")
 
                 from routers.chat import extract_suggested_followups
                 stream_sugg = extract_suggested_followups(persisted_answer)
@@ -1274,6 +1404,8 @@ def process_widget_chat(
                     "citations": [c.model_dump() for c in verified_citations],
                     "suggestions": stream_sugg
                 }
+                if guardrail_blocked:
+                    meta_json["guardrail_blocked"] = True
                 if grounding_data:
                     meta_json["grounding"] = grounding_data
                 in_toks = max(1, len(prompt or user_query) // 4)
@@ -1328,6 +1460,8 @@ def process_widget_chat(
                     route_type == "rag"
                     and is_standalone_faq
                     and not guardrail_blocked
+                    and not stream_grounding_failed
+                    and (grounding_data or {}).get("status") != "unverified"
                     and citations
                     and persisted_answer
                     and "temporarily unavailable" not in persisted_answer.lower()
@@ -1338,7 +1472,14 @@ def process_widget_chat(
                             tenant_id,
                             widget_key.id,
                             user_query,
-                            {"answer": persisted_answer},
+                            {
+                                "answer": persisted_answer,
+                                "sources": [
+                                    c.model_dump() if hasattr(c, "model_dump") else c
+                                    for c in verified_citations
+                                ],
+                                "grounding": grounding_data,
+                            },
                         )
                     except Exception:
                         pass
@@ -1404,10 +1545,14 @@ def process_widget_chat(
                 assistant_answer = "I'm sorry, I couldn't find relevant information in our knowledge base. Please feel free to ask another question or contact support."
 
         verified_citations = citations
-        grounding_data = None
+        grounding_data = cached_grounding
         sync_guardrail_blocked = False
         sync_grounding_failed = False
-        if assistant_answer and ((route_type == "rag" and rag_hits) or (route_type == "sql" and structured_evidence)):
+        if assistant_answer and (
+            (route_type == "rag" and rag_hits)
+            or (route_type == "sql" and structured_evidence)
+            or (route_type == "hybrid" and (rag_hits or structured_evidence))
+        ):
             try:
                 from services.citation_service import citation_service
                 from routers.chat import get_embeddings
@@ -1448,6 +1593,18 @@ def process_widget_chat(
             except Exception as g_err:
                 sync_grounding_failed = True
                 print(f"Widget sync grounding error: {g_err}")
+                from services.guardrail_service import enforce_output_policy
+                policy_res = enforce_output_policy(
+                    assistant_answer,
+                    {},
+                    structured_evidence=structured_evidence or None,
+                    retrieved_chunks=rag_hits,
+                    grounding_failed=True,
+                )
+                if policy_res.get("blocked"):
+                    sync_guardrail_blocked = True
+                    assistant_answer = policy_res["answer"]
+                    trace_builder.add_guardrail(policy_res.get("reason") or "output_unsupported_abstention")
 
         if (
             route_type == "rag"
@@ -1465,7 +1622,14 @@ def process_widget_chat(
                     tenant_id,
                     widget_key.id,
                     user_query,
-                    {"answer": assistant_answer},
+                    {
+                        "answer": assistant_answer,
+                        "sources": [
+                            c.model_dump() if hasattr(c, "model_dump") else c
+                            for c in verified_citations
+                        ],
+                        "grounding": grounding_data,
+                    },
                 )
             except Exception:
                 pass
@@ -1485,6 +1649,8 @@ def process_widget_chat(
             "citations": [c.model_dump() for c in verified_citations],
             "suggestions": sync_sugg
         }
+        if sync_guardrail_blocked:
+            meta_json["guardrail_blocked"] = True
         if grounding_data:
             meta_json["grounding"] = grounding_data
         in_toks = max(1, len(prompt or user_query) // 4)
@@ -1533,7 +1699,7 @@ def process_widget_chat(
             provider=(
                 effective_provider
                 if budget_eval.get("decision") == "downgrade"
-                else ("gemini" if prompt else "deterministic")
+                else ("llm_gateway" if prompt else "deterministic")
             ),
             model_name=effective_model,
             input_tokens=in_toks,

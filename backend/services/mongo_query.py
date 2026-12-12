@@ -34,6 +34,13 @@ OPERATORS = {"$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin",
 PRIVATE = re.compile(r"password|passwd|secret|token|ssn|credit.?card|cvv|api.?key|private.?key|phone|e.?mail|salary|address|date.of.birth", re.I)
 
 
+def _normalize_allowed_tables(allowed_tables: list[str] | None) -> list[str] | None:
+    if not allowed_tables:
+        return None
+    cleaned = [str(t).strip() for t in allowed_tables if t and str(t).strip()]
+    return cleaned or None
+
+
 def validate_plan(raw: str | dict, catalog: dict | None = None,
                   allowed_tables: list[str] | None = None) -> MongoReadPlan:
     if isinstance(raw, str) and len(raw) > 16000:
@@ -41,7 +48,8 @@ def validate_plan(raw: str | dict, catalog: dict | None = None,
     plan = MongoReadPlan.model_validate(json.loads(raw) if isinstance(raw, str) else raw)
     if plan.collection.startswith(("system.", "$")) or plan.collection in {"admin", "local", "config"}:
         raise ValueError("System collections cannot be queried")
-    if allowed_tables is not None and plan.collection not in allowed_tables:
+    normalized_allowed = _normalize_allowed_tables(allowed_tables)
+    if normalized_allowed is not None and plan.collection not in normalized_allowed:
         raise ValueError("Collection is not published for this widget")
     if catalog is not None and plan.collection not in catalog:
         raise ValueError("Collection is not in the accessible catalog")
@@ -175,9 +183,45 @@ def discover_catalog(database):
     from services.insights.mongo import discover_mongo_catalog
     catalog = discover_mongo_catalog(database, max_collections=100, sample_size=100,
                                      deadline=time.monotonic()+5)
-    return {c.name:{"columns":{path:list(field.bson_types) for path, field in c.fields.items()
-                               if not field.pii and not PRIVATE.search(path)}}
-            for c in catalog.collections if not c.name.startswith("system.")}
+    result: dict[str, dict[str, Any]] = {}
+    for c in catalog.collections:
+        if c.name.startswith("system."):
+            continue
+        columns = {
+            path: list(field.bson_types)
+            for path, field in c.fields.items()
+            if not field.pii and not PRIVATE.search(path)
+        }
+        entry: dict[str, Any] = {"columns": columns}
+        # Sample low-cardinality non-PII string fields for enum hints
+        candidate_paths = [
+            path for path, field in c.fields.items()
+            if not field.pii
+            and not PRIVATE.search(path)
+            and "." not in path
+            and "[]" not in path
+            and "string" in {str(t).lower() for t in field.bson_types}
+            and getattr(field, "distinct_count", 0) <= 25
+        ]
+        if candidate_paths:
+            sample_values: dict[str, list[str]] = {}
+            try:
+                coll = database[c.name]
+                docs = list(coll.find({}, {p: 1 for p in candidate_paths}).limit(100))
+                for p in candidate_paths:
+                    vals = sorted({
+                        str(d[p]).strip()
+                        for d in docs
+                        if isinstance(d, dict) and isinstance(d.get(p), str) and str(d[p]).strip()
+                    })
+                    if 1 <= len(vals) <= 25:
+                        sample_values[p] = vals
+            except Exception:
+                sample_values = {}
+            if sample_values:
+                entry["sample_values"] = sample_values
+        result[c.name] = entry
+    return result
 
 
 _MONGO_CATALOG_LOCK = threading.RLock()
@@ -298,10 +342,17 @@ def generate_mongo_query(connection, question, *, allowed_tables=None, conversat
     from services.glossary_service import get_approved_glossary_context
     try:
         catalog = get_cached_mongo_catalog(connection)
-        if allowed_tables is not None:
-            catalog = {name:info for name, info in catalog.items() if name in allowed_tables}
+        normalized_allowed = _normalize_allowed_tables(allowed_tables)
+        if normalized_allowed is not None:
+            catalog = {name:info for name, info in catalog.items() if name in normalized_allowed}
         t_id = tenant_id or getattr(connection, "tenant_id", None)
-        glossary_text = get_approved_glossary_context(db_session, t_id, getattr(connection, "id", None))
+        glossary_text = get_approved_glossary_context(
+            db_session,
+            t_id,
+            getattr(connection, "id", None),
+            user_question=question,
+            include_sql_expressions=False,
+        )
         glossary_ctx = f"{glossary_text}\n" if glossary_text else ""
         structured_ctx = f"{structured_context_text}\n" if structured_context_text else ""
         base_prompt = (
@@ -310,6 +361,8 @@ def generate_mongo_query(connection, question, *, allowed_tables=None, conversat
             "Use $unwind only on catalog array fields (e.g. {\"$unwind\": \"$tags\"}). "
             "No code, regex, writes, lookup, nested system variables, or sensitive fields. "
             "Use catalog field names exactly. For totals use $group with _id:null and $sum. "
+            "Never emit raw _id from $group directly; always follow $group with a $project stage that sets _id: 0 and exposes descriptive named fields. "
+            "Always include a deterministic $sort stage (with tie-breaker keys when grouping or ranking). "
             "For BSON date filters use ISO-8601 strings as values; the executor binds the date type from the catalog. Do not emit $date or JavaScript Date objects. "
             "Do not infer paid revenue from all invoices; obey requested status filters. "
             "When asked for total revenue without another qualification, specify all statuses. "
@@ -384,7 +437,10 @@ def execute_mongo_query(connection, query, max_rows=100, timeout_ceiling=10):
                 return [serialize(item) for item in value]
             if isinstance(value,(datetime,date)):
                 return value.isoformat()
-            if value is None or isinstance(value,(str,int,float,bool)):
+            if isinstance(value, str):
+                from services.pii_service import mask_pii_text
+                return mask_pii_text(value, mask_emails=True)
+            if value is None or isinstance(value,(int,float,bool)):
                 return value
             return str(value)
         clean = [serialize(row) for row in rows[:limit]]

@@ -201,7 +201,10 @@ def get_db_schema_context(
     Checks persistent catalog cache (DatabaseSchema) if db_session is provided.
     Filters tables strictly to allowed_tables if specified (NR-1.1-B-T07).
     """
-    allowed_set = {t.lower().strip() for t in allowed_tables} if allowed_tables else None
+    allowed_set = (
+        {str(t).lower().strip() for t in allowed_tables if t and str(t).strip()}
+        if allowed_tables else None
+    ) or None
 
     if db_session:
         cached_schema = db_session.query(models.DatabaseSchema).filter(
@@ -290,41 +293,13 @@ def get_db_schema_context(
             # Inspection fallback if physical DB connection fails
             logger.error("Database introspection failed (%s)", type(err).__name__)
 
-    # Fallback simulated schema for demo / non-relational / unreachable DBs
-    simulated_tables = {
-        "users": [
-            "  - id (INTEGER) [PRIMARY KEY]",
-            "  - email (VARCHAR)",
-            "  - full_name (VARCHAR)",
-            "  - role (VARCHAR)",
-            "  - is_active (BOOLEAN)",
-            "  - created_at (TIMESTAMP)"
-        ],
-        "orders": [
-            "  - id (INTEGER) [PRIMARY KEY]",
-            "  - user_id (INTEGER) [FOREIGN KEY -> users.id]",
-            "  - total_amount (DECIMAL)",
-            "  - status (VARCHAR)",
-            "  - created_at (TIMESTAMP)"
-        ],
-        "products": [
-            "  - id (INTEGER) [PRIMARY KEY]",
-            "  - name (VARCHAR)",
-            "  - category (VARCHAR)",
-            "  - price (DECIMAL)",
-            "  - stock_quantity (INTEGER)"
-        ]
-    }
-    schema_lines = [
+    return "\n".join([
         f"Database Name: {db_conn.database}",
         f"Database Type: {db_conn.db_type}",
-        "--- SIMULATED SCHEMA DETAILS ---"
-    ]
-    for tbl_name, cols in simulated_tables.items():
-        if not allowed_set or tbl_name.lower().strip() in allowed_set:
-            schema_lines.append(f"\nTable: {tbl_name}")
-            schema_lines.extend(cols)
-    return "\n".join(schema_lines)
+        "Total Tables: 0",
+        "--- SCHEMA UNAVAILABLE ---",
+        "Database schema metadata could not be retrieved because the connection URL or catalog is unavailable.",
+    ])
 
 
 def validate_read_only_sql(sql_query: str, dialect: Optional[str] = None) -> Tuple[bool, str]:
@@ -407,6 +382,28 @@ def validate_read_only_sql(sql_query: str, dialect: Optional[str] = None) -> Tup
         if isinstance(node, FORBIDDEN_EXPRESSIONS):
             op_name = node.key.upper() if hasattr(node, "key") else type(node).__name__.upper()
             return False, f"Forbidden write expression detected: '{op_name}'. Read-only SELECT operations only."
+
+    # Block system catalog tables (SQL-06)
+    _SYSTEM_CATALOG_SCHEMAS = {"information_schema", "pg_catalog", "performance_schema", "sys"}
+    _SYSTEM_CATALOG_TABLES = {
+        "sqlite_master",
+        "sqlite_temp_master",
+        "sqlite_schema",
+        "sqlite_sequence",
+        "sysobjects",
+        "syscolumns",
+    }
+    for tbl in root_stmt.find_all(exp.Table):
+        t_name = (tbl.name or "").lower().strip()
+        t_db = (tbl.db or "").lower().strip()
+        t_catalog = (tbl.catalog or "").lower().strip()
+        if (
+            t_name in _SYSTEM_CATALOG_TABLES
+            or t_name.startswith("pg_")
+            or t_db in _SYSTEM_CATALOG_SCHEMAS
+            or t_catalog in _SYSTEM_CATALOG_SCHEMAS
+        ):
+            return False, "Access to system catalog tables is prohibited."
 
     return True, ""
 
@@ -517,10 +514,11 @@ def validate_widget_sql(sql_query: str, allowed_tables: Optional[List[str]] = No
 
     # If allowed_tables is provided and non-empty, verify all referenced tables with strict exact matching (SEC-01)
     if allowed_tables:
-        allowed_set = {t.lower().strip() for t in allowed_tables}
-        for tbl in referenced_tables:
-            if tbl not in allowed_set:
-                return False, f"Access to table '{tbl}' is not permitted for this widget key."
+        allowed_set = {str(t).lower().strip() for t in allowed_tables if t and str(t).strip()}
+        if allowed_set:
+            for tbl in referenced_tables:
+                if tbl not in allowed_set:
+                    return False, f"Access to table '{tbl}' is not permitted for this widget key."
 
     return True, ""
 
@@ -696,14 +694,62 @@ def wrap_sql_with_limit(
             continue
 
     if parsed is not None:
+        from sqlglot import exp as _exp
+
+        emit_dialect = glot_dialect
+        # Handle top-level WITH / WITH RECURSIVE CTEs
         with_clause = parsed.args.get("with_")
         if with_clause is not None:
             body_node = parsed.copy()
             body_node.set("with_", None)
-            emit_dialect = glot_dialect
             with_sql = with_clause.sql(dialect=emit_dialect)
             body_sql = body_node.sql(dialect=emit_dialect)
             return f"{with_sql} SELECT * FROM ({body_sql}) AS {alias} LIMIT {fetch_limit}"
+
+        # Handle parenthesized CTE UNIONs: e.g. (WITH a AS (...) SELECT ...) UNION ALL SELECT ...
+        if isinstance(parsed, _exp.Union):
+            left_node = parsed.this
+            if isinstance(left_node, _exp.Subquery) and left_node.this is not None:
+                inner_with = left_node.this.args.get("with_")
+                if inner_with is not None:
+                    left_body = left_node.this.copy()
+                    left_body.set("with_", None)
+                    union_copy = parsed.copy()
+                    union_copy.set("this", left_body)
+                    with_sql = inner_with.sql(dialect=emit_dialect)
+                    body_sql = union_copy.sql(dialect=emit_dialect)
+                    return f"{with_sql} SELECT * FROM ({body_sql}) AS {alias} LIMIT {fetch_limit}"
+
+        # Handle duplicate projected column names by applying LIMIT directly to the query
+        # instead of wrapping in a subquery that SQL engines reject for duplicate columns.
+        if isinstance(parsed, _exp.Select):
+            seen_names: set[str] = set()
+            has_dup = False
+            for proj in parsed.expressions or []:
+                out_name = ""
+                if isinstance(proj, _exp.Alias) and proj.alias:
+                    out_name = proj.alias.lower().strip()
+                elif isinstance(proj, _exp.Column) and proj.name:
+                    out_name = proj.name.lower().strip()
+                if out_name:
+                    if out_name in seen_names:
+                        has_dup = True
+                        break
+                    seen_names.add(out_name)
+            if has_dup:
+                existing_limit = parsed.args.get("limit")
+                apply_new_limit = True
+                if existing_limit is not None and isinstance(existing_limit.expression, _exp.Literal):
+                    try:
+                        if int(existing_limit.expression.this) <= fetch_limit:
+                            apply_new_limit = False
+                    except Exception:
+                        pass
+                if apply_new_limit:
+                    bounded = parsed.copy()
+                    bounded.set("limit", _exp.Limit(expression=_exp.Literal.number(fetch_limit)))
+                    return bounded.sql(dialect=emit_dialect)
+                return parsed.sql(dialect=emit_dialect)
 
     return f"SELECT * FROM ({sql_no_semi}) AS {alias} LIMIT {fetch_limit}"
 
@@ -736,6 +782,7 @@ def execute_safe_sql(
     max_rows: int = 100,
     timeout_ceiling: float = 12.0,
     return_error_class: bool = False,
+    db_session=None,
 ) -> Dict[str, Any]:
     """
     Validates, caps with outer LIMIT wrapper, and safely executes a read-only SQL query
@@ -799,12 +846,23 @@ def execute_safe_sql(
                 conn_handle.execute(text("PRAGMA busy_timeout = 10000;"))
             elif "postgres" in db_type:
                 try:
-                    conn_handle.execute(text(f"SET LOCAL statement_timeout = {effective_statement_timeout_ms};"))
+                    nested_ctx = conn_handle.begin_nested() if hasattr(conn_handle, "begin_nested") else None
+                    if nested_ctx is not None and hasattr(nested_ctx, "__enter__"):
+                        with nested_ctx:
+                            conn_handle.execute(text(f"SET LOCAL statement_timeout = {effective_statement_timeout_ms};"))
+                    else:
+                        conn_handle.execute(text(f"SET LOCAL statement_timeout = {effective_statement_timeout_ms};"))
                 except Exception as timeout_err:
                     logger.error("PostgreSQL statement timeout could not be applied (%s)", type(timeout_err).__name__)
                 conn_handle.execute(text("SET TRANSACTION READ ONLY;"))
             elif "mariadb" in db_type:
                 conn_handle.execute(text("SET SESSION TRANSACTION READ ONLY;"))
+                try:
+                    conn_handle.execute(
+                        text("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'ANSI_QUOTES');")
+                    )
+                except Exception as var_err:
+                    logger.warning("Could not apply MariaDB ANSI_QUOTES mode (%s)", type(var_err).__name__)
                 try:
                     conn_handle.execute(text("SET SESSION max_statement_time = 10.0;"))
                 except Exception as var_err:
@@ -857,7 +915,36 @@ def execute_safe_sql(
                     {col: _make_json_serializable(val) for col, val in zip(columns, row)}
                     for row in raw_rows
                 ]
-                rows = mask_pii_rows(columns, rows)
+                from services.pii_service import (
+                    extract_pii_output_columns,
+                    get_pii_columns_for_database,
+                    mask_pii_rows as _unified_mask_pii_rows,
+                )
+                known_pii: set[str] = set()
+                active_session = db_session
+                if active_session is None:
+                    try:
+                        from sqlalchemy.orm import object_session
+                        active_session = object_session(db_conn)
+                    except Exception:
+                        active_session = None
+                if active_session is not None and getattr(db_conn, "id", None):
+                    try:
+                        known_pii = get_pii_columns_for_database(active_session, db_conn.id)
+                    except Exception:
+                        known_pii = set()
+                lineage_pii = extract_pii_output_columns(
+                    clean_sql,
+                    known_pii_columns=known_pii,
+                    dialect=dialect_val,
+                )
+                combined_pii = known_pii | lineage_pii
+                rows = _unified_mask_pii_rows(
+                    columns,
+                    rows,
+                    pii_columns=combined_pii,
+                    mask_emails=True,
+                )
 
             exec_time_ms = round((time.time() - start_time) * 1000, 2)
             return {
@@ -910,14 +997,28 @@ def execute_safe_sql(
         raise RuntimeError(timeout_msg)
 
 
-def _is_effectively_empty_result(exec_res: Dict[str, Any]) -> bool:
+def _is_effectively_empty_result(
+    exec_res: Dict[str, Any],
+    *,
+    has_filter_mismatch: Optional[bool] = None,
+) -> bool:
     if exec_res.get("row_count", 0) == 0:
         return True
     rows = exec_res.get("rows") or []
     if len(rows) == 1 and len(rows[0]) == 1:
         val = next(iter(rows[0].values()))
-        if val is None or val == 0 or val == 0.0:
+        if val is None:
             return True
+        if val == 0 or val == 0.0:
+            return bool(has_filter_mismatch) if has_filter_mismatch is not None else False
+    return False
+
+
+def _is_zero_scalar_result(exec_res: Dict[str, Any]) -> bool:
+    rows = exec_res.get("rows") or []
+    if len(rows) == 1 and len(rows[0]) == 1:
+        val = next(iter(rows[0].values()))
+        return val == 0 or val == 0.0
     return False
 
 
@@ -941,13 +1042,13 @@ def execute_sql_with_zero_row_repair(
     exec_res = exec_fn(db_conn, gen_sql, max_rows=max_rows, timeout_ceiling=timeout_ceiling)
     if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
         return exec_res, nl_res
-    if not _is_effectively_empty_result(exec_res):
+    if not _is_effectively_empty_result(exec_res) and not _is_zero_scalar_result(exec_res):
         return exec_res, nl_res
 
     from services.sql_agent import SQLAgent
     agent = SQLAgent(max_attempts=1)
     mismatches = agent.diagnose_zero_row_filters(db_conn, gen_sql, db_session=db_session)
-    if not mismatches:
+    if not mismatches or not _is_effectively_empty_result(exec_res, has_filter_mismatch=bool(mismatches)):
         return exec_res, nl_res
 
     hint_lines = [

@@ -1,4 +1,5 @@
 from typing import List, Dict, Any, Optional, Tuple
+import concurrent.futures
 import hashlib
 import os
 import re
@@ -75,17 +76,38 @@ def get_rag_rerank_min_score() -> float:
         return -4.0
 
 
+def get_rag_rerank_timeout_seconds() -> float:
+    raw = (os.getenv("RAG_RERANK_TIMEOUT_SECONDS", "5.0") or "5.0").strip()
+    try:
+        value = float(raw)
+        return value if value > 0 else 5.0
+    except ValueError:
+        return 5.0
+
+
 def cross_encoder_rerank(
     query: str,
     candidates: list,
     top_k: int = 5,
     min_score: Optional[float] = None,
+    timeout: Optional[float] = None,
 ) -> list:
     if not candidates:
         return []
     model = get_cross_encoder()
     pairs = [(query, c["content"]) for c in candidates]
-    scores = model.predict(pairs)
+    effective_timeout = get_rag_rerank_timeout_seconds() if timeout is None else float(timeout)
+    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        future = executor.submit(model.predict, pairs)
+        scores = future.result(timeout=effective_timeout)
+    except concurrent.futures.TimeoutError as exc:
+        executor.shutdown(wait=False, cancel_futures=True)
+        raise TimeoutError(
+            f"CrossEncoder rerank timed out after {effective_timeout:.2f}s"
+        ) from exc
+    else:
+        executor.shutdown(wait=False)
     for i, c in enumerate(candidates):
         c["rerank_score"] = float(scores[i])
     sorted_candidates = sorted(candidates, key=lambda x: x["rerank_score"], reverse=True)
@@ -273,13 +295,27 @@ def decompose_comparison_query(query: str, max_subqueries: int = 3) -> List[str]
         shared_prefix = text[: and_match.start()].strip()
         left = and_match.group("left").strip(" .,:;\"'")
         right = and_match.group("right").strip(" .,:;\"'")
+        if not shared_prefix:
+            metric_match = _METRIC_SPLIT_RE.match(left)
+            if metric_match:
+                shared_prefix = metric_match.group("metric").strip()
+                left = metric_match.group("left").strip(" .,:;\"'")
 
     if not left or not right or left.lower() == right.lower():
         return [query]
 
+    shared_suffix = ""
+    if not shared_prefix:
+        suffix_match = re.match(r"^(?P<ent>.+?)\s+(?:for|on|in|of)\s+(?P<suffix>.+)$", right, re.IGNORECASE)
+        if suffix_match:
+            right = suffix_match.group("ent").strip(" .,:;\"'")
+            shared_suffix = suffix_match.group("suffix").strip(" .,:;\"'")
+
     entities = [left, right][: max(2, int(max_subqueries))]
     if shared_prefix:
         return [f"{shared_prefix} {ent}".strip() for ent in entities]
+    if shared_suffix:
+        return [f"{ent} {shared_suffix}".strip() for ent in entities]
     return entities
 
 

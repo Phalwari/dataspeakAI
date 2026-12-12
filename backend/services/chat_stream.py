@@ -15,8 +15,9 @@ import asyncio
 import inspect
 import json
 import logging
+import re
 import threading
-from typing import AsyncGenerator, Optional, List, Dict, Any, Callable
+from typing import AsyncGenerator, Optional, List, Dict, Any, Callable, Tuple
 from services.llm_scope import set_llm_scope
 from starlette.requests import Request
 from services.widget_rate_limiter import widget_limiter
@@ -95,12 +96,28 @@ async def stream_chat_response(
         )
 
         if is_sql_error:
-            user_safe_err = "Unable to execute query on the database. An internal database error occurred."
+            raw_err_detail = str(getattr(sql_data, "error_detail", "") or "").strip() if sql_data is not None else ""
+            raw_static = static_fallback.strip() if isinstance(static_fallback, str) and static_fallback.strip() else ""
+            has_leaked_raw_err = bool(
+                raw_static
+                and (
+                    (raw_err_detail and raw_err_detail in raw_static)
+                    or re.search(r"(?:no such table:|syntax error|sqlalchemy|traceback)", raw_static, re.IGNORECASE)
+                )
+            )
+            has_safe_fallback = bool(raw_static and not has_leaked_raw_err)
+            user_safe_err = (
+                raw_static
+                if has_safe_fallback
+                else "Unable to execute query on the database. An internal database error occurred."
+            )
             returned_msg_id = message_id
             err_extra_fields: Dict[str, Any] = {}
+            if has_safe_fallback:
+                yield f"data: {json.dumps({'chunk': user_safe_err, 'done': False})}\n\n"
             if on_complete:
                 try:
-                    err_text = f"*(Error: {user_safe_err})*"
+                    err_text = user_safe_err if has_safe_fallback else f"*(Error: {user_safe_err})*"
                     if inspect.iscoroutinefunction(on_complete):
                         res = await on_complete(err_text)
                     else:
@@ -204,6 +221,8 @@ async def stream_chat_response(
                 final_payload["suggestions"] = static_suggestions
             final_payload.update(static_extra_fields)
             completed_normally = True
+            if static_extra_fields.get("guardrail_blocked") and static_extra_fields.get("replaced_answer"):
+                yield f"data: {json.dumps({'event': 'replace', 'replaced_answer': static_extra_fields['replaced_answer'], 'guardrail_blocked': True, 'conversation_id': conversation_id, 'done': False})}\n\n"
             yield f"data: {json.dumps(final_payload)}\n\n"
             return
 
@@ -304,6 +323,9 @@ async def stream_chat_response(
             final_payload["suggestions"] = callback_suggestions
         final_payload.update(callback_extra_fields)
 
+        if callback_extra_fields.get("guardrail_blocked") and callback_extra_fields.get("replaced_answer"):
+            yield f"data: {json.dumps({'event': 'replace', 'replaced_answer': callback_extra_fields['replaced_answer'], 'guardrail_blocked': True, 'conversation_id': conversation_id, 'done': False})}\n\n"
+
         yield f"data: {json.dumps(final_payload)}\n\n"
 
     except Exception as ex:
@@ -391,6 +413,7 @@ async def stream_hybrid_agent_response(
     model: Optional[str] = None,
     budget_guard: Optional[Callable[[], bool]] = None,
     reveal_pii: bool = False,
+    source_preference: Optional[str] = "auto",
 ) -> AsyncGenerator[str, None]:
     """
     Runs HybridAgentOrchestrator in a worker thread while streaming live
@@ -413,13 +436,35 @@ async def stream_hybrid_agent_response(
         except RuntimeError:
             pass
 
+    def _open_worker_db() -> Tuple[Any, bool]:
+        """Open a thread-local SQLAlchemy Session bound to the same engine to avoid sharing request db across threads."""
+        try:
+            from sqlalchemy.orm import Session as _SASession
+            if isinstance(db, _SASession):
+                bind = db.get_bind()
+                if bind is not None:
+                    return _SASession(bind=bind), True
+        except Exception:
+            pass
+        return db, False
+
     def _run_agent() -> Any:
+        worker_db, owns_db = _open_worker_db()
+        worker_user = current_user
+        if owns_db and hybrid_user_id is not None and isinstance(hybrid_user_id, int):
+            try:
+                import models as _models
+                refreshed = worker_db.query(_models.User).filter(_models.User.id == hybrid_user_id).first()
+                if refreshed is not None:
+                    worker_user = refreshed
+            except Exception:
+                worker_user = current_user
         try:
             run_kwargs: Dict[str, Any] = {
                 "query": user_query,
                 "tenant_id": tenant_id,
-                "db": db,
-                "current_user": current_user,
+                "db": worker_db,
+                "current_user": worker_user,
                 "history_text": history_text,
                 "structured_context_text": structured_context_text,
                 "preferred_database_id": preferred_database_id,
@@ -429,14 +474,22 @@ async def stream_hybrid_agent_response(
             }
             try:
                 sig = inspect.signature(orchestrator.run)
-                if "cancel_event" in sig.parameters or any(
+                accepts_var_kw = any(
                     p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-                ):
+                )
+                if "cancel_event" in sig.parameters or accepts_var_kw:
                     run_kwargs["cancel_event"] = cancel_event
+                if "source_preference" in sig.parameters or accepts_var_kw:
+                    run_kwargs["source_preference"] = source_preference
             except (TypeError, ValueError):
                 pass
             return orchestrator.run(**run_kwargs)
         finally:
+            if owns_db:
+                try:
+                    worker_db.close()
+                except Exception:
+                    pass
             try:
                 loop.call_soon_threadsafe(step_queue.put_nowait, None)
             except RuntimeError:

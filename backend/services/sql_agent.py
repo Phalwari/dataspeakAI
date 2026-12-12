@@ -49,12 +49,74 @@ class SchemaLinker:
             .filter(models.DatabaseSchema.connection_id == db_conn.id)
             .first()
         )
-        if not cached_schema or not cached_schema.tables:
+        raw_tables: list[Any] = []
+        schema_id: Optional[int] = None
+        if cached_schema and cached_schema.tables:
+            raw_tables = list(cached_schema.tables)
+            schema_id = cached_schema.id
+        else:
+            from types import SimpleNamespace
+
+            reg_entries = (
+                db_session.query(models.SchemaRegistry)
+                .filter(models.SchemaRegistry.connection_id == db_conn.id)
+                .all()
+            )
+            if reg_entries:
+                grouped: dict[str, list[Any]] = {}
+                for entry in reg_entries:
+                    t_name = str(entry.table_name)
+                    grouped.setdefault(t_name, []).append(
+                        SimpleNamespace(
+                            column_name=str(entry.column_name),
+                            data_type=str(getattr(entry, "data_type", "UNKNOWN") or "UNKNOWN"),
+                            is_primary_key=bool(getattr(entry, "is_primary_key", False)),
+                            is_foreign_key=bool(getattr(entry, "is_foreign_key", False)),
+                            foreign_key_target=getattr(entry, "foreign_key_target", None),
+                            is_pii=bool(getattr(entry, "is_pii", False)),
+                        )
+                    )
+                raw_tables = [
+                    SimpleNamespace(table_name=t_name, columns=cols)
+                    for t_name, cols in sorted(grouped.items())
+                ]
+            else:
+                conn_url = DatabaseConnectionFactory.get_connection_url(db_conn)
+                if conn_url:
+                    eng = None
+                    try:
+                        eng = create_engine(conn_url, poolclass=NullPool)
+                        inspector = inspect(eng)
+                        for tbl_name in inspector.get_table_names():
+                            pk_cols = set((inspector.get_pk_constraint(tbl_name) or {}).get("constrained_columns", []))
+                            fk_map: dict[str, str] = {}
+                            for fk in inspector.get_foreign_keys(tbl_name) or []:
+                                for lc, rc in zip(fk.get("constrained_columns", []), fk.get("referred_columns", [])):
+                                    fk_map[lc] = f"{fk.get('referred_table')}.{rc}"
+                            cols = [
+                                SimpleNamespace(
+                                    column_name=c["name"],
+                                    data_type=str(c.get("type", "UNKNOWN")),
+                                    is_primary_key=c["name"] in pk_cols,
+                                    is_foreign_key=c["name"] in fk_map,
+                                    foreign_key_target=fk_map.get(c["name"]),
+                                    is_pii=False,
+                                )
+                                for c in inspector.get_columns(tbl_name)
+                            ]
+                            raw_tables.append(SimpleNamespace(table_name=tbl_name, columns=cols))
+                    except Exception as e:
+                        logger.debug(f"SchemaLinker live reflection note: {e}")
+                    finally:
+                        if eng is not None:
+                            eng.dispose()
+
+        if not raw_tables:
             return [], {}, {}
 
         allowed_set = {t.lower().strip() for t in allowed_tables} if allowed_tables else None
         tables = [
-            tbl for tbl in cached_schema.tables
+            tbl for tbl in raw_tables
             if not allowed_set or tbl.table_name.lower().strip() in allowed_set
         ]
         table_names = {t.table_name.lower().strip(): t.table_name for t in tables}
@@ -73,16 +135,17 @@ class SchemaLinker:
                         neighbors[table_names[ref_tbl]].add(tbl.table_name)
             cols_by_table[tbl.table_name] = col_names
 
-        for rel in (
-            db_session.query(models.TableRelationship)
-            .filter(models.TableRelationship.schema_id == cached_schema.id)
-            .all()
-        ):
-            src = table_names.get((rel.source_table or "").lower().strip())
-            tgt = table_names.get((rel.target_table or "").lower().strip())
-            if src and tgt and src != tgt:
-                neighbors[src].add(tgt)
-                neighbors[tgt].add(src)
+        if schema_id is not None:
+            for rel in (
+                db_session.query(models.TableRelationship)
+                .filter(models.TableRelationship.schema_id == schema_id)
+                .all()
+            ):
+                src = table_names.get((rel.source_table or "").lower().strip())
+                tgt = table_names.get((rel.target_table or "").lower().strip())
+                if src and tgt and src != tgt:
+                    neighbors[src].add(tgt)
+                    neighbors[tgt].add(src)
 
         for aj in (
             db_session.query(models.ApprovedJoin)
@@ -122,18 +185,23 @@ class SchemaLinker:
         ).lower()
         q_tokens = {tok for tok in re.findall(r"[a-z0-9_]+", text_blob) if len(tok) > 2}
 
+        def _has_word_boundary_match(term: str) -> bool:
+            if not term:
+                return False
+            return bool(re.search(rf"\b{re.escape(term)}\b", text_blob))
+
         scored: list[tuple[int, str]] = []
         for tbl in tables:
             t_name = tbl.table_name
             t_lower = t_name.lower()
             score = 0
-            if t_lower in text_blob:
+            if _has_word_boundary_match(t_lower):
                 score += 10
             t_tokens = {p for p in t_lower.split("_") if len(p) > 2}
             score += 4 * len(t_tokens & q_tokens)
             for col in cols_by_table.get(t_name, []):
                 c_lower = col.lower()
-                if len(c_lower) > 2 and c_lower in text_blob:
+                if len(c_lower) > 2 and _has_word_boundary_match(c_lower):
                     score += 3
                 else:
                     c_tokens = {p for p in c_lower.split("_") if len(p) > 2}
@@ -145,15 +213,18 @@ class SchemaLinker:
         selected: list[str] = []
         seen: set[str] = set()
 
-        for name in direct_matches:
+        # Reserve slots for 1-hop FK / approved-join neighbors of the highest-scoring
+        # direct matches before filling the remaining capacity to max_tables.
+        seed_budget = max(1, limit // 2) if direct_matches else 0
+        seed_tables = direct_matches[:seed_budget]
+        for name in seed_tables:
             if len(selected) >= limit:
                 break
             if name not in seen:
                 selected.append(name)
                 seen.add(name)
 
-        # Expand 1-hop neighbors for direct matches without dropping direct matches
-        for name in list(selected):
+        for name in seed_tables:
             for nb in sorted(neighbors.get(name, set())):
                 if len(selected) >= limit:
                     break
@@ -161,7 +232,15 @@ class SchemaLinker:
                     selected.append(nb)
                     seen.add(nb)
 
-        # Fill remaining slots if < limit
+        # Fill remaining slots from remaining direct matches
+        for name in direct_matches[seed_budget:]:
+            if len(selected) >= limit:
+                break
+            if name not in seen:
+                selected.append(name)
+                seen.add(name)
+
+        # Fill remaining slots if still < limit
         for _, name in scored:
             if len(selected) >= limit:
                 break
@@ -223,9 +302,11 @@ def lint_sql_semantics(
     from sqlglot import exp
 
     d_norm = (dialect or "postgres").lower().strip()
-    read_dialect = {"postgresql": "postgres", "mariadb": "mysql"}.get(d_norm, d_norm)
+    read_dialect = {"postgresql": "postgres", "mariadb": "mysql", "sqlite3": "sqlite"}.get(d_norm, d_norm)
+    dialect_explicit = dialect is not None and d_norm not in ("", "sql")
+    parse_candidates = [read_dialect] if dialect_explicit and read_dialect in ("postgres", "mysql", "sqlite") else [read_dialect, "postgres", "mysql", "sqlite", None]
     parsed = None
-    for d in [read_dialect, "postgres", "mysql", "sqlite", None]:
+    for d in parse_candidates:
         try:
             parsed = sqlglot.parse_one(sql_query, read=d)
             if parsed is not None:
@@ -237,6 +318,37 @@ def lint_sql_semantics(
 
     rewritten = False
     errors: List[str] = []
+
+    # 0. Strict target-dialect foreign function lint
+    if dialect_explicit:
+        _FOREIGN_FUNCS: Dict[str, Set[str]] = {
+            "postgres": {"strftime", "ifnull", "date_format", "group_concat", "datediff", "nvl"},
+            "mysql": {"strftime", "ilike", "string_agg", "to_char"},
+            "sqlite": {"date_format", "ilike", "string_agg", "to_char"},
+        }
+        disallowed = _FOREIGN_FUNCS.get(read_dialect, set())
+        if disallowed:
+            seen_foreign: Set[str] = set()
+            for fn_node in parsed.find_all(exp.Func):
+                fn_label = ""
+                if isinstance(fn_node, exp.Anonymous):
+                    fn_label = str(fn_node.name or "").strip()
+                elif callable(getattr(fn_node, "sql_name", None)):
+                    try:
+                        fn_label = str(fn_node.sql_name() or "").strip()
+                    except Exception:
+                        fn_label = ""
+                fn_name = fn_label.lower()
+                if fn_name in disallowed and fn_name not in seen_foreign:
+                    seen_foreign.add(fn_name)
+                    errors.append(
+                        f"Dialect compatibility error: function '{fn_label}' is not supported in {d_norm}."
+                    )
+            if read_dialect in ("mysql", "sqlite"):
+                for _ilike in parsed.find_all(exp.ILike):
+                    errors.append(
+                        f"Dialect compatibility error: operator 'ILIKE' is not supported in {d_norm}."
+                    )
 
     # 1. Division-by-zero guard
     for div in list(parsed.find_all(exp.Div)):
@@ -317,13 +429,17 @@ def lint_sql_semantics(
                 target = target.this
             if proj.alias and proj.alias.lower().strip() in grouped_exprs:
                 continue
-            if target.find(exp.AggFunc) is not None or target.find(exp.Window) is not None:
-                continue
             if isinstance(target, exp.Literal):
                 continue
             if target.sql().lower().strip() in grouped_exprs:
                 continue
+            # Check every column reference in the projection that is NOT enclosed inside an
+            # aggregate or window function (catches e.g. SUM(amount) + tax_rate).
             for col in target.find_all(exp.Column):
+                if col.find_ancestor(exp.Select) is not sel:
+                    continue
+                if col.find_ancestor(exp.AggFunc) is not None or col.find_ancestor(exp.Window) is not None:
+                    continue
                 col_sql = col.sql().lower().strip()
                 col_name = col.name.lower().strip()
                 if col_sql not in grouped_exprs and col_name not in grouped_exprs:
@@ -437,8 +553,11 @@ class SQLAgent:
         clean_sql = re.sub(r'/\*.*?\*/', ' ', clean_sql, flags=re.DOTALL).strip()
 
         dialect = getattr(db_conn, "db_type", None)
+        d_norm = (dialect or "").lower().strip()
+        read_dialect = {"postgresql": "postgres", "mariadb": "mysql", "sqlite3": "sqlite"}.get(d_norm, d_norm)
+        parse_candidates = [read_dialect] if read_dialect in ("postgres", "mysql", "sqlite") else [dialect, "postgres", "mysql", "sqlite", None]
         parsed = None
-        for d in [dialect, "postgres", "mysql", "sqlite", None]:
+        for d in parse_candidates:
             try:
                 parsed = sqlglot.parse_one(clean_sql, read=d)
                 if parsed is not None:
@@ -447,7 +566,7 @@ class SQLAgent:
                 continue
 
         if parsed is None:
-            return False, "Failed to parse SQL AST deterministically."
+            return False, f"Failed to parse SQL AST deterministically for dialect '{dialect or 'SQL'}'."
 
         allowed_set = {t.lower().strip() for t in allowed_tables} if allowed_tables else None
         known_schema = self.get_known_schema(db_conn, db_session)
@@ -495,7 +614,33 @@ class SQLAgent:
             and not t.name.lower().strip().startswith("safe_limit_wrapper")
         ]
 
-        # 2. Validate qualified column identifiers (e.g., users.email) and single-table unqualified columns
+        def _select_direct_sources(sel_node) -> Tuple[List[str], bool]:
+            """Return (physical_table_names, has_derived_source) for direct FROM/JOIN clauses of a SELECT."""
+            sources = []
+            from_clause = sel_node.args.get("from_") or sel_node.args.get("from")
+            if from_clause is not None and from_clause.this is not None:
+                sources.append(from_clause.this)
+            for j in (sel_node.args.get("joins") or []):
+                if j is not None and j.this is not None:
+                    sources.append(j.this)
+
+            src_tables: List[str] = []
+            has_derived = False
+            for src in sources:
+                if isinstance(src, exp.Table):
+                    raw_t = src.name.lower().strip()
+                    if not raw_t:
+                        continue
+                    if raw_t in ctes or raw_t.startswith("safe_limit_wrapper"):
+                        has_derived = True
+                    else:
+                        src_tables.append(raw_t.split(".")[-1])
+                else:
+                    has_derived = True
+            return src_tables, has_derived
+
+        # 2. Validate qualified column identifiers (e.g., users.email) and unqualified columns
+        #    across single-table queries, multi-table JOINs, and CTE inner queries.
         for col in parsed.find_all(exp.Column):
             col_name = col.name.lower().strip()
             tbl_qualifier = col.table.lower().strip() if col.table else None
@@ -514,12 +659,26 @@ class SQLAgent:
                     if valid_cols and col_name not in valid_cols:
                         sorted_cols = sorted(list(valid_cols))
                         return False, f"Column '{col_name}' does not exist on table '{resolved_table}'. Available columns: {sorted_cols}"
-            elif not ctes and len(physical_tables) == 1 and col_name not in select_aliases:
-                only_table = physical_tables[0]
-                valid_cols = known_schema.get(only_table)
-                if valid_cols and col_name not in valid_cols:
-                    sorted_cols = sorted(list(valid_cols))
-                    return False, f"Column '{col_name}' does not exist on table '{only_table}'. Available columns: {sorted_cols}"
+            elif col_name not in select_aliases:
+                enclosing_sel = col.find_ancestor(exp.Select)
+                if enclosing_sel is not None:
+                    src_tables, has_derived = _select_direct_sources(enclosing_sel)
+                    if not has_derived and src_tables and all(t in known_schema and known_schema[t] for t in src_tables):
+                        union_cols: Set[str] = set()
+                        for t in src_tables:
+                            union_cols.update(known_schema[t])
+                        if col_name not in union_cols:
+                            if len(src_tables) == 1:
+                                only_table = src_tables[0]
+                                sorted_cols = sorted(list(union_cols))
+                                return False, f"Column '{col_name}' does not exist on table '{only_table}'. Available columns: {sorted_cols}"
+                            return False, f"Column '{col_name}' does not exist on any joined table {sorted(set(src_tables))}. Available columns: {sorted(list(union_cols))}"
+                elif not ctes and len(physical_tables) == 1:
+                    only_table = physical_tables[0]
+                    valid_cols = known_schema.get(only_table)
+                    if valid_cols and col_name not in valid_cols:
+                        sorted_cols = sorted(list(valid_cols))
+                        return False, f"Column '{col_name}' does not exist on table '{only_table}'. Available columns: {sorted_cols}"
 
         return True, None
 
@@ -547,14 +706,14 @@ class SQLAgent:
 
         conn_url = DatabaseConnectionFactory.get_connection_url(db_conn)
         if not conn_url:
-            return True, None
+            return False, "Connection unavailable for dry-run verification"
 
         engine = None
         try:
             # Set a fast 6.0 second timeout for dry-run verification
             db_type_lower = (db_conn.db_type or "").lower()
             connect_args = {}
-            if db_type_lower == "sqlite":
+            if "sqlite" in db_type_lower:
                 connect_args = {"timeout": 6.0}
             elif "postgres" in db_type_lower:
                 connect_args = {"connect_timeout": 6}
@@ -575,21 +734,37 @@ class SQLAgent:
             with engine.connect() as conn:
                 nested = conn.begin_nested()
                 try:
-                    if db_type_lower == "sqlite":
+                    if "sqlite" in db_type_lower:
                         conn.execute(text("PRAGMA query_only = ON;"))
+                        conn.execute(text("PRAGMA busy_timeout = 6000;"))
                     elif "postgres" in db_type_lower:
                         try:
-                            conn.execute(text("SET LOCAL statement_timeout = 6000"))
+                            sp_pg = conn.begin_nested()
+                            if hasattr(sp_pg, "__enter__"):
+                                with sp_pg:
+                                    conn.execute(text("SET LOCAL statement_timeout = 6000"))
+                            else:
+                                conn.execute(text("SET LOCAL statement_timeout = 6000"))
                         except Exception:
                             pass
-                    elif db_type_lower in ("mysql", "mariadb"):
-                        if db_type_lower == "mysql":
-                            try:
-                                conn.execute(
-                                    text("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'ANSI_QUOTES');")
-                                )
-                            except Exception:
-                                pass
+                    elif "mariadb" in db_type_lower:
+                        try:
+                            conn.execute(
+                                text("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'ANSI_QUOTES');")
+                            )
+                        except Exception:
+                            pass
+                        try:
+                            conn.execute(text("SET SESSION max_statement_time = 10.0;"))
+                        except Exception:
+                            pass
+                    elif "mysql" in db_type_lower:
+                        try:
+                            conn.execute(
+                                text("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'ANSI_QUOTES');")
+                            )
+                        except Exception:
+                            pass
                         try:
                             conn.execute(text("SET SESSION max_execution_time = 6000;"))
                         except Exception:
@@ -602,14 +777,15 @@ class SQLAgent:
                         dialect=db_type_lower,
                         alias="__dry_sub",
                     )
-                    # First attempt wrapped subquery with LIMIT 1 inside an inner savepoint
+                    # Attempt wrapped subquery with LIMIT 1 inside an inner savepoint
                     # so PostgreSQL does not abort the outer transaction if it fails.
-                    try:
-                        with conn.begin_nested():
+                    # Never fall back to unbounded direct execution.
+                    sp_dry = conn.begin_nested()
+                    if hasattr(sp_dry, "__enter__"):
+                        with sp_dry:
                             conn.execute(text(bounded_dry_sql))
-                    except Exception:
-                        # Fallback to direct statement dry-run
-                        conn.execute(text(sql_query))
+                    else:
+                        conn.execute(text(bounded_dry_sql))
                 finally:
                     nested.rollback()
             return True, None
@@ -630,6 +806,7 @@ class SQLAgent:
         conversation_history: Optional[str] = None,
         structured_context_text: Optional[str] = None,
         deadline_ts: Optional[float] = None,
+        runtime_error_feedback: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Runs the self-correcting agent execution loop.
@@ -651,7 +828,11 @@ class SQLAgent:
 
         from services.glossary_service import get_approved_glossary_context
         glossary_text = get_approved_glossary_context(
-            db_session, t_id, getattr(db_conn, "id", None)
+            db_session,
+            t_id,
+            getattr(db_conn, "id", None),
+            user_question=user_question,
+            include_sql_expressions=True,
         )
         glossary_ctx = f"{glossary_text}\n\n" if glossary_text else ""
         structured_ctx = f"{structured_context_text}\n\n" if structured_context_text else ""
@@ -681,7 +862,12 @@ class SQLAgent:
                 schema_ctx = f"{schema_ctx}\n\n{enum_hints}"
 
         from services.join_service import get_approved_joins_prompt_context, validate_sql_joins_ast
-        joins_ctx = get_approved_joins_prompt_context(db_session, t_id, getattr(db_conn, "id", None))
+        joins_ctx = get_approved_joins_prompt_context(
+            db_session,
+            t_id,
+            getattr(db_conn, "id", None),
+            selected_tables=effective_tables or None,
+        )
         if joins_ctx:
             schema_ctx = f"{schema_ctx}\n\n{joins_ctx}"
 
@@ -700,6 +886,10 @@ class SQLAgent:
             "  1. Carefully inspect the previous executed SQL queries and referenced tables in the CONVERSATION CONTEXT.\n"
             "  2. Build upon the preceding query and table structure rather than querying disconnected tables or failing.\n"
             "  3. Retain existing valid filters from preceding queries unless the user explicitly requests replacing them.\n\n"
+            "OUTPUT SHAPING & SEMANTIC PRECISION RULES:\n"
+            "- Retain requested intermediate columns (e.g., numerators and denominators) alongside calculated ratios, rates, or percentages.\n"
+            "- Match the exact temporal granularity requested (e.g., quarterly formatted as YYYY-Q# vs monthly YYYY-MM).\n"
+            "- When grouping or filtering by foreign keys (e.g., contract, payer, product), join the lookup/dimension table (such as payer_contracts, products) to include human-readable display names alongside IDs.\n\n"
             f"DATABASE SCHEMA:\n{schema_ctx}\n\n"
             f"{glossary_ctx}"
             f"{structured_ctx}"
@@ -708,6 +898,8 @@ class SQLAgent:
         )
 
         feedback_history: List[str] = []
+        if runtime_error_feedback:
+            feedback_history.append(f"[Runtime Execution Error]: {runtime_error_feedback}")
         last_generated_sql = ""
         last_explanation = ""
         last_error = None
@@ -807,7 +999,16 @@ class SQLAgent:
                     )
                     continue
             except Exception as join_exc:
-                logger.debug(f"Join validation skipped: {join_exc}")
+                logger.error(f"[SQLAgent] Join validation failed unexpectedly on attempt {attempt}: {join_exc}")
+                return {
+                    "sql": "",
+                    "explanation": f"Join validation error: {join_exc}",
+                    "schema_context": schema_ctx,
+                    "attempts": attempt,
+                    "corrections_made": attempt > 1,
+                    "status": "failed",
+                    "error": f"Join validation error: {join_exc}",
+                }
 
             # 2c. Deterministic SQL Semantic Lints (NULLIF, date truncation, GROUP BY)
             linted_sql, lint_errors, lint_rewritten = lint_sql_semantics(candidate_sql, dialect=dialect)
@@ -823,16 +1024,15 @@ class SQLAgent:
                 candidate_sql = linted_sql
                 any_lint_rewritten = True
 
-            # 3. SAVEPOINT Rollback Dry-Run (skip on attempt 1 when clean AST SELECT/WITH passed)
-            if attempt > 1:
-                dry_run_ok, dry_err = self.execute_dry_run_rollback(db_conn, candidate_sql, allowed_tables=allowed_tables)
-                if not dry_run_ok:
-                    logger.info(f"[SQLAgent] SAVEPOINT dry-run failed on attempt {attempt}: {dry_err}")
-                    last_error = dry_err
-                    feedback_history.append(
-                        f"[Attempt {attempt} Engine Error]: {dry_err}\nAttempted SQL was: {candidate_sql}"
-                    )
-                    continue
+            # 3. SAVEPOINT Rollback Dry-Run (run on every attempt including attempt 1)
+            dry_run_ok, dry_err = self.execute_dry_run_rollback(db_conn, candidate_sql, allowed_tables=allowed_tables)
+            if not dry_run_ok:
+                logger.info(f"[SQLAgent] SAVEPOINT dry-run failed on attempt {attempt}: {dry_err}")
+                last_error = dry_err
+                feedback_history.append(
+                    f"[Attempt {attempt} Engine Error]: {dry_err}\nAttempted SQL was: {candidate_sql}"
+                )
+                continue
 
             # If all checks pass, return success!
             logger.info(f"[SQLAgent] Succeeded on attempt {attempt} (corrections: {attempt > 1})")
@@ -931,44 +1131,18 @@ class SQLAgent:
                     for c_row in t_row.columns:
                         col_meta_map[(t_low, c_row.column_name.lower().strip())] = c_row
 
-        mismatches: List[Dict[str, Any]] = []
-        probes_run = 0
-        for eq in parsed.find_all(exp.EQ):
-            if eq.find_ancestor(exp.Where) is None:
-                continue
-            col_node, lit_node = None, None
-            if isinstance(eq.left, exp.Column) and isinstance(eq.right, exp.Literal):
-                col_node, lit_node = eq.left, eq.right
-            elif isinstance(eq.right, exp.Column) and isinstance(eq.left, exp.Literal):
-                col_node, lit_node = eq.right, eq.left
-            elif isinstance(eq.left, exp.Lower) and isinstance(eq.left.this, exp.Column) and isinstance(eq.right, exp.Literal):
-                col_node, lit_node = eq.left.this, eq.right
-            if col_node is None or lit_node is None or not lit_node.is_string:
-                continue
+        def _unwrap_col(node) -> Tuple[Optional[exp.Column], bool]:
+            if isinstance(node, exp.Column):
+                return node, False
+            if isinstance(node, (exp.Lower, exp.Upper)) and isinstance(node.this, exp.Column):
+                return node.this, True
+            return None, False
 
-            col_name = col_node.name.lower().strip()
-            lit_val = str(lit_node.this)
-            qual = (col_node.table or "").lower().strip()
-            tbl_name = aliases.get(qual, qual) if qual else (from_tables[0] if len(from_tables) == 1 else "")
-            if not tbl_name:
-                # Try matching column across referenced tables
-                for candidate_t in from_tables:
-                    if (candidate_t, col_name) in col_meta_map:
-                        tbl_name = candidate_t
-                        break
-            if not tbl_name:
-                continue
-
-            if is_pii_column_name(col_name):
-                continue
-            c_meta = col_meta_map.get((tbl_name, col_name))
-            if c_meta is not None and getattr(c_meta, "is_pii", False):
-                continue
-
-            distinct_vals: List[str] = []
+        def _get_distinct_vals(tbl_name: str, col_name: str, c_meta: Any) -> List[str]:
+            nonlocal probes_run
             if c_meta is not None and isinstance(c_meta.sample_data, list) and len(c_meta.sample_data) > 0:
-                distinct_vals = [str(v) for v in c_meta.sample_data]
-            elif probes_run < 1:
+                return [str(v) for v in c_meta.sample_data]
+            if probes_run < 3:
                 probes_run += 1
                 try:
                     d_low = str(dialect or "").lower()
@@ -978,17 +1152,96 @@ class SQLAgent:
                     engine = get_pooled_engine(db_conn)
                     with engine.connect() as conn:
                         rows = conn.execute(text(probe_sql)).fetchall()
-                        distinct_vals = [str(r[0]).strip() for r in rows if r[0] is not None and str(r[0]).strip()]
+                        return [str(r[0]).strip() for r in rows if r[0] is not None and str(r[0]).strip()]
                 except Exception:
-                    distinct_vals = []
+                    return []
+            return []
 
-            if distinct_vals and lit_val not in distinct_vals:
+        def _resolve_table(col_node: exp.Column) -> str:
+            col_name = col_node.name.lower().strip()
+            qual = (col_node.table or "").lower().strip()
+            tbl_name = aliases.get(qual, qual) if qual else (from_tables[0] if len(from_tables) == 1 else "")
+            if not tbl_name:
+                for candidate_t in from_tables:
+                    if (candidate_t, col_name) in col_meta_map:
+                        return candidate_t
+            return tbl_name
+
+        def _record_mismatch_if_needed(
+            col_node: exp.Column,
+            lit_val: str,
+            *,
+            case_insensitive: bool = False,
+            is_like: bool = False,
+        ) -> None:
+            col_name = col_node.name.lower().strip()
+            tbl_name = _resolve_table(col_node)
+            if not tbl_name or is_pii_column_name(col_name):
+                return
+            c_meta = col_meta_map.get((tbl_name, col_name))
+            if c_meta is not None and getattr(c_meta, "is_pii", False):
+                return
+            distinct_vals = _get_distinct_vals(tbl_name, col_name, c_meta)
+            if not distinct_vals:
+                return
+            if is_like:
+                core = lit_val.strip("%_")
+                if not core:
+                    return
+                pattern = "^" + re.escape(lit_val).replace("%", ".*").replace("_", ".") + "$"
+                flags = re.IGNORECASE if case_insensitive else 0
+                matched = any(re.match(pattern, v, flags) for v in distinct_vals)
+            elif case_insensitive:
+                lv = lit_val.lower()
+                matched = any(v.lower() == lv for v in distinct_vals)
+            else:
+                matched = lit_val in distinct_vals
+            if not matched:
                 mismatches.append({
                     "table": tbl_name,
                     "column": col_name,
                     "queried_value": lit_val,
                     "actual_values": distinct_vals[:25],
                 })
+
+        mismatches: List[Dict[str, Any]] = []
+        probes_run = 0
+        # 1. Equality predicates (including LOWER(col) / UPPER(col))
+        for eq in parsed.find_all(exp.EQ):
+            if eq.find_ancestor(exp.Where) is None:
+                continue
+            col_node, lit_node, ci = None, None, False
+            left_col, left_ci = _unwrap_col(eq.left)
+            right_col, right_ci = _unwrap_col(eq.right)
+            if left_col is not None and isinstance(eq.right, exp.Literal):
+                col_node, lit_node, ci = left_col, eq.right, left_ci
+            elif right_col is not None and isinstance(eq.left, exp.Literal):
+                col_node, lit_node, ci = right_col, eq.left, right_ci
+            if col_node is None or lit_node is None or not lit_node.is_string:
+                continue
+            _record_mismatch_if_needed(col_node, str(lit_node.this), case_insensitive=ci)
+
+        # 2. IN (...) predicates (including LOWER(col) / UPPER(col))
+        for in_node in parsed.find_all(exp.In):
+            if in_node.find_ancestor(exp.Where) is None:
+                continue
+            col_node, ci = _unwrap_col(in_node.this)
+            if col_node is None:
+                continue
+            for item in in_node.expressions or []:
+                if isinstance(item, exp.Literal) and item.is_string:
+                    _record_mismatch_if_needed(col_node, str(item.this), case_insensitive=ci)
+
+        # 3. LIKE / ILIKE predicates (including LOWER(col) / UPPER(col))
+        for like_node in (*parsed.find_all(exp.Like), *parsed.find_all(exp.ILike)):
+            if like_node.find_ancestor(exp.Where) is None:
+                continue
+            col_node, col_ci = _unwrap_col(like_node.this)
+            pat_node = like_node.expression
+            if col_node is None or not isinstance(pat_node, exp.Literal) or not pat_node.is_string:
+                continue
+            is_ci = col_ci or isinstance(like_node, exp.ILike)
+            _record_mismatch_if_needed(col_node, str(pat_node.this), case_insensitive=is_ci, is_like=True)
 
         return mismatches
 

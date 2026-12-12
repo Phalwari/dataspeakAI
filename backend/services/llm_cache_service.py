@@ -118,7 +118,14 @@ class LLMCacheService:
             if not raw:
                 return None
             parsed = json.loads(raw)
-            return parsed if isinstance(parsed, dict) and parsed.get("answer") else None
+            if not (isinstance(parsed, dict) and parsed.get("answer")):
+                return None
+            result = dict(parsed)
+            if "sources" in result and not isinstance(result.get("sources"), list):
+                result["sources"] = []
+            if result.get("grounding") is not None and not isinstance(result.get("grounding"), dict):
+                result["grounding"] = None
+            return result
         except Exception as exc:
             logger.debug("Redis get_widget_faq miss/no-op: %s", exc)
             return None
@@ -141,11 +148,24 @@ class LLMCacheService:
         normalized = normalize_query(query)
         if not normalized:
             return
+        normalized_payload: Dict[str, Any] = dict(payload)
+        if "sources" in normalized_payload:
+            raw_sources = normalized_payload.get("sources")
+            if isinstance(raw_sources, list):
+                normalized_payload["sources"] = [
+                    s.model_dump() if hasattr(s, "model_dump") else s
+                    for s in raw_sources
+                ]
+            else:
+                normalized_payload["sources"] = []
+        raw_grounding = normalized_payload.get("grounding")
+        if raw_grounding is not None and not isinstance(raw_grounding, dict):
+            normalized_payload["grounding"] = None
         ttl_sec = ttl or _ttl_from_env("LLM_WIDGET_CACHE_TTL_SECONDS", 3600)
         try:
             epoch = self.get_doc_epoch(tenant_id)
             key = self._widget_faq_key(tenant_id, widget_key_id, epoch, normalized)
-            client.setex(key, ttl_sec, json.dumps(payload))
+            client.setex(key, ttl_sec, json.dumps(normalized_payload))
         except Exception as exc:
             logger.debug("Redis set_widget_faq no-op: %s", exc)
 

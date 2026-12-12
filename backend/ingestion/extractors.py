@@ -7,12 +7,33 @@ from ingestion import ExtractedContent, NarrativeBlock, TableBlock, VisualBlock,
 
 logger = logging.getLogger(__name__)
 
+def _clean_cell_text(cell: Any) -> str:
+    return str(cell if cell is not None else "").strip().replace("\n", " ")
+
+
+def _clean_row_cells(row: List[Any]) -> List[str]:
+    return [_clean_cell_text(cell) for cell in row]
+
+
+def _is_likely_continuation_row(row: List[Any], prev_headers: List[str]) -> bool:
+    cleaned = _clean_row_cells(row)
+    if not cleaned or len(cleaned) != len(prev_headers):
+        return False
+    if [c.lower() for c in cleaned] == [h.lower() for h in prev_headers]:
+        return False
+    if any(re.search(r"[\d$€£%]", c) for c in cleaned if c):
+        return True
+    if any(not c or len(c) > 35 for c in cleaned):
+        return True
+    return False
+
+
 def table_to_markdown(table: List[List[Any]]) -> str:
     if not table or not table[0]:
         return ""
     clean_table = []
     for row in table:
-        clean_table.append([str(cell or "").strip().replace("\n", " ") for cell in row])
+        clean_table.append([_clean_cell_text(cell).replace("|", "\\|") for cell in row])
         
     headers = clean_table[0]
     if not any(headers):
@@ -94,6 +115,9 @@ def extract_pdf_split_router(
     from services.llm_generation_service import has_any_vision_key, generate_multimodal_vision
 
     content = ExtractedContent()
+    content.stats.partial_extraction = False
+    content.stats.skipped_vision_count = 0
+    content.stats.skipped_pages = 0
     doc_pdf = fitz.open(file_path)
     total_pages = len(doc_pdf)
     content.stats.total_pages = total_pages
@@ -101,6 +125,8 @@ def extract_pdf_split_router(
     table_ref_counter = 1
     figure_ref_counter = 1
     vision_calls_used = 0
+    prev_page_last_table_headers: Optional[List[str]] = None
+    prev_table_page: Optional[int] = None
     if max_vision_figures is None:
         raw_max = os.getenv("MAX_VISION_FIGURES_PER_DOC", str(DEFAULT_MAX_VISION_FIGURES_PER_DOC))
         try:
@@ -114,11 +140,15 @@ def extract_pdf_split_router(
 
     pages_to_process = min(total_pages, MAX_PAGE_BUDGET)
     if total_pages > MAX_PAGE_BUDGET:
+        content.stats.partial_extraction = True
+        content.stats.skipped_pages = total_pages - pages_to_process
         print(f"[FastPath] PDF exceeds maximum budget of {MAX_PAGE_BUDGET} pages. Processing capped at {pages_to_process} pages.")
 
     with pdfplumber.open(file_path) as pdf:
         for page_idx in range(pages_to_process):
             if time.time() - start_time > PDF_DEADLINE_SECONDS:
+                content.stats.partial_extraction = True
+                content.stats.skipped_pages = pages_to_process - page_idx
                 print(f"[FastPath] Extraction deadline exceeded ({PDF_DEADLINE_SECONDS}s). Halting extraction at page {page_idx + 1}.")
                 break
             page_num = page_idx + 1
@@ -136,9 +166,26 @@ def extract_pdf_split_router(
                 try:
                     tables = plumber_page.extract_tables()
                     if tables:
-                        for tbl in tables:
-                            md_tbl = table_to_markdown(tbl)
-                            html_tbl = table_to_html(tbl)
+                        current_page_last_headers: Optional[List[str]] = None
+                        for tbl_idx, tbl in enumerate(tables):
+                            if not tbl or not tbl[0]:
+                                continue
+                            if (
+                                tbl_idx == 0
+                                and prev_page_last_table_headers
+                                and prev_table_page == page_num - 1
+                                and _is_likely_continuation_row(tbl[0], prev_page_last_table_headers)
+                            ):
+                                effective_tbl = [prev_page_last_table_headers] + tbl
+                            else:
+                                effective_tbl = tbl
+
+                            hdr_row = _clean_row_cells(effective_tbl[0])
+                            if any(hdr_row):
+                                current_page_last_headers = hdr_row
+
+                            md_tbl = table_to_markdown(effective_tbl)
+                            html_tbl = table_to_html(effective_tbl)
                             if html_tbl:
                                 ref_id = f"TABLE_REF_{table_ref_counter:03d}"
                                 table_ref_counter += 1
@@ -156,6 +203,9 @@ def extract_pdf_split_router(
 
                                 # Anchor placeholder into text
                                 raw_text += f"\n\n[[{ref_id}]]\n\n"
+                        if current_page_last_headers:
+                            prev_page_last_table_headers = current_page_last_headers
+                            prev_table_page = page_num
                 except Exception as tbl_err:
                     print(f"[FastPath] Table extraction error on p.{page_num}: {tbl_err}")
 
@@ -171,6 +221,9 @@ def extract_pdf_split_router(
                             seen_xrefs.add(xref)
 
                             if not enable_vision or vision_calls_used >= max_fig_budget:
+                                if vision_calls_used >= max_fig_budget:
+                                    content.stats.partial_extraction = True
+                                    content.stats.skipped_vision_count += 1
                                 continue
 
                             base_img = doc_pdf.extract_image(xref)
@@ -182,6 +235,8 @@ def extract_pdf_split_router(
                                 continue
 
                             if not has_any_vision_key(gemini_api_key):
+                                content.stats.partial_extraction = True
+                                content.stats.skipped_vision_count += 1
                                 continue
 
                             img_bytes = base_img.get("image")
@@ -235,7 +290,10 @@ def extract_pdf_split_router(
                 content.stats.visual_pages += 1
                 page_text: str = raw_text
 
-                if enable_vision and has_any_vision_key(gemini_api_key):
+                if not enable_vision or vision_calls_used >= max_fig_budget or not has_any_vision_key(gemini_api_key):
+                    content.stats.partial_extraction = True
+                    content.stats.skipped_vision_count += 1
+                else:
                     try:
                         pix = fitz_page.get_pixmap(dpi=180)
                         img_bytes = pix.tobytes("png")
@@ -246,6 +304,7 @@ def extract_pdf_split_router(
                             "section headings, and tabular data into clean Markdown formatting. "
                             "Describe any key visual figures or charts present."
                         )
+                        vision_calls_used += 1
                         raw_ocr = generate_multimodal_vision(
                             ocr_prompt,
                             image_b64_list=[img_b64],
@@ -264,11 +323,15 @@ def extract_pdf_split_router(
                                 )
                             )
                             content.placeholders[ref_id] = clean_ocr
+                            # Keep OCR text in narrative_chunks for downstream text extractors; semantic_chunker dedupes scanned_page visual_chunks
                             page_text = (
                                 f"[Scanned Page {page_num} OCR & Visual Parsing]\n"
-                                f"{clean_ocr}\n\n[[{ref_id}]]\n\n"
+                                f"{clean_ocr}\n\n"
+                                f"[[{ref_id}]]\n\n"
                             )
                     except Exception as vis_err:
+                        content.stats.partial_extraction = True
+                        content.stats.skipped_vision_count += 1
                         logger.warning(f"[VisualPath] Vision OCR failed on page {page_num}: {vis_err}")
 
                 content.narrative_chunks.append(NarrativeBlock(
@@ -454,6 +517,7 @@ def extract_pptx(file_path: str) -> ExtractedContent:
     
     total_slides = len(prs.slides)
     content.stats.total_pages = total_slides
+    table_ref_counter = 1
     
     for idx, slide in enumerate(prs.slides):
         slide_num = idx + 1
@@ -463,6 +527,30 @@ def extract_pptx(file_path: str) -> ExtractedContent:
                 tf = getattr(shape, "text_frame", None)
                 if tf is not None and hasattr(tf, "text"):
                     slide_text.append(str(tf.text))
+            if getattr(shape, "has_table", False):
+                tbl = getattr(shape, "table", None)
+                if tbl is not None and getattr(tbl, "rows", None):
+                    raw_table = [
+                        [_clean_cell_text(cell.text) for cell in row.cells]
+                        for row in tbl.rows
+                    ]
+                    html_tbl = table_to_html(raw_table)
+                    md_tbl = table_to_markdown(raw_table)
+                    if html_tbl:
+                        ref_id = f"TABLE_REF_{table_ref_counter:03d}"
+                        table_ref_counter += 1
+                        content.table_chunks.append(
+                            TableBlock(
+                                html_content=html_tbl,
+                                reference_id=ref_id,
+                                page_number=slide_num,
+                                table_index=content.stats.table_count + 1,
+                                raw_markdown=md_tbl,
+                            )
+                        )
+                        content.placeholders[ref_id] = html_tbl
+                        content.stats.table_count += 1
+                        slide_text.append(f"[[{ref_id}]]")
                 
         text_str = f"--- Slide {slide_num} ---\n" + "\n".join(slide_text)
         content.narrative_chunks.append(NarrativeBlock(
@@ -481,6 +569,32 @@ def extract_html_md(file_path: str) -> ExtractedContent:
     if file_path.lower().endswith('.html') or file_path.lower().endswith('.htm'):
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(raw_content, 'html.parser')
+        table_ref_counter = 1
+        for tbl_tag in soup.find_all('table'):
+            if tbl_tag.parent is None:
+                continue
+            raw_table: List[List[str]] = []
+            for tr in tbl_tag.find_all('tr'):
+                cells = [_clean_cell_text(c.get_text(" ", strip=True)) for c in tr.find_all(['th', 'td'])]
+                if cells:
+                    raw_table.append(cells)
+            html_tbl = table_to_html(raw_table)
+            md_tbl = table_to_markdown(raw_table)
+            if html_tbl:
+                ref_id = f"TABLE_REF_{table_ref_counter:03d}"
+                table_ref_counter += 1
+                content.table_chunks.append(
+                    TableBlock(
+                        html_content=html_tbl,
+                        reference_id=ref_id,
+                        page_number=1,
+                        table_index=content.stats.table_count + 1,
+                        raw_markdown=md_tbl,
+                    )
+                )
+                content.placeholders[ref_id] = html_tbl
+                content.stats.table_count += 1
+                tbl_tag.replace_with(soup.new_string(f"\n[[{ref_id}]]\n"))
         text_str = soup.get_text(separator="\n")
     else:
         text_str = raw_content

@@ -24,7 +24,7 @@ ORDER_INTENT_RE = re.compile(
     re.IGNORECASE,
 )
 STOCK_INTENT_RE = re.compile(
-    r"\b(?:in\s+stock|out\s+of\s+stock|stock\s+(?:level|check|of|for)|check\s+stock|inventory\s+(?:of|for|level)|available\s+(?:to\s+buy|in\s+stock))\b",
+    r"\b(?:in\s+stock|out\s+of\s+stock|stock\s+(?:level|check|of|for)|check\s+stock|inventory\s+(?:of|for|level)|available\s+(?:to\s+buy|in\s+stock|for\s+purchase|now)|how\s+many\s+.+\s+left|any\s+.+\s+left)\b",
     re.IGNORECASE,
 )
 
@@ -63,11 +63,25 @@ def _extract_verifier(
     cleaned = ORDER_NUM_RE.sub(" ", text or "")
     if exclude_order_number:
         cleaned = re.sub(rf"#?\b{re.escape(exclude_order_number)}\b", " ", cleaned)
-    # On Turn 2, avoid treating a 4-digit year in a long unrelated question as a phone suffix
+    # On Turn 2, accept short replies, explicit phone cues, or polite replies with a 4-digit code;
+    # avoid treating a 4-digit year in an unrelated topic-switch question as a phone suffix.
     if pending_turn:
         word_count = len(re.findall(r"[A-Za-z0-9]+", cleaned))
         has_phone_cue = bool(re.search(r"\b(phone|last\s*4|digits|ending|number|verify)\b", cleaned, re.IGNORECASE))
-        if word_count > 4 and not has_phone_cue:
+        is_polite_reply = bool(
+            re.search(
+                r"\b(sure|yes|yeah|yep|ok|okay|here|it\s+is|it's|its|mine\s+is|thanks|thank\s+you|please)\b",
+                cleaned,
+                re.IGNORECASE,
+            )
+            and "?" not in cleaned
+            and not re.search(
+                r"\b(policy|return|refund|shipping|price|cost|hours|warranty|year)\b",
+                cleaned,
+                re.IGNORECASE,
+            )
+        )
+        if word_count > 4 and not has_phone_cue and not is_polite_reply:
             return None
     m_4 = PHONE_LAST4_RE.search(cleaned)
     if m_4:
@@ -127,9 +141,15 @@ def _active_shopify_installations(db: Session, tenant_id: int) -> List[models.Co
     )
 
 
-def _set_pending_lookup(db: Session, conv: models.Conversation, order_number: Optional[str]) -> None:
+def _set_pending_lookup(
+    db: Session,
+    conv: models.Conversation,
+    order_number: Optional[str],
+    *,
+    awaiting_both: bool = False,
+) -> None:
     state = dict(conv.context_state or {})
-    if order_number is None:
+    if order_number is None and not awaiting_both:
         if "pending_order_lookup" in state:
             state.pop("pending_order_lookup", None)
             conv.context_state = state
@@ -137,7 +157,8 @@ def _set_pending_lookup(db: Session, conv: models.Conversation, order_number: Op
             db.commit()
     else:
         state["pending_order_lookup"] = {
-            "order_number": order_number,
+            "order_number": order_number or "",
+            "awaiting": "order_and_verifier" if awaiting_both else "verifier",
             "created_at": time.time(),
         }
         conv.context_state = state
@@ -226,6 +247,43 @@ def maybe_handle_widget_connector_tool(
     if isinstance(pending, dict):
         created_at = float(pending.get("created_at") or 0)
         pending_order = str(pending.get("order_number") or "").strip().lstrip("#")
+        awaiting = str(pending.get("awaiting") or "")
+        # Turn 2 after order-number-less Turn 1 ("Where is my order?"): accept bare order # (and optional verifier)
+        if not pending_order and awaiting == "order_and_verifier" and (time.time() - created_at) <= 900:
+            q_low = (user_query or "").strip().lower()
+            looks_like_topic_switch = bool(
+                re.search(
+                    r"\b(policy|policies|return|returns|refund|refunds|shipping|warranty|faq|price|pricing|discount|hours|support|email|contact|sla|uptime|plan|tier)\b",
+                    q_low,
+                )
+                or (q_low.endswith("?") and not ORDER_INTENT_RE.search(q_low) and not m_order_early)
+            )
+            bare_digits = [] if looks_like_topic_switch else re.findall(r"\b(\d{4,10})\b", user_query or "")
+            if bare_digits:
+                cand_order = m_order_early.group(1) if m_order_early else bare_digits[0]
+                cand_verifier = _extract_verifier(user_query, exclude_order_number=cand_order, pending_turn=True)
+                if cand_verifier:
+                    _set_pending_lookup(db, conv, None)
+                    ok, msg = _execute_lookup_across_stores(
+                        db,
+                        tenant_id=tenant_id,
+                        installations=installations,
+                        widget_key_id=widget_key.id,
+                        client_ip=client_ip,
+                        session_id=session_id,
+                        order_number=cand_order,
+                        verifier=cand_verifier,
+                        guard=guard,
+                    )
+                    answer = _phrase_with_llm(msg, user_query, tenant_id) if ok else msg
+                    return WidgetToolOutcome(handled=True, answer=answer, tool_name="lookup_order", ok=ok)
+                _set_pending_lookup(db, conv, cand_order)
+                return WidgetToolOutcome(
+                    handled=True,
+                    answer=ASK_VERIFIER_TEMPLATE.format(order_number=cand_order),
+                    tool_name="lookup_order",
+                    ok=False,
+                )
         # If the user supplied a different explicit order number on Turn 2, switch to the new order
         if (
             pending_order
@@ -281,6 +339,7 @@ def maybe_handle_widget_connector_tool(
                 ok=False,
             )
 
+        _set_pending_lookup(db, conv, None, awaiting_both=True)
         return WidgetToolOutcome(
             handled=True,
             answer=ASK_BOTH_MESSAGE,
@@ -310,6 +369,15 @@ def maybe_handle_widget_connector_tool(
                 tool_name="check_product_stock",
                 ok=True,
             )
-        return None
+        query_label = stock_q or user_query.strip()
+        return WidgetToolOutcome(
+            handled=True,
+            answer=(
+                f"I couldn't find any matching product or SKU in our catalog for \"{query_label}\". "
+                "Please double-check the product name or SKU and try again."
+            ),
+            tool_name="check_product_stock",
+            ok=False,
+        )
 
     return None

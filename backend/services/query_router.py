@@ -64,27 +64,26 @@ CAUSAL_DOC_DISRUPTION_REGEX = re.compile(
 CONVERSATIONAL_KEYWORDS = {
     "hello", "hi", "hey", "greetings", "howdy", "good morning", "good afternoon", "good evening",
     "who are you", "what are you", "what can you do", "what do you do", "how can you help",
-    "how do you work", "help", "help me", "introduce yourself", "tell me about yourself",
+    "how do you work", "help me", "introduce yourself", "tell me about yourself",
     "what is dataspeak", "what is dataspeakai", "features", "capabilities",
     "how to connect", "how do i connect", "connect postgresql", "connect mysql", "connect sqlite", "connect database",
-    "how to upload", "how do i upload", "upload documents", "upload document", "how does rag work", "knowledge base",
-    "erd", "schema visualizer", "chatbot widget", "embed widget", "api key",
-    "multi-tenant", "tenant isolation", "security"
+    "how to upload", "how do i upload", "upload documents", "upload document", "how does rag work",
+    "schema visualizer", "embed widget",
 }
 
 GREETING_REGEX = re.compile(
-    r'^(hi|hello|hey|howdy|greetings|good\s+(morning|afternoon|evening|day)|sup|yo)([\s,!.]|$)',
+    r'^(?:hi|hello|hey|howdy|greetings|good\s+(?:morning|afternoon|evening|day)|sup|yo)(?:\s+there)?[\s,!.:-]*',
     re.IGNORECASE
 )
 
 PLATFORM_HELP_REGEX = re.compile(
     r'\b(what\s+can\s+you\s+do|who\s+are\s+you|'
-    r'how\s+(?:do\s+i|can\s+i|to)\s+(?:connect|upload|embed|use|view|create|export|share|query)|'
-    r'how\s+does\s+(?:dataspeak|rag|erd|widget|the\s+chatbot|it\s+work)|'
-    r'what\s+is\s+(?:dataspeak|rag|erd|an\s+erd|the\s+widget)|'
-    r'can\s+i\s+(?:connect|upload|use|embed)|'
-    r'tell\s+me\s+about\s+(?:dataspeak|yourself|features|capabilities|erd|widget)|'
-    r'platform\s+help|what\s+are\s+your\s+capabilities|help\s+me(?:\s+get\s+started)?)\b',
+    r'how\s+(?:do\s+i|can\s+i|to)\s+(?:connect|upload|embed|configure|export|share)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:database|db|postgresql|mysql|sqlite|mongodb|document|documents|pdf|widget|chatbot|api\s+key|erd)|'
+    r'how\s+does\s+(?:dataspeak|dataspeakai|rag|the\s+erd|the\s+widget|the\s+chatbot)\s+work|'
+    r'what\s+is\s+(?:dataspeak|dataspeakai|rag|an\s+erd|the\s+widget)|'
+    r'can\s+i\s+(?:connect|upload|embed)\s+(?:a\s+|an\s+|the\s+|my\s+)?(?:database|db|document|documents|pdf|widget)|'
+    r'tell\s+me\s+about\s+(?:dataspeak|dataspeakai|yourself|your\s+features|your\s+capabilities|the\s+erd|the\s+widget)|'
+    r'platform\s+help|what\s+are\s+your\s+capabilities|help\s+me\s+get\s+started)\b',
     re.IGNORECASE
 )
 
@@ -409,17 +408,13 @@ def classify_query_route(
             deep_analysis=deep_analysis,
         )
 
-    if (
+    sticky_rag_mode = (
         source_preference == "auto"
         and explicit_database_id is None
         and isinstance(structured_context, dict)
         and structured_context.get("source_mode") == "rag"
-    ):
-        return _finalize_route_decision(
-            QueryRouteDecision("rag", 0.95, "Structured context mode: Documents (RAG)"),
-            deep_analysis=deep_analysis,
-        )
-    
+    )
+
     if source_preference == "database":
         db_conn = None
         accessible_conns = _get_router_accessible_databases(
@@ -446,7 +441,17 @@ def classify_query_route(
 
     # 2. Fast Conversational Heuristics (Greetings & Platform Help)
     q_lower = query.lower().strip()
-    is_greeting = bool(GREETING_REGEX.match(q_lower))
+    greeting_match = GREETING_REGEX.match(q_lower)
+    is_greeting = bool(greeting_match)
+    if is_greeting:
+        q_without_greeting = q_lower[greeting_match.end():].strip()
+        if q_without_greeting:
+            q_lower = q_without_greeting
+            is_greeting_only = False
+        else:
+            is_greeting_only = True
+    else:
+        is_greeting_only = False
     is_platform_help = bool(PLATFORM_HELP_REGEX.search(q_lower))
     conv_score = sum(1 for kw in CONVERSATIONAL_KEYWORDS if re.search(r'\b' + re.escape(kw) + r'\b', q_lower))
     sql_score = sum(1 for kw in SQL_KEYWORDS if re.search(r'\b' + re.escape(kw) + r'\b', q_lower))
@@ -481,8 +486,8 @@ def classify_query_route(
             deep_analysis=deep_analysis,
         )
 
-    # If greeting (e.g. "Hello", "Hi there") and no explicit operational calculation, route immediately to conversational
-    if is_greeting and not has_operational_data_intent:
+    # If greeting-only (e.g. "Hello", "Hi there") and no explicit operational calculation, route immediately to conversational
+    if is_greeting_only and not has_operational_data_intent:
         return _finalize_route_decision(
             QueryRouteDecision("conversational", 0.95, "Conversational intent matched (greeting)."),
             deep_analysis=deep_analysis,
@@ -498,13 +503,19 @@ def classify_query_route(
     # If the user is in an active database conversation turn and follows up with anaphoric
     # references or filter/drilldown keywords without explicit document keywords, maintain SQL route.
     explicit_source_reference = bool(re.search(
-        r"\b(postgresql|postgres|pgsql|mysql|mariadb|mongodb|mongo|coffee\s+retail|solar\s+wholesale|"
-        r"subscription\s+billing|invoice|invoices|collection)\b",
+        r"\b(postgresql|postgres|pgsql|mysql|mariadb|mongodb|mongo|sqlite|collection)\b",
         q_lower
     ))
-    if prior_database_id and not (is_greeting or is_platform_help) and not explicit_source_reference:
-        has_explicit_doc_keyword = any(k in q_lower for k in ("document", "documents", "pdf", "file", "contract", "manual", "handbook"))
-        if not has_explicit_doc_keyword:
+    if prior_database_id and not (is_greeting_only or is_platform_help) and not explicit_source_reference:
+        explicit_doc_terms = (
+            "document", "documents", "doc", "docs", "pdf", "file", "contract",
+            "manual", "handbook", "policy", "policies", "sla", "playbook", "sop",
+            "faq", "guideline", "guidelines", "agreement", "report", "rules",
+        )
+        has_explicit_doc_keyword = any(
+            re.search(rf"\b{re.escape(k)}\b", q_lower) for k in explicit_doc_terms
+        )
+        if not has_explicit_doc_keyword and not is_policy_rule_query:
             if ANAPHORA_PATTERNS.search(q_lower) or (sql_score >= 1 and rag_score <= 1):
                 accessible_conns = _get_router_accessible_databases(
                     db, current_user, tenant_id, allowed_database_ids=allowed_database_ids
@@ -523,7 +534,8 @@ def classify_query_route(
     # Check available tenant assets
     doc_count = db.query(models.Document).filter(
         models.Document.tenant_id == tenant_id,
-        models.Document.status == "Completed"
+        models.Document.status == "Completed",
+        models.Document.is_deleted == False,  # noqa: E712
     ).count()
 
     db_connections = _get_router_accessible_databases(
@@ -539,7 +551,7 @@ def classify_query_route(
 
     # If tenant has only docs and no DBs
     if doc_count > 0 and len(db_connections) == 0:
-        if is_greeting or is_platform_help or conv_score >= 1:
+        if is_greeting_only or is_platform_help or conv_score >= 1:
             return _finalize_route_decision(
                 QueryRouteDecision("conversational", 0.95, "Conversational intent matched."),
                 deep_analysis=deep_analysis,
@@ -661,9 +673,14 @@ def classify_query_route(
 
     # If tenant has only DBs and no docs
     if len(db_connections) > 0 and doc_count == 0:
-        if is_greeting or is_platform_help or conv_score >= 1:
+        if is_greeting_only or is_platform_help or conv_score >= 1:
             return _finalize_route_decision(
                 QueryRouteDecision("conversational", 0.95, "Conversational intent matched."),
+                deep_analysis=deep_analysis,
+            )
+        if sticky_rag_mode and sql_score == 0 and not has_operational_data_intent:
+            return _finalize_route_decision(
+                QueryRouteDecision("rag", 0.78, "Continuing structured context mode: Documents (RAG)"),
                 deep_analysis=deep_analysis,
             )
         if selected_db and has_operational_data_intent and has_document_intent:
@@ -724,15 +741,27 @@ def classify_query_route(
             deep_analysis=deep_analysis,
         )
 
-    if sql_score >= 2 and rag_score == 0:
+    if is_policy_rule_query and not has_operational_data_intent:
         return _finalize_route_decision(
-            QueryRouteDecision("sql", 0.85, f"SQL heuristic matched (score: {sql_score})", database_id=selected_db.id if selected_db else None),
+            QueryRouteDecision("rag", 0.90, "Policy rule query matched (RAG)"),
             deep_analysis=deep_analysis,
         )
 
-    if rag_score >= 2 and sql_score == 0:
+    if sql_score >= 2 and (rag_score == 0 or sql_score >= rag_score * 2):
         return _finalize_route_decision(
-            QueryRouteDecision("rag", 0.85, f"RAG heuristic matched (score: {rag_score})"),
+            QueryRouteDecision("sql", 0.85, f"SQL heuristic matched (score: {sql_score}, rag: {rag_score})", database_id=selected_db.id if selected_db else None),
+            deep_analysis=deep_analysis,
+        )
+
+    if rag_score >= 2 and (sql_score == 0 or rag_score >= sql_score * 2):
+        return _finalize_route_decision(
+            QueryRouteDecision("rag", 0.85, f"RAG heuristic matched (score: {rag_score}, sql: {sql_score})"),
+            deep_analysis=deep_analysis,
+        )
+
+    if sticky_rag_mode and sql_score == 0 and not has_operational_data_intent and not is_platform_help and not is_greeting_only:
+        return _finalize_route_decision(
+            QueryRouteDecision("rag", 0.78, "Continuing structured context mode: Documents (RAG)"),
             deep_analysis=deep_analysis,
         )
 
@@ -749,10 +778,32 @@ def classify_query_route(
             "OPENROUTER_API_KEY",
             "SAMBANOVA_API_KEY",
             "MISTRAL_API_KEY",
+            "OPENAI_API_KEY",
         )
-    )
+    ) or bool(os.getenv("AZURE_OPENAI_API_KEY") and os.getenv("AZURE_OPENAI_ENDPOINT"))
+    if not has_llm_env:
+        try:
+            q_cred = db.query(models.TenantLLMProvider.id).filter(
+                models.TenantLLMProvider.tenant_id == tenant_id,
+                models.TenantLLMProvider.enabled == True,  # noqa: E712
+            )
+            if current_user is not None and getattr(current_user, "id", None) is not None:
+                from sqlalchemy import or_
+                q_cred = q_cred.filter(
+                    or_(
+                        models.TenantLLMProvider.user_id.is_(None),
+                        models.TenantLLMProvider.user_id == int(current_user.id),
+                    )
+                )
+            else:
+                q_cred = q_cred.filter(models.TenantLLMProvider.user_id.is_(None))
+            has_llm_env = q_cred.first() is not None
+        except Exception:
+            pass
     if allow_llm_fallback and has_llm_env:
         try:
+            import hashlib
+            import json as _json
             from services.llm_cache_service import llm_cache
             from services.llm_metrics import llm_metrics
 
@@ -761,7 +812,19 @@ def classify_query_route(
                 if allowed_database_ids is not None
                 else "all"
             )
-            schema_fp = f"db:{selected_db.id if selected_db else 'none'}:allowed:{allowed_fp}"
+            ctx_fp = "none"
+            if isinstance(structured_context, dict) and structured_context:
+                ctx_digest = hashlib.sha256(
+                    _json.dumps(structured_context, sort_keys=True, default=str).encode("utf-8")
+                ).hexdigest()[:12]
+                ctx_fp = ctx_digest
+            schema_fp = (
+                f"db:{selected_db.id if selected_db else 'none'}"
+                f":allowed:{allowed_fp}"
+                f":docs:{doc_count}"
+                f":prior:{prior_database_id if prior_database_id is not None else 'none'}"
+                f":ctx:{ctx_fp}"
+            )
             cached_decision = llm_cache.get_route_decision(tenant_id, schema_fp, query)
             if cached_decision:
                 llm_metrics.record_cache_hit("intent_routing")
@@ -783,7 +846,8 @@ def classify_query_route(
                 raw = llm_gateway.generate_sync(
                     prompt=prompt,
                     tenant_id=tenant_id,
-                    purpose="intent_classification"
+                    purpose="intent_classification",
+                    user=current_user,
                 )
                 if raw and not raw.startswith("Sorry, all AI providers"):
                     raw_decision = raw.strip().upper()
@@ -819,8 +883,8 @@ def classify_query_route(
         except Exception as e:
             print(f"LLM classifier exception: {e}")
 
-    # Default fallback based on highest score or conversational/RAG default
-    if (is_platform_help or is_greeting or (conv_score > 0 and conv_score >= sql_score and conv_score >= rag_score)) and not has_operational_data_intent:
+    # Default fallback based on highest score or honest low-confidence fallback
+    if (is_platform_help or is_greeting_only or (conv_score > 0 and conv_score >= sql_score and conv_score >= rag_score)) and not has_operational_data_intent:
         return _finalize_route_decision(
             QueryRouteDecision("conversational", 0.85, "Heuristic matched Conversational intent"),
             deep_analysis=deep_analysis,
@@ -830,7 +894,33 @@ def classify_query_route(
             QueryRouteDecision("sql", 0.7, "Heuristic majority to SQL", database_id=selected_db.id if selected_db else None),
             deep_analysis=deep_analysis,
         )
+    if rag_score > sql_score:
+        return _finalize_route_decision(
+            QueryRouteDecision("rag", 0.7, "Heuristic majority to RAG"),
+            deep_analysis=deep_analysis,
+        )
+    # Tie (including 0 == 0): only escalate to hybrid when operational data intent is also present
+    if doc_count > 0 and len(db_connections) > 0 and sql_score > 0 and rag_score > 0 and has_operational_data_intent:
+        return _finalize_route_decision(
+            QueryRouteDecision(
+                "hybrid",
+                0.55,
+                f"Equal SQL/RAG heuristic scores ({sql_score} == {rag_score}); escalating to Hybrid",
+                database_id=selected_db.id if selected_db else None,
+                execution_mode="agentic_react",
+            ),
+            deep_analysis=deep_analysis,
+        )
+    if rag_score >= sql_score and rag_score > 0 and doc_count > 0:
+        return _finalize_route_decision(
+            QueryRouteDecision("rag", 0.65, "Heuristic tie/lean to RAG"),
+            deep_analysis=deep_analysis,
+        )
     return _finalize_route_decision(
-        QueryRouteDecision("rag", 0.7, "Default fallback to RAG Knowledge Base"),
+        QueryRouteDecision(
+            "rag" if doc_count > 0 else "conversational",
+            0.4,
+            "Low-confidence fallback (no decisive routing signal)",
+        ),
         deep_analysis=deep_analysis,
     )
