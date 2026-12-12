@@ -37,7 +37,10 @@
   --input: #CDD2E6;
   --input-background: #FFFFFF;
   --switch-background: #CDD2E6;
-  --segment: #FFFFFF;
+  /* Selected tab: a brand tint, so it stands out on the white tab bar. */
+  --segment: #E3F6F9;
+  --segment-foreground: #005F6D;
+  --segment-border: rgb(0 120 138 / 28%);
   --font-weight-medium: 500;
   --font-weight-normal: 400;
   --ring: #00788A;
@@ -102,6 +105,8 @@
   --input-background: #070A1A;
   --switch-background: #2A3263;
   --segment: #1B2152;
+  --segment-foreground: #EEF1FF;
+  --segment-border: transparent;
   --ring: #3DF5FF;
   --glow: 0 0 26px rgb(61 245 255 / 50%);
 
@@ -158,6 +163,8 @@
   --color-violet-soft: var(--violet-soft);
   --color-hairline: var(--hairline);
   --color-segment: var(--segment);
+  --color-segment-foreground: var(--segment-foreground);
+  --color-segment-border: var(--segment-border);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-input-background: var(--input-background);
