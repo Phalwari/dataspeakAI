@@ -223,7 +223,14 @@ def retrieve_rag_chunks(
                 print(f"[RAG] Dimension mismatch in tenant {tenant_id} index: expected {vectorstore.index.d}, got {query_vec.shape[1]}")
                 return []
 
-        scores, indices = vectorstore.index.search(query_vec, 40)
+        base_fetch_k = max(40, top_k * 8)
+        index_total = int(getattr(vectorstore.index, "ntotal", 0) or 0)
+        if allowed_document_ids is not None:
+            dense_fetch_k = min(max(index_total, base_fetch_k), 2000) if index_total > 0 else max(base_fetch_k, 200)
+        else:
+            dense_fetch_k = min(index_total, base_fetch_k) if index_total > 0 else base_fetch_k
+
+        scores, indices = vectorstore.index.search(query_vec, dense_fetch_k)
 
         dense_results = []
         for score, i in zip(scores[0], indices[0]):
@@ -262,7 +269,12 @@ def retrieve_rag_chunks(
             if bm25_manager is None:
                 active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
                 bm25_manager = BM25IndexManager(tenant_id=tenant_id, index_dir=active_bm25_dir)
-            bm25_hits = bm25_manager.search(sub_q, top_k=40)
+            bm25_total = len(getattr(bm25_manager, "doc_ids", []) or [])
+            if allowed_document_ids is not None:
+                bm25_fetch_k = min(max(bm25_total, base_fetch_k), 2000) if bm25_total > 0 else max(base_fetch_k, 200)
+            else:
+                bm25_fetch_k = min(bm25_total, base_fetch_k) if bm25_total > 0 else base_fetch_k
+            bm25_hits = bm25_manager.search(sub_q, top_k=bm25_fetch_k)
             if bm25_hits:
                 candidate_chunk_ids = [hit["chunk_id"] for hit in bm25_hits]
                 chunk_map = {
@@ -313,8 +325,15 @@ def retrieve_rag_chunks(
             else:
                 top_results = cross_encoder_rerank(query, top_results, top_k=top_k)
         except Exception as rerank_err:
-            print(f"[RAG] CrossEncoder rerank fallback ({rerank_err}); returning unreranked candidates")
-            top_results = top_results[:top_k]
+            raw_floor = (os.getenv("RAG_RERANK_FALLBACK_MIN_RRF", "0.020") or "0.020").strip()
+            try:
+                min_fallback_rrf = float(raw_floor)
+            except ValueError:
+                min_fallback_rrf = 0.020
+            print(f"[RAG] CrossEncoder rerank fallback ({rerank_err}); applying RRF floor {min_fallback_rrf}")
+            top_results = [
+                r for r in top_results if float(r.get("score", 0.0)) >= min_fallback_rrf
+            ][:top_k]
 
     # 5. Live DB record & status revalidation (NR-1.1-B-T06 / Defect I-13 / F09)
     validated_results = []

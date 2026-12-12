@@ -1,6 +1,7 @@
 import os
 import pickle
 import math
+import re
 from typing import List, Dict, Any, Optional
 
 try:
@@ -66,8 +67,14 @@ class BM25IndexManager:
         
         self.load_index()
 
-    def tokenize(self, text: str) -> List[str]:
-        return text.lower().split()
+    @staticmethod
+    def tokenize(text: str) -> List[str]:
+        tokens: List[str] = []
+        for raw in (text or "").lower().split():
+            cleaned = re.sub(r"^[^a-z0-9]+|[^a-z0-9%]+$", "", raw)
+            if cleaned:
+                tokens.append(cleaned)
+        return tokens
 
     def build_index(self, chunks: List[Dict[str, Any]]):
         """

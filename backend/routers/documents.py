@@ -1030,7 +1030,19 @@ def search_documents(
             ).all()
         )
 
-        scores, indices = vectorstore.index.search(query_arr, 50)
+        has_filters = bool(
+            query.document_ids
+            or query.content_types
+            or (query.page_range and len(query.page_range) == 2)
+        )
+        base_fetch_k = max(50, (query.top_k or 5) * 10)
+        index_total = int(getattr(vectorstore.index, "ntotal", 0) or 0)
+        if has_filters:
+            dense_fetch_k = min(max(index_total, base_fetch_k), 2000) if index_total > 0 else max(base_fetch_k, 200)
+        else:
+            dense_fetch_k = min(index_total, base_fetch_k) if index_total > 0 else base_fetch_k
+
+        scores, indices = vectorstore.index.search(query_arr, dense_fetch_k)
         for score, i in zip(scores[0], indices[0]):
             if i == -1: continue
             try:
@@ -1040,7 +1052,7 @@ def search_documents(
                 
                 # Check for active, non-deleted parent document (NR-2.2-B-T08 / F09)
                 doc_id = meta.get("document_id")
-                if doc_id and doc_id not in active_doc_ids:
+                if doc_id is None or doc_id not in active_doc_ids:
                     continue
 
                 # Apply metadata filters
@@ -1071,7 +1083,12 @@ def search_documents(
             if bm25_manager is None:
                 active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
                 bm25_manager = BM25IndexManager(tenant_id=current_user.tenant_id, index_dir=active_bm25_dir)
-            bm25_hits = bm25_manager.search(query.query, top_k=50)
+            bm25_total = len(getattr(bm25_manager, "doc_ids", []) or [])
+            if has_filters:
+                bm25_fetch_k = min(max(bm25_total, base_fetch_k), 2000) if bm25_total > 0 else max(base_fetch_k, 200)
+            else:
+                bm25_fetch_k = min(bm25_total, base_fetch_k) if bm25_total > 0 else base_fetch_k
+            bm25_hits = bm25_manager.search(query.query, top_k=bm25_fetch_k)
             
             if bm25_hits:
                 bm25_chunk_ids = [hit["chunk_id"] for hit in bm25_hits]
@@ -1107,7 +1124,29 @@ def search_documents(
         top_results = reciprocal_rank_fusion(dense_results, sparse_results, k=60, top_k=fusion_top_k)
 
         if query.re_rank and top_results:
-            top_results = cross_encoder_rerank(query.query, top_results, top_k=top_k)
+            import inspect
+            from search.hybrid import get_rag_rerank_min_score
+            min_score = get_rag_rerank_min_score()
+            try:
+                sig = inspect.signature(cross_encoder_rerank)
+                if "min_score" in sig.parameters or any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                ):
+                    top_results = cross_encoder_rerank(
+                        query.query, top_results, top_k=top_k, min_score=min_score
+                    )
+                else:
+                    top_results = cross_encoder_rerank(query.query, top_results, top_k=top_k)
+            except Exception as rerank_err:
+                raw_floor = (os.getenv("RAG_RERANK_FALLBACK_MIN_RRF", "0.020") or "0.020").strip()
+                try:
+                    min_fallback_rrf = float(raw_floor)
+                except ValueError:
+                    min_fallback_rrf = 0.020
+                print(f"[RAG] search_documents CrossEncoder fallback ({rerank_err}); applying RRF floor {min_fallback_rrf}")
+                top_results = [
+                    r for r in top_results if float(r.get("score", 0.0)) >= min_fallback_rrf
+                ][:top_k]
 
         top_results = _tie_break_by_title_overlap(query.query, top_results)
 
