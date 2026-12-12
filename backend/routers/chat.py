@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, BackgroundTasks
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 from typing import List, Optional, Dict, Any, Tuple, Set
 import os
 import re
@@ -887,7 +887,15 @@ def list_conversations(
     if shared_ids:
         visibility_clauses.append(models.Conversation.id.in_(list(shared_ids)))
     if current_user.role == "Admin":
-        visibility_clauses.append(models.Conversation.user_id.is_(None))
+        # Historic unowned dashboard chats only. Widget conversations (website visitors and the
+        # dashboard's live-preview sessions) have no owner either, but they are not the admin's
+        # chats and must not fill their AI Assistant history.
+        visibility_clauses.append(
+            and_(
+                models.Conversation.user_id.is_(None),
+                or_(models.Conversation.platform.is_(None), models.Conversation.platform != "widget"),
+            )
+        )
 
     convs = (
         db.query(models.Conversation)

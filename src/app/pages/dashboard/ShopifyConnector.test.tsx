@@ -125,4 +125,41 @@ describe("shopifyConnector helpers & card", () => {
       expect(onSynced).toHaveBeenCalled();
     });
   });
+
+  it("reports its installations and reloads them when refreshKey changes", async () => {
+    const active = {
+      id: 11,
+      tenant_id: 1,
+      provider: "shopify",
+      external_account_id: "northstar.myshopify.com",
+      status: "active",
+      database_connection_id: 5,
+      created_at: "2026-12-09T10:00:00Z",
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: true, json: async () => [active] })
+      // after a database delete disconnected the store
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => [{ ...active, status: "disconnected", database_connection_id: null }],
+      });
+    vi.stubGlobal("fetch", fetchMock);
+    const onInstallationsChange = vi.fn();
+
+    const { rerender } = render(
+      <ShopifyConnectorCard canManageSources={true} onSynced={() => {}} refreshKey={0} onInstallationsChange={onInstallationsChange} />
+    );
+    await waitFor(() => expect(onInstallationsChange).toHaveBeenCalledWith([active]));
+
+    rerender(
+      <ShopifyConnectorCard canManageSources={true} onSynced={() => {}} refreshKey={1} onInstallationsChange={onInstallationsChange} />
+    );
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(onInstallationsChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({ status: "disconnected", database_connection_id: null }),
+      ])
+    );
+  });
 });

@@ -13,6 +13,37 @@ import {
 } from '../api';
 import { SafeMarkdown } from '../markdown';
 import { VoiceCallModal } from './VoiceCallModal';
+import { Teaser } from './Teaser';
+import { defaultAppearance, resolveImageUrl, type LauncherIcon } from '../appearance';
+import { canShowTeaser, markTeaserShown } from '../teaser';
+import { playChime } from '../chime';
+
+const LAUNCHER_ICON_PATHS: Record<Exclude<LauncherIcon, 'logo'>, string[]> = {
+  chat: [
+    'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z',
+  ],
+  sparkle: [
+    'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z',
+    'M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15z',
+  ],
+  help: [
+    'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z',
+    'M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3',
+    'M12 17h.01',
+  ],
+  headset: [
+    'M3 18v-6a9 9 0 0 1 18 0v6',
+    'M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z',
+  ],
+};
+
+function launcherSvg(icon: Exclude<LauncherIcon, 'logo'>): ComponentChild {
+  return h(
+    'svg',
+    { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' },
+    LAUNCHER_ICON_PATHS[icon].map((d) => h('path', { d }))
+  );
+}
 
 export interface MessageItem {
   id: string;
@@ -38,11 +69,27 @@ export function dedupeCitations(sources: SourceCitation[] | undefined | null): S
 
 interface WidgetAppProps {
   initialConfig: WidgetConfig;
-  onConfigUpdated?: (theme: string, position: string) => void;
+  /** The saved server config has arrived (the teaser waits for the saved behavior). */
+  configReady?: boolean;
+  /** Page rules hide the widget on this page. */
+  hiddenOnPage?: boolean;
+  /** Rendering inside the dashboard preview frame. */
+  preview?: boolean;
+  /** Dashboard preview: bump to show the teaser now. */
+  teaserPreviewNonce?: number;
 }
 
-export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
+export function WidgetApp({
+  initialConfig,
+  configReady = false,
+  hiddenOnPage = false,
+  preview = false,
+  teaserPreviewNonce = 0,
+}: WidgetAppProps): ComponentChild {
   const [isOpen, setIsOpen] = useState(false);
+  const [teaserVisible, setTeaserVisible] = useState(false);
+  // Image URLs that failed to load (a moved logo, a site that blocks hotlinking): fall back to initials / icon.
+  const [brokenImages, setBrokenImages] = useState<string[]>([]);
   const [config, setConfig] = useState<WidgetConfig>(initialConfig);
   const [session, setSession] = useState<SessionData | null>(null);
   const [messages, setMessages] = useState<MessageItem[]>([]);
@@ -186,6 +233,48 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
   }, [isOpen, config.apiBase, config.publicKey]);
 
   const wasOpenRef = useRef(false);
+  const everOpenedRef = useRef(false);
+  const isOpenRef = useRef(false);
+  isOpenRef.current = isOpen;
+  if (isOpen) everOpenedRef.current = true;
+
+  const behavior = (config.appearance ?? defaultAppearance(config.themeColor)).behavior;
+  const soundRef = useRef(behavior.sound);
+  soundRef.current = behavior.sound;
+  const teaser = behavior.teaser;
+
+  // Proactive greeting: after the delay, once per the chosen frequency, only while the
+  // chat has never been opened. In the dashboard preview it shows only on request.
+  useEffect(() => {
+    if (preview || !configReady || hiddenOnPage || !teaser.enabled || isOpen || everOpenedRef.current) return;
+    if (!canShowTeaser(config.publicKey, teaser.frequency)) return;
+    const timer = window.setTimeout(() => {
+      if (isOpenRef.current || everOpenedRef.current) return;
+      markTeaserShown(config.publicKey, teaser.frequency);
+      setTeaserVisible(true);
+      if (soundRef.current) playChime();
+    }, teaser.delay_seconds * 1000);
+    return () => window.clearTimeout(timer);
+  }, [preview, configReady, hiddenOnPage, teaser.enabled, teaser.delay_seconds, teaser.frequency, config.publicKey, isOpen]);
+
+  useEffect(() => {
+    if (teaserPreviewNonce > 0) {
+      setIsOpen(false);
+      setTeaserVisible(true);
+    }
+  }, [teaserPreviewNonce]);
+
+  useEffect(() => {
+    if (isOpen) setTeaserVisible(false);
+  }, [isOpen]);
+
+  // Page rules hide the widget: close everything so nothing lingers on a hidden page.
+  useEffect(() => {
+    if (hiddenOnPage) {
+      setIsOpen(false);
+      setTeaserVisible(false);
+    }
+  }, [hiddenOnPage]);
 
   // Focus input when opened; return focus to launcher only when closing
   useEffect(() => {
@@ -264,8 +353,8 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
     setErrorMessage(null);
   };
 
-  const handleSendMessage = async () => {
-    const query = inputValue.trim();
+  const handleSendMessage = async (override?: unknown) => {
+    const query = (typeof override === 'string' ? override : inputValue).trim();
     if (!query || isStreaming || retryCountdown !== null) return;
 
     setInputValue('');
@@ -312,6 +401,8 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
           abortControllerRef.current = null;
           setIsStreaming(false);
           setLastFailedQuery(null);
+          // An answer finished while the visitor looked away: a soft chime, if enabled.
+          if (soundRef.current && (!isOpenRef.current || document.hidden)) playChime();
           setMessages((prev) =>
             prev.map((m) =>
               m.id === assistantMsgId
@@ -362,8 +453,35 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
     }
   };
 
+  const look = config.appearance ?? defaultAppearance(config.themeColor);
+  const usableImage = (url: string | null) => (url && !brokenImages.includes(url) ? url : null);
+  const markBroken = (url: string) => () => setBrokenImages((prev) => (prev.includes(url) ? prev : [...prev, url]));
+  const logoUrl = usableImage(resolveImageUrl(look.branding.logo_url, config.apiBase));
+  const avatarUrl =
+    look.branding.avatar.kind === 'image'
+      ? usableImage(resolveImageUrl(look.branding.avatar.url, config.apiBase))
+      : look.branding.avatar.kind === 'logo'
+        ? logoUrl
+        : null;
+  const launcherIcon = look.shape.launcher_icon;
+  const showStarters =
+    look.branding.starter_questions.length > 0 && !messages.some((m) => m.role === 'user') && !isStreaming;
+
+  const openFromTeaser = () => {
+    setTeaserVisible(false);
+    setIsOpen(true);
+    setErrorMessage(null);
+  };
+
   return (
-    h('div', { class: 'dataspeak-container' }, [
+    h('div', { class: `dataspeak-container${hiddenOnPage ? ' dataspeak-hidden' : ''}` }, [
+      teaserVisible && !isOpen && !hiddenOnPage
+        ? h(Teaser, {
+            text: teaser.text || config.greetingMessage || 'Hello! How can I help you today?',
+            onOpen: openFromTeaser,
+            onDismiss: () => setTeaserVisible(false),
+          })
+        : null,
       // Launcher Button
       h(
         'button',
@@ -381,16 +499,14 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
               { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2' },
               h('path', { d: 'M18 6L6 18M6 6l12 12' })
             )
-          : // Chat Bubble Icon
-            h(
-              'svg',
-              { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '2' },
-              [
-                h('path', {
-                  d: 'M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z',
-                }),
-              ]
-            )
+          : [
+              launcherIcon === 'logo' && logoUrl
+                ? h('img', { class: 'dataspeak-launcher-logo', src: logoUrl, alt: '', onError: markBroken(logoUrl) })
+                : launcherSvg(launcherIcon === 'logo' ? 'chat' : launcherIcon),
+              look.shape.launcher_shape === 'pill' && look.shape.launcher_label
+                ? h('span', { class: 'dataspeak-launcher-label' }, look.shape.launcher_label)
+                : null,
+            ]
       ),
 
       // Chat Window Panel
@@ -417,13 +533,26 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
             }),
           h('div', { class: 'dataspeak-header' }, [
             h('div', { class: 'dataspeak-header-left' }, [
-              h('div', { class: 'dataspeak-avatar' }, 'AI'),
+              h(
+                'div',
+                { class: 'dataspeak-avatar', 'aria-hidden': 'true' },
+                avatarUrl
+                  ? h('img', {
+                      src: avatarUrl,
+                      alt: '',
+                      onError: markBroken(avatarUrl),
+                      class: look.branding.avatar.kind === 'logo' ? 'contain' : undefined,
+                    })
+                  : look.branding.avatar.initials || 'AI'
+              ),
               h('div', null, [
                 h('div', { class: 'dataspeak-header-title' }, config.widgetTitle || 'AI Assistant'),
-                h('div', { class: 'dataspeak-header-status' }, [
-                  h('span', { class: 'dataspeak-status-dot' }),
-                  'Online',
-                ]),
+                look.branding.subtitle
+                  ? h('div', { class: 'dataspeak-header-status' }, [
+                      h('span', { class: 'dataspeak-status-dot' }),
+                      look.branding.subtitle,
+                    ])
+                  : null,
               ]),
             ]),
             h('div', { class: 'dataspeak-header-actions' }, [
@@ -530,6 +659,19 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
                   )
                 : null,
 
+              showStarters
+                ? h(
+                    'div',
+                    { class: 'dataspeak-starters' },
+                    look.branding.starter_questions.map((q) =>
+                      h(
+                        'button',
+                        { type: 'button', class: 'dataspeak-chip', onClick: () => handleSendMessage(q) },
+                        q
+                      )
+                    )
+                  )
+                : null,
               h('div', { ref: messagesEndRef }),
             ]
           ),
@@ -569,7 +711,10 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
               h('textarea', {
                 ref: inputRef,
                 class: 'dataspeak-input',
-                placeholder: retryCountdown !== null ? `Rate limit active... wait ${retryCountdown}s` : 'Type a message...',
+                placeholder:
+                  retryCountdown !== null
+                    ? `Rate limit active... wait ${retryCountdown}s`
+                    : look.branding.input_placeholder || 'Type a message...',
                 value: inputValue,
                 disabled: retryCountdown !== null,
                 rows: 1,
@@ -606,10 +751,12 @@ export function WidgetApp({ initialConfig }: WidgetAppProps): ComponentChild {
                     )
                   ),
             ]),
-            h('div', { class: 'dataspeak-branding' }, [
-              'Powered by ',
-              h('a', { href: 'https://dataspeak.ai', target: '_blank', rel: 'noopener noreferrer' }, 'DataSpeakAI'),
-            ]),
+            look.branding.show_branding
+              ? h('div', { class: 'dataspeak-branding' }, [
+                  'Powered by ',
+                  h('a', { href: 'https://dataspeak.ai', target: '_blank', rel: 'noopener noreferrer' }, 'DataSpeakAI'),
+                ])
+              : null,
           ]),
         ]
       ),

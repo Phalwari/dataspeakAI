@@ -1,10 +1,11 @@
 import { getWidgetStyles } from './styles';
+import { defaultAppearance, ensureFont, type WidgetAppearance } from './appearance';
 
 export interface WidgetHostInstance {
   host: HTMLDivElement;
   shadowRoot: ShadowRoot;
   mountContainer: HTMLDivElement;
-  updateStyles: (themeColor: string, position: string) => void;
+  updateStyles: (appearance: WidgetAppearance) => void;
 }
 
 /**
@@ -12,7 +13,11 @@ export interface WidgetHostInstance {
  * Strictly sets inline `display: block !important` so hostile host CSS rules
  * (such as `div:empty { display: none }`) can never suppress the widget.
  */
-export function createWidgetHost(themeColor: string = '#3b82f6', position: string = 'bottom-right'): WidgetHostInstance {
+export function createWidgetHost(
+  appearance: WidgetAppearance = defaultAppearance(),
+  options: { preview?: boolean } = {},
+): WidgetHostInstance {
+  const preview = Boolean(options.preview);
   const host = document.createElement('div');
   host.id = 'dataspeak-chatbot-widget-root';
 
@@ -30,7 +35,7 @@ export function createWidgetHost(themeColor: string = '#3b82f6', position: strin
 
   const shadowRoot = host.attachShadow({ mode: 'open' });
 
-  let updateStyles: (newTheme: string, newPos: string) => void;
+  let applyCss: (css: string) => void;
 
   // Use adoptedStyleSheets with CSSStyleSheet.replaceSync (valid under CSP without style-src 'unsafe-inline')
   if (
@@ -39,20 +44,22 @@ export function createWidgetHost(themeColor: string = '#3b82f6', position: strin
     'replaceSync' in CSSStyleSheet.prototype
   ) {
     const sheet = new CSSStyleSheet();
-    sheet.replaceSync(getWidgetStyles(themeColor, position));
     shadowRoot.adoptedStyleSheets = [sheet];
-    updateStyles = (newTheme: string, newPos: string) => {
-      sheet.replaceSync(getWidgetStyles(newTheme, newPos));
-    };
+    applyCss = (css: string) => sheet.replaceSync(css);
   } else {
     // Fallback only if adoptedStyleSheets is unsupported in legacy environments
     const styleEl = document.createElement('style');
-    styleEl.textContent = getWidgetStyles(themeColor, position);
     shadowRoot.appendChild(styleEl);
-    updateStyles = (newTheme: string, newPos: string) => {
-      styleEl.textContent = getWidgetStyles(newTheme, newPos);
+    applyCss = (css: string) => {
+      styleEl.textContent = css;
     };
   }
+
+  const updateStyles = (next: WidgetAppearance) => {
+    ensureFont(next.typography.font);
+    applyCss(getWidgetStyles(next, { preview }));
+  };
+  updateStyles(appearance);
 
   const mountContainer = document.createElement('div');
   mountContainer.id = 'dataspeak-widget-app';

@@ -98,6 +98,10 @@ export function DatabasesPage() {
   const [explorerError, setExplorerError] = useState("");
   const [tableSearch, setTableSearch] = useState("");
   const [dbToDelete, setDbToDelete] = useState<any>(null);
+  // Databases fed by an active connector (e.g. Shopify): deleting one disconnects the connector too.
+  const [connectorDbIds, setConnectorDbIds] = useState<Set<number>>(new Set());
+  const [connectorRefreshKey, setConnectorRefreshKey] = useState(0);
+  const deletingConnectorDb = Boolean(dbToDelete && connectorDbIds.has(dbToDelete.id));
   const [isDeletingDb, setIsDeletingDb] = useState(false);
 
   // AI Query Chat Modal State
@@ -244,7 +248,16 @@ export function DatabasesPage() {
       });
 
       if (response.ok) {
-        toast.success(`Database "${dbToDelete.name}" deleted`);
+        const result = await response.json().catch(() => ({}));
+        if (result.connector_disconnected) {
+          toast.success(`Database "${dbToDelete.name}" deleted`, {
+            description: "Shopify was disconnected too, so no sync brings this database back. Connect the store again to start a new sync.",
+            duration: 9000,
+          });
+          setConnectorRefreshKey((k) => k + 1);
+        } else {
+          toast.success(`Database "${dbToDelete.name}" deleted`);
+        }
         setDbToDelete(null);
         fetchDatabases();
       } else {
@@ -496,6 +509,16 @@ export function DatabasesPage() {
       <ShopifyConnectorCard
         canManageSources={userCanManageSources}
         onSynced={fetchDatabases}
+        refreshKey={connectorRefreshKey}
+        onInstallationsChange={(list) =>
+          setConnectorDbIds(
+            new Set(
+              list
+                .filter((i) => i.status === "active" && i.database_connection_id)
+                .map((i) => Number(i.database_connection_id)),
+            ),
+          )
+        }
       />
 
       {/* Database List */}
@@ -777,8 +800,12 @@ export function DatabasesPage() {
         open={Boolean(dbToDelete)}
         onOpenChange={(open) => !open && setDbToDelete(null)}
         title={`Delete database "${dbToDelete?.name || ""}"?`}
-        description="This permanently removes saved credentials, cached ERD metadata, and disables SQL routing for linked chats and widgets. This action cannot be undone."
-        confirmLabel="Delete Database"
+        description={
+          deletingConnectorDb
+            ? "This database is synced from Shopify. Deleting it also disconnects the Shopify store, so no sync brings it back. Its cached ERD metadata is removed and SQL routing for linked chats and widgets stops. To keep the data and only stop syncing, use Disconnect on the Shopify card instead. This action cannot be undone."
+            : "This permanently removes saved credentials, cached ERD metadata, and disables SQL routing for linked chats and widgets. This action cannot be undone."
+        }
+        confirmLabel={deletingConnectorDb ? "Delete and disconnect" : "Delete Database"}
         loading={isDeletingDb}
         onConfirm={handleDeleteDatabase}
       />

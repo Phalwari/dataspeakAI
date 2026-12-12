@@ -21,6 +21,7 @@ import {
   Lock,
   FileText,
   MessageSquare,
+  PhoneCall,
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../../components/ui/card";
@@ -31,11 +32,23 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/ta
 import { Switch } from "../../components/ui/switch";
 import { Badge } from "../../components/ui/badge";
 import { Checkbox } from "../../components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../components/ui/dialog";
 import { toast } from "sonner";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 import { canManageKeys, getStoredUser } from "../../utils/permissions";
-import { fetchVoiceConfigs, upsertVoiceConfig } from "./voiceSupport";
+import { fetchVoiceConfigs, placeVoiceTestCall, upsertVoiceConfig } from "./voiceSupport";
+import { VoicePicker } from "./VoicePicker";
 import { FloatingWidgetPreview, PREVIEW_BRIDGE_SCRIPT } from "./FloatingWidgetPreview";
+import { AppearanceEditor } from "./widget-appearance/AppearanceEditor";
+import { defaultAppearance, normalizeAppearance, type WidgetAppearance } from "../../../widget/appearance";
 
 interface WidgetKeyData {
   id: number;
@@ -52,6 +65,33 @@ interface WidgetKeyData {
   previous_key_expires_at?: string | null;
   created_at: string;
   updated_at?: string | null;
+  /** The widget keeps its own look (an independent copy) instead of the organization's. */
+  uses_own_look?: boolean;
+}
+
+/** Which look the Appearance tab edits for the selected widget. */
+type LookScope = "org" | "own";
+
+interface OrgLook {
+  appearance: WidgetAppearance;
+  widgetTitle: string;
+  greetingMessage: string;
+  maxHistory: number;
+}
+
+const DEFAULT_GREETING = "Hi! I'm your AI assistant. Ask me anything about your data.";
+const SELECTED_KEY_STORAGE = "ds_selected_widget_key";
+
+function lookSnapshot(scope: LookScope, appearance: WidgetAppearance, title: string, greeting: string, history: number): string {
+  return JSON.stringify({ scope, appearance: normalizeAppearance(appearance), title, greeting, history });
+}
+
+function apiErrorMessage(body: any, fallback: string): string {
+  const detail = body?.detail;
+  if (typeof detail === "string") return detail;
+  if (detail?.message) return detail.message;
+  if (Array.isArray(detail)) return "Some appearance values are not valid.";
+  return fallback;
 }
 
 interface DatabaseConnection {
@@ -66,18 +106,33 @@ export function ChatbotWidgetPage() {
   const outletCtx = useOutletContext<DashboardOutletContext | undefined>();
   const currentUser = outletCtx?.currentUser ?? getStoredUser();
   const userCanManageKeys = canManageKeys(currentUser);
-  // Widget Appearance & Behavior Config
-  const [themeColor, setThemeColor] = useState("#3b82f6");
-  const [greetingMessage, setGreetingMessage] = useState(
-    "Hi! I'm your AI assistant. Ask me anything about your data."
-  );
-  const [welcomeDelay, setWelcomeDelay] = useState(3);
+  // Widget look: the editor's working copy (appearance, title, greeting), the saved
+  // organization look, and which of the two the selected widget uses.
+  const [appearance, setAppearance] = useState<WidgetAppearance>(() => defaultAppearance());
+  const [canRemoveBranding, setCanRemoveBranding] = useState(false);
+  const [greetingMessage, setGreetingMessage] = useState(DEFAULT_GREETING);
   const [maxHistory, setMaxHistory] = useState(10);
   const [widgetTitle, setWidgetTitle] = useState("AI Assistant");
-  const [soundEnabled, setSoundEnabled] = useState(true);
+  const [orgLook, setOrgLook] = useState<OrgLook>(() => ({
+    appearance: defaultAppearance(),
+    widgetTitle: "AI Assistant",
+    greetingMessage: DEFAULT_GREETING,
+    maxHistory: 10,
+  }));
+  const [lookScope, setLookScope] = useState<LookScope>("org");
+  const [savedLook, setSavedLook] = useState<string>(() =>
+    lookSnapshot("org", defaultAppearance(), "AI Assistant", DEFAULT_GREETING, 10)
+  );
+  const [confirmUseOrgLook, setConfirmUseOrgLook] = useState(false);
+  const [isSwitchingLook, setIsSwitchingLook] = useState(false);
+  const [teaserPreviewNonce, setTeaserPreviewNonce] = useState(0);
 
-  // Widget Publishable Key & Security
+  // Widget Publishable Keys & Security (the selected widget drives every tab)
+  const [widgetKeys, setWidgetKeys] = useState<WidgetKeyData[]>([]);
   const [widgetKey, setWidgetKey] = useState<WidgetKeyData | null>(null);
+  const [addWidgetOpen, setAddWidgetOpen] = useState(false);
+  const [newWidgetName, setNewWidgetName] = useState("");
+  const [newWidgetOrigin, setNewWidgetOrigin] = useState("");
   const [originsList, setOriginsList] = useState<string[]>([]);
   const [newOriginInput, setNewOriginInput] = useState("");
   const [allowSql, setAllowSql] = useState(false);
@@ -89,6 +144,8 @@ export function ChatbotWidgetPage() {
   const [forwardingPhone, setForwardingPhone] = useState("");
   const [voiceGreeting, setVoiceGreeting] = useState("");
   const [voiceName, setVoiceName] = useState("en-US-AriaNeural");
+  const [testCallNumber, setTestCallNumber] = useState("");
+  const [isPlacingTestCall, setIsPlacingTestCall] = useState(false);
   const [isSavingVoice, setIsSavingVoice] = useState(false);
   const [allowedDbIds, setAllowedDbIds] = useState<number[]>([]);
   const [connectedDatabases, setConnectedDatabases] = useState<DatabaseConnection[]>([]);
@@ -116,7 +173,10 @@ export function ChatbotWidgetPage() {
 
   // Short-lived session minted by the dashboard for the sandboxed preview (M9). The preview
   // frame has no allow-same-origin, so it cannot use the public origin-checked handshake.
-  const [previewSession, setPreviewSession] = useState<string | null>(null);
+  // Tagged with its key, so a just-selected widget never loads with the previous key's token.
+  const [previewSessionState, setPreviewSession] = useState<{ keyId: number; json: string } | null>(null);
+  const previewSession =
+    previewSessionState && widgetKey && previewSessionState.keyId === widgetKey.id ? previewSessionState.json : null;
   const [previewError, setPreviewError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -149,14 +209,15 @@ export function ChatbotWidgetPage() {
           return;
         }
         const data = await res.json();
-        setPreviewSession(
-          JSON.stringify({
+        setPreviewSession({
+          keyId: widgetKey.id,
+          json: JSON.stringify({
             session_token: data.session_token,
             expires_in: data.expires_in,
             tenant_id: data.tenant_id,
             conversation_id: data.conversation_id,
-          })
-        );
+          }),
+        });
       } catch {
         if (active) {
           setPreviewSession(null);
@@ -183,18 +244,22 @@ export function ChatbotWidgetPage() {
     }
 
     try {
-      // 1. Fetch Chatbot Config
+      // 1. Fetch Chatbot Config (the organization look)
+      let org = orgLook;
       const configRes = await fetch(`${API_BASE_URL}/api/chatbot-config`, {
         headers: { Authorization: `Bearer ${token}` }
       });
       if (configRes.ok) {
         const cfg = await configRes.json();
-        setThemeColor(cfg.theme_color || "#3b82f6");
-        setGreetingMessage(cfg.greeting_message || "Hi! I'm your AI assistant. Ask me anything about your data.");
-        setWelcomeDelay(cfg.welcome_delay ?? 3);
-        setMaxHistory(cfg.max_history ?? 10);
-        setWidgetTitle(cfg.widget_title || "AI Assistant");
-        setSoundEnabled(cfg.sound_enabled ?? true);
+        org = {
+          appearance: normalizeAppearance(cfg.appearance, cfg.theme_color || "#3b82f6"),
+          widgetTitle: cfg.widget_title || "AI Assistant",
+          greetingMessage: cfg.greeting_message || DEFAULT_GREETING,
+          maxHistory: cfg.max_history ?? 10,
+        };
+        setOrgLook(org);
+        setCanRemoveBranding(Boolean(cfg.can_remove_branding));
+        applyWorkingLook("org", org.appearance, org.widgetTitle, org.greetingMessage, org.maxHistory);
       }
 
       // 2. Fetch Databases for SQL Allowlist
@@ -217,13 +282,15 @@ export function ChatbotWidgetPage() {
       if (keysRes.ok) {
         const keys: WidgetKeyData[] = await keysRes.json();
         if (keys && keys.length > 0) {
-          const activeKey = keys[0];
-          setWidgetKey(activeKey);
-          setOriginsList(activeKey.allowed_origins || []);
-          setAllowSql(activeKey.allow_sql || false);
-          setAllowConnectorTools(Boolean(activeKey.allow_connector_tools));
-          setAllowedDbIds(activeKey.allowed_database_ids || []);
-          await loadDocuments(activeKey.id, token);
+          setWidgetKeys(keys);
+          let rememberedId: number | null = null;
+          try {
+            rememberedId = Number(localStorage.getItem(SELECTED_KEY_STORAGE)) || null;
+          } catch {
+            rememberedId = null;
+          }
+          const activeKey = keys.find((k) => k.id === rememberedId) ?? keys[0];
+          await selectWidgetKey(activeKey, { token, org });
         } else {
           // Auto-create initial publishable widget key with current browser origin
           const currentOrigin = window.location.origin;
@@ -243,11 +310,8 @@ export function ChatbotWidgetPage() {
           });
           if (createRes.ok) {
             const createdKey: WidgetKeyData = await createRes.json();
-            setWidgetKey(createdKey);
-            setOriginsList(createdKey.allowed_origins || []);
-            setAllowSql(createdKey.allow_sql || false);
-            setAllowedDbIds(createdKey.allowed_database_ids || []);
-            await loadDocuments(createdKey.id, token);
+            setWidgetKeys([createdKey]);
+            await selectWidgetKey(createdKey, { token, org });
           }
         }
       }
@@ -257,6 +321,67 @@ export function ChatbotWidgetPage() {
     } finally {
       setIsLoading(false);
     }
+  };
+
+  /** Put a look into the editor and record it as the saved state. */
+  const applyWorkingLook = (
+    scope: LookScope,
+    nextAppearance: WidgetAppearance,
+    title: string,
+    greeting: string,
+    history: number,
+  ) => {
+    setLookScope(scope);
+    setAppearance(nextAppearance);
+    setWidgetTitle(title);
+    setGreetingMessage(greeting);
+    setMaxHistory(history);
+    setSavedLook(lookSnapshot(scope, nextAppearance, title, greeting, history));
+  };
+
+  /** Make `key` the widget every tab works on, and load the look it uses. */
+  const selectWidgetKey = async (key: WidgetKeyData, opts: { token?: string; org?: OrgLook } = {}) => {
+    const token = opts.token || localStorage.getItem("token");
+    const org = opts.org ?? orgLook;
+    setWidgetKey(key);
+    setOriginsList(key.allowed_origins || []);
+    setAllowSql(key.allow_sql || false);
+    setAllowConnectorTools(Boolean(key.allow_connector_tools));
+    setAllowedDbIds(key.allowed_database_ids || []);
+    try {
+      localStorage.setItem(SELECTED_KEY_STORAGE, String(key.id));
+    } catch {
+      // Remembering the selection is a convenience only.
+    }
+
+    let usedOwn = false;
+    if (key.uses_own_look && token) {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/keys/widget/${key.id}/appearance`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (res.ok) {
+          const look = await res.json();
+          applyWorkingLook(
+            "own",
+            normalizeAppearance(look.appearance),
+            look.widget_title || org.widgetTitle,
+            look.greeting_message || org.greetingMessage,
+            org.maxHistory,
+          );
+          setCanRemoveBranding(Boolean(look.can_remove_branding));
+          usedOwn = true;
+        } else {
+          toast.error("Could not load this widget's own look; showing the organization look.");
+        }
+      } catch {
+        toast.error("Could not load this widget's own look; showing the organization look.");
+      }
+    }
+    if (!usedOwn) {
+      applyWorkingLook("org", org.appearance, org.widgetTitle, org.greetingMessage, org.maxHistory);
+    }
+    if (token) await loadDocuments(key.id, token);
   };
 
   // Load all tenant documents and published documents for widget key
@@ -424,11 +549,12 @@ export function ChatbotWidgetPage() {
     }
   };
 
-  // Save Appearance & Behavior
+  // Save the organization look (every widget without its own look uses it)
   const handleSaveConfig = async () => {
-    setIsSavingConfig(true);
     const token = localStorage.getItem("token");
     if (!token) return;
+    setIsSavingConfig(true);
+    const appearanceToSave = normalizeAppearance(appearance);
 
     try {
       const res = await fetch(`${API_BASE_URL}/api/chatbot-config`, {
@@ -438,25 +564,127 @@ export function ChatbotWidgetPage() {
           Authorization: `Bearer ${token}`
         },
         body: JSON.stringify({
-          theme_color: themeColor,
+          theme_color: appearanceToSave.colors.primary,
+          position: appearanceToSave.shape.position,
           greeting_message: greetingMessage,
-          welcome_delay: welcomeDelay,
+          // The legacy columns follow the behavior block (the server re-syncs them too).
+          welcome_delay: appearanceToSave.behavior.teaser.delay_seconds,
           max_history: maxHistory,
           widget_title: widgetTitle,
-          sound_enabled: soundEnabled
+          sound_enabled: appearanceToSave.behavior.sound,
+          appearance: appearanceToSave,
         })
       });
 
-      if (!res.ok) throw new Error("Failed to save appearance");
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(apiErrorMessage(body, "Failed to save widget configuration"));
+      }
 
-      toast.success("Widget configuration updated!");
-      // Reload preview to show new config
-      setPreviewReloadKey((k) => k + 1);
+      const saved = await res.json();
+      const nextOrg: OrgLook = {
+        appearance: normalizeAppearance(saved.appearance, saved.theme_color),
+        widgetTitle: saved.widget_title || "AI Assistant",
+        greetingMessage: saved.greeting_message || DEFAULT_GREETING,
+        maxHistory: saved.max_history ?? maxHistory,
+      };
+      setOrgLook(nextOrg);
+      applyWorkingLook("org", nextOrg.appearance, nextOrg.widgetTitle, nextOrg.greetingMessage, nextOrg.maxHistory);
+      setCanRemoveBranding(Boolean(saved.can_remove_branding));
+      toast.success("Widget appearance saved. It is live on your website now.");
     } catch (err) {
       console.error("Save config error:", err);
-      toast.error("Failed to save widget configuration");
+      toast.error(err instanceof Error ? err.message : "Failed to save widget configuration");
     } finally {
       setIsSavingConfig(false);
+    }
+  };
+
+  // Save this widget's own look (an independent copy; organization changes no longer reach it)
+  const handleSaveOwnLook = async () => {
+    if (!widgetKey) return;
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    setIsSavingConfig(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/keys/widget/${widgetKey.id}/appearance`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          appearance: normalizeAppearance(appearance),
+          widget_title: widgetTitle.trim(),
+          greeting_message: greetingMessage.trim(),
+        }),
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(apiErrorMessage(body, "Failed to save this widget's look"));
+      }
+      const saved = await res.json();
+      applyWorkingLook("own", normalizeAppearance(saved.appearance), saved.widget_title, saved.greeting_message, maxHistory);
+      setCanRemoveBranding(Boolean(saved.can_remove_branding));
+      setWidgetKey((prev) => (prev ? { ...prev, uses_own_look: true } : prev));
+      toast.success(`Saved the look for "${widgetKey.name}". It is live on its website now.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save this widget's look");
+    } finally {
+      setIsSavingConfig(false);
+    }
+  };
+
+  const handleSaveLook = () => (lookScope === "own" ? handleSaveOwnLook() : handleSaveConfig());
+
+  const handleDiscardLook = () => {
+    try {
+      const saved = JSON.parse(savedLook);
+      setLookScope(saved.scope === "own" ? "own" : "org");
+      setAppearance(normalizeAppearance(saved.appearance));
+      setWidgetTitle(saved.title);
+      setGreetingMessage(saved.greeting);
+      setMaxHistory(saved.history);
+    } catch {
+      // The snapshot is always written by lookSnapshot(); nothing to restore otherwise.
+    }
+  };
+
+  /** "Its own look": start from the current look; nothing is saved until Save. */
+  const chooseOwnLook = () => {
+    if (lookScope === "own") return;
+    setLookScope("own");
+  };
+
+  /** "Organization look": drop an unsaved own look, or confirm removing a saved one. */
+  const chooseOrgLook = () => {
+    if (lookScope === "org") return;
+    if (widgetKey?.uses_own_look) {
+      setConfirmUseOrgLook(true);
+      return;
+    }
+    applyWorkingLook("org", orgLook.appearance, orgLook.widgetTitle, orgLook.greetingMessage, orgLook.maxHistory);
+  };
+
+  const executeUseOrgLook = async () => {
+    if (!widgetKey) return;
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    setIsSwitchingLook(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/keys/widget/${widgetKey.id}/appearance`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(apiErrorMessage(body, "Could not switch this widget to the organization look"));
+      }
+      setWidgetKey((prev) => (prev ? { ...prev, uses_own_look: false } : prev));
+      applyWorkingLook("org", orgLook.appearance, orgLook.widgetTitle, orgLook.greetingMessage, orgLook.maxHistory);
+      setConfirmUseOrgLook(false);
+      toast.success(`"${widgetKey.name}" now uses the organization look.`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not switch this widget to the organization look");
+    } finally {
+      setIsSwitchingLook(false);
     }
   };
 
@@ -628,12 +856,20 @@ export function ChatbotWidgetPage() {
         throw new Error(errorData.detail || "Failed to delete key");
       }
 
-      setWidgetKey(null);
-      setOriginsList([]);
-      setAllowSql(false);
-      setAllowedDbIds([]);
+      const deletedId = widgetKey.id;
+      const remaining = widgetKeys.filter((k) => k.id !== deletedId);
+      setWidgetKeys(remaining);
       setConfirmKeyAction(null);
-      setPublishedDocIds([]);
+      if (remaining.length > 0) {
+        await selectWidgetKey(remaining[0], { token });
+      } else {
+        setWidgetKey(null);
+        setOriginsList([]);
+        setAllowSql(false);
+        setAllowedDbIds([]);
+        setPublishedDocIds([]);
+        applyWorkingLook("org", orgLook.appearance, orgLook.widgetTitle, orgLook.greetingMessage, orgLook.maxHistory);
+      }
       toast.success("Widget key deleted successfully.");
       setPreviewReloadKey((k) => k + 1);
     } catch (err: any) {
@@ -644,14 +880,13 @@ export function ChatbotWidgetPage() {
     }
   };
 
-  // Create New Key
-  const handleCreateNewKey = async () => {
-    setIsCreatingKey(true);
+  // Create New Key (the empty state, or "Add widget" with a name and first website)
+  const handleCreateNewKey = async (opts: { name?: string; origin?: string } = {}): Promise<boolean> => {
     const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!token) return false;
+    setIsCreatingKey(true);
 
     try {
-      const currentOrigin = window.location.origin;
       const res = await fetch(`${API_BASE_URL}/api/keys/widget`, {
         method: "POST",
         headers: {
@@ -659,8 +894,8 @@ export function ChatbotWidgetPage() {
           Authorization: `Bearer ${token}`
         },
         body: JSON.stringify({
-          name: "Website Widget",
-          allowed_origins: [currentOrigin],
+          name: opts.name || "Website Widget",
+          allowed_origins: [opts.origin || window.location.origin],
           monthly_message_cap: 2500,
           allow_sql: false,
           allowed_database_ids: []
@@ -669,23 +904,50 @@ export function ChatbotWidgetPage() {
 
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.detail || "Failed to create new widget key");
+        throw new Error(apiErrorMessage(errorData, "Failed to create new widget key"));
       }
 
-      const createdKey = await res.json();
-      setWidgetKey(createdKey);
-      setOriginsList(createdKey.allowed_origins || []);
-      setAllowSql(createdKey.allow_sql || false);
-      setAllowedDbIds(createdKey.allowed_database_ids || []);
-      await loadDocuments(createdKey.id, token);
-      toast.success("New publishable widget key generated!");
+      const createdKey: WidgetKeyData = await res.json();
+      setWidgetKeys((prev) => [...prev.filter((k) => k.id !== createdKey.id), createdKey]);
+      await selectWidgetKey(createdKey, { token });
+      toast.success(opts.name ? `Widget "${createdKey.name}" created.` : "New publishable widget key generated!");
       setPreviewReloadKey((k) => k + 1);
+      return true;
     } catch (err: any) {
       console.error("Key create error:", err);
       toast.error(err.message || "Failed to create widget key");
+      return false;
     } finally {
       setIsCreatingKey(false);
     }
+  };
+
+  const handleAddWidget = async () => {
+    const name = newWidgetName.trim();
+    const origin = newWidgetOrigin.trim().replace(/\/+$/, "");
+    if (!name) {
+      toast.error("Give the widget a name, such as the website it is for.");
+      return;
+    }
+    if (!/^https?:\/\/[^\s/*]+$/.test(origin)) {
+      toast.error("Enter the website's origin, such as https://shop.example.com (no path, no wildcards).");
+      return;
+    }
+    if (await handleCreateNewKey({ name, origin })) {
+      setAddWidgetOpen(false);
+      setNewWidgetName("");
+      setNewWidgetOrigin("");
+    }
+  };
+
+  const handleSwitchWidget = async (id: string) => {
+    const next = widgetKeys.find((k) => String(k.id) === id);
+    if (!next || next.id === widgetKey?.id) return;
+    if (lookDirty) {
+      toast.error("Save or discard your appearance changes before switching widgets.");
+      return;
+    }
+    await selectWidgetKey(next);
   };
 
   // Origin List Management
@@ -815,13 +1077,24 @@ export function ChatbotWidgetPage() {
   };
   const tabHint = (tab: string) => (isLoading ? undefined : setupSteps.find((s) => s.tab === tab)?.hint);
 
+  const previewAppearance = useMemo(() => normalizeAppearance(appearance), [appearance]);
+  // Unsaved: the look, the title and greeting, history, or which look the widget uses.
+  const lookDirty = lookSnapshot(lookScope, previewAppearance, widgetTitle, greetingMessage, maxHistory) !== savedLook;
+  const widgetsOnOrgLook = widgetKeys.filter((k) => !k.uses_own_look).length;
+
+  // Rotating, revoking or editing the selected key updates it in the widget list too.
+  useEffect(() => {
+    if (!widgetKey) return;
+    setWidgetKeys((prev) => prev.map((k) => (k.id === widgetKey.id ? widgetKey : k)));
+  }, [widgetKey]);
+
   // Sandbox HTML for the Real /widget.js Live Preview
   const sandboxSrcDoc = useMemo(() => {
     const pubKey = widgetKey ? widgetKey.public_key : "";
     const escapeAttr = (value: string) =>
       value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const widgetScript = previewSession
-      ? `<script src="${API_BASE_URL}/widget.js" data-key="${escapeAttr(pubKey)}" data-api="${API_BASE_URL}" data-preview-session="${escapeAttr(previewSession)}" data-position="bottom-right" async></script>`
+      ? `<script src="${API_BASE_URL}/widget.js" data-key="${escapeAttr(pubKey)}" data-api="${API_BASE_URL}" data-preview-session="${escapeAttr(previewSession)}" async></script>`
       : "";
     // Transparent host page: only the widget shows, floating over the dashboard.
     return `<!DOCTYPE html>
@@ -859,6 +1132,45 @@ export function ChatbotWidgetPage() {
           <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
             Embed a lightweight (about 15 KB gzipped), non-invasive AI chatbot onto any website with strict origin allowlisting and multi-tenant security.
           </p>
+          {userCanManageKeys && !isLoading && widgetKeys.length > 0 && (
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              <Label htmlFor="widget-switcher" className="text-xs font-semibold text-muted-foreground">
+                Widget
+              </Label>
+              <Select value={widgetKey ? String(widgetKey.id) : undefined} onValueChange={handleSwitchWidget}>
+                <SelectTrigger id="widget-switcher" className="h-9 w-[min(100%,300px)] text-xs" aria-label="Choose the widget to manage">
+                  <SelectValue placeholder="Choose a widget" />
+                </SelectTrigger>
+                <SelectContent>
+                  {widgetKeys.map((k) => (
+                    <SelectItem key={k.id} value={String(k.id)} className="text-xs">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span className="truncate font-medium">{k.name}</span>
+                        <span className="truncate text-muted-foreground">
+                          {(k.allowed_origins?.[0] || "no website yet").replace(/^https?:\/\//, "")}
+                        </span>
+                        {k.uses_own_look && (
+                          <Badge variant="outline" className="border-violet/30 bg-violet/10 text-[9px] text-violet">
+                            Own look
+                          </Badge>
+                        )}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-9 gap-1.5 text-xs"
+                onClick={() => setAddWidgetOpen(true)}
+                disabled={isCreatingKey}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Add widget
+              </Button>
+            </div>
+          )}
         </div>
 
         {/* Public Key Display & Actions */}
@@ -954,7 +1266,7 @@ export function ChatbotWidgetPage() {
             <Button
               size="sm"
               className="h-10 gap-1.5 text-sm font-semibold px-4"
-              onClick={handleCreateNewKey}
+              onClick={() => handleCreateNewKey()}
               disabled={isCreatingKey}
             >
               <Plus className="w-3.5 h-3.5" />
@@ -1250,28 +1562,64 @@ export function ChatbotWidgetPage() {
                             disabled={!userCanManageKeys}
                           />
                         </div>
-                        <div className="space-y-1">
-                          <Label htmlFor="voice-name-select" className="text-xs">Voice</Label>
-                          <select
-                            id="voice-name-select"
-                            value={voiceName || "en-US-AriaNeural"}
-                            onChange={(e) => setVoiceName(e.target.value)}
-                            disabled={!userCanManageKeys}
-                            className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            <option value="en-US-AriaNeural">Aria (US Female · Gemini Aoede)</option>
-                            <option value="en-US-GuyNeural">Guy (US Male · Gemini Puck)</option>
-                            <option value="en-US-JennyNeural">Jenny (US Female · Gemini Kore)</option>
-                            <option value="en-GB-SoniaNeural">Sonia (UK Female · Gemini Aoede)</option>
-                            <option value="en-AU-NatashaNeural">Natasha (AU Female · Gemini Kore)</option>
-                          </select>
-                        </div>
-                        <div className="space-y-1">
-                          <Label className="text-xs">Voice Greeting</Label>
+                        {twilioVoiceEnabled && (
+                          <div className="space-y-1 md:col-span-2">
+                            <Label htmlFor="voice-test-call-input" className="text-xs">Test call to your phone</Label>
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <Input
+                                id="voice-test-call-input"
+                                type="tel"
+                                inputMode="tel"
+                                autoComplete="tel"
+                                value={testCallNumber}
+                                onChange={(e) => setTestCallNumber(e.target.value)}
+                                placeholder="+92 300 1234567"
+                                disabled={!userCanManageKeys}
+                              />
+                              <Button
+                                type="button"
+                                variant="outline"
+                                className="shrink-0"
+                                disabled={!userCanManageKeys || isPlacingTestCall || !widgetKey || !testCallNumber.trim()}
+                                onClick={async () => {
+                                  if (!widgetKey) return;
+                                  setIsPlacingTestCall(true);
+                                  try {
+                                    const call = await placeVoiceTestCall(widgetKey.id, testCallNumber);
+                                    toast.success(`Calling ${call.to_masked}. Answer to talk to the AI agent.`);
+                                  } catch (err) {
+                                    toast.error(err instanceof Error ? err.message : "Could not place the test call");
+                                  } finally {
+                                    setIsPlacingTestCall(false);
+                                  }
+                                }}
+                              >
+                                <PhoneCall className="w-4 h-4 mr-1.5" />
+                                {isPlacingTestCall ? "Calling..." : "Call my phone"}
+                              </Button>
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                              Twilio rings this number from your Twilio number and connects you to the AI agent. Save your voice settings first.
+                            </p>
+                          </div>
+                        )}
+                        <div className="space-y-1 md:col-span-2">
+                          <Label htmlFor="voice-greeting-input" className="text-xs">Voice Greeting</Label>
                           <Input
+                            id="voice-greeting-input"
                             value={voiceGreeting}
                             onChange={(e) => setVoiceGreeting(e.target.value)}
                             placeholder="Hello! Thanks for calling support."
+                            maxLength={200}
+                            disabled={!userCanManageKeys}
+                          />
+                        </div>
+                        <div className="space-y-1 md:col-span-2">
+                          <Label className="text-xs">Voice</Label>
+                          <VoicePicker
+                            value={voiceName || "en-US-AriaNeural"}
+                            onChange={setVoiceName}
+                            sampleText={voiceGreeting}
                             disabled={!userCanManageKeys}
                           />
                         </div>
@@ -1491,38 +1839,90 @@ export function ChatbotWidgetPage() {
             </TabsContent>
 
             {/* TAB 5: Appearance & Behavior */}
-            <TabsContent value="appearance" className="space-y-4 mt-4">
-              <Card>
+            <TabsContent value="appearance" className="mt-4">
+              {widgetKey && userCanManageKeys && (
+                <div
+                  className="mb-3 flex flex-col gap-3 rounded-[14px] border border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                  role="radiogroup"
+                  aria-label={`Which look "${widgetKey.name}" uses`}
+                >
+                  <div className="min-w-0 text-xs text-muted-foreground">
+                    <span className="font-semibold text-foreground">{widgetKey.name}</span> uses{" "}
+                    {lookScope === "own"
+                      ? "its own look. Changes to the organization look don't reach it."
+                      : `the organization look. Editing it changes ${widgetsOnOrgLook} ${widgetsOnOrgLook === 1 ? "widget" : "widgets"}.`}
+                  </div>
+                  <div className="inline-flex shrink-0 rounded-[10px] border border-border bg-muted/40 p-0.5">
+                    {([
+                      ["org", "Organization look", chooseOrgLook],
+                      ["own", "Its own look", chooseOwnLook],
+                    ] as const).map(([value, label, onPick]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        role="radio"
+                        aria-checked={lookScope === value}
+                        onClick={onPick}
+                        disabled={isSavingConfig || isSwitchingLook}
+                        className={`rounded-[8px] px-3 py-1.5 text-xs font-medium transition-colors ${
+                          lookScope === value ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="mb-4 flex flex-col gap-3 rounded-[14px] border border-border bg-card px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0">
+                  <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                    {lookScope === "own" && widgetKey ? `Look for "${widgetKey.name}"` : "Organization look"}
+                    {lookDirty && (
+                      <Badge variant="outline" className="border-warning/40 bg-warning/10 text-[10px] text-warning">
+                        Unsaved changes
+                      </Badge>
+                    )}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Changes show in the floating preview right away. Visitors see them after you save.
+                  </p>
+                </div>
+                {userCanManageKeys && (
+                  <div className="flex shrink-0 gap-2">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={!lookDirty || isSavingConfig}
+                      onClick={handleDiscardLook}
+                    >
+                      Discard
+                    </Button>
+                    <Button size="sm" onClick={handleSaveLook} disabled={isSavingConfig || (lookScope === "own" && !widgetKey)}>
+                      {isSavingConfig ? "Saving…" : lookScope === "own" ? "Save this widget's look" : "Save appearance"}
+                    </Button>
+                  </div>
+                )}
+              </div>
+              <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+              <AppearanceEditor
+                appearance={appearance}
+                onChange={setAppearance}
+                disabled={!userCanManageKeys}
+                canRemoveBranding={canRemoveBranding}
+                origins={widgetKey?.allowed_origins ?? []}
+                onPreviewTeaser={() => setTeaserPreviewNonce((n) => n + 1)}
+              />
+              <Card className="h-fit">
                 <CardHeader className="pb-3">
-                  <CardTitle className="text-base font-semibold">Branding & Interaction</CardTitle>
+                  <CardTitle className="text-base font-semibold">Text</CardTitle>
                   <CardDescription className="text-xs">
-                    Customize your chatbot's launcher color, greeting, and conversation behavior.
+                    {lookScope === "own"
+                      ? "This widget's header title and greeting."
+                      : "The header title and greeting. Proactive greeting, sound and page rules are under Behavior."}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
-                  {/* Theme Color */}
-                  <div className="space-y-2">
-                    <Label htmlFor="theme-color" className="text-xs font-semibold">
-                      Theme Color
-                    </Label>
-                    <div className="flex gap-2">
-                      <Input
-                        id="theme-color"
-                        type="color"
-                        value={themeColor}
-                        onChange={(e) => setThemeColor(e.target.value)}
-                        disabled={!userCanManageKeys}
-                        className="w-14 h-9 p-1 cursor-pointer"
-                      />
-                      <Input
-                        value={themeColor}
-                        onChange={(e) => setThemeColor(e.target.value)}
-                        disabled={!userCanManageKeys}
-                        className="font-mono text-xs flex-1"
-                      />
-                    </div>
-                  </div>
-
                   {/* Widget Title */}
                   <div className="space-y-2">
                     <Label htmlFor="title" className="text-xs font-semibold">
@@ -1532,6 +1932,7 @@ export function ChatbotWidgetPage() {
                       id="title"
                       value={widgetTitle}
                       onChange={(e) => setWidgetTitle(e.target.value)}
+                      maxLength={80}
                       disabled={!userCanManageKeys}
                       placeholder="AI Data Assistant"
                       className="text-xs"
@@ -1547,30 +1948,16 @@ export function ChatbotWidgetPage() {
                       id="greeting"
                       value={greetingMessage}
                       onChange={(e) => setGreetingMessage(e.target.value)}
+                      maxLength={500}
                       disabled={!userCanManageKeys}
                       rows={3}
                       className="text-xs"
                     />
                   </div>
 
-                  {/* Behavior options */}
-                  <div className="grid grid-cols-2 gap-3 pt-2">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="delay" className="text-xs font-semibold">
-                        Welcome Delay (s)
-                      </Label>
-                      <Input
-                        id="delay"
-                        type="number"
-                        min="0"
-                        max="30"
-                        value={welcomeDelay}
-                        onChange={(e) => setWelcomeDelay(Number(e.target.value))}
-                        disabled={!userCanManageKeys}
-                        className="text-xs"
-                      />
-                    </div>
-                    <div className="space-y-1.5">
+                  {/* Conversation memory is organization-wide, so it is edited with the organization look. */}
+                  {lookScope === "org" && (
+                    <div className="space-y-1.5 pt-1">
                       <Label htmlFor="history" className="text-xs font-semibold">
                         Max History Messages
                       </Label>
@@ -1580,28 +1967,21 @@ export function ChatbotWidgetPage() {
                         min="2"
                         max="50"
                         value={maxHistory}
-                        onChange={(e) => setMaxHistory(Number(e.target.value))}
+                        onChange={(e) => setMaxHistory(Math.min(50, Math.max(2, Number(e.target.value) || 2)))}
                         disabled={!userCanManageKeys}
                         className="text-xs"
                       />
                     </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2">
-                    <div className="space-y-0.5">
-                      <Label className="text-xs font-semibold">Sound Notifications</Label>
-                      <p className="text-[11px] text-muted-foreground">Play chime when responses complete</p>
-                    </div>
-                    <Switch checked={soundEnabled} onCheckedChange={setSoundEnabled} disabled={!userCanManageKeys} />
-                  </div>
+                  )}
 
                   {userCanManageKeys && (
-                    <Button className="w-full mt-2" onClick={handleSaveConfig} disabled={isSavingConfig}>
-                      {isSavingConfig ? "Saving Configuration..." : "Save Appearance & Branding"}
+                    <Button className="w-full mt-2" onClick={handleSaveLook} disabled={isSavingConfig}>
+                      {isSavingConfig ? "Saving…" : lookScope === "own" ? "Save this widget's look" : "Save appearance"}
                     </Button>
                   )}
                 </CardContent>
               </Card>
+              </div>
             </TabsContent>
           </Tabs>
         </div>
@@ -1614,6 +1994,71 @@ export function ChatbotWidgetPage() {
         reloadKey={previewReloadKey}
         error={previewError}
         enabled={Boolean(previewSession)}
+        appearance={previewAppearance}
+        widgetTitle={widgetTitle}
+        greetingMessage={greetingMessage}
+        teaserPreviewNonce={teaserPreviewNonce}
+      />
+
+      <Dialog open={addWidgetOpen} onOpenChange={(open) => !isCreatingKey && setAddWidgetOpen(open)}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Add a widget</DialogTitle>
+            <DialogDescription>
+              Each widget has its own publishable key, allowed websites and documents. It starts with the organization look; you can give it its own look under Appearance.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAddWidget();
+            }}
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="new-widget-name" className="text-xs font-semibold">Name</Label>
+              <Input
+                id="new-widget-name"
+                value={newWidgetName}
+                onChange={(e) => setNewWidgetName(e.target.value)}
+                placeholder="Second brand shop"
+                maxLength={100}
+                className="text-sm"
+                autoFocus
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-widget-origin" className="text-xs font-semibold">First allowed website</Label>
+              <Input
+                id="new-widget-origin"
+                value={newWidgetOrigin}
+                onChange={(e) => setNewWidgetOrigin(e.target.value)}
+                placeholder="https://shop.example.com"
+                className="font-mono text-sm"
+              />
+              <p className="text-[11px] text-muted-foreground">The site's origin only: scheme and host, no path. You can add more later.</p>
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setAddWidgetOpen(false)} disabled={isCreatingKey}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={isCreatingKey}>
+                {isCreatingKey ? "Creating…" : "Create widget"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <ConfirmActionDialog
+        open={confirmUseOrgLook}
+        onOpenChange={(open) => !open && setConfirmUseOrgLook(false)}
+        title={`Switch "${widgetKey?.name ?? "this widget"}" back to the organization look?`}
+        description="Its own look, title and greeting are deleted, and its website shows the organization look right away. This cannot be undone."
+        confirmLabel="Use organization look"
+        onConfirm={executeUseOrgLook}
+        loading={isSwitchingLook}
+        variant="destructive"
       />
 
       <ConfirmActionDialog

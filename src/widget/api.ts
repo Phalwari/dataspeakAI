@@ -1,3 +1,4 @@
+import { applyPrimaryOverride, normalizeAppearance, type WidgetAppearance } from './appearance';
 export interface WidgetConfig {
   publicKey: string;
   apiBase: string;
@@ -5,8 +6,8 @@ export interface WidgetConfig {
   widgetTitle: string;
   greetingMessage: string;
   position: string;
-  welcomeDelay: number;
-  soundEnabled: boolean;
+  /** Full look; always normalized. Older callers may omit it and get the defaults. */
+  appearance?: WidgetAppearance;
 }
 
 export interface SessionData {
@@ -219,7 +220,22 @@ export function mergeWidgetConfig(
       (merged as unknown as Record<string, unknown>)[key] = value;
     }
   }
-  return { ...merged, ...explicit };
+  const result: WidgetConfig = { ...merged, ...explicit };
+
+  // The look: saved appearance (or one derived from the final theme color), then the
+  // script-tag colour/position on top so data-theme and data-position keep winning.
+  const rawAppearance = explicit.appearance ?? server.appearance ?? base.appearance;
+  let appearance = normalizeAppearance(rawAppearance, result.themeColor);
+  if (explicit.themeColor) appearance = applyPrimaryOverride(appearance, explicit.themeColor);
+  // Without a saved look (older servers), the legacy position field still decides placement.
+  const position = explicit.position ?? (rawAppearance ? undefined : result.position);
+  if (position === 'bottom-left' || position === 'bottom-right') {
+    appearance = { ...appearance, shape: { ...appearance.shape, position } };
+  }
+  result.appearance = appearance;
+  result.themeColor = appearance.colors.primary;
+  result.position = appearance.shape.position;
+  return result;
 }
 
 export async function fetchWidgetConfig(
@@ -241,8 +257,7 @@ export async function fetchWidgetConfig(
       widgetTitle: data.widget_title,
       greetingMessage: data.greeting_message,
       position: data.position,
-      welcomeDelay: data.welcome_delay,
-      soundEnabled: data.sound_enabled,
+      appearance: data.appearance ? normalizeAppearance(data.appearance, data.theme_color) : undefined,
     };
   } catch {
     return {};

@@ -124,6 +124,87 @@ def update_widget_key(
     db.refresh(widget_key)
     return widget_key
 
+
+# -------------------------------------------------------------
+# A widget's own look (independent full copy of the organization look)
+# -------------------------------------------------------------
+
+def _owned_widget_key(db: Session, current_user: models.User, key_id: int) -> models.WidgetKey:
+    if not current_user.tenant_id:
+        raise HTTPException(status_code=404, detail="User has no associated tenant")
+    widget_key = db.query(models.WidgetKey).filter(
+        models.WidgetKey.id == key_id,
+        models.WidgetKey.tenant_id == current_user.tenant_id,
+    ).first()
+    if not widget_key:
+        raise HTTPException(status_code=404, detail="Widget key not found")
+    return widget_key
+
+
+def _key_appearance_response(db: Session, widget_key: models.WidgetKey) -> schemas.WidgetKeyAppearanceResponse:
+    from services import widget_appearance_service
+
+    cfg = db.query(models.ChatbotConfig).filter(
+        models.ChatbotConfig.tenant_id == widget_key.tenant_id
+    ).first()
+    texts = widget_appearance_service.effective_texts(cfg, widget_key)
+    return schemas.WidgetKeyAppearanceResponse(
+        widget_key_id=widget_key.id,
+        uses_own_look=widget_key.uses_own_look,
+        appearance=widget_appearance_service.effective_appearance(
+            db, cfg, widget_key.tenant_id, widget_key=widget_key
+        ),
+        widget_title=texts["widget_title"],
+        greeting_message=texts["greeting_message"],
+        can_remove_branding=widget_appearance_service.can_remove_branding(db, widget_key.tenant_id),
+    )
+
+
+@router.get("/widget/{key_id}/appearance", response_model=schemas.WidgetKeyAppearanceResponse)
+def get_widget_key_appearance(
+    key_id: int,
+    current_user: models.User = Depends(require_key_manager),
+    db: Session = Depends(get_db),
+):
+    """The look this widget renders: its own copy, or the organization's while it has none."""
+    return _key_appearance_response(db, _owned_widget_key(db, current_user, key_id))
+
+
+@router.put("/widget/{key_id}/appearance", response_model=schemas.WidgetKeyAppearanceResponse)
+def set_widget_key_appearance(
+    key_id: int,
+    payload: schemas.WidgetKeyAppearanceUpdate,
+    current_user: models.User = Depends(require_key_manager),
+    db: Session = Depends(get_db),
+):
+    """Give this widget its own look, title and greeting. Organization changes no longer reach it."""
+    from services import widget_appearance_service
+
+    widget_key = _owned_widget_key(db, current_user, key_id)
+    widget_appearance_service.assert_branding_allowed(db, current_user.tenant_id, payload.appearance)
+    widget_key.appearance_json = payload.appearance.model_dump(mode="json")
+    widget_key.widget_title = payload.widget_title
+    widget_key.greeting_message = payload.greeting_message
+    db.commit()
+    db.refresh(widget_key)
+    return _key_appearance_response(db, widget_key)
+
+
+@router.delete("/widget/{key_id}/appearance", response_model=schemas.WidgetKeyAppearanceResponse)
+def clear_widget_key_appearance(
+    key_id: int,
+    current_user: models.User = Depends(require_key_manager),
+    db: Session = Depends(get_db),
+):
+    """Drop this widget's own look so it follows the organization look again."""
+    widget_key = _owned_widget_key(db, current_user, key_id)
+    widget_key.appearance_json = None
+    widget_key.widget_title = None
+    widget_key.greeting_message = None
+    db.commit()
+    db.refresh(widget_key)
+    return _key_appearance_response(db, widget_key)
+
 @router.post("/widget/{key_id}/preview-session", response_model=schemas.WidgetSessionResponse)
 def create_widget_preview_session(
     key_id: int,

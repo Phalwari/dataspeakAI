@@ -3,7 +3,7 @@ title: "Every KPI card shows an image: real logos where the workspace has them, 
 author: Waliurehman
 date: 2026-12-11
 branch: chore/sync-main-2026-12-10
-cost: { minutes: 102, tokens: 676380 }
+cost: { minutes: 166, tokens: 1456118 }
 id: l-ecccff5c
 scope: repo
 status: active
@@ -35,6 +35,8 @@ touches:
 - Turning Enforce SSO on (create or update) returns 409 until an active admin of that organization holds unused, unexpired codes. The check runs before any field is changed, so a refused update leaves the provider untouched. Editing a provider that already enforces SSO is not blocked.
 - Generating a new set deletes that admin's unused codes. Only hashes are stored, and the audit log records counts, never codes.
 - `QueryLogItem.rows` is `Optional[int]`. Document/RAG, widget and non-SQL chat answers write `rows_returned` as SQL NULL on purpose (`record_chat_request` uses `null()`), and a required int made `GET /api/logs` return 500 for any organization that had asked a document question. The Logs page shows "—" for these rows.
+- Scrollbar styling uses `::-webkit-scrollbar` for Chromium/Safari. The standard `scrollbar-width` / `scrollbar-color` are set only inside `@supports not selector(::-webkit-scrollbar)` (Firefox). Chromium 121+ ignores all `::-webkit-scrollbar` rules on an element that sets the standard properties and draws its native bar with up/down arrows, which is what the user saw in the sidebar.
+- Admin conversation list (`list_conversations` in `backend/routers/chat.py`): ownerless conversations are shown only when `platform` is NULL or not `widget`. `create_widget_preview_session` (`backend/routers/api_keys.py`) creates an ownerless `platform="widget"` "Widget Preview" conversation on every dashboard preview, and website visitor chats are ownerless too. Neither belongs in the admin's AI Assistant history.
 
 ## Watch out
 - The Overview API returns only a document count, so the Overview page fetches the document list separately for file types; if that fails the card shows the documents illustration.
@@ -55,3 +57,7 @@ In the code: `backend/services/oidc_service.py` (`require_break_glass_codes`, `r
 - `QueryLog.rows_returned` has `default=0`, so `rows_returned=None` in the ORM stores 0, not NULL. A test that needs NULL must pass `sqlalchemy.null()`, as `test_query_logs_accepts_answers_without_row_counts` does.
 
 In the code: `backend/schemas.py` QueryLogItem, `backend/routers/analytics.py` get_query_logs, `src/app/pages/dashboard/LogsPage.tsx`.
+- The preview conversations are still written to the database, only hidden from the list. Cleaning them up or reusing one per key is a separate change.
+- Hourly usage is sent as `hourly_utc` (24 UTC counts) and the browser shifts it to local time, so do not bucket by hour on the server in local time.
+
+In the code: `src/styles/theme.css` (scrollbar block), `backend/routers/chat.py` list_conversations, `backend/routers/analytics.py` get_tenant_usage, `src/app/utils/hourlyActivity.ts`.

@@ -4,7 +4,7 @@ Verifies:
 1. crypto_service Fernet envelope encryption ('v1:'), decryption, and URL password redaction.
 2. connection_factory SSRF defense blocking RFC 1918, loopback (127.0.0.1), link-local (169.254.169.254).
 3. connection_factory SQLite sandbox path validation and traversal rejection.
-4. API key hashing (SHA-256) and masked listings ('omq_live_***').
+4. Widget publishable keys (pk_live_) and redacted secret display.
 """
 import os
 import pytest
@@ -115,6 +115,25 @@ def test_sqlite_managed_root_and_traversal_rejection():
     valid_path = DatabaseConnectionFactory.validate_sqlite_path("tenant_12_sales.db")
     assert valid_path.name == "tenant_12_sales.db"
     assert "data" in str(valid_path)
+
+
+def test_widget_publishable_keys_and_secret_redaction():
+    """Secret omq_live_ API keys were removed (commit 879a786); widgets use random pk_live_ publishable keys,
+    and secrets are only ever shown redacted."""
+    from backend.routers.api_keys import generate_public_widget_key
+    from backend.services.crypto_service import redact_secret
+
+    keys = {generate_public_widget_key() for _ in range(50)}
+    assert len(keys) == 50  # random, never repeated
+    for key in keys:
+        assert key.startswith("pk_live_")
+        assert len(key) == len("pk_live_") + 32
+        int(key[len("pk_live_"):], 16)  # hex body
+
+    assert redact_secret("omq_live_abcdef123456") == "omq_***"
+    assert redact_secret("abc") == "***"
+    assert redact_secret("") == ""
+    assert redact_secret(None) == ""
 
 
 def test_sqlite_memory_fixture_support():

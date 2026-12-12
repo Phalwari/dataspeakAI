@@ -2,16 +2,45 @@ import { useState, useEffect, useRef } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
-import { LogOut, Camera, Trash2, CheckCircle2, AlertCircle, Loader2, Pencil } from "lucide-react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  BarChart3,
+  Bell,
+  Building2,
+  Camera,
+  CheckCircle2,
+  ChevronRight,
+  Copy,
+  CreditCard,
+  Globe,
+  IdCard,
+  KeyRound,
+  Link2,
+  Loader2,
+  LogOut,
+  Mail,
+  Megaphone,
+  Pencil,
+  Phone,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  UserPlus,
+  UserRound,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
 import { API_BASE_URL } from "../../config/api";
 import { Button } from "../../components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
-import { Separator } from "../../components/ui/separator";
 import { Switch } from "../../components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import { Avatar, AvatarFallback, AvatarImage } from "../../components/ui/avatar";
+import { cn } from "../../components/ui/utils";
+import { formatRoleName } from "../../utils/permissions";
+import { passwordStrength } from "../../utils/passwordStrength";
 
 // Roles an Admin can assign; keep in sync with TENANT_ASSIGNABLE_ROLES in backend/schemas.py.
 export const TENANT_INVITE_ROLES = ["Viewer", "Analyst", "Business Owner", "Developer", "Admin"] as const;
@@ -28,6 +57,108 @@ export function canRemoveMember(
   const adminCount = members.filter((m) => String(m.role || "").toLowerCase() === "admin").length;
   if (String(member.role || "").toLowerCase() === "admin" && adminCount <= 1) return false;
   return true;
+}
+
+/** Workspace changes (details, invites, removals) are for Admin and Owner; the backend enforces the same rule. */
+export function canManageWorkspaceRole(role: string | null | undefined): boolean {
+  const r = String(role || "").trim().toLowerCase();
+  return r === "admin" || r === "owner";
+}
+
+const SETTINGS_NAV: Array<{ label: string; items: Array<{ value: string; label: string; icon: LucideIcon }> }> = [
+  {
+    label: "Account",
+    items: [
+      { value: "profile", label: "My Account", icon: UserRound },
+      { value: "security", label: "Password & Security", icon: KeyRound },
+      { value: "notifications", label: "Notifications", icon: Bell },
+    ],
+  },
+  {
+    label: "Workspace",
+    items: [
+      { value: "company", label: "Workspace", icon: Building2 },
+      { value: "team", label: "Team", icon: Users },
+      { value: "ai", label: "AI & Privacy", icon: Sparkles },
+      { value: "billing", label: "Billing", icon: CreditCard },
+    ],
+  },
+];
+
+type NotificationKey = "emailNotifications" | "queryAlerts" | "usageAlerts" | "weeklyReports" | "productUpdates";
+
+const NOTIFICATION_OPTIONS: Array<{ key: NotificationKey; label: string; description: string; icon: LucideIcon }> = [
+  { key: "emailNotifications", label: "Email Notifications", description: "Updates about your account by email.", icon: Mail },
+  { key: "queryAlerts", label: "Query Alerts", description: "Tell me when a question fails.", icon: AlertTriangle },
+  { key: "usageAlerts", label: "Usage Alerts", description: "Warn me when we get close to our limits.", icon: BarChart3 },
+  { key: "weeklyReports", label: "Weekly Reports", description: "A weekly summary of activity in the workspace.", icon: Sparkles },
+  { key: "productUpdates", label: "Product Updates", description: "News about new features and improvements.", icon: Megaphone },
+];
+
+type NoticeMessage = { type: "success" | "error" | ""; text: string };
+
+function Notice({ message }: { message: NoticeMessage }) {
+  if (!message.text) return null;
+  const ok = message.type === "success";
+  return (
+    <div className={cn("settings-notice", ok ? "settings-notice-success" : "settings-notice-error")} role={ok ? "status" : "alert"}>
+      {ok ? <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden /> : <AlertCircle className="h-4 w-4 shrink-0" aria-hidden />}
+      <span>{message.text}</span>
+    </div>
+  );
+}
+
+function SectionHeading({ title, description }: { title: string; description: string }) {
+  return (
+    <div className="settings-heading">
+      <h2 className="text-lg font-semibold text-foreground">{title}</h2>
+      <p className="text-sm text-muted-foreground">{description}</p>
+    </div>
+  );
+}
+
+function SettingRow({
+  icon: Icon,
+  title,
+  description,
+  action,
+  children,
+  tone,
+}: {
+  icon: LucideIcon;
+  title: string;
+  description?: string;
+  action?: React.ReactNode;
+  children?: React.ReactNode;
+  tone?: "danger";
+}) {
+  return (
+    <section className="settings-row">
+      <div className="settings-row-head">
+        <span className={cn("settings-row-icon", tone === "danger" && "settings-row-icon-danger")}>
+          <Icon aria-hidden />
+        </span>
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[15px] font-semibold text-foreground">{title}</h3>
+          {description && <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>}
+        </div>
+        {action && <div className="settings-row-action">{action}</div>}
+      </div>
+      {children && <div className="settings-row-body">{children}</div>}
+    </section>
+  );
+}
+
+function DetailItem({ icon: Icon, label, value, empty }: { icon: LucideIcon; label: string; value: string; empty: string }) {
+  return (
+    <div className="settings-detail">
+      <dt>
+        <Icon aria-hidden />
+        {label}
+      </dt>
+      <dd className={value ? "" : "is-empty"}>{value || empty}</dd>
+    </div>
+  );
 }
 
 export function SettingsPage() {
@@ -64,6 +195,7 @@ export function SettingsPage() {
   const [phone, setPhone] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
   const [userRole, setUserRole] = useState("");
+  const canManageWorkspace = canManageWorkspaceRole(userRole);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [savedProfile, setSavedProfile] = useState({
     firstName: "",
@@ -80,7 +212,7 @@ export function SettingsPage() {
   const [industry, setIndustry] = useState("");
   const [address, setAddress] = useState("");
   const [isLoading, setIsLoading] = useState(false);
-  const [message, setMessage] = useState("");
+  const [companyMessage, setCompanyMessage] = useState<NoticeMessage>({ type: "", text: "" });
   
   const [members, setMembers] = useState<any[]>([]);
   const [inviteEmail, setInviteEmail] = useState("");
@@ -93,7 +225,7 @@ export function SettingsPage() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordLoading, setPasswordLoading] = useState(false);
-  const [passwordMessage, setPasswordMessage] = useState({ type: "", text: "" });
+  const [passwordMessage, setPasswordMessage] = useState<NoticeMessage>({ type: "", text: "" });
   
   const [databases, setDatabases] = useState<any[]>([]);
   const [selectedDatabases, setSelectedDatabases] = useState<number[]>([]);
@@ -185,10 +317,13 @@ export function SettingsPage() {
   }, []);
 
   const handleSaveProfile = async () => {
+    const token = localStorage.getItem("token");
+    if (!token) {
+      setProfileMessage({ type: "error", text: "Your session has ended. Please sign in again." });
+      return;
+    }
     setProfileSaving(true);
     setProfileMessage({ type: "", text: "" });
-    const token = localStorage.getItem("token");
-    if (!token) return;
 
     const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
     if (!fullName) {
@@ -324,9 +459,13 @@ export function SettingsPage() {
         setAvatarUrl("");
         setProfileMessage({ type: "success", text: "Profile picture removed successfully." });
         window.dispatchEvent(new Event("profileUpdated"));
+      } else {
+        const err = await res.json().catch(() => ({}));
+        setProfileMessage({ type: "error", text: err.detail || "Could not remove the profile picture." });
       }
     } catch (err) {
       console.error("Avatar delete error:", err);
+      setProfileMessage({ type: "error", text: "Could not remove the profile picture." });
     } finally {
       setAvatarUploading(false);
     }
@@ -346,10 +485,13 @@ export function SettingsPage() {
   };
 
   const handleSaveCompany = async () => {
-    setIsLoading(true);
-    setMessage("");
     const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!token) {
+      setCompanyMessage({ type: "error", text: "Your session has ended. Please sign in again." });
+      return;
+    }
+    setIsLoading(true);
+    setCompanyMessage({ type: "", text: "" });
 
     try {
       const response = await fetch(`${API_BASE_URL}/api/tenant/current`, {
@@ -366,13 +508,18 @@ export function SettingsPage() {
       });
 
       if (response.ok) {
-        setMessage("Company information updated successfully!");
+        setCompanyMessage({ type: "success", text: "Company details saved." });
+        toast.success("Company details saved");
       } else {
-        setMessage("Failed to update company information.");
+        const err = await response.json().catch(() => ({}));
+        const detail = typeof err.detail === "string" ? err.detail : "Could not save the company details.";
+        setCompanyMessage({ type: "error", text: detail });
+        toast.error(detail);
       }
     } catch (error) {
       console.error("Failed to save tenant:", error);
-      setMessage("An error occurred while saving.");
+      setCompanyMessage({ type: "error", text: "Could not reach the server. Please try again." });
+      toast.error("Could not save the company details");
     } finally {
       setIsLoading(false);
     }
@@ -380,11 +527,14 @@ export function SettingsPage() {
 
   const handleInviteMember = async () => {
     if (!inviteEmail) return;
+    const token = localStorage.getItem("token");
+    if (!token) {
+      toast.error("Your session has ended. Please sign in again.");
+      return;
+    }
     setIsInviting(true);
     setInviteLink("");
     setInviteEmailSent(null);
-    const token = localStorage.getItem("token");
-    if (!token) return;
 
     try {
       const response = await fetch(`${API_BASE_URL}/api/tenant/invite`, {
@@ -405,9 +555,14 @@ export function SettingsPage() {
         setInviteLink(data.invite_link);
         setInviteEmailSent(Boolean(data.email_sent));
         setInviteEmail("");
+        toast.success("Invite link created");
+      } else {
+        const err = await response.json().catch(() => ({}));
+        toast.error(typeof err.detail === "string" ? err.detail : "Could not create the invite.");
       }
     } catch (error) {
       console.error("Failed to invite member:", error);
+      toast.error("Could not reach the server. Please try again.");
     } finally {
       setIsInviting(false);
     }
@@ -510,580 +665,482 @@ export function SettingsPage() {
     }
   };
 
+  const openTab = (tab: string) => setSearchParams({ tab }, { replace: true });
+  const displayName = `${savedProfile.firstName} ${savedProfile.lastName}`.trim();
+  const strength = passwordStrength(newPassword);
+  const passwordsMismatch = Boolean(confirmPassword) && newPassword !== confirmPassword;
+
+  const copyInviteLink = async () => {
+    try {
+      await navigator.clipboard.writeText(inviteLink);
+      toast.success("Invite link copied");
+    } catch {
+      toast.error("Could not copy. Select the link and copy it.");
+    }
+  };
+
   return (
-    <div className="space-y-6">
+    <div className="settings-page space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold mb-2">Settings</h1>
-        <p className="text-muted-foreground">
-          Manage your account and platform preferences
-        </p>
+        <h1 className="text-2xl font-semibold mb-1 text-foreground">Settings</h1>
+        <p className="text-muted-foreground">Your account, your workspace and your team in one place.</p>
       </div>
 
-      <Tabs
-        value={activeTab}
-        onValueChange={(val) => setSearchParams({ tab: val }, { replace: true })}
-        className="space-y-6"
-      >
-        <TabsList className="flex flex-wrap h-auto gap-1">
-          <TabsTrigger value="profile">Profile</TabsTrigger>
-          <TabsTrigger value="company">Company</TabsTrigger>
-          <TabsTrigger value="team">Team</TabsTrigger>
-          <TabsTrigger value="billing">Billing</TabsTrigger>
-          <TabsTrigger value="notifications">Notifications</TabsTrigger>
-          <TabsTrigger value="security">Security</TabsTrigger>
-          <TabsTrigger value="ai">AI & Privacy</TabsTrigger>
+      <Tabs value={activeTab} onValueChange={openTab} orientation="vertical" className="settings-layout">
+        <TabsList className="settings-nav" aria-label="Settings sections">
+          {SETTINGS_NAV.map((group) => (
+            <div key={group.label} className="settings-nav-group" role="presentation">
+              <p className="settings-nav-label" aria-hidden>
+                {group.label}
+              </p>
+              {group.items.map(({ value, label, icon: Icon }) => (
+                <TabsTrigger key={value} value={value} className="settings-nav-item">
+                  <Icon aria-hidden />
+                  <span>{label}</span>
+                </TabsTrigger>
+              ))}
+            </div>
+          ))}
         </TabsList>
 
-        {/* Profile Settings */}
-        <TabsContent value="profile">
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <div>
-                  <CardTitle>Profile Information</CardTitle>
-                  <p className="text-sm text-muted-foreground mt-1">
-                    Manage your personal account details and profile picture.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  {userRole && (
-                    <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-100 text-blue-800 border border-blue-200">
-                      {userRole}
-                    </span>
-                  )}
-                  {!isEditingProfile && (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        setIsEditingProfile(true);
-                        setProfileMessage({ type: "", text: "" });
-                      }}
-                      className="gap-1.5"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                      Edit Profile
-                    </Button>
-                  )}
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              {profileMessage.text && (
-                <div
-                  className={`p-3 rounded-lg text-sm font-medium flex items-center gap-2 ${
-                    profileMessage.type === "success"
-                      ? "bg-green-50 text-green-700 border border-green-200"
-                      : "bg-red-50 text-red-700 border border-red-200"
-                  }`}
+        <div className="min-w-0">
+          {/* My Account */}
+          <TabsContent value="profile" className="settings-panel">
+            <SectionHeading title="My Account" description="How you appear to your team, and how you sign in." />
+            <Notice message={profileMessage} />
+
+            <section className="settings-row settings-identity">
+              <div className="relative shrink-0">
+                <Avatar className="settings-avatar">
+                  <AvatarImage src={getFullAvatarSrc(avatarUrl)} alt={displayName || "Profile"} />
+                  <AvatarFallback className="settings-avatar-fallback">{getInitials()}</AvatarFallback>
+                </Avatar>
+                {avatarUploading && (
+                  <div className="absolute inset-0 grid place-items-center rounded-full bg-black/50">
+                    <Loader2 className="h-6 w-6 animate-spin text-white" />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  className="settings-avatar-edit"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={avatarUploading}
+                  aria-label="Change profile photo"
+                  title="Change profile photo"
                 >
-                  {profileMessage.type === "success" ? (
-                    <CheckCircle2 className="w-4 h-4 text-green-600 shrink-0" />
-                  ) : (
-                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-                  )}
-                  <span>{profileMessage.text}</span>
+                  <Camera className="h-3.5 w-3.5" aria-hidden />
+                </button>
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="truncate text-lg font-semibold text-foreground">{displayName || "Add your name"}</h2>
+                  {userRole && <span className="settings-chip">{formatRoleName(userRole)}</span>}
                 </div>
-              )}
+                <p className="truncate text-sm text-muted-foreground">{savedProfile.email || email}</p>
+                <p className="mt-1 text-xs text-muted-foreground">Photo: JPG, PNG, WEBP or GIF, up to 5 MB.</p>
+              </div>
+              <div className="settings-row-action">
+                <input
+                  type="file"
+                  ref={fileInputRef}
+                  onChange={handleAvatarFileSelected}
+                  accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
+                  className="hidden"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={avatarUploading}
+                  className="gap-2"
+                >
+                  <Camera className="h-4 w-4" />
+                  {avatarUploading ? "Uploading..." : avatarUrl ? "Change photo" : "Upload photo"}
+                </Button>
+                {avatarUrl && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleRemoveAvatar}
+                    disabled={avatarUploading}
+                    className="gap-1.5 text-destructive hover:text-destructive"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Remove
+                  </Button>
+                )}
+              </div>
+            </section>
 
-              <div className="flex flex-col sm:flex-row items-start sm:items-center gap-6">
-                <div className="relative group">
-                  <Avatar className="w-20 h-20 ring-2 ring-gray-100 shadow-sm">
-                    <AvatarImage src={getFullAvatarSrc(avatarUrl)} alt={firstName || "Profile"} />
-                    <AvatarFallback className="text-xl font-bold bg-gradient-to-br from-blue-600 to-indigo-700 text-white">
-                      {getInitials()}
-                    </AvatarFallback>
-                  </Avatar>
-                  {avatarUploading && (
-                    <div className="absolute inset-0 bg-black/50 rounded-full flex items-center justify-center">
-                      <Loader2 className="w-6 h-6 text-white animate-spin" />
+            <SettingRow
+              icon={IdCard}
+              title="Profile details"
+              description="Your name, email and phone as your team sees them."
+              action={
+                !isEditingProfile && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setIsEditingProfile(true);
+                      setProfileMessage({ type: "", text: "" });
+                    }}
+                    className="gap-1.5"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    Edit
+                  </Button>
+                )
+              }
+            >
+              {isEditingProfile ? (
+                <form
+                  className="space-y-4"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSaveProfile();
+                  }}
+                >
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="space-y-2">
+                      <Label htmlFor="firstName">First name</Label>
+                      <Input id="firstName" value={firstName} onChange={(e) => setFirstName(e.target.value)} placeholder="e.g. Sara" autoComplete="given-name" />
                     </div>
-                  )}
-                </div>
-
-                <div className="space-y-2">
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="file"
-                      ref={fileInputRef}
-                      onChange={handleAvatarFileSelected}
-                      accept="image/png,image/jpeg,image/jpg,image/webp,image/gif"
-                      className="hidden"
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={avatarUploading}
-                      className="gap-2"
-                    >
-                      <Camera className="w-4 h-4" />
-                      {avatarUploading ? "Uploading..." : "Change Avatar"}
+                    <div className="space-y-2">
+                      <Label htmlFor="lastName">Last name</Label>
+                      <Input id="lastName" value={lastName} onChange={(e) => setLastName(e.target.value)} placeholder="e.g. Khan" autoComplete="family-name" />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="email">Email address</Label>
+                      <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" autoComplete="email" />
+                      <p className="text-xs text-muted-foreground">You sign in with this email.</p>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="phone">Phone number</Label>
+                      <Input id="phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+92 300 1234567" autoComplete="tel" />
+                      <p className="text-xs text-muted-foreground">Optional.</p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Button type="submit" disabled={profileSaving} className="gap-2">
+                      {profileSaving && <Loader2 className="h-4 w-4 animate-spin" />}
+                      {profileSaving ? "Saving..." : "Save changes"}
                     </Button>
+                    <Button type="button" variant="outline" onClick={handleCancelEdit} disabled={profileSaving}>
+                      Cancel
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <dl className="settings-details">
+                  <DetailItem icon={UserRound} label="Name" value={displayName} empty="Not set" />
+                  <DetailItem icon={Mail} label="Email" value={savedProfile.email} empty="Not set" />
+                  <DetailItem icon={Phone} label="Phone" value={savedProfile.phone} empty="Not added" />
+                  <DetailItem icon={ShieldCheck} label="Role" value={userRole ? formatRoleName(userRole) : ""} empty="Member" />
+                </dl>
+              )}
+            </SettingRow>
 
-                    {avatarUrl && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={handleRemoveAvatar}
-                        disabled={avatarUploading}
-                        className="text-red-600 hover:text-red-700 hover:bg-red-50 gap-1.5"
-                      >
-                        <Trash2 className="w-4 h-4" />
+            <SettingRow
+              icon={KeyRound}
+              title="Password"
+              description="Change the password you sign in with."
+              action={
+                <Button type="button" variant="outline" size="sm" onClick={() => openTab("security")}>
+                  Change password
+                </Button>
+              }
+            />
+
+            <SettingRow
+              icon={LogOut}
+              tone="danger"
+              title="Sign out"
+              description="Sign out of DataSpeakAI on this device."
+              action={
+                <Button type="button" variant="outline" size="sm" onClick={handleLogout} className="gap-2 text-destructive hover:text-destructive">
+                  <LogOut className="h-4 w-4" />
+                  Sign out
+                </Button>
+              }
+            />
+          </TabsContent>
+
+          {/* Password & Security */}
+          <TabsContent value="security" className="settings-panel">
+            <SectionHeading title="Password & Security" description="Keep your account safe." />
+            <SettingRow icon={KeyRound} title="Change password" description="Changing it signs you out on your other devices.">
+              <form
+                className="max-w-md space-y-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleChangePassword();
+                }}
+              >
+                <Notice message={passwordMessage as NoticeMessage} />
+                <div className="space-y-2">
+                  <Label htmlFor="currentPassword">Current password</Label>
+                  <Input id="currentPassword" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} autoComplete="current-password" />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="newPassword">New password</Label>
+                  <Input
+                    id="newPassword"
+                    type="password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    autoComplete="new-password"
+                    aria-describedby="newPasswordStrength"
+                  />
+                  <div id="newPasswordStrength" aria-live="polite">
+                    {strength.level > 0 && (
+                      <div className="space-y-1">
+                        <div className="settings-strength" data-level={strength.level} aria-hidden>
+                          {[1, 2, 3, 4].map((i) => (
+                            <span key={i} className={i <= strength.level ? "is-on" : ""} />
+                          ))}
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          <span className="font-medium text-foreground">{strength.label}</span>
+                          {strength.hint ? ` · ${strength.hint}` : ""}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="confirmPassword">Confirm new password</Label>
+                  <Input
+                    id="confirmPassword"
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    autoComplete="new-password"
+                    aria-invalid={passwordsMismatch || undefined}
+                  />
+                  {passwordsMismatch && <p className="text-xs text-destructive">The passwords don't match yet.</p>}
+                </div>
+                <Button type="submit" disabled={passwordLoading} className="gap-2">
+                  {passwordLoading && <Loader2 className="h-4 w-4 animate-spin" />}
+                  {passwordLoading ? "Updating..." : "Update password"}
+                </Button>
+              </form>
+            </SettingRow>
+          </TabsContent>
+
+          {/* Notifications */}
+          <TabsContent value="notifications" className="settings-panel">
+            <SectionHeading title="Notifications" description="Saved in this browser, for this device." />
+            <section className="settings-row settings-list">
+              {NOTIFICATION_OPTIONS.map(({ key, label, description, icon: Icon }) => (
+                <div key={key} className="settings-list-item">
+                  <span className="settings-row-icon settings-row-icon-sm">
+                    <Icon aria-hidden />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-foreground">{label}</p>
+                    <p className="text-sm text-muted-foreground">{description}</p>
+                  </div>
+                  <Switch
+                    aria-label={label}
+                    checked={Boolean(notifPrefs[key])}
+                    onCheckedChange={(checked) => setNotifPrefs((p: any) => ({ ...p, [key]: checked }))}
+                  />
+                </div>
+              ))}
+            </section>
+            <div>
+              <Button onClick={handleSaveNotifications}>Save preferences</Button>
+            </div>
+          </TabsContent>
+
+          {/* Workspace */}
+          <TabsContent value="company" className="settings-panel">
+            <SectionHeading title="Workspace" description="Details about your organization." />
+            <SettingRow
+              icon={Building2}
+              title="Workspace name"
+              description="Shown across DataSpeakAI. It can't be changed after sign-up."
+              action={<span className="settings-chip">{tenantName || "—"}</span>}
+            />
+            <SettingRow
+              icon={Globe}
+              title="Company details"
+              description={canManageWorkspace ? "Website, industry and address." : "Only workspace admins can change these."}
+            >
+              <form
+                className="space-y-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  handleSaveCompany();
+                }}
+              >
+                <Notice message={companyMessage} />
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-2">
+                    <Label htmlFor="website">Website</Label>
+                    <Input id="website" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://acme.com" disabled={!canManageWorkspace} />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="industry">Industry</Label>
+                    <Input id="industry" value={industry} onChange={(e) => setIndustry(e.target.value)} placeholder="Retail" disabled={!canManageWorkspace} />
+                  </div>
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label htmlFor="address">Address</Label>
+                    <Input id="address" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Office 4, Blue Area, Islamabad" disabled={!canManageWorkspace} />
+                  </div>
+                </div>
+                {canManageWorkspace && (
+                  <Button type="submit" disabled={isLoading} className="gap-2">
+                    {isLoading && <Loader2 className="h-4 w-4 animate-spin" />}
+                    {isLoading ? "Saving..." : "Save changes"}
+                  </Button>
+                )}
+              </form>
+            </SettingRow>
+          </TabsContent>
+
+          {/* Team */}
+          <TabsContent value="team" className="settings-panel">
+            <SectionHeading title="Team" description={`${members.length} ${members.length === 1 ? "member" : "members"} in this workspace.`} />
+            <section className="settings-row settings-list" aria-label="Team members">
+              {members.length === 0 && <p className="text-sm text-muted-foreground">No members to show yet.</p>}
+              {members.map((member) => {
+                const isYou =
+                  (currentUser.id != null && String(member.id) === String(currentUser.id)) ||
+                  (!!currentUser.email && String(member.email || "").toLowerCase() === currentUser.email.toLowerCase());
+                return (
+                  <div key={member.id} className="settings-list-item">
+                    <Avatar className="h-10 w-10">
+                      <AvatarFallback className="settings-avatar-fallback text-sm">
+                        {(member.full_name || member.email || "U").charAt(0).toUpperCase()}
+                      </AvatarFallback>
+                    </Avatar>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-medium text-foreground">
+                        {member.full_name || "Unnamed member"}
+                        {isYou && <span className="ml-2 text-xs font-normal text-muted-foreground">(you)</span>}
+                      </p>
+                      <p className="truncate text-sm text-muted-foreground">{member.email}</p>
+                    </div>
+                    <span className="settings-chip">{formatRoleName(member.role)}</span>
+                    {canManageWorkspace && canRemoveMember(member, members, currentUser) && (
+                      <Button variant="ghost" size="sm" onClick={() => setMemberToRemove(member)} className="text-destructive hover:text-destructive">
                         Remove
                       </Button>
                     )}
                   </div>
-                  <p className="text-xs text-muted-foreground">
-                    JPG, PNG, WEBP or GIF. Max 5MB standard limit.
-                  </p>
-                </div>
-              </div>
+                );
+              })}
+            </section>
 
-              <Separator />
+            {canManageWorkspace ? (
+              <SettingRow icon={UserPlus} title="Invite a member" description="Create a sign-up link for a colleague and choose what they can reach.">
+                <form
+                  className="space-y-4"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleInviteMember();
+                  }}
+                >
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
+                    <div className="flex-1 space-y-2">
+                      <Label htmlFor="inviteEmail">Email address</Label>
+                      <Input id="inviteEmail" type="email" placeholder="colleague@company.com" value={inviteEmail} onChange={(e) => setInviteEmail(e.target.value)} />
+                    </div>
+                    <div className="w-full space-y-2 sm:w-44">
+                      <Label htmlFor="inviteRole">Role</Label>
+                      <select id="inviteRole" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="settings-select">
+                        {TENANT_INVITE_ROLES.map((role) => (
+                          <option key={role} value={role}>
+                            {role}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <Button type="submit" disabled={isInviting || !inviteEmail} className="gap-2">
+                      {isInviting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
+                      {isInviting ? "Creating..." : "Create invite link"}
+                    </Button>
+                  </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="firstName">First Name</Label>
-                  <Input
-                    id="firstName"
-                    value={firstName}
-                    disabled={!isEditingProfile}
-                    onChange={(e) => setFirstName(e.target.value)}
-                    placeholder="e.g. John"
-                    className={!isEditingProfile ? "bg-gray-50 text-gray-700 cursor-default" : ""}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="lastName">Last Name</Label>
-                  <Input
-                    id="lastName"
-                    value={lastName}
-                    disabled={!isEditingProfile}
-                    onChange={(e) => setLastName(e.target.value)}
-                    placeholder="e.g. Doe"
-                    className={!isEditingProfile ? "bg-gray-50 text-gray-700 cursor-default" : ""}
-                  />
-                </div>
-              </div>
+                  <fieldset className="space-y-2">
+                    <legend className="text-sm font-medium text-foreground">Databases they can use</legend>
+                    <p className="text-xs text-muted-foreground">Leave all unticked and they won't see any database.</p>
+                    <div className="settings-checks">
+                      {databases.length === 0 && <p className="col-span-full text-sm italic text-muted-foreground">No databases connected yet.</p>}
+                      {databases.map((db) => (
+                        <label key={db.id} htmlFor={`db-${db.id}`} className="settings-check">
+                          <input
+                            type="checkbox"
+                            id={`db-${db.id}`}
+                            checked={selectedDatabases.includes(db.id)}
+                            onChange={(e) =>
+                              setSelectedDatabases(e.target.checked ? [...selectedDatabases, db.id] : selectedDatabases.filter((id) => id !== db.id))
+                            }
+                          />
+                          <span className="truncate">{db.name}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
 
-              <div className="space-y-2">
-                <Label htmlFor="email">Email Address</Label>
-                <Input
-                  id="email"
-                  type="email"
-                  value={email}
-                  disabled={!isEditingProfile}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="e.g. user@example.com"
-                  className={!isEditingProfile ? "bg-gray-50 text-gray-700 cursor-default" : ""}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Your primary login and account notification email address.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="phone">Phone Number</Label>
-                <Input
-                  id="phone"
-                  type="tel"
-                  value={phone}
-                  disabled={!isEditingProfile}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="e.g. +1 (555) 123-4567"
-                  className={!isEditingProfile ? "bg-gray-50 text-gray-700 cursor-default" : ""}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Optional contact number for alerts and account recovery.
-                </p>
-              </div>
-
-              {isEditingProfile && (
-                <div className="flex items-center gap-3 pt-2">
-                  <Button
-                    onClick={handleSaveProfile}
-                    disabled={profileSaving}
-                    className="gap-2"
-                  >
-                    {profileSaving && <Loader2 className="w-4 h-4 animate-spin" />}
-                    {profileSaving ? "Saving Changes..." : "Save Changes"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={handleCancelEdit}
-                    disabled={profileSaving}
-                  >
-                    Cancel
-                  </Button>
-                </div>
-              )}
-
-              <Separator className="my-6" />
-
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="font-medium text-foreground">Account Session</p>
-                  <p className="text-sm text-muted-foreground">
-                    Sign out of your account from this device.
-                  </p>
-                </div>
-                <Button variant="destructive" onClick={handleLogout} className="gap-2">
-                  <LogOut className="w-4 h-4" />
-                  Sign Out
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* Company Settings */}
-        <TabsContent value="company">
-          <Card>
-            <CardHeader>
-              <CardTitle>Company Information</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              {message && <div className="text-sm font-medium text-green-600">{message}</div>}
-              
-              <div className="space-y-2">
-                <Label htmlFor="companyName">Company Name</Label>
-                <Input id="companyName" value={tenantName} disabled className="bg-gray-50" />
-                <p className="text-xs text-muted-foreground">Company name cannot be changed.</p>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="website">Website</Label>
-                <Input id="website" value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="https://acme.com" />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="industry">Industry</Label>
-                <Input id="industry" value={industry} onChange={(e) => setIndustry(e.target.value)} placeholder="Technology" />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="address">Address</Label>
-                <Input id="address" value={address} onChange={(e) => setAddress(e.target.value)} placeholder="123 Main St, San Francisco, CA" />
-              </div>
-
-              <Button onClick={handleSaveCompany} disabled={isLoading}>
-                {isLoading ? "Saving..." : "Save Changes"}
-              </Button>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* Team Settings */}
-        <TabsContent value="team">
-          <div className="space-y-6">
-            <Card>
-              <CardHeader>
-                <CardTitle>Team Members</CardTitle>
-              </CardHeader>
-              <CardContent>
-                <div className="space-y-4">
-                  {members.map((member) => (
-                    <div key={member.id} className="flex items-center justify-between p-4 border border-border rounded-lg">
-                      <div className="flex items-center gap-3">
-                        <Avatar>
-                          <AvatarFallback>{member.full_name?.charAt(0) || "U"}</AvatarFallback>
-                        </Avatar>
-                        <div>
-                          <p className="font-medium">{member.full_name || "Unknown User"}</p>
-                          <p className="text-sm text-muted-foreground">{member.email}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-4">
-                        <span className="text-sm font-medium bg-gray-100 px-3 py-1 rounded-full text-gray-700">
-                          {member.role}
-                        </span>
-                        {canRemoveMember(member, members, currentUser) && (
-                          <Button variant="ghost" size="sm" onClick={() => setMemberToRemove(member)}>Remove</Button>
-                        )}
+                  {inviteLink && (
+                    <div className="settings-invite" role="status">
+                      <p className="text-sm font-medium text-foreground">
+                        {inviteEmailSent ? "Invitation email sent. You can also share this link:" : "Invite link ready. Share it with your colleague:"}
+                      </p>
+                      <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+                        <code className="settings-invite-link">{inviteLink}</code>
+                        <Button type="button" variant="outline" size="sm" onClick={copyInviteLink} className="shrink-0 gap-2">
+                          <Copy className="h-4 w-4" />
+                          Copy link
+                        </Button>
                       </div>
                     </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
+                  )}
+                </form>
+              </SettingRow>
+            ) : (
+              <SettingRow icon={UserPlus} title="Invite a member" description="Ask a workspace admin to invite new members." />
+            )}
+          </TabsContent>
 
-            <Card>
-              <CardHeader>
-                <CardTitle>Invite New Member</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-4">
-                  <div className="space-y-2 flex-1">
-                    <Label htmlFor="inviteEmail">Email Address</Label>
-                    <Input 
-                      id="inviteEmail" 
-                      type="email" 
-                      placeholder="colleague@example.com" 
-                      value={inviteEmail}
-                      onChange={(e) => setInviteEmail(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-2 w-full sm:w-44">
-                    <Label htmlFor="inviteRole">Role</Label>
-                    <select
-                      id="inviteRole"
-                      value={inviteRole}
-                      onChange={(e) => setInviteRole(e.target.value)}
-                      className="w-full h-10 px-3 py-2 border rounded-md text-sm border-gray-300 bg-card focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    >
-                      {TENANT_INVITE_ROLES.map((role) => (
-                        <option key={role} value={role}>{role}</option>
-                      ))}
-                    </select>
-                  </div>
-                  <Button onClick={handleInviteMember} disabled={isInviting || !inviteEmail}>
-                    {isInviting ? "Generating..." : "Generate Invite Link"}
-                  </Button>
-                </div>
-
-                <div className="space-y-3">
-                  <Label>Database Permissions</Label>
-                  <p className="text-xs text-muted-foreground mb-2">Select which databases this member can access. If none selected, they won't see any databases.</p>
-                  <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto p-2 border rounded-md">
-                    {databases.length === 0 && <p className="text-sm text-muted-foreground italic col-span-2">No databases connected yet.</p>}
-                    {databases.map((db) => (
-                      <div key={db.id} className="flex items-center space-x-2">
-                        <input 
-                          type="checkbox" 
-                          id={`db-${db.id}`} 
-                          checked={selectedDatabases.includes(db.id)}
-                          onChange={(e) => {
-                            if (e.target.checked) {
-                              setSelectedDatabases([...selectedDatabases, db.id]);
-                            } else {
-                              setSelectedDatabases(selectedDatabases.filter(id => id !== db.id));
-                            }
-                          }}
-                          className="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
-                        />
-                        <label htmlFor={`db-${db.id}`} className="text-sm font-medium text-gray-700 truncate">
-                          {db.name}
-                        </label>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-                
-                {inviteLink && (
-                  <div className="mt-4 p-4 bg-blue-50 text-blue-800 border border-blue-200 rounded-md">
-                    <p className="font-medium mb-2">
-                      {inviteEmailSent
-                        ? "Invitation email sent successfully. You can also share this link:"
-                        : "Invitation generated, but email delivery is not configured. Share this link:"}
-                    </p>
-                    <code className="block p-2 bg-card rounded border border-blue-100 break-all text-sm">
-                      {inviteLink}
-                    </code>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </div>
-        </TabsContent>
-
-        {/* Billing Settings */}
-        <TabsContent value="billing">
-          <Card>
-            <CardHeader>
-              <CardTitle>Subscription &amp; Billing</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="rounded-lg border border-border bg-muted/40 p-4 space-y-2">
-                <p className="text-sm font-medium text-foreground">
-                  Managed by Workspace Administration
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  Self-serve plan upgrades, payment methods, and downloadable invoices are not connected in this deployment. View your live token and query consumption on the Usage page, or contact your workspace administrator for plan changes.
-                </p>
-              </div>
-              <Button variant="outline" onClick={() => navigate("/dashboard/usage")}>
-                View Live Usage &amp; Quotas
-              </Button>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* Notifications Settings */}
-        <TabsContent value="notifications">
-          <Card>
-            <CardHeader>
-              <CardTitle>Notification Preferences</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                Saved locally in this browser for your current device.
-              </p>
-            </CardHeader>
-            <CardContent className="space-y-6">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="font-medium">Email Notifications</p>
-                  <p className="text-sm text-muted-foreground">
-                    Receive updates about your account via email
-                  </p>
-                </div>
-                <Switch
-                  aria-label="Email Notifications"
-                  checked={notifPrefs.emailNotifications}
-                  onCheckedChange={(checked) =>
-                    setNotifPrefs((p: any) => ({ ...p, emailNotifications: checked }))
-                  }
-                />
-              </div>
-
-              <Separator />
-
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="font-medium">Query Alerts</p>
-                  <p className="text-sm text-muted-foreground">
-                    Get notified when queries fail
-                  </p>
-                </div>
-                <Switch
-                  aria-label="Query Alerts"
-                  checked={notifPrefs.queryAlerts}
-                  onCheckedChange={(checked) =>
-                    setNotifPrefs((p: any) => ({ ...p, queryAlerts: checked }))
-                  }
-                />
-              </div>
-
-              <Separator />
-
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="font-medium">Usage Alerts</p>
-                  <p className="text-sm text-muted-foreground">
-                    Alert when approaching usage limits
-                  </p>
-                </div>
-                <Switch
-                  aria-label="Usage Alerts"
-                  checked={notifPrefs.usageAlerts}
-                  onCheckedChange={(checked) =>
-                    setNotifPrefs((p: any) => ({ ...p, usageAlerts: checked }))
-                  }
-                />
-              </div>
-
-              <Separator />
-
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="font-medium">Weekly Reports</p>
-                  <p className="text-sm text-muted-foreground">
-                    Receive weekly summary of your platform activity
-                  </p>
-                </div>
-                <Switch
-                  aria-label="Weekly Reports"
-                  checked={notifPrefs.weeklyReports}
-                  onCheckedChange={(checked) =>
-                    setNotifPrefs((p: any) => ({ ...p, weeklyReports: checked }))
-                  }
-                />
-              </div>
-
-              <Separator />
-
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="font-medium">Product Updates</p>
-                  <p className="text-sm text-muted-foreground">
-                    News about new features and improvements
-                  </p>
-                </div>
-                <Switch
-                  aria-label="Product Updates"
-                  checked={notifPrefs.productUpdates}
-                  onCheckedChange={(checked) =>
-                    setNotifPrefs((p: any) => ({ ...p, productUpdates: checked }))
-                  }
-                />
-              </div>
-
-              <Button onClick={handleSaveNotifications}>Save Preferences</Button>
-            </CardContent>
-          </Card>
-        </TabsContent>
-
-        {/* Security Settings */}
-        <TabsContent value="security">
-          <div className="space-y-6">
-            <Card>
-              <CardHeader>
-                <CardTitle>Change Password</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {passwordMessage.text && (
-                  <div className={`text-sm font-medium ${passwordMessage.type === "success" ? "text-green-600" : "text-red-600"}`}>
-                    {passwordMessage.text}
-                  </div>
-                )}
-                
-                <div className="space-y-2">
-                  <Label htmlFor="currentPassword">Current Password</Label>
-                  <Input 
-                    id="currentPassword" 
-                    type="password" 
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="newPassword">New Password</Label>
-                  <Input 
-                    id="newPassword" 
-                    type="password" 
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="confirmPassword">Confirm New Password</Label>
-                  <Input 
-                    id="confirmPassword" 
-                    type="password" 
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                  />
-                </div>
-
-                <Button onClick={handleChangePassword} disabled={passwordLoading}>
-                  {passwordLoading ? "Updating..." : "Update Password"}
+          {/* AI & Privacy */}
+          <TabsContent value="ai" className="settings-panel">
+            <SectionHeading title="AI & Privacy" description="Which AI keys answer your questions, and how your data is handled." />
+            <SettingRow
+              icon={Sparkles}
+              title="AI keys and privacy"
+              description="Choose DataSpeakAI's keys or your own, manage keys, strict privacy mode and AI usage."
+              action={
+                <Button type="button" variant="outline" size="sm" onClick={() => navigate("/dashboard/ai-credentials")} className="gap-1.5">
+                  Open AI Credentials
+                  <ChevronRight className="h-4 w-4" />
                 </Button>
-              </CardContent>
-            </Card>
+              }
+            />
+          </TabsContent>
 
-          </div>
-        </TabsContent>
-
-        {/* AI & Privacy: managed on the AI Credentials page */}
-        <TabsContent value="ai">
-          <Card>
-            <CardHeader>
-              <CardTitle>AI keys &amp; privacy</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <p className="text-sm text-muted-foreground">
-                Choosing between DataSpeakAI system keys and your own provider keys, managing keys, strict privacy
-                mode and AI usage now live on the AI Credentials page.
-              </p>
-              <Button onClick={() => navigate("/dashboard/ai-credentials")}>Open AI Credentials</Button>
-            </CardContent>
-          </Card>
-        </TabsContent>
+          {/* Billing */}
+          <TabsContent value="billing" className="settings-panel">
+            <SectionHeading title="Billing" description="Your plan and what you use." />
+            <SettingRow
+              icon={CreditCard}
+              title="Subscription & billing"
+              description="Plan changes, payment methods and invoices are handled by your workspace administrator."
+              action={
+                <Button type="button" variant="outline" size="sm" onClick={() => navigate("/dashboard/usage")} className="gap-1.5">
+                  View usage
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              }
+            />
+          </TabsContent>
+        </div>
       </Tabs>
 
       <ConfirmActionDialog

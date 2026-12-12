@@ -1330,8 +1330,12 @@ def test_gemini_live_setup_complete_coalesced_user_turns_and_interrupted_flush()
         def __init__(self):
             self._msgs = [
                 json.dumps({"setupComplete": {}}),
-                json.dumps({"serverContent": {"inputTranscription": {"text": "What is"}}}),
-                json.dumps({"serverContent": {"inputTranscription": {"text": "SEV1 SLA?"}}}),
+                # Real Gemini pieces: a new word starts with a space, a piece without one
+                # continues the previous word (" S" + "EV1").
+                json.dumps({"serverContent": {"inputTranscription": {"text": " What is"}}}),
+                json.dumps({"serverContent": {"inputTranscription": {"text": " S"}}}),
+                json.dumps({"serverContent": {"inputTranscription": {"text": "EV1 SLA"}}}),
+                json.dumps({"serverContent": {"inputTranscription": {"text": " ?"}}}),
                 json.dumps({"serverContent": {"outputTranscription": {"text": "SEV1 response"}}}),
                 json.dumps({"serverContent": {"outputTranscription": {"text": " is 15 mins"}, "interrupted": True}}),
             ]
@@ -1362,6 +1366,19 @@ def test_gemini_live_setup_complete_coalesced_user_turns_and_interrupted_flush()
         assert any(e.type == "speech_started" for e in evts)
 
     asyncio.run(_run())
+
+
+def test_gemini_live_transcript_pieces_join_without_splitting_words():
+    """Gemini pieces keep their own spacing; joining must not split or glue words."""
+    from services.voice.providers import _join_spoken_pieces, _join_transcript_pieces
+
+    assert _join_transcript_pieces([" What time do you o", "pen on Su", "nday", " ?"]) == "What time do you open on Sunday?"
+    assert _join_transcript_pieces([" What", " time", "  "]) == "What time"
+    assert _join_spoken_pieces(["One moment while I check that for you.", "Yes, we do!", " Orders over $40 ship free."]) == (
+        "One moment while I check that for you. Yes, we do! Orders over $40 ship free."
+    )
+    # A dot inside one piece (an abbreviation or a price) is left alone.
+    assert _join_spoken_pieces(["We ship in the U.S.A", " for $4.50."]) == "We ship in the U.S.A for $4.50."
 
 
 def test_orchestrator_web_session_sets_caller_mask_and_summary(tmp_path):
@@ -1765,5 +1782,269 @@ def test_web_voice_ws_immediate_accept_and_session_ready(tmp_path, monkeypatch):
         assert prov.greeted == "Welcome to ReadyCo!"
     finally:
         app.dependency_overrides.clear()
+        db.close()
+        engine.dispose()
+
+
+def test_voice_catalog_maps_each_voice_to_a_different_engine_voice():
+    """Every pickable voice sounds different on Gemini Live and on Azure Realtime."""
+    from services.voice.providers import _map_azure_voice_name, _map_gemini_voice_name
+    from services.voice.voices import VOICE_CATALOG
+
+    gemini = [_map_gemini_voice_name(v["id"]) for v in VOICE_CATALOG]
+    azure = [_map_azure_voice_name(v["id"]) for v in VOICE_CATALOG]
+    assert len(set(gemini)) == len(VOICE_CATALOG)
+    assert len(set(azure)) == len(VOICE_CATALOG)
+    assert _map_gemini_voice_name("en-US-GuyNeural") == "Puck"
+    assert _map_gemini_voice_name("en-US-AriaNeural") == "Aoede"
+    # Names outside the catalog keep the old fallbacks.
+    assert _map_gemini_voice_name("Charon") == "Charon"
+    assert _map_gemini_voice_name("en-IN-NeerjaNeural") == "Aoede"
+    assert _map_azure_voice_name("en-US-AriaNeural") == "coral"
+
+
+def test_voice_preview_returns_wav_from_the_call_engine_and_is_limited(tmp_path, monkeypatch):
+    """POST /api/voice/preview speaks the text in the chosen voice and returns a WAV."""
+    import io
+    import wave as wave_mod
+
+    from fastapi.testclient import TestClient
+    from auth import create_access_token
+    from database import get_db
+    from main import app
+    from services.voice.providers import VoiceEvent, VoiceProvider
+    import routers.voice as voice_router
+
+    engine, Session = _make_voice_test_db(tmp_path, name="voice_preview.db")
+
+    def override_get_db():
+        db = Session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    db = Session()
+    tenant = models.Tenant(name="Preview", status="active")
+    db.add(tenant)
+    db.flush()
+    admin = models.User(tenant_id=tenant.id, email="admin@preview.io", hashed_password="x", role="Admin", is_active=True, is_verified=True, token_version=0)
+    viewer = models.User(tenant_id=tenant.id, email="viewer@preview.io", hashed_password="x", role="Viewer", is_active=True, is_verified=True, token_version=0)
+    db.add_all([admin, viewer])
+    db.commit()
+    admin_jwt = create_access_token({"sub": admin.email, "tenant_id": tenant.id, "role": "Admin", "tv": 0})
+    viewer_jwt = create_access_token({"sub": viewer.email, "tenant_id": tenant.id, "role": "Viewer", "tv": 0})
+
+    opened = []
+
+    class SampleProvider(VoiceProvider):
+        engine_name = "gemini_live"
+
+        def __init__(self, voice_name):
+            self.voice_name = voice_name
+            self.greeting = None
+            self.closed = False
+
+        async def connect(self, **kwargs):
+            return None
+
+        async def send_audio(self, pcm16_16k: bytes):
+            return None
+
+        async def trigger_greeting(self, greeting_text: str):
+            self.greeting = greeting_text
+
+        async def send_tool_result(self, call_id: str, result: dict):
+            return None
+
+        async def cancel_output(self):
+            return None
+
+        async def events(self):
+            yield VoiceEvent(type="audio_chunk", audio=b"\x01\x00" * 2400, sample_rate=24000)
+            yield VoiceEvent(type="audio_chunk", audio=b"\x02\x00" * 2400, sample_rate=24000)
+            yield VoiceEvent(type="turn_complete")
+
+        async def close(self):
+            self.closed = True
+
+    async def fake_open_session(**kwargs):
+        provider = SampleProvider(kwargs["voice_name"])
+        opened.append((kwargs, provider))
+        return provider
+
+    monkeypatch.setattr(voice_router._voice_router, "open_session", fake_open_session)
+    monkeypatch.setattr(voice_router, "_PREVIEW_LIMIT_PER_MINUTE", 2)
+    voice_router._preview_cache.clear()
+    voice_router._preview_calls.clear()
+    auth_admin = {"Authorization": f"Bearer {admin_jwt}"}
+
+    try:
+        with TestClient(app) as client:
+            voices = client.get("/api/voice/voices", headers=auth_admin)
+            assert voices.status_code == 200
+            assert [v["label"] for v in voices.json()][:2] == ["Aria", "Jenny"]
+            assert all(set(v) == {"id", "label", "gender", "description"} for v in voices.json())
+
+            res = client.post("/api/voice/preview", headers=auth_admin, json={"voice_name": "en-US-GuyNeural", "text": "Hi,   thanks for calling."})
+            assert res.status_code == 200
+            assert res.headers["content-type"] == "audio/wav"
+            assert res.headers["x-voice-engine"] == "gemini_live"
+            with wave_mod.open(io.BytesIO(res.content)) as w:
+                assert w.getframerate() == 24000
+                assert w.getnframes() == 4800
+            kwargs, provider = opened[0]
+            assert kwargs["voice_name"] == "en-US-GuyNeural"
+            assert kwargs["tools"] == []
+            assert provider.greeting == "Hi, thanks for calling."
+            assert provider.closed is True
+
+            # The same sample again comes from the cache without opening a session.
+            again = client.post("/api/voice/preview", headers=auth_admin, json={"voice_name": "en-US-GuyNeural", "text": "Hi, thanks for calling."})
+            assert again.status_code == 200 and len(opened) == 1
+
+            assert client.post("/api/voice/preview", headers=auth_admin, json={"voice_name": "nope"}).status_code == 400
+            assert client.post("/api/voice/preview", headers={"Authorization": f"Bearer {viewer_jwt}"}, json={"voice_name": "en-US-GuyNeural"}).status_code == 403
+            assert client.post("/api/voice/preview", json={"voice_name": "en-US-GuyNeural"}).status_code == 401
+
+            # Two new samples per minute in this test; the third is refused with Retry-After.
+            assert client.post("/api/voice/preview", headers=auth_admin, json={"voice_name": "en-US-AriaNeural"}).status_code == 200
+            limited = client.post("/api/voice/preview", headers=auth_admin, json={"voice_name": "en-US-DavisNeural"})
+            assert limited.status_code == 429
+            assert int(limited.headers["retry-after"]) >= 1
+    finally:
+        app.dependency_overrides.clear()
+        voice_router._preview_cache.clear()
+        voice_router._preview_calls.clear()
+        db.close()
+        engine.dispose()
+
+
+def _twilio_test_app(tmp_path, name):
+    from database import get_db
+    from main import app
+
+    engine, Session = _make_voice_test_db(tmp_path, name=name)
+
+    def override_get_db():
+        db = Session()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    db = Session()
+    tenant = models.Tenant(name="PhoneCo", status="active")
+    db.add(tenant)
+    db.flush()
+    admin = models.User(tenant_id=tenant.id, email="admin@phone.io", hashed_password="x", role="Admin", is_active=True, is_verified=True, token_version=0)
+    wk = models.WidgetKey(tenant_id=tenant.id, public_key="pk_live_phone", name="Phone", allowed_origins=["https://phone.example.com"], enabled=True)
+    db.add_all([admin, wk])
+    db.flush()
+    vc = models.VoiceConfig(tenant_id=tenant.id, widget_key_id=wk.id, enabled=True, twilio_enabled=True, twilio_phone_number="+15550001111")
+    db.add(vc)
+    db.commit()
+    return app, engine, db, tenant, admin, wk, vc
+
+
+def test_twilio_outbound_call_webhook_matches_our_number_in_from_behind_a_tunnel(tmp_path, monkeypatch):
+    """A call Twilio places for us carries our number in From; signatures use PUBLIC_API_BASE_URL."""
+    from fastapi.testclient import TestClient
+
+    app, engine, db, tenant, admin, wk, vc = _twilio_test_app(tmp_path, "twilio_outbound.db")
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "twilio_test_secret")
+    monkeypatch.setenv("PUBLIC_API_BASE_URL", "https://abc.trycloudflare.com/")
+    try:
+        with TestClient(app) as client:
+            params = {"To": "+923001234567", "From": "+15550001111", "CallSid": "CA_OUT", "Direction": "outbound-api"}
+            public_url = "https://abc.trycloudflare.com/api/voice/twilio/incoming"
+            # Signed for the public URL Twilio called, not the local one.
+            local_sig = _compute_twilio_sig("twilio_test_secret", "http://testserver/api/voice/twilio/incoming", params)
+            assert client.post("/api/voice/twilio/incoming", data=params, headers={"X-Twilio-Signature": local_sig}).status_code == 403
+            sig = _compute_twilio_sig("twilio_test_secret", public_url, params)
+            res = client.post("/api/voice/twilio/incoming", data=params, headers={"X-Twilio-Signature": sig})
+            assert res.status_code == 200
+            assert "<Connect" in res.text and "not active" not in res.text
+            assert 'url="wss://abc.trycloudflare.com/api/voice/twilio/ws"' in res.text
+            assert 'action="https://abc.trycloudflare.com/api/voice/twilio/connect-action"' in res.text
+
+            # An incoming call still matches on To.
+            inbound = {"To": "+15550001111", "From": "+923001234567", "CallSid": "CA_IN", "Direction": "inbound"}
+            sig_in = _compute_twilio_sig("twilio_test_secret", public_url, inbound)
+            assert "<Connect" in client.post("/api/voice/twilio/incoming", data=inbound, headers={"X-Twilio-Signature": sig_in}).text
+    finally:
+        app.dependency_overrides.clear()
+        db.close()
+        engine.dispose()
+
+
+def test_voice_test_call_rings_the_phone_through_twilio(tmp_path, monkeypatch):
+    """POST /api/voice/test-call asks Twilio to ring the number with our webhook, and is guarded."""
+    import httpx
+    from fastapi.testclient import TestClient
+    from auth import create_access_token
+    import routers.voice as voice_router
+
+    app, engine, db, tenant, admin, wk, vc = _twilio_test_app(tmp_path, "twilio_test_call.db")
+    admin_jwt = create_access_token({"sub": admin.email, "tenant_id": tenant.id, "role": "Admin", "tv": 0})
+    headers = {"Authorization": f"Bearer {admin_jwt}"}
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        form = dict(httpx.QueryParams(request.content.decode()))
+        if form["To"] == "+15005550001":
+            return httpx.Response(400, json={"code": 21219, "message": "The number is unverified."})
+        return httpx.Response(201, json={"sid": "CA_TEST", "status": "queued"})
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: real_client(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(voice_router, "_TEST_CALL_LIMIT", 2)
+    voice_router._test_calls.clear()
+    body = {"widget_key_id": wk.id, "to_number": "+92 300 123-4567"}
+    try:
+        with TestClient(app) as client:
+            monkeypatch.delenv("TWILIO_ACCOUNT_SID", raising=False)
+            monkeypatch.delenv("TWILIO_AUTH_TOKEN", raising=False)
+            not_set = client.post("/api/voice/test-call", headers=headers, json=body)
+            assert not_set.status_code == 503 and "TWILIO_ACCOUNT_SID" in not_set.json()["detail"]
+
+            monkeypatch.setenv("TWILIO_ACCOUNT_SID", "AC_test")
+            monkeypatch.setenv("TWILIO_AUTH_TOKEN", "twilio_test_secret")
+            monkeypatch.setenv("PUBLIC_API_BASE_URL", "http://insecure.example.com")
+            assert client.post("/api/voice/test-call", headers=headers, json=body).status_code == 503
+            monkeypatch.setenv("PUBLIC_API_BASE_URL", "https://abc.trycloudflare.com")
+
+            assert client.post("/api/voice/test-call", headers=headers, json={**body, "to_number": "12345678x"}).status_code == 400
+            assert client.post("/api/voice/test-call", headers=headers, json={**body, "to_number": "+15550001111"}).status_code == 400
+            assert client.post("/api/voice/test-call", json=body).status_code == 401
+            assert sent == []
+
+            ok = client.post("/api/voice/test-call", headers=headers, json=body)
+            assert ok.status_code == 200, ok.text
+            assert ok.json() == {"call_sid": "CA_TEST", "status": "queued", "to_masked": "*********4567"}
+            req = sent[0]
+            assert str(req.url) == "https://api.twilio.com/2010-04-01/Accounts/AC_test/Calls.json"
+            form = dict(httpx.QueryParams(req.content.decode()))
+            assert form["To"] == "+923001234567"
+            assert form["From"] == "+15550001111"
+            assert form["Url"] == "https://abc.trycloudflare.com/api/voice/twilio/incoming"
+            assert req.headers["authorization"].startswith("Basic ")
+
+            refused = client.post("/api/voice/test-call", headers=headers, json={**body, "to_number": "+15005550001"})
+            assert refused.status_code == 502 and refused.json()["detail"] == "Twilio: The number is unverified."
+
+            limited = client.post("/api/voice/test-call", headers=headers, json=body)
+            assert limited.status_code == 429 and int(limited.headers["retry-after"]) >= 1
+
+            db.query(models.VoiceConfig).filter(models.VoiceConfig.id == vc.id).update({"twilio_enabled": False})
+            db.commit()
+            voice_router._test_calls.clear()
+            assert client.post("/api/voice/test-call", headers=headers, json=body).status_code == 400
+    finally:
+        app.dependency_overrides.clear()
+        voice_router._test_calls.clear()
         db.close()
         engine.dispose()

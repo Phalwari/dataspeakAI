@@ -151,3 +151,73 @@ export async function sendTurnToKnowledgeGaps(turnId: number): Promise<{ id: num
   if (!res.ok) throw new Error("Failed to send turn to knowledge gaps");
   return res.json();
 }
+
+export interface VoiceOption {
+  id: string;
+  label: string;
+  gender: string;
+  description: string;
+}
+
+/** Used when the voice list cannot be loaded; mirrors backend/services/voice/voices.py. */
+export const FALLBACK_VOICES: VoiceOption[] = [
+  { id: "en-US-AriaNeural", label: "Aria", gender: "female", description: "Warm and relaxed" },
+  { id: "en-US-JennyNeural", label: "Jenny", gender: "female", description: "Clear and confident" },
+  { id: "en-GB-SoniaNeural", label: "Sonia", gender: "female", description: "Young and friendly" },
+  { id: "en-AU-NatashaNeural", label: "Natasha", gender: "female", description: "Bright and upbeat" },
+  { id: "en-US-GuyNeural", label: "Guy", gender: "male", description: "Lively and upbeat" },
+  { id: "en-US-DavisNeural", label: "Davis", gender: "male", description: "Calm and informative" },
+  { id: "en-GB-RyanNeural", label: "Ryan", gender: "male", description: "Energetic and expressive" },
+];
+
+export async function fetchVoiceOptions(): Promise<VoiceOption[]> {
+  const res = await fetch(`${API_BASE_URL}/api/voice/voices`, { headers: authHeaders() });
+  if (!res.ok) throw new Error("Failed to load voices");
+  return res.json();
+}
+
+/** A short spoken sample of `text` in the given voice, from the engine real calls use. */
+export async function fetchVoicePreview(voiceName: string, text: string): Promise<Blob> {
+  const res = await fetch(`${API_BASE_URL}/api/voice/preview`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: JSON.stringify({ voice_name: voiceName, text: text.slice(0, 200) }),
+  });
+  if (!res.ok) {
+    let detail = "Could not play this voice. Try again.";
+    try {
+      const body = await res.json();
+      if (typeof body?.detail === "string") detail = body.detail;
+    } catch {
+      // keep the default message
+    }
+    throw new Error(detail);
+  }
+  return res.blob();
+}
+
+export interface VoiceTestCall {
+  call_sid: string;
+  status: string;
+  to_masked: string;
+}
+
+/** Ask Twilio to ring `toNumber` and connect it to the AI agent of this widget. */
+export async function placeVoiceTestCall(widgetKeyId: number, toNumber: string): Promise<VoiceTestCall> {
+  const res = await fetch(`${API_BASE_URL}/api/voice/test-call`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: JSON.stringify({ widget_key_id: widgetKeyId, to_number: toNumber }),
+  });
+  if (!res.ok) {
+    let detail = "Could not place the test call";
+    try {
+      const body = await res.json();
+      if (typeof body?.detail === "string") detail = body.detail;
+    } catch {
+      // keep the default message
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}

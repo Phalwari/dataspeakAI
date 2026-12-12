@@ -8,6 +8,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -28,6 +29,7 @@ from services import knowledge_gap_service, pii_service, tenant_llm_config_servi
 from services.llm_scope import set_llm_scope
 from services.voice.orchestrator import VoiceSessionOrchestrator
 from services.voice.providers import VoiceProviderRouter
+from services.voice.voices import VOICE_CATALOG, find_voice
 from services.widget_session_service import (
     extract_request_origin,
     get_widget_hmac_secret,
@@ -53,6 +55,29 @@ def _is_twilio_enabled() -> bool:
     return os.getenv("TWILIO_VOICE_ENABLED", "true").strip().lower() not in ("0", "false", "no")
 
 
+def _public_base_url(request: Request) -> str:
+    """This server's address as Twilio sees it.
+
+    PUBLIC_API_BASE_URL is set when the backend sits behind a tunnel or proxy, where the
+    request's own URL (http://localhost:8000/...) is not the URL Twilio called and signed.
+    """
+    configured = (os.getenv("PUBLIC_API_BASE_URL") or "").strip().rstrip("/")
+    return configured or str(request.base_url).rstrip("/")
+
+
+def _twilio_numbers(params: Dict[str, str]) -> tuple:
+    """(our Twilio number, the other party's number) for a Twilio webhook.
+
+    On calls Twilio places for us (Direction "outbound-api", e.g. a test call), our number
+    is in From and the person we rang is in To; on incoming calls it is the other way round.
+    """
+    to_num = params.get("To", "").strip()
+    from_num = params.get("From", "").strip()
+    if params.get("Direction", "").strip().lower().startswith("outbound"):
+        return from_num, to_num
+    return to_num, from_num
+
+
 def _verify_twilio_signature(request: Request, form_params: Dict[str, str]) -> None:
     auth_token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
     if not auth_token:
@@ -61,6 +86,8 @@ def _verify_twilio_signature(request: Request, form_params: Dict[str, str]) -> N
     if not sig:
         raise HTTPException(status_code=403, detail="Missing X-Twilio-Signature.")
     url = str(request.url)
+    if (os.getenv("PUBLIC_API_BASE_URL") or "").strip():
+        url = _public_base_url(request) + request.url.path + (f"?{request.url.query}" if request.url.query else "")
     s = url + "".join(f"{k}{form_params[k]}" for k in sorted(form_params.keys()))
     expected = base64.b64encode(hmac.new(auth_token.encode("utf-8"), s.encode("utf-8"), hashlib.sha1).digest()).decode("ascii")
     if not hmac.compare_digest(sig, expected):
@@ -456,8 +483,7 @@ async def twilio_incoming_webhook(request: Request, db: Session = Depends(get_db
             media_type="application/xml",
         )
 
-    to_num = params.get("To", "").strip()
-    from_num = params.get("From", "").strip()
+    to_num, from_num = _twilio_numbers(params)
     call_sid = params.get("CallSid", "").strip()
     cfg = db.query(models.VoiceConfig).filter(
         models.VoiceConfig.twilio_phone_number == to_num,
@@ -485,7 +511,7 @@ async def twilio_incoming_webhook(request: Request, db: Session = Depends(get_db
         caller=from_num,
         call_sid=call_sid,
     )
-    base_url = str(request.base_url).rstrip("/")
+    base_url = _public_base_url(request)
     ws_url = base_url.replace("https://", "wss://").replace("http://", "ws://") + "/api/voice/twilio/ws"
     action_url = f"{base_url}/api/voice/twilio/connect-action"
     twiml = (
@@ -504,7 +530,7 @@ async def twilio_connect_action(request: Request, db: Session = Depends(get_db))
     _verify_twilio_signature(request, params)
 
     call_sid = params.get("CallSid", "").strip()
-    to_num = params.get("To", "").strip()
+    to_num, _other = _twilio_numbers(params)
     sess = db.query(models.VoiceCallSession).filter(models.VoiceCallSession.external_call_sid == call_sid).first() if call_sid else None
     cfg = db.query(models.VoiceConfig).filter(
         models.VoiceConfig.twilio_phone_number == to_num,
@@ -632,6 +658,280 @@ def _tenant_id(user: models.User) -> int:
     if user.tenant_id is None:
         raise HTTPException(status_code=403, detail="Tenant membership required")
     return int(user.tenant_id)
+
+
+# ── Voice catalog & preview ───────────────────────────────────────────────────
+
+_PREVIEW_DEFAULT_TEXT = "Hi, thanks for calling. How can I help you today?"
+_PREVIEW_SYSTEM_PROMPT = (
+    "You are recording a short voice sample for a business's phone assistant. "
+    "When asked to greet, say the given greeting exactly as written, once, then stop. "
+    "Do not add anything before or after it."
+)
+_PREVIEW_TIMEOUT_SECONDS = 20.0
+_PREVIEW_MAX_AUDIO_SECONDS = 20
+_PREVIEW_LIMIT_PER_MINUTE = 8
+_PREVIEW_CACHE_SIZE = 48
+_preview_lock = threading.Lock()
+_preview_calls: Dict[int, List[float]] = {}
+_preview_cache: "Dict[tuple, tuple]" = {}
+
+
+def _preview_rate_check(tenant_id: int) -> None:
+    """At most _PREVIEW_LIMIT_PER_MINUTE previews per organization per minute."""
+    now = time.monotonic()
+    with _preview_lock:
+        recent = [t for t in _preview_calls.get(tenant_id, []) if now - t < 60]
+        if len(recent) >= _PREVIEW_LIMIT_PER_MINUTE:
+            retry = max(1, int(60 - (now - recent[0])) + 1)
+            raise HTTPException(
+                status_code=429,
+                detail="Too many voice previews. Try again in a minute.",
+                headers={"Retry-After": str(retry)},
+            )
+        recent.append(now)
+        _preview_calls[tenant_id] = recent
+
+
+def _pcm16_to_wav(pcm: bytes, sample_rate: int) -> bytes:
+    import io
+    import wave
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sample_rate)
+        w.writeframes(pcm)
+    return buf.getvalue()
+
+
+async def _synthesize_preview(provider: Any, text: str) -> tuple:
+    """Have an open voice session say `text`; return (pcm16 bytes, sample rate)."""
+    chunks: List[bytes] = []
+    sample_rate = 16000
+    await provider.trigger_greeting(text)
+
+    async def _collect() -> None:
+        nonlocal sample_rate
+        total = 0
+        async for evt in provider.events():
+            if evt.type == "audio_chunk" and evt.audio:
+                sample_rate = evt.sample_rate or sample_rate
+                chunks.append(evt.audio)
+                total += len(evt.audio)
+                if total >= sample_rate * 2 * _PREVIEW_MAX_AUDIO_SECONDS:
+                    return
+            elif evt.type == "turn_complete" and chunks:
+                return
+            elif evt.type == "error":
+                raise RuntimeError(evt.error_message or evt.error_code or "voice engine error")
+
+    try:
+        await asyncio.wait_for(_collect(), timeout=_PREVIEW_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        if not chunks:
+            raise
+    return b"".join(chunks), sample_rate
+
+
+@router.get("/voices", response_model=List[schemas.VoiceOption])
+def list_voices(current_user: models.User = Depends(get_current_user)):
+    """The voices an organization can pick, each a different voice on every engine."""
+    _tenant_id(current_user)
+    return [
+        schemas.VoiceOption(id=v["id"], label=v["label"], gender=v["gender"], description=v["description"])
+        for v in VOICE_CATALOG
+    ]
+
+
+@router.post("/preview")
+async def preview_voice(
+    payload: schemas.VoicePreviewRequest,
+    current_user: models.User = Depends(get_current_user),
+):
+    """Speak a short sample in the chosen voice and return it as a WAV file.
+
+    The sample comes from the same engine a real call would use for this organization
+    (Azure Realtime, Gemini Live or the cascaded engine, in that order, honouring strict
+    privacy mode), so what the user hears is what callers hear. Recent samples are cached
+    in memory; the text is never logged.
+    """
+    tid = _tenant_id(current_user)
+    if not auth.can_manage_keys(current_user):
+        raise HTTPException(status_code=403, detail="Key management permission required")
+    if not _is_voice_enabled():
+        raise HTTPException(status_code=503, detail="Voice agent is disabled")
+    voice = find_voice(payload.voice_name)
+    if voice is None:
+        raise HTTPException(status_code=400, detail="Unknown voice")
+    text = " ".join((payload.text or "").split()) or _PREVIEW_DEFAULT_TEXT
+
+    cache_key = (tid, voice["id"], text)
+    with _preview_lock:
+        cached = _preview_cache.get(cache_key)
+    if cached is not None:
+        wav, engine = cached
+        return Response(content=wav, media_type="audio/wav", headers={"Cache-Control": "no-store", "X-Voice-Engine": engine})
+
+    _preview_rate_check(tid)
+    set_llm_scope(tid, current_user.id)
+    runtime_cfg = tenant_llm_config_service.get_tenant_llm_config(tid)
+    strict_mode = bool(runtime_cfg.strict_privacy_mode) if runtime_cfg else False
+    provider = None
+    try:
+        provider = await _voice_router.open_session(
+            tenant_id=tid,
+            strict_privacy_mode=strict_mode,
+            system_prompt=_PREVIEW_SYSTEM_PROMPT,
+            tools=[],
+            voice_name=voice["id"],
+            runtime_config=runtime_cfg,
+        )
+        pcm, sample_rate = await _synthesize_preview(provider, text)
+    except Exception as exc:
+        logger.warning("Voice preview failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="The voice engine could not make a sample right now. Try again.")
+    finally:
+        if provider is not None:
+            try:
+                await provider.close()
+            except Exception:
+                pass
+    if not pcm:
+        raise HTTPException(status_code=502, detail="The voice engine returned no audio. Try again.")
+
+    engine = str(getattr(provider, "engine_name", "unknown"))
+    wav = _pcm16_to_wav(pcm, sample_rate)
+    with _preview_lock:
+        if len(_preview_cache) >= _PREVIEW_CACHE_SIZE:
+            _preview_cache.pop(next(iter(_preview_cache)))
+        _preview_cache[cache_key] = (wav, engine)
+    return Response(content=wav, media_type="audio/wav", headers={"Cache-Control": "no-store", "X-Voice-Engine": engine})
+
+
+# ── Test call: Twilio rings the user's own phone ──────────────────────────────
+
+_TWILIO_API_BASE = "https://api.twilio.com/2010-04-01"
+_E164_RE = re.compile(r"^\+[1-9]\d{7,14}$")
+_TEST_CALL_LIMIT = 3
+_TEST_CALL_WINDOW_SECONDS = 600
+_test_call_lock = threading.Lock()
+_test_calls: Dict[int, List[float]] = {}
+
+
+def _normalize_phone(raw: str) -> str:
+    """'+92 343-1234567', '0092...' or '92...' -> '+92...'; returns '' when not a valid E.164 number."""
+    s = re.sub(r"[\s\-().]", "", raw or "")
+    if s.startswith("00"):
+        s = "+" + s[2:]
+    elif not s.startswith("+"):
+        s = "+" + s
+    return s if _E164_RE.match(s) else ""
+
+
+def _mask_phone(number: str) -> str:
+    return ("*" * max(0, len(number) - 4)) + number[-4:] if number else ""
+
+
+def _test_call_rate_check(tenant_id: int) -> None:
+    now = time.monotonic()
+    with _test_call_lock:
+        recent = [t for t in _test_calls.get(tenant_id, []) if now - t < _TEST_CALL_WINDOW_SECONDS]
+        if len(recent) >= _TEST_CALL_LIMIT:
+            retry = max(1, int(_TEST_CALL_WINDOW_SECONDS - (now - recent[0])) + 1)
+            raise HTTPException(
+                status_code=429,
+                detail="Too many test calls. Try again in a few minutes.",
+                headers={"Retry-After": str(retry)},
+            )
+        recent.append(now)
+        _test_calls[tenant_id] = recent
+
+
+@router.post("/test-call", response_model=schemas.VoiceTestCallResponse)
+async def place_test_call(
+    payload: schemas.VoiceTestCallRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Have Twilio ring the user's phone and connect it to the AI voice agent.
+
+    The call uses the widget's saved Twilio number as caller ID and the same webhook as an
+    incoming call, so it tests the real phone path end to end. Key managers only, 3 calls
+    per 10 minutes per organization, counted against voice minutes. The number is never
+    stored or logged in full.
+    """
+    tid = _tenant_id(current_user)
+    if not auth.can_manage_keys(current_user):
+        raise HTTPException(status_code=403, detail="Key management permission required")
+    if not _is_voice_enabled() or not _is_twilio_enabled():
+        raise HTTPException(status_code=503, detail="Phone voice is turned off on this server.")
+    account_sid = (os.getenv("TWILIO_ACCOUNT_SID") or "").strip()
+    auth_token = (os.getenv("TWILIO_AUTH_TOKEN") or "").strip()
+    if not account_sid or not auth_token:
+        raise HTTPException(
+            status_code=503,
+            detail="Twilio isn't set up on this server. Add TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN to the backend settings.",
+        )
+    public_base = (os.getenv("PUBLIC_API_BASE_URL") or "").strip().rstrip("/")
+    if not public_base.startswith("https://"):
+        raise HTTPException(
+            status_code=503,
+            detail="Set PUBLIC_API_BASE_URL to the public https address Twilio can reach (for example a tunnel to this server).",
+        )
+    cfg = db.query(models.VoiceConfig).filter(
+        models.VoiceConfig.tenant_id == tid,
+        models.VoiceConfig.widget_key_id == payload.widget_key_id,
+    ).first()
+    if cfg is None or not cfg.enabled or not cfg.twilio_enabled or not cfg.twilio_phone_number:
+        raise HTTPException(status_code=400, detail="Turn on Twilio Phone Stream and save the Twilio number first.")
+    to_number = _normalize_phone(payload.to_number)
+    if not to_number:
+        raise HTTPException(status_code=400, detail="Enter the phone number in international form, for example +92 300 1234567.")
+    if to_number == cfg.twilio_phone_number:
+        raise HTTPException(status_code=400, detail="That is the Twilio number itself. Enter your own phone number.")
+    try:
+        usage_ledger_service.check_voice_minutes_quota(db, tid)
+    except usage_ledger_service.QuotaExceededError:
+        raise HTTPException(status_code=429, detail="Monthly voice minutes quota exceeded")
+    _test_call_rate_check(tid)
+
+    import httpx
+
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            res = await client.post(
+                f"{_TWILIO_API_BASE}/Accounts/{account_sid}/Calls.json",
+                auth=(account_sid, auth_token),
+                data={
+                    "To": to_number,
+                    "From": cfg.twilio_phone_number,
+                    "Url": f"{public_base}/api/voice/twilio/incoming",
+                    "Method": "POST",
+                    "Timeout": "30",
+                },
+            )
+    except httpx.HTTPError as exc:
+        logger.warning("Twilio test call request failed (%s)", type(exc).__name__)
+        raise HTTPException(status_code=502, detail="Could not reach Twilio. Try again.")
+    body: Dict[str, Any] = {}
+    try:
+        body = res.json()
+    except ValueError:
+        pass
+    if res.status_code >= 400:
+        # Twilio's own message says what to fix (unverified number on a trial account,
+        # calling to that country not enabled, ...). It never contains credentials.
+        message = str(body.get("message") or "Twilio refused the call.")
+        logger.info("Twilio test call refused for tenant %s to %s (code %s)", tid, _mask_phone(to_number), body.get("code"))
+        raise HTTPException(status_code=502, detail=f"Twilio: {message}")
+    logger.info("Twilio test call placed for tenant %s to %s", tid, _mask_phone(to_number))
+    return schemas.VoiceTestCallResponse(
+        call_sid=str(body.get("sid") or ""),
+        status=str(body.get("status") or "queued"),
+        to_masked=_mask_phone(to_number),
+    )
 
 
 @router.get("/config", response_model=List[schemas.VoiceConfigResponse])

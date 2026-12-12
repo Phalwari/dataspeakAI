@@ -250,9 +250,24 @@ def delete_connection(
     from services.mongo_query import evict_mongo_catalog_cache
     evict_engine_pool(connection_id)
     evict_mongo_catalog_cache(connection_id)
+    from services.connection_cleanup import detach_connection_dependents
+    from sqlalchemy.exc import IntegrityError
+
+    connector_disconnected = detach_connection_dependents(db, c)
     db.delete(c)
-    db.commit()
-    return {"message": "Database connection deleted successfully", "id": connection_id}
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="This database is still used elsewhere in the workspace and could not be deleted.",
+        ) from None
+    return {
+        "message": "Database connection deleted successfully",
+        "id": connection_id,
+        "connector_disconnected": connector_disconnected,
+    }
 
 
 @router.put("/{connection_id}", response_model=schemas.DatabaseConnectionResponse)

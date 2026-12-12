@@ -32,7 +32,9 @@ def test_migration_028_roundtrip_and_user_response_fallback(tmp_path):
 
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["028_platform_roles_and_team"], f"Expected single head 028_platform_roles_and_team, got {heads}"
+    # Later phases add revisions on top; 028 must stay on the single linear chain.
+    assert len(heads) == 1, f"Expected a single Alembic head, got {heads}"
+    assert "028_platform_roles_and_team" in {rev.revision for rev in script.walk_revisions("base", heads[0])}
     assert script.get_revision("028_platform_roles_and_team") is not None
 
     # Upgrade to 027 first and seed a legacy platform admin row and a regular user row
@@ -69,8 +71,8 @@ def test_migration_028_roundtrip_and_user_response_fallback(tmp_path):
             ],
         )
 
-    # Upgrade to head (028) and verify column, index, and backfill
-    command.upgrade(cfg, "head")
+    # Upgrade to 028 and verify column, index, and backfill
+    command.upgrade(cfg, "028_platform_roles_and_team")
     insp = sa.inspect(engine)
     cols = {c["name"]: c for c in insp.get_columns("users")}
     assert "platform_role" in cols
@@ -86,8 +88,8 @@ def test_migration_028_roundtrip_and_user_response_fallback(tmp_path):
     assert rows["legacy-admin@dataspeak.ai"] == "superadmin"
     assert rows["customer@acme.com"] is None
 
-    # Downgrade -1 and verify index + column removed
-    command.downgrade(cfg, "-1")
+    # Downgrade to 027 and verify index + column removed
+    command.downgrade(cfg, "027_voice_sessions_and_escalations")
     insp_down = sa.inspect(engine)
     cols_down = {c["name"] for c in insp_down.get_columns("users")}
     indexes_down = {idx["name"] for idx in insp_down.get_indexes("users")}

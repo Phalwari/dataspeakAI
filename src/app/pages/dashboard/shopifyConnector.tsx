@@ -86,9 +86,14 @@ export function formatSyncStatus(inst: ConnectorInstallation): string {
 export function ShopifyConnectorCard({
   canManageSources,
   onSynced,
+  refreshKey = 0,
+  onInstallationsChange,
 }: {
   canManageSources: boolean;
   onSynced: () => void;
+  /** Change it to reload the installations, e.g. after a database delete disconnected one. */
+  refreshKey?: number;
+  onInstallationsChange?: (installations: ConnectorInstallation[]) => void;
 }) {
   const [installations, setInstallations] = useState<ConnectorInstallation[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
@@ -107,7 +112,9 @@ export function ShopifyConnectorCard({
       });
       if (res.ok) {
         const data = await res.json();
-        setInstallations(Array.isArray(data) ? data : []);
+        const list = Array.isArray(data) ? data : [];
+        setInstallations(list);
+        onInstallationsChange?.(list);
       }
     } catch {
       // ignore initial load error
@@ -118,7 +125,7 @@ export function ShopifyConnectorCard({
     if (canManageSources) {
       loadInstallations();
     }
-  }, [canManageSources]);
+  }, [canManageSources, refreshKey]);
 
   if (!canManageSources) {
     return null;
@@ -221,7 +228,9 @@ export function ShopifyConnectorCard({
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
-        toast.success("Shopify store disconnected");
+        toast.success("Shopify store disconnected", {
+          description: "Syncing has stopped. The synced data stays as a database; delete that database to remove it.",
+        });
         await loadInstallations();
         onSynced();
       } else {
