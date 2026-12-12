@@ -273,6 +273,8 @@ backend/
 * `DEFAULT_ADMIN_PASSWORD` — (Optional override) Default dev superadmin password (default: `AdminPassword123!`).
 * `DEFAULT_SUPPORT_EMAIL` — (Optional override) Default dev platform support email (default: `support@dataspeak.ai`).
 * `DEFAULT_SUPPORT_PASSWORD` — (Optional override) Default dev platform support password (default: `SupportPassword123!`).
+* `TWILIO_AUTH_TOKEN` — Verifies `X-Twilio-Signature` on Twilio webhooks (they fail closed without it); with `TWILIO_ACCOUNT_SID` it also places the dashboard's "Call my phone" test call (`POST /api/voice/test-call`, key managers, 3 per 10 min per organization).
+* `PUBLIC_API_BASE_URL` — Public https address of the backend as Twilio reaches it (production URL or a tunnel). Twilio webhook/stream URLs and signature checks use it; on calls Twilio places (`Direction=outbound-api`) our number is in `From`, not `To`.
 
 ### 4.5 Development Superadmin Seeding & Production Hardening Checklist
 

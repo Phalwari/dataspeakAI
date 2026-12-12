@@ -3373,6 +3373,32 @@ class VoiceConfigUpsert(BaseModel):
     voice_name: str = Field(default="en-US-AriaNeural", max_length=64)
 
 
+class VoiceOption(BaseModel):
+    """One voice the organization can pick (services/voice/voices.py)."""
+    id: str
+    label: str
+    gender: str
+    description: str
+
+
+class VoicePreviewRequest(BaseModel):
+    voice_name: str = Field(..., min_length=1, max_length=64)
+    # What the sample says; empty means a short default line.
+    text: Optional[str] = Field(default=None, max_length=200)
+
+
+class VoiceTestCallRequest(BaseModel):
+    widget_key_id: int
+    # The phone to ring, in international form (e.g. +92...). Spaces and dashes are allowed.
+    to_number: str = Field(..., min_length=8, max_length=32)
+
+
+class VoiceTestCallResponse(BaseModel):
+    call_sid: str
+    status: str
+    to_masked: str
+
+
 class VoiceConfigResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 

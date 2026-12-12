@@ -9,6 +9,7 @@ import logging
 import os
 import shutil
 import uuid
+import re
 import wave
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
@@ -16,6 +17,7 @@ from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Literal, Optional
 
 from services.voice.audio_codec import compute_rms_energy, is_speech_rms, resample_pcm16
+from services.voice.voices import find_voice
 
 logger = logging.getLogger(__name__)
 
@@ -117,8 +119,16 @@ def _default_groq_keys() -> List[str]:
 
 
 def _map_gemini_voice_name(voice_name: str) -> str:
-    """Map Edge-TTS style voices (e.g. 'en-US-AriaNeural') to a valid Gemini Live voice."""
+    """Map a stored voice (e.g. 'en-US-GuyNeural') to its Gemini Live voice.
+
+    Catalog voices each map to a different Gemini voice (see services/voice/voices.py), so
+    the voice picked in the dashboard is the one callers hear. Before this, every Edge-TTS
+    name fell back to Aoede and the choice made no difference on Gemini Live.
+    """
     raw = (voice_name or "").strip()
+    entry = find_voice(raw)
+    if entry is not None:
+        return entry["gemini"]
     if not raw or "-" in raw or "neural" in raw.lower():
         return "Aoede"
     return raw
@@ -147,6 +157,9 @@ def _map_azure_voice_name(voice_name: str) -> str:
     raw = (voice_name or "").strip().lower()
     if raw in _AZURE_REALTIME_VOICES:
         return raw
+    entry = find_voice(raw)
+    if entry is not None:
+        return entry["azure"]
     if "aria" in raw or "jenny" in raw:
         return "coral"
     if "guy" in raw or "davis" in raw:
@@ -458,6 +471,33 @@ class AzureRealtimeVoiceProvider(VoiceProvider):
             self._ws = None
 
 
+def _join_transcript_pieces(pieces: List[str]) -> str:
+    """Join Gemini Live input-transcription pieces into one sentence.
+
+    Gemini starts each new word with a space (" What", " time"), and a piece without one
+    continues the previous word (" o" + "pen" -> " open"). So the pieces are joined as they
+    arrive; putting a space between them split words in live calls ("o pen", "Su nday").
+    """
+    text = re.sub(r"\s+", " ", "".join(p for p in pieces if p)).strip()
+    return re.sub(r"\s+([?!.,;:])", r"\1", text)
+
+
+def _join_spoken_pieces(pieces: List[str]) -> str:
+    """Join Gemini Live output-transcription pieces into the agent's reply.
+
+    Pieces carry their own spacing, except that a new sentence after a tool call can start
+    without one ("for you." + "Yes, we do"). A space is added only at such a piece boundary.
+    """
+    out = ""
+    for piece in pieces:
+        if not piece:
+            continue
+        if out and out[-1] in ".!?" and piece[0].isalnum():
+            out += " "
+        out += piece
+    return out.strip()
+
+
 class GeminiLiveVoiceProvider(VoiceProvider):
     """Gemini Live Native Audio (bidiGenerateContent WebSocket) with key rotation."""
 
@@ -612,7 +652,7 @@ class GeminiLiveVoiceProvider(VoiceProvider):
     def _flush_user_buf(self) -> Optional[VoiceEvent]:
         if not self._user_text_buf:
             return None
-        full_text = " ".join(part.strip() for part in self._user_text_buf if part and part.strip()).strip()
+        full_text = _join_transcript_pieces(self._user_text_buf)
         self._user_text_buf.clear()
         if not full_text:
             return None
@@ -683,7 +723,7 @@ class GeminiLiveVoiceProvider(VoiceProvider):
                     if user_evt is not None:
                         yield user_evt
                     if self._assistant_text_buf:
-                        partial_text = "".join(self._assistant_text_buf).strip()
+                        partial_text = _join_spoken_pieces(self._assistant_text_buf)
                         self._assistant_text_buf.clear()
                         if partial_text:
                             yield VoiceEvent(type="transcript_final", role="assistant", text=partial_text)
@@ -694,7 +734,7 @@ class GeminiLiveVoiceProvider(VoiceProvider):
                     if user_evt is not None:
                         yield user_evt
                     if self._assistant_text_buf:
-                        full_text = "".join(self._assistant_text_buf).strip()
+                        full_text = _join_spoken_pieces(self._assistant_text_buf)
                         self._assistant_text_buf.clear()
                         if full_text:
                             yield VoiceEvent(type="transcript_final", role="assistant", text=full_text)

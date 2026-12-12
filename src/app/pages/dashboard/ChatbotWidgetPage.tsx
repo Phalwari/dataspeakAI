@@ -21,6 +21,7 @@ import {
   Lock,
   FileText,
   MessageSquare,
+  PhoneCall,
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "../../components/ui/card";
@@ -43,7 +44,8 @@ import {
 import { toast } from "sonner";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 import { canManageKeys, getStoredUser } from "../../utils/permissions";
-import { fetchVoiceConfigs, upsertVoiceConfig } from "./voiceSupport";
+import { fetchVoiceConfigs, placeVoiceTestCall, upsertVoiceConfig } from "./voiceSupport";
+import { VoicePicker } from "./VoicePicker";
 import { FloatingWidgetPreview, PREVIEW_BRIDGE_SCRIPT } from "./FloatingWidgetPreview";
 import { AppearanceEditor } from "./widget-appearance/AppearanceEditor";
 import { defaultAppearance, normalizeAppearance, type WidgetAppearance } from "../../../widget/appearance";
@@ -142,6 +144,8 @@ export function ChatbotWidgetPage() {
   const [forwardingPhone, setForwardingPhone] = useState("");
   const [voiceGreeting, setVoiceGreeting] = useState("");
   const [voiceName, setVoiceName] = useState("en-US-AriaNeural");
+  const [testCallNumber, setTestCallNumber] = useState("");
+  const [isPlacingTestCall, setIsPlacingTestCall] = useState(false);
   const [isSavingVoice, setIsSavingVoice] = useState(false);
   const [allowedDbIds, setAllowedDbIds] = useState<number[]>([]);
   const [connectedDatabases, setConnectedDatabases] = useState<DatabaseConnection[]>([]);
@@ -1558,28 +1562,64 @@ export function ChatbotWidgetPage() {
                             disabled={!userCanManageKeys}
                           />
                         </div>
-                        <div className="space-y-1">
-                          <Label htmlFor="voice-name-select" className="text-xs">Voice</Label>
-                          <select
-                            id="voice-name-select"
-                            value={voiceName || "en-US-AriaNeural"}
-                            onChange={(e) => setVoiceName(e.target.value)}
-                            disabled={!userCanManageKeys}
-                            className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            <option value="en-US-AriaNeural">Aria (US Female · Gemini Aoede)</option>
-                            <option value="en-US-GuyNeural">Guy (US Male · Gemini Puck)</option>
-                            <option value="en-US-JennyNeural">Jenny (US Female · Gemini Kore)</option>
-                            <option value="en-GB-SoniaNeural">Sonia (UK Female · Gemini Aoede)</option>
-                            <option value="en-AU-NatashaNeural">Natasha (AU Female · Gemini Kore)</option>
-                          </select>
-                        </div>
-                        <div className="space-y-1">
-                          <Label className="text-xs">Voice Greeting</Label>
+                        {twilioVoiceEnabled && (
+                          <div className="space-y-1 md:col-span-2">
+                            <Label htmlFor="voice-test-call-input" className="text-xs">Test call to your phone</Label>
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <Input
+                                id="voice-test-call-input"
+                                type="tel"
+                                inputMode="tel"
+                                autoComplete="tel"
+                                value={testCallNumber}
+                                onChange={(e) => setTestCallNumber(e.target.value)}
+                                placeholder="+92 300 1234567"
+                                disabled={!userCanManageKeys}
+                              />
+                              <Button
+                                type="button"
+                                variant="outline"
+                                className="shrink-0"
+                                disabled={!userCanManageKeys || isPlacingTestCall || !widgetKey || !testCallNumber.trim()}
+                                onClick={async () => {
+                                  if (!widgetKey) return;
+                                  setIsPlacingTestCall(true);
+                                  try {
+                                    const call = await placeVoiceTestCall(widgetKey.id, testCallNumber);
+                                    toast.success(`Calling ${call.to_masked}. Answer to talk to the AI agent.`);
+                                  } catch (err) {
+                                    toast.error(err instanceof Error ? err.message : "Could not place the test call");
+                                  } finally {
+                                    setIsPlacingTestCall(false);
+                                  }
+                                }}
+                              >
+                                <PhoneCall className="w-4 h-4 mr-1.5" />
+                                {isPlacingTestCall ? "Calling..." : "Call my phone"}
+                              </Button>
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                              Twilio rings this number from your Twilio number and connects you to the AI agent. Save your voice settings first.
+                            </p>
+                          </div>
+                        )}
+                        <div className="space-y-1 md:col-span-2">
+                          <Label htmlFor="voice-greeting-input" className="text-xs">Voice Greeting</Label>
                           <Input
+                            id="voice-greeting-input"
                             value={voiceGreeting}
                             onChange={(e) => setVoiceGreeting(e.target.value)}
                             placeholder="Hello! Thanks for calling support."
+                            maxLength={200}
+                            disabled={!userCanManageKeys}
+                          />
+                        </div>
+                        <div className="space-y-1 md:col-span-2">
+                          <Label className="text-xs">Voice</Label>
+                          <VoicePicker
+                            value={voiceName || "en-US-AriaNeural"}
+                            onChange={setVoiceName}
+                            sampleText={voiceGreeting}
                             disabled={!userCanManageKeys}
                           />
                         </div>
