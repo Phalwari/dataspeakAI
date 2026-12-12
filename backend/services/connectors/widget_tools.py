@@ -250,7 +250,15 @@ def maybe_handle_widget_connector_tool(
         awaiting = str(pending.get("awaiting") or "")
         # Turn 2 after order-number-less Turn 1 ("Where is my order?"): accept bare order # (and optional verifier)
         if not pending_order and awaiting == "order_and_verifier" and (time.time() - created_at) <= 900:
-            bare_digits = re.findall(r"\b(\d{4,10})\b", user_query or "")
+            q_low = (user_query or "").strip().lower()
+            looks_like_topic_switch = bool(
+                re.search(
+                    r"\b(policy|policies|return|returns|refund|refunds|shipping|warranty|faq|price|pricing|discount|hours|support|email|contact|sla|uptime|plan|tier)\b",
+                    q_low,
+                )
+                or (q_low.endswith("?") and not ORDER_INTENT_RE.search(q_low) and not m_order_early)
+            )
+            bare_digits = [] if looks_like_topic_switch else re.findall(r"\b(\d{4,10})\b", user_query or "")
             if bare_digits:
                 cand_order = m_order_early.group(1) if m_order_early else bare_digits[0]
                 cand_verifier = _extract_verifier(user_query, exclude_order_number=cand_order, pending_turn=True)

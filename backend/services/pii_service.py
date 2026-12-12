@@ -134,10 +134,13 @@ def extract_pii_output_columns(
     if not root_selects and all_selects:
         root_selects.add(id(all_selects[-1]))
 
+    derived_pii_aliases: Set[str] = set()
     for select_node in all_selects:
         is_root = id(select_node) in root_selects
         for proj in select_node.expressions:
             if isinstance(proj, exp.Star):
+                if is_root and derived_pii_aliases:
+                    flagged.update(derived_pii_aliases)
                 continue
             if isinstance(proj, exp.Alias):
                 out_name = proj.alias
@@ -154,6 +157,7 @@ def extract_pii_output_columns(
 
             if references_pii and out_name:
                 known_lower.add(out_name.lower().strip())
+                derived_pii_aliases.add(out_name)
                 if is_root:
                     flagged.add(out_name)
 

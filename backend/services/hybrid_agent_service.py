@@ -455,15 +455,19 @@ class HybridAgentOrchestrator:
         db: Session,
         retrieved_chunks: List[Dict[str, Any]],
         seen_chunk_keys: set,
+        allowed_document_ids: Optional[List[int]] = None,
     ) -> Tuple[str, int]:
         from routers.chat import retrieve_rag_chunks
 
-        chunks = retrieve_rag_chunks(
-            query=args.query,
-            tenant_id=tenant_id,
-            db=db,
-            top_k=args.top_k,
-        ) or []
+        rag_kwargs: Dict[str, Any] = {
+            "query": args.query,
+            "tenant_id": tenant_id,
+            "db": db,
+            "top_k": args.top_k,
+        }
+        if allowed_document_ids is not None:
+            rag_kwargs["allowed_document_ids"] = allowed_document_ids
+        chunks = retrieve_rag_chunks(**rag_kwargs) or []
         added = 0
         snippets: List[str] = []
         for ch in chunks:
@@ -768,6 +772,8 @@ class HybridAgentOrchestrator:
         cancel_event: Optional[threading.Event] = None,
         deadline_ts: Optional[float] = None,
         source_preference: Optional[str] = "auto",
+        allowed_document_ids: Optional[List[int]] = None,
+        allowed_database_ids: Optional[List[int]] = None,
     ) -> HybridAgentResult:
         from services.llm_generation_service import llm_gateway
         from routers.chat import build_grounded_rag_context
@@ -786,7 +792,23 @@ class HybridAgentOrchestrator:
         truncation_reason: Optional[str] = None
 
         allowed_tools = _allowed_tools_for_source_preference(source_preference)
-        conns = _resolve_authorized_databases(db, current_user, tenant_id)
+        if allowed_database_ids is not None and current_user is None:
+            if allowed_database_ids:
+                conns = (
+                    db.query(models.DatabaseConnection)
+                    .filter(
+                        models.DatabaseConnection.tenant_id == tenant_id,
+                        models.DatabaseConnection.id.in_(allowed_database_ids),
+                    )
+                    .all()
+                )
+            else:
+                conns = []
+        else:
+            conns = _resolve_authorized_databases(db, current_user, tenant_id)
+            if allowed_database_ids is not None:
+                allowed_id_set = set(allowed_database_ids)
+                conns = [c for c in conns if c.id in allowed_id_set]
         authorized_db_ids = {c.id for c in conns}
         effective_preferred_db_id = (
             preferred_database_id
@@ -1025,7 +1047,12 @@ class HybridAgentOrchestrator:
             try:
                 if isinstance(parsed_args, SearchKnowledgeBaseArgs):
                     summary, doc_hits = self._exec_search_knowledge_base(
-                        parsed_args, tenant_id, db, retrieved_chunks, seen_chunk_keys
+                        parsed_args,
+                        tenant_id,
+                        db,
+                        retrieved_chunks,
+                        seen_chunk_keys,
+                        allowed_document_ids=allowed_document_ids,
                     )
                     observation = summary
                 elif isinstance(parsed_args, QueryStructuredSourceArgs):

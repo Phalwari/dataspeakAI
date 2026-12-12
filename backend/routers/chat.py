@@ -1890,22 +1890,41 @@ def chat_endpoint(
 
             grounding_chunks, hybrid_struct_ev = _hybrid_grounding_inputs(agent_res)
             if grounding_chunks or hybrid_struct_ev:
-                with trace_builder.stage("grounding_ms"):
-                    grounding_res = citation_service.verify_grounding(
-                        response_text=assistant_answer,
-                        retrieved_chunks=grounding_chunks,
-                        structured_evidence=hybrid_struct_ev or None,
-                        embedding_model=get_embeddings(),
+                try:
+                    with trace_builder.stage("grounding_ms"):
+                        grounding_res = citation_service.verify_grounding(
+                            response_text=assistant_answer,
+                            retrieved_chunks=grounding_chunks,
+                            structured_evidence=hybrid_struct_ev or None,
+                            embedding_model=get_embeddings(),
+                        )
+                    if grounding_res.get("citations"):
+                        citations = grounding_res["citations"]
+                    _apply_grounding_result(grounding_res, update_msg_sources=True)
+                    assistant_answer, _ = _apply_output_policy(
+                        assistant_answer,
+                        grounding_res,
+                        struct_ev=hybrid_struct_ev or agent_res.structured_evidence_chunks,
+                        rag_ev=retrieved_chunks,
                     )
-                if grounding_res.get("citations"):
-                    citations = grounding_res["citations"]
-                _apply_grounding_result(grounding_res, update_msg_sources=True)
-                assistant_answer, _ = _apply_output_policy(
-                    assistant_answer,
-                    grounding_res,
-                    struct_ev=hybrid_struct_ev or agent_res.structured_evidence_chunks,
-                    rag_ev=retrieved_chunks,
-                )
+                except Exception as ground_err:
+                    logging.getLogger("dataspeak.chat").warning("Sync hybrid grounding verification failed: %s", ground_err)
+                    err_grounding = {
+                        "grounding_status": "unverified",
+                        "grounding_confidence": 0.0,
+                        "claim_coverage_ratio": 0.0,
+                        "has_contradiction": False,
+                        "has_low_confidence": True,
+                        "unverified_reason": str(ground_err),
+                    }
+                    _apply_grounding_result(err_grounding, update_msg_sources=True)
+                    assistant_answer, _ = _apply_output_policy(
+                        assistant_answer,
+                        err_grounding,
+                        struct_ev=hybrid_struct_ev or agent_res.structured_evidence_chunks,
+                        rag_ev=retrieved_chunks,
+                        grounding_failed=True,
+                    )
             else:
                 empty_grounding = {
                     "status": "unsupported",
@@ -2247,19 +2266,37 @@ def chat_endpoint(
             # Grounding Verification (Task 7.2.3 / NR-2.2)
             if not is_stream:
                 from services.citation_service import citation_service
-                grounding_res = citation_service.verify_grounding(
-                    response_text=assistant_answer,
-                    retrieved_chunks=retrieved_chunks,
-                    embedding_model=get_embeddings()
-                )
-                if grounding_res.get("citations"):
-                    citations = grounding_res["citations"]
-                _apply_grounding_result(grounding_res, update_msg_sources=False)
-                assistant_answer, _ = _apply_output_policy(
-                    assistant_answer,
-                    grounding_res,
-                    rag_ev=retrieved_chunks,
-                )
+                try:
+                    grounding_res = citation_service.verify_grounding(
+                        response_text=assistant_answer,
+                        retrieved_chunks=retrieved_chunks,
+                        embedding_model=get_embeddings()
+                    )
+                    if grounding_res.get("citations"):
+                        citations = grounding_res["citations"]
+                    _apply_grounding_result(grounding_res, update_msg_sources=False)
+                    assistant_answer, _ = _apply_output_policy(
+                        assistant_answer,
+                        grounding_res,
+                        rag_ev=retrieved_chunks,
+                    )
+                except Exception as ground_err:
+                    logging.getLogger("dataspeak.chat").warning("Sync RAG grounding verification failed: %s", ground_err)
+                    err_grounding = {
+                        "grounding_status": "unverified",
+                        "grounding_confidence": 0.0,
+                        "claim_coverage_ratio": 0.0,
+                        "has_contradiction": False,
+                        "has_low_confidence": True,
+                        "unverified_reason": str(ground_err),
+                    }
+                    _apply_grounding_result(err_grounding, update_msg_sources=False)
+                    assistant_answer, _ = _apply_output_policy(
+                        assistant_answer,
+                        err_grounding,
+                        rag_ev=retrieved_chunks,
+                        grounding_failed=True,
+                    )
 
     # ==========================================
     # BRANCH C: Hybrid Multi-Source Retrieval
@@ -2486,21 +2523,40 @@ def chat_endpoint(
         # Grounding Verification (Task 7.2.3 / NR-2.2 / CE-4.1-B-T03)
         if not is_stream and (retrieved_chunks or structured_evidence):
             from services.citation_service import citation_service
-            grounding_res = citation_service.verify_grounding(
-                response_text=assistant_answer,
-                retrieved_chunks=retrieved_chunks,
-                structured_evidence=structured_evidence or None,
-                embedding_model=get_embeddings(),
-            )
-            if grounding_res.get("citations"):
-                citations = grounding_res["citations"]
-            _apply_grounding_result(grounding_res, update_msg_sources=False)
-            assistant_answer, _ = _apply_output_policy(
-                assistant_answer,
-                grounding_res,
-                struct_ev=structured_evidence or None,
-                rag_ev=retrieved_chunks,
-            )
+            try:
+                grounding_res = citation_service.verify_grounding(
+                    response_text=assistant_answer,
+                    retrieved_chunks=retrieved_chunks,
+                    structured_evidence=structured_evidence or None,
+                    embedding_model=get_embeddings(),
+                )
+                if grounding_res.get("citations"):
+                    citations = grounding_res["citations"]
+                _apply_grounding_result(grounding_res, update_msg_sources=False)
+                assistant_answer, _ = _apply_output_policy(
+                    assistant_answer,
+                    grounding_res,
+                    struct_ev=structured_evidence or None,
+                    rag_ev=retrieved_chunks,
+                )
+            except Exception as ground_err:
+                logging.getLogger("dataspeak.chat").warning("Sync legacy hybrid grounding verification failed: %s", ground_err)
+                err_grounding = {
+                    "grounding_status": "unverified",
+                    "grounding_confidence": 0.0,
+                    "claim_coverage_ratio": 0.0,
+                    "has_contradiction": False,
+                    "has_low_confidence": True,
+                    "unverified_reason": str(ground_err),
+                }
+                _apply_grounding_result(err_grounding, update_msg_sources=False)
+                assistant_answer, _ = _apply_output_policy(
+                    assistant_answer,
+                    err_grounding,
+                    struct_ev=structured_evidence or None,
+                    rag_ev=retrieved_chunks,
+                    grounding_failed=True,
+                )
 
     # ==========================================
     # BRANCH D: Conversational Platform Assistant
@@ -2559,11 +2615,15 @@ def chat_endpoint(
             msg_metadata["sql_data"]["database_name"] = db_conn.name
 
     def _finalize_context_on_success() -> Tuple[Optional[Dict[str, Any]], int, bool]:
-        sql_ok = sql_response_obj is None or sql_response_obj.status == "success"
+        sql_ok = (sql_response_obj is None and not (route_type == "sql" and db_conn is None)) or (
+            sql_response_obj is not None and sql_response_obj.status == "success"
+        )
+        grounding_status_val = (msg_metadata.get("grounding") or {}).get("status") or msg_metadata.get("grounding_status")
         turn_abstained = bool(
             msg_metadata.get("guardrail_blocked")
             or msg_metadata.get("abstained")
-            or msg_metadata.get("grounding_status") == "unsupported"
+            or bool(getattr(trace_builder, "abstained", False))
+            or grounding_status_val == "unsupported"
         )
         execution_ok = sql_ok and not turn_abstained
         final_ctx = dict(revalidated_context)

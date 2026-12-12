@@ -829,13 +829,16 @@ def process_widget_chat(
                             status="success",
                             execution_time_ms=int((time.time() - start_time) * 1000),
                             tokens_used=0,
-                            rows_returned=1,
+                            rows_returned=1 if tool_outcome.ok else 0,
                         )
                     )
                     conv.updated_at = datetime.now(timezone.utc)
                     db.commit()
                     db.refresh(asst_msg)
-                    _safe_settle(outcome="completed", billable_units=1)
+                    _safe_settle(
+                        outcome="completed" if tool_outcome.ok else "unfulfilled",
+                        billable_units=1 if tool_outcome.ok else 0,
+                    )
                     return int(asst_msg.id)
 
                 return StreamingResponse(
@@ -876,13 +879,16 @@ def process_widget_chat(
                     status="success",
                     execution_time_ms=int((time.time() - start_time) * 1000),
                     tokens_used=0,
-                    rows_returned=1,
+                    rows_returned=1 if tool_outcome.ok else 0,
                 )
             )
             conv.updated_at = datetime.now(timezone.utc)
             db.commit()
             db.refresh(asst_msg)
-            _safe_settle(outcome="completed", billable_units=1)
+            _safe_settle(
+                outcome="completed" if tool_outcome.ok else "unfulfilled",
+                billable_units=1 if tool_outcome.ok else 0,
+            )
             return schemas.WidgetChatResponse(
                 conversation_id=conv_id,
                 message_id=int(asst_msg.id),
@@ -949,6 +955,12 @@ def process_widget_chat(
                 elif route_decision.route_type == "hybrid":
                     try:
                         from services.hybrid_agent_service import HybridAgentOrchestrator
+                        widget_pub_rows = (
+                            db.query(models.WidgetKeyDocument.document_id)
+                            .filter(models.WidgetKeyDocument.widget_key_id == widget_key.id)
+                            .all()
+                        )
+                        widget_allowed_doc_ids = [int(r[0]) for r in widget_pub_rows]
                         hybrid_orch = HybridAgentOrchestrator()
                         agent_res = hybrid_orch.run(
                             query=user_query,
@@ -958,8 +970,14 @@ def process_widget_chat(
                             history_text=history_text,
                             preferred_database_id=route_decision.database_id,
                             allowed_tables=effective_allowed_tables,
+                            allowed_document_ids=widget_allowed_doc_ids,
+                            allowed_database_ids=allowed_db_ids,
                         )
                         route_type = "hybrid"
+                        if getattr(agent_res, "retrieved_chunks", None):
+                            rag_hits = list(agent_res.retrieved_chunks)
+                        if getattr(agent_res, "structured_evidence", None):
+                            structured_evidence = list(agent_res.structured_evidence)
                         if getattr(agent_res, "citations", None):
                             citations = agent_res.citations
                         if getattr(agent_res, "fallback_answer", None):
@@ -1328,7 +1346,11 @@ def process_widget_chat(
                 persisted_answer = full_answer
                 guardrail_blocked = False
                 stream_grounding_failed = False
-                if (route_type == "rag" and rag_hits) or (route_type == "sql" and structured_evidence):
+                if (
+                    (route_type == "rag" and rag_hits)
+                    or (route_type == "sql" and structured_evidence)
+                    or (route_type == "hybrid" and (rag_hits or structured_evidence))
+                ):
                     try:
                         from services.citation_service import citation_service
                         from services.guardrail_service import enforce_output_policy
@@ -1526,7 +1548,11 @@ def process_widget_chat(
         grounding_data = cached_grounding
         sync_guardrail_blocked = False
         sync_grounding_failed = False
-        if assistant_answer and ((route_type == "rag" and rag_hits) or (route_type == "sql" and structured_evidence)):
+        if assistant_answer and (
+            (route_type == "rag" and rag_hits)
+            or (route_type == "sql" and structured_evidence)
+            or (route_type == "hybrid" and (rag_hits or structured_evidence))
+        ):
             try:
                 from services.citation_service import citation_service
                 from routers.chat import get_embeddings

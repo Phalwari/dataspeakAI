@@ -25,6 +25,10 @@ def test_extract_pii_output_columns_tracks_aliases_and_transforms():
     assert "raw_code" in flagged
     assert "sla_credit_count" not in flagged
 
+    cte_star_sql = "WITH c AS (SELECT REPLACE(ssn, '-', '') AS raw_code FROM patients) SELECT * FROM c"
+    cte_flagged = extract_pii_output_columns(cte_star_sql, known_pii_columns={"ssn"})
+    assert "raw_code" in cte_flagged
+
 
 def test_sla_credit_not_redacted_while_credit_card_is():
     from services.pii_service import is_pii_field_name
