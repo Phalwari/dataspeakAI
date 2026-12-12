@@ -1473,10 +1473,20 @@ def chat_endpoint(
     trace_builder = EngineTraceBuilder()
 
     # 3.5 Structured Follow-Up Context Resolution & Pre-Execution Revalidation (NR-4.1-C)
-    base_context_version = (
+    current_context_version = int(getattr(conv, "context_version", 0) or 0)
+    client_expected_version = (
         int(req.expected_context_version)
         if req.expected_context_version is not None
-        else int(getattr(conv, "context_version", 0) or 0)
+        else None
+    )
+    stale_expected_context = (
+        client_expected_version is not None
+        and client_expected_version != current_context_version
+    )
+    base_context_version = (
+        client_expected_version
+        if client_expected_version is not None
+        else current_context_version
     )
     persisted_context = getattr(conv, "context_state", None) or {}
     context_resolution = conversation_context_service.resolve_followup_context(
@@ -2534,7 +2544,13 @@ def chat_endpoint(
             msg_metadata["sql_data"]["database_name"] = db_conn.name
 
     def _finalize_context_on_success() -> Tuple[Optional[Dict[str, Any]], int, bool]:
-        execution_ok = sql_response_obj is None or sql_response_obj.status == "success"
+        sql_ok = sql_response_obj is None or sql_response_obj.status == "success"
+        turn_abstained = bool(
+            msg_metadata.get("guardrail_blocked")
+            or msg_metadata.get("abstained")
+            or msg_metadata.get("grounding_status") == "unsupported"
+        )
+        execution_ok = sql_ok and not turn_abstained
         final_ctx = dict(revalidated_context)
         if execution_ok:
             if route_type in ("sql", "rag", "hybrid"):
@@ -2563,13 +2579,30 @@ def chat_endpoint(
                     sql_response_obj.columns,
                     pii_columns=ctx_pii_cols,
                 )
+                _non_entity_col_tokens = (
+                    "status", "state", "date", "time", "timestamp", "created", "updated",
+                    "month", "year", "quarter", "week", "day", "flag", "is_", "has_",
+                    "count", "total", "amount", "price", "cost", "rate", "ratio", "percent",
+                    "currency", "uom", "unit", "type", "level", "priority", "severity",
+                )
                 extracted_entities: List[str] = []
                 for row in safe_entity_rows:
                     if isinstance(row, dict):
-                        for v in row.values():
+                        for col_name, v in row.items():
+                            col_low = str(col_name or "").strip().lower()
+                            if (
+                                col_low in ("id", "uuid", "code")
+                                or col_low.endswith("_id")
+                                or col_low.endswith("_at")
+                                or col_low.endswith("_date")
+                                or any(tok in col_low for tok in _non_entity_col_tokens)
+                            ):
+                                continue
                             if isinstance(v, str) and v.strip() and len(v.strip()) <= 50:
                                 val_s = v.strip()
                                 if "[REDACTED" in val_s:
+                                    continue
+                                if re.match(r"^\d{4}-\d{2}-\d{2}", val_s):
                                     continue
                                 if val_s not in extracted_entities:
                                     extracted_entities.append(val_s)
@@ -2579,32 +2612,19 @@ def chat_endpoint(
 
         final_ctx = conversation_context_service._clean_context_dict(final_ctx)
         if not execution_ok:
-            if revalidation_notices:
-                committed, new_ver, conflict = conversation_context_service.commit_conversation_context(
-                    db=db,
-                    conversation_id=conv_id,
-                    tenant_id=tenant_id,
-                    new_state=final_ctx or None,
-                    expected_version=base_context_version,
-                )
-                msg_metadata["interpreted_context"] = final_ctx or None
-                msg_metadata["context_version"] = new_ver
-                msg_metadata["context_conflict"] = conflict
-                msg_metadata["revalidation_notices"] = revalidation_notices
-                return (final_ctx or None if committed else getattr(conv, "context_state", None)), new_ver, conflict
             cur_ver = int(getattr(conv, "context_version", 0) or 0)
-            msg_metadata["interpreted_context"] = final_ctx or None
+            msg_metadata["interpreted_context"] = persisted_context or None
             msg_metadata["context_version"] = cur_ver
-            msg_metadata["context_conflict"] = False
+            msg_metadata["context_conflict"] = bool(stale_expected_context)
             msg_metadata["revalidation_notices"] = revalidation_notices
-            return (persisted_context or None), cur_ver, False
+            return (persisted_context or None), cur_ver, bool(stale_expected_context)
 
         should_commit = bool(
             context_resolution.was_reset
             or revalidation_notices
             or final_ctx != conversation_context_service._clean_context_dict(persisted_context)
         )
-        if should_commit:
+        if should_commit and not stale_expected_context:
             committed, new_ver, conflict = conversation_context_service.commit_conversation_context(
                 db=db,
                 conversation_id=conv_id,
@@ -2619,7 +2639,7 @@ def chat_endpoint(
                 committed_state = getattr(conv, "context_state", None)
         else:
             new_ver = int(getattr(conv, "context_version", 0) or 0)
-            conflict = False
+            conflict = bool(should_commit and stale_expected_context)
             committed_state = persisted_context or None
 
         msg_metadata["interpreted_context"] = final_ctx or None

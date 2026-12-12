@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import update
+from sqlalchemy import or_, update
 from sqlalchemy.orm import Session
 
 import auth
@@ -54,7 +54,18 @@ EXPLICIT_FILTER_RE = re.compile(
     re.IGNORECASE,
 )
 ONLY_FILTER_RE = re.compile(
-    r"\b(?:only|just)\s+(?:for\s+|in\s+)?([A-Z][a-zA-Z0-9_\-]*(?:\s+[A-Z][a-zA-Z0-9_\-]*)?)\b"
+    r"\b(?:only|just)\s+(?:for|in)\s+([A-Z][a-zA-Z0-9_\-]*(?:\s+[A-Z][a-zA-Z0-9_\-]*)?)\b"
+)
+_ONLY_FILTER_STOPWORDS = {
+    "i", "the", "a", "an", "my", "our", "your", "this", "that", "these", "those",
+    "me", "us", "them", "it", "all", "now", "here", "there", "api", "sql", "rag",
+    "pdf", "sla", "sop", "faq", "doc", "docs", "db", "q1", "q2", "q3", "q4",
+}
+_COMPOUND_QUERY_RE = re.compile(
+    r"\b(vs\.?|versus|compare|comparison|compared\s+to|and|both|against|between|"
+    r"difference|correlat\w*|combined\s+with|along\s+with|according\s+to|based\s+on|"
+    r"policy|policies|sla|playbook|sop|manual|handbook|document|documents|pdf)\b",
+    re.IGNORECASE,
 )
 ONLY_ANYCASE_RE = re.compile(
     r"^\s*(?:only|just)\s+(?:for\s+|in\s+)?([a-zA-Z0-9_\-][a-zA-Z0-9_\-\s]{0,40}?)\s*[?.!]*$",
@@ -249,7 +260,10 @@ def _upsert_filter(
 
 
 def _llm_extract_context_delta(
-    query: str, prior_context: Dict[str, Any], tenant_id: Optional[int]
+    query: str,
+    prior_context: Dict[str, Any],
+    tenant_id: Optional[int],
+    user: Optional[models.User] = None,
 ) -> Optional[Dict[str, Any]]:
     prompt = (
         "You extract structured follow-up filter/date/comparison updates for an analytics chat.\n"
@@ -269,6 +283,7 @@ def _llm_extract_context_delta(
             temperature=0.0,
             tenant_id=tenant_id,
             purpose="context_resolution",
+            user=user,
         )
         text = (raw or "").strip()
         if "```" in text:
@@ -383,8 +398,18 @@ def resolve_followup_context(
     deterministic_delta = False
 
     # 2. Source switches & explicit database resolution
+    def _shed_incompatible_context(ctx: Dict[str, Any]) -> None:
+        ctx.pop("filters", None)
+        ctx.pop("metric", None)
+        ctx.pop("entities", None)
+        ctx.pop("dimensions", None)
+
+    prior_db_id = base.get("database_id")
+    prior_source_mode = base.get("source_mode")
     accessible_conns = _accessible_databases_for_user(db, tenant_id, current_user)
     if source_preference == "documents" or DOC_SWITCH_RE.search(q):
+        if prior_source_mode != "rag" or prior_db_id is not None:
+            _shed_incompatible_context(candidate)
         candidate["source_mode"] = "rag"
         candidate.pop("database_id", None)
         candidate.pop("database_name", None)
@@ -392,8 +417,11 @@ def resolve_followup_context(
     elif explicit_database_id is not None:
         matched_explicit = [c for c in accessible_conns if int(c.id) == int(explicit_database_id)]
         if matched_explicit:
+            new_db_id = int(matched_explicit[0].id)
+            if prior_db_id is not None and int(prior_db_id) != new_db_id:
+                _shed_incompatible_context(candidate)
             candidate["source_mode"] = "sql"
-            candidate["database_id"] = int(matched_explicit[0].id)
+            candidate["database_id"] = new_db_id
             candidate["database_name"] = matched_explicit[0].name
             deterministic_delta = True
     else:
@@ -407,8 +435,11 @@ def resolve_followup_context(
                 resolution_source="deterministic",
             )
         if len(db_matches) == 1:
+            new_db_id = int(db_matches[0].id)
+            if prior_db_id is not None and int(prior_db_id) != new_db_id:
+                _shed_incompatible_context(candidate)
             candidate["source_mode"] = "sql"
-            candidate["database_id"] = int(db_matches[0].id)
+            candidate["database_id"] = new_db_id
             candidate["database_name"] = db_matches[0].name
             deterministic_delta = True
 
@@ -417,14 +448,15 @@ def resolve_followup_context(
         q, db, tenant_id, candidate.get("database_id")
     )
     if len(matched_terms) > 1:
-        return ContextResolutionResult(
-            candidate_context=candidate,
-            needs_clarification=True,
-            clarification_question="Multiple approved metrics match your question. Which metric did you mean?",
-            clarification_options=[t.term for t in matched_terms[:4]],
-            resolution_source="deterministic",
-        )
-    if len(matched_terms) == 1:
+        if not _COMPOUND_QUERY_RE.search(q):
+            return ContextResolutionResult(
+                candidate_context=candidate,
+                needs_clarification=True,
+                clarification_question="Multiple approved metrics match your question. Which metric did you mean?",
+                clarification_options=[t.term for t in matched_terms[:4]],
+                resolution_source="deterministic",
+            )
+    elif len(matched_terms) == 1:
         term = matched_terms[0]
         candidate["metric"] = {
             "id": int(term.id),
@@ -505,7 +537,11 @@ def resolve_followup_context(
         m_only = ONLY_FILTER_RE.search(q) or ONLY_ANYCASE_RE.match(q)
         if m_only:
             val = m_only.group(1).strip(" .,!?")
-            if val and not RELATIVE_PERIOD_RE.match(val):
+            if (
+                val
+                and not RELATIVE_PERIOD_RE.match(val)
+                and val.lower() not in _ONLY_FILTER_STOPWORDS
+            ):
                 filters = _upsert_filter(filters, "entity", "=", val)
                 prior_entities = [val]
                 deterministic_delta = True
@@ -530,7 +566,7 @@ def resolve_followup_context(
         and not deterministic_delta
         and not GREETING_OR_HELP_RE.match(q)
     ):
-        delta = _llm_extract_context_delta(q, base, tenant_id=tenant_id)
+        delta = _llm_extract_context_delta(q, base, tenant_id=tenant_id, user=current_user)
         if delta:
             for k in ("filters", "entities", "dimensions", "comparison", "date_range"):
                 if delta.get(k) is not None:
@@ -593,12 +629,20 @@ def commit_conversation_context(
     state_payload = cleaned if cleaned else None
     now = datetime.datetime.now(datetime.timezone.utc)
 
+    version_filter = (
+        or_(
+            models.Conversation.context_version == expected_version,
+            models.Conversation.context_version.is_(None),
+        )
+        if expected_version == 0
+        else models.Conversation.context_version == expected_version
+    )
     stmt = (
         update(models.Conversation)
         .where(
             models.Conversation.id == conversation_id,
             models.Conversation.tenant_id == tenant_id,
-            models.Conversation.context_version == expected_version,
+            version_filter,
         )
         .values(
             context_state=state_payload,
