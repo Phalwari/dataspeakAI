@@ -18,7 +18,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 import models
-from services.guardrail_service import sanitize_evidence_text, sanitize_structured_rows
+from services.guardrail_service import escape_xml_attr, sanitize_evidence_text, sanitize_structured_rows
 
 logger = logging.getLogger(__name__)
 
@@ -273,7 +273,8 @@ def build_synthesis_prompt(
     if structured_context_text:
         sections.append(f"Active Context:\n{mask_pii_text(structured_context_text.strip())}")
     if glossary_notes:
-        sections.append("Glossary & Join Metadata:\n" + "\n".join(glossary_notes))
+        safe_notes = [sanitize_evidence_text(str(n)) for n in glossary_notes]
+        sections.append("Glossary & Join Metadata:\n" + "\n".join(safe_notes))
     if rag_context_text:
         sections.append(f"Document Evidence:\n{rag_context_text}")
     if sql_results:
@@ -288,7 +289,7 @@ def build_synthesis_prompt(
             rows = sanitize_structured_rows(egress_rows)
             row_count = res.get("row_count", len(rows))
             sql_blocks.append(
-                f'<structured_evidence id="{idx}" source="{db_name}" row_count="{row_count}">\n'
+                f'<structured_evidence id="{idx}" source="{escape_xml_attr(db_name)}" row_count="{row_count}">\n'
                 f"Question: {res.get('question', '')}\n"
                 f"Query: {sql_q}\n"
                 f"Columns: {', '.join(str(c) for c in cols)}\n"

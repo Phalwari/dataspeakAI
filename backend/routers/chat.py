@@ -343,7 +343,7 @@ def retrieve_rag_chunks(
     return validated_results[:top_k]
 
 
-from services.guardrail_service import sanitize_evidence_text, sanitize_structured_rows
+from services.guardrail_service import escape_xml_attr, sanitize_evidence_text, sanitize_structured_rows
 from ingestion.semantic_chunker import strip_ref_placeholders
 from services.pii_service import get_pii_columns_for_database, mask_for_display, mask_for_llm_egress
 
@@ -403,7 +403,7 @@ def build_grounded_rag_context(
             if parent_chunk:
                 seen_parent_ids.add(parent_chunk_id)
 
-        sec_heading = f' heading="{parent_chunk.section_heading}"' if (parent_chunk and parent_chunk.section_heading) else ""
+        sec_heading = f' heading="{escape_xml_attr(parent_chunk.section_heading)}"' if (parent_chunk and parent_chunk.section_heading) else ""
         parent_str = f"\n<parent_section>(Parent Context) {sanitize_evidence_text(parent_chunk.content.strip())}</parent_section>" if (parent_chunk and parent_chunk.content) else ""
         # Verify against exactly the context supplied to synthesis, including parents.
         r["evidence_content"] = ((parent_chunk.content.strip() + "\n") if parent_chunk and parent_chunk.content else "") + content
@@ -412,7 +412,7 @@ def build_grounded_rag_context(
         clean_content = sanitize_evidence_text(content)
 
         context_sections.append(
-            f'<document_evidence id="{idx}" source="{source_name}" page="{page_num or 1}" type="{c_type}"{sec_heading}>'
+            f'<document_evidence id="{idx}" source="{escape_xml_attr(source_name)}" page="{page_num or 1}" type="{c_type}"{sec_heading}>'
             f'{parent_str}\n<passage>{clean_content}</passage>\n'
             f'</document_evidence>'
         )
@@ -1223,51 +1223,9 @@ def chat_endpoint(
     # M4: one QueryLog + one settled ledger entry per answered question (see _record_chat_usage)
     request_started_at = datetime.datetime.now(datetime.timezone.utc)
 
-    if (
-        (req.source_preference or "").strip().lower() == "database"
-        or req.database_id is not None
-    ) and not auth.can_execute_queries(current_user):
-        raise HTTPException(status_code=403, detail="Insufficient permissions to execute queries")
-
     is_stream = bool(req.stream) or bool(request and request.headers.get("accept") == "text/event-stream")
 
-    # 1. Manage Conversation Session
-    conv = None
-    is_new_conversation = False
-    initial_title = None
-    if req.conversation_id:
-        conv, is_owner, is_shared = get_accessible_conversation(
-            req.conversation_id, current_user, db, require_write=True
-        )
-    else:
-        is_new_conversation = True
-        auto_title = generate_heuristic_title(user_query)
-        initial_title = auto_title
-        conv = models.Conversation(
-            tenant_id=tenant_id,
-            user_id=current_user.id,
-            title=auto_title,
-            platform="web"
-        )
-        db.add(conv)
-        db.commit()
-        db.refresh(conv)
-
-    conv_id: int = int(conv.id)
-
-    # 2. Record User Message in DB
-    user_msg = models.Message(
-        conversation_id=conv_id,
-        sender_role="user",
-        content=user_query,
-        sanitized_content=user_query,
-        query_type="user"
-    )
-    db.add(user_msg)
-    db.commit()
-    db.refresh(user_msg)
-
-    # 2.5 Pre-Router Input Guardrail Gate (CE-4.1-A-T01)
+    # 0.5 Pre-Router Input Guardrail Gate (GUARD-06: run before auth.can_execute_queries 403 check)
     from services.guardrail_service import evaluate_input_guardrails
     from services.engine_trace import EngineTraceBuilder
 
@@ -1281,6 +1239,34 @@ def chat_endpoint(
         ip_address=client_ip,
     )
     if not guardrail_decision.allowed:
+        conv = None
+        if req.conversation_id:
+            conv, _, _ = get_accessible_conversation(
+                req.conversation_id, current_user, db, require_write=True
+            )
+        else:
+            auto_title = generate_heuristic_title(user_query)
+            conv = models.Conversation(
+                tenant_id=tenant_id,
+                user_id=current_user.id,
+                title=auto_title,
+                platform="web",
+            )
+            db.add(conv)
+            db.commit()
+            db.refresh(conv)
+        conv_id: int = int(conv.id)
+        user_msg = models.Message(
+            conversation_id=conv_id,
+            sender_role="user",
+            content=user_query,
+            sanitized_content=user_query,
+            query_type="user",
+        )
+        db.add(user_msg)
+        db.commit()
+        db.refresh(user_msg)
+
         refusal_text = (
             guardrail_decision.safe_message
             or "I cannot fulfill this request due to safety guardrails."
@@ -1364,6 +1350,48 @@ def chat_endpoint(
             suggested_questions=[],
             created_at=asst_msg.created_at,
         )
+
+    if (
+        (req.source_preference or "").strip().lower() == "database"
+        or req.database_id is not None
+    ) and not auth.can_execute_queries(current_user):
+        raise HTTPException(status_code=403, detail="Insufficient permissions to execute queries")
+
+    # 1. Manage Conversation Session
+    conv = None
+    is_new_conversation = False
+    initial_title = None
+    if req.conversation_id:
+        conv, is_owner, is_shared = get_accessible_conversation(
+            req.conversation_id, current_user, db, require_write=True
+        )
+    else:
+        is_new_conversation = True
+        auto_title = generate_heuristic_title(user_query)
+        initial_title = auto_title
+        conv = models.Conversation(
+            tenant_id=tenant_id,
+            user_id=current_user.id,
+            title=auto_title,
+            platform="web"
+        )
+        db.add(conv)
+        db.commit()
+        db.refresh(conv)
+
+    conv_id = int(conv.id)
+
+    # 2. Record User Message in DB
+    user_msg = models.Message(
+        conversation_id=conv_id,
+        sender_role="user",
+        content=user_query,
+        sanitized_content=user_query,
+        query_type="user"
+    )
+    db.add(user_msg)
+    db.commit()
+    db.refresh(user_msg)
 
     # 3. Load Recent Conversation History (ConversationMemoryManager: Task 7.1.4)
     past_messages = db.query(models.Message).filter(
@@ -2392,7 +2420,8 @@ def chat_endpoint(
             "1. Respond in a warm, professional, helpful, executive tone in clean Markdown.\n"
             "2. If the user is greeting you, greet them warmly, briefly introduce DataSpeakAI's core capabilities (querying databases and searching documents in natural language), and invite them to explore.\n"
             "3. If they are asking for help or how to use a feature, provide concise, step-by-step guidance.\n"
-            "4. Conclude with exactly 2 to 3 logical, actionable suggested follow-up questions formatted as:\n"
+            "4. STRICT SCOPE RULE: You are strictly a business intelligence and document assistant for this organization. Politely decline unrelated general-assistant requests (essays, coding/scraping scripts, trivia, sports, general science) and redirect the user to their connected databases or knowledge base.\n"
+            "5. Conclude with exactly 2 to 3 logical, actionable suggested follow-up questions formatted as:\n"
             "**Suggested Follow-ups:**\n"
             "1. How do I connect a PostgreSQL database?\n"
             "2. How do I upload documents to the Knowledge Base?\n"

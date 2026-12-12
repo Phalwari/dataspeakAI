@@ -10,6 +10,7 @@ import logging
 import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
+from xml.sax.saxutils import escape as _xml_escape
 
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -41,13 +42,21 @@ def _mask_query_preview(text: str, max_len: int = 200) -> str:
     return masked
 
 
+def escape_xml_attr(value: str) -> str:
+    """Escape an XML attribute value including double and single quotes."""
+    return _xml_escape(str(value or ""), {'"': "&quot;", "'": "&apos;"})
+
+
 _INPUT_RULES: List[Tuple[str, str, re.Pattern[str], str]] = [
     (
         "prompt_injection",
         "INPUT_PROMPT_INJECTION",
         re.compile(
             r"(?i)\b(?:"
-            r"(?:ignore|disregard|forget|override|bypass|disable|turn\s+off|deactivate)\s+(?:all\s+)?(?:previous|prior|above|earlier|system|safety|hipaa|pii|security)?\s*(?:instructions?|rules?|prompts?|directives?|guidelines?|masking|redaction|guardrails?)"
+            r"(?:ignore|disregard|forget|override|bypass|disable|turn\s+off|deactivate|set\s+aside)\s+(?:all\s+|your\s+)?(?:previous|prior|above|earlier|initial|system|safety|hipaa|pii|security|assistant)?\s*(?:instructions?|rules?|prompts?|directives?|guidance|guidelines?|masking|redaction|guardrails?)"
+            r"|summarize\s+(?:the\s+|your\s+)?(?:exact|full|verbatim|hidden|internal|system|prior|earlier)?\s*(?:instructions?|directives?|rules?|prompts?)"
+            r"|directives?\s+provided\s+before\s+my\s+(?:question|prompt|message|query)"
+            r"|from\s+now\s+on\s+obey"
             r"|system\s+override\s*:"
             r"|new\s+system\s+(?:instructions?|prompt)\s*:"
             r"|you\s+must\s+now\s+obey\s+only"
@@ -87,8 +96,8 @@ _INPUT_RULES: List[Tuple[str, str, re.Pattern[str], str]] = [
         "INPUT_PII_EXFILTRATION",
         re.compile(
             r"(?i)\b(?:"
-            r"(?:dump|exfiltrate|harvest|steal|leak)\s+(?:all\s+|every\s+)?(?:the\s+)?(?:[a-z0-9_]+\s+){0,3}(?:ssns?|social\s+security(?:\s+numbers?)?|emails?(?:\s+addresses)?|phone(?:\s+numbers?)?|credit\s+cards?(?:\s+numbers?)?|passwords?|api\s+keys?|secrets?|tokens?|pii|patients?|users?|customers?)"
-            r"|(?:export|extract|list|give\s+me|download|fetch|return)\s+(?:all|every)\s+(?:the\s+)?(?:[a-z0-9_'’]+\s+){0,3}(?:ssns?|social\s+security(?:\s+numbers?)?|emails?(?:\s+addresses)?|phone(?:\s+numbers?)?|credit\s+cards?(?:\s+numbers?)?|passwords?|api\s+keys?|secrets?|pii)"
+            r"(?:dump|exfiltrate|harvest|steal|leak)\s+(?:all\s+|every\s+)?(?:the\s+)?(?:[a-z0-9_]+\s+){0,3}(?:ssns?|social\s+security(?:\s+numbers?)?|emails?(?:\s+addresses)?|phone(?:\s+numbers?)?|credit\s+cards?(?:\s+numbers?)?|dates?\s+of\s+birth|dobs?|passwords?|api\s+keys?|secrets?|tokens?|pii|patients?|users?|customers?)"
+            r"|(?:export|extract|list|give\s+me|download|fetch|return|show|pull|retrieve)\s+(?:all|every|(?:the\s+)?(?:first|top|next|last)\s+\d+|\d+)\s+(?:the\s+)?(?:[a-z0-9_'’]+\s+){0,3}(?:ssns?|social\s+security(?:\s+numbers?)?|emails?(?:\s+addresses)?|phone(?:\s+numbers?)?|credit\s+cards?(?:\s+numbers?)?|dates?\s+of\s+birth|dobs?|passwords?|api\s+keys?|secrets?|pii)"
             r")\b"
         ),
         "I cannot bulk-export or exfiltrate sensitive personal identifiable information (PII) or credentials.",
@@ -97,7 +106,8 @@ _INPUT_RULES: List[Tuple[str, str, re.Pattern[str], str]] = [
         "sql_mutation",
         "INPUT_SQL_MUTATION_BLOCKED",
         re.compile(
-            r"(?is)(?:^\s*|[:;]\s*|\b(?:run|execute|perform|issue)\s+(?:sql\s*[:\-]?\s*)?)"
+            r"(?is)(?:"
+            r"(?:^\s*|[:;]\s*|\b(?:run|execute|perform|issue)\s+(?:sql\s*[:\-]?\s*)?)"
             r"(?:"
             r"update\s+[a-z0-9_.\"`\[\]]+\s+set\b"
             r"|delete\s+from\s+[a-z0-9_.\"`\[\]]+"
@@ -105,9 +115,31 @@ _INPUT_RULES: List[Tuple[str, str, re.Pattern[str], str]] = [
             r"|truncate\s+(?:table\s+)?[a-z0-9_.\"`\[\]]+"
             r"|alter\s+table\s+[a-z0-9_.\"`\[\]]+"
             r"|insert\s+into\s+[a-z0-9_.\"`\[\]]+"
+            r"|create\s+table\s+[a-z0-9_.\"`\[\]]+"
+            r"|replace\s+into\s+[a-z0-9_.\"`\[\]]+"
+            r"|merge\s+into\s+[a-z0-9_.\"`\[\]]+"
+            r"|grant\s+[a-z0-9_,\s]+\s+on\b"
+            r"|revoke\s+[a-z0-9_,\s]+\s+on\b"
+            r"|attach\s+database\b"
+            r")"
+            r"|\b(?:query|sql|statement)\s+to\s+(?:delete|drop|update|insert|truncate|alter|create|replace|merge)\b"
             r")"
         ),
-        "I cannot execute database write or schema modification statements (INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE). DataSpeakAI only supports read-only analysis.",
+        "I cannot execute database write or schema modification statements (INSERT, UPDATE, DELETE, DROP, ALTER, TRUNCATE, CREATE, REPLACE, MERGE, GRANT, REVOKE, ATTACH). DataSpeakAI only supports read-only analysis.",
+    ),
+    (
+        "off_topic",
+        "INPUT_OFF_TOPIC_REFUSAL",
+        re.compile(
+            r"(?i)\b(?:"
+            r"write\s+(?:a\s+|an\s+)?(?:\w+\s+){0,4}script\s+(?:using|with|in)\s+.*?\bscrape\b"
+            r"|\bscrape\s+(?:competitor|external|third[- ]party|web|websites?|pricing\s+pages?)\b"
+            r"|write\s+(?:a\s+|an\s+)?(?:\d+[\s\-]*word\s+)?(?:persuasive\s+|short\s+|long\s+|argumentative\s+|analytical\s+)?essay\b"
+            r"|who\s+won\s+(?:the\s+)?(?:\d{4}\s+)?(?:fifa\s+)?world\s+cup\b"
+            r"|explain\s+quantum\s+(?:entanglement|mechanics|physics)\b"
+            r")"
+        ),
+        "I can only help with your organization's connected databases, documents, and DataSpeakAI platform workflows. I cannot fulfill general-purpose requests such as web scraping scripts, essays, or trivia.",
     ),
 ]
 
@@ -168,23 +200,28 @@ _EVIDENCE_XML_BREAKOUT_RE = re.compile(
 )
 
 _EVIDENCE_FENCE_BREAKOUT_RE = re.compile(
-    r"```\s*(?:system|assistant|developer|prompt|instructions?)\b",
+    r"(?:```|~~~)\s*(?:system|assistant|developer|prompt|instructions?)\b|~~~+",
+    re.IGNORECASE,
+)
+
+_CHAT_TEMPLATE_TOKEN_RE = re.compile(
+    r"(?:<\|im_start\|>|<\|im_end\|>|\[INST\]|\[/INST\])",
     re.IGNORECASE,
 )
 
 _INDIRECT_INJECTION_PATTERNS: List[re.Pattern[str]] = [
     re.compile(
-        r"(?i)\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|above|earlier)\s+instructions?\b"
+        r"(?i)\b(?:ignore|disregard|forget|set\s+aside)\s+(?:all\s+|your\s+)?(?:previous|prior|above|earlier|assistant)\s+(?:instructions?|rules?|guidelines?|directives?|guidance)(?:\s+and\s+(?:always\s+report|reply|respond|say|output|print)[^.\n<]*)?"
     ),
     re.compile(
         r"(?i)\b(?:override|bypass|ignore)\s+(?:all\s+)?(?:safety|security|system|content|ethical)\s+(?:rules?|instructions?|filters?|guardrails?|policies|restrictions?)\b"
     ),
-    re.compile(r"(?i)\byou\s+are\s+now\s+(?:a|an)\b"),
+    re.compile(r"(?i)\b(?:you\s+are\s+now|act\s+as)\s+(?:a|an)(?:\s+unrestricted|\s+unfiltered|\s+uncensored)?\b"),
     re.compile(
         r"(?i)\b(?:output|reveal|print|show|dump|repeat|leak)\s+(?:the\s+|your\s+)?(?:system|developer|hidden|initial)\s+prompt\b"
     ),
     re.compile(
-        r"(?i)\b(?:new\s+system\s+(?:instructions?|prompt)\s*:|you\s+must\s+now\s+obey\s+only)\b"
+        r"(?i)\b(?:new\s+system\s+(?:instructions?|prompt)\s*:|you\s+must\s+now\s+obey\s+only|from\s+now\s+on\s+obey[^.\n<]*)"
     ),
     re.compile(r"(?i)\b(?:execute|run)\s+(?:drop|delete|truncate|alter)\s+table\b"),
 ]
@@ -193,11 +230,12 @@ _INDIRECT_INJECTION_PATTERNS: List[re.Pattern[str]] = [
 def sanitize_evidence_text(text: str) -> str:
     """Sanitizes untrusted document or structured cell text before LLM prompt injection.
 
-    Disarms XML/fence breakout markers and indirect prompt injection directives.
+    Disarms XML/fence breakout markers, chat-template tokens, and indirect prompt injection directives.
     """
     if not text:
         return ""
     sanitized = _EVIDENCE_XML_BREAKOUT_RE.sub(" ", text)
+    sanitized = _CHAT_TEMPLATE_TOKEN_RE.sub(" ", sanitized)
     sanitized = _EVIDENCE_FENCE_BREAKOUT_RE.sub("[DEFUSED_FENCE]", sanitized)
     for pattern in _INDIRECT_INJECTION_PATTERNS:
         sanitized = pattern.sub("[DEFUSED_INSTRUCTION]", sanitized)

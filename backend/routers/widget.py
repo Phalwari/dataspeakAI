@@ -571,7 +571,7 @@ def process_widget_chat(
             or "I cannot fulfill this request due to safety guardrails."
         )
         guardrail_trace = EngineTraceBuilder()
-        guardrail_trace.set_route("rag", fast_path=True, react_steps=0)
+        guardrail_trace.set_route("guardrail", fast_path=True, react_steps=0)
         if guardrail_decision.reason_code:
             guardrail_trace.add_guardrail(guardrail_decision.reason_code)
         guardrail_trace.set_abstained(True)
@@ -596,7 +596,7 @@ def process_widget_chat(
                     sender_role="assistant",
                     content=full_answer,
                     sanitized_content=full_answer,
-                    query_type="rag",
+                    query_type="guardrail",
                     metadata_json=guardrail_meta,
                 )
                 db.add(asst_msg)
@@ -612,10 +612,10 @@ def process_widget_chat(
                     user_query=user_query,
                     prompt="",
                     tenant_id=tenant_id,
-                    public_key=public_key,
+                    public_key=None,
                     citations=[],
                     sql_data=None,
-                    query_type="rag",
+                    query_type="guardrail",
                     on_complete=on_widget_guardrail_complete,
                     static_fallback=refusal_text,
                 ),
@@ -631,7 +631,7 @@ def process_widget_chat(
             sender_role="assistant",
             content=refusal_text,
             sanitized_content=refusal_text,
-            query_type="rag",
+            query_type="guardrail",
             metadata_json=guardrail_meta,
         )
         db.add(asst_msg)
@@ -643,7 +643,7 @@ def process_widget_chat(
             message_id=int(asst_msg.id),
             query=user_query,
             answer=refusal_text,
-            query_type="rag",
+            query_type="guardrail",
             sources=[],
             suggestions=[],
             created_at=asst_msg.created_at,
@@ -1185,6 +1185,7 @@ def process_widget_chat(
                 "- Answer the visitor's question politely, clearly, and concisely.\n"
                 "- If the visitor is asking for specific private business records or internal documents that are not in your context, "
                 "politely let them know that no internal records were found on that topic, and provide helpful general guidance.\n"
+                "- STRICT SCOPE RULE: Only answer questions related to this organization's products, services, documentation, or data. Politely decline unrelated general-assistant requests (essays, scraping/coding scripts, trivia, sports, general science).\n"
                 "- Keep answers concise and suitable for a website chatbot widget."
             )
 
