@@ -16,7 +16,7 @@ import inspect
 import json
 import logging
 import threading
-from typing import AsyncGenerator, Optional, List, Dict, Any, Callable
+from typing import AsyncGenerator, Optional, List, Dict, Any, Callable, Tuple
 from services.llm_scope import set_llm_scope
 from starlette.requests import Request
 from services.widget_rate_limiter import widget_limiter
@@ -391,6 +391,7 @@ async def stream_hybrid_agent_response(
     model: Optional[str] = None,
     budget_guard: Optional[Callable[[], bool]] = None,
     reveal_pii: bool = False,
+    source_preference: Optional[str] = "auto",
 ) -> AsyncGenerator[str, None]:
     """
     Runs HybridAgentOrchestrator in a worker thread while streaming live
@@ -413,13 +414,35 @@ async def stream_hybrid_agent_response(
         except RuntimeError:
             pass
 
+    def _open_worker_db() -> Tuple[Any, bool]:
+        """Open a thread-local SQLAlchemy Session bound to the same engine to avoid sharing request db across threads."""
+        try:
+            from sqlalchemy.orm import Session as _SASession
+            if isinstance(db, _SASession):
+                bind = db.get_bind()
+                if bind is not None:
+                    return _SASession(bind=bind), True
+        except Exception:
+            pass
+        return db, False
+
     def _run_agent() -> Any:
+        worker_db, owns_db = _open_worker_db()
+        worker_user = current_user
+        if owns_db and hybrid_user_id is not None and isinstance(hybrid_user_id, int):
+            try:
+                import models as _models
+                refreshed = worker_db.query(_models.User).filter(_models.User.id == hybrid_user_id).first()
+                if refreshed is not None:
+                    worker_user = refreshed
+            except Exception:
+                worker_user = current_user
         try:
             run_kwargs: Dict[str, Any] = {
                 "query": user_query,
                 "tenant_id": tenant_id,
-                "db": db,
-                "current_user": current_user,
+                "db": worker_db,
+                "current_user": worker_user,
                 "history_text": history_text,
                 "structured_context_text": structured_context_text,
                 "preferred_database_id": preferred_database_id,
@@ -429,14 +452,22 @@ async def stream_hybrid_agent_response(
             }
             try:
                 sig = inspect.signature(orchestrator.run)
-                if "cancel_event" in sig.parameters or any(
+                accepts_var_kw = any(
                     p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
-                ):
+                )
+                if "cancel_event" in sig.parameters or accepts_var_kw:
                     run_kwargs["cancel_event"] = cancel_event
+                if "source_preference" in sig.parameters or accepts_var_kw:
+                    run_kwargs["source_preference"] = source_preference
             except (TypeError, ValueError):
                 pass
             return orchestrator.run(**run_kwargs)
         finally:
+            if owns_db:
+                try:
+                    worker_db.close()
+                except Exception:
+                    pass
             try:
                 loop.call_soon_threadsafe(step_queue.put_nowait, None)
             except RuntimeError:

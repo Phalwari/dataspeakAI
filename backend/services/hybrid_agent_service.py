@@ -6,6 +6,7 @@ column enum metadata using lightweight JSON tool calls via LLMGateway.
 """
 from __future__ import annotations
 
+import inspect
 import json
 import logging
 import re
@@ -22,18 +23,59 @@ from services.guardrail_service import escape_xml_attr, sanitize_evidence_text, 
 
 logger = logging.getLogger(__name__)
 
-_TOOL_DESCRIPTIONS = """Available tools (respond with ONE JSON object only):
-1. search_knowledge_base: Search tenant documents and policies.
-   {"action": "tool", "tool": "search_knowledge_base", "args": {"query": "<search query>", "top_k": 5}, "thought": "<why>"}
-2. query_structured_source: Query a connected SQL or MongoDB database using natural language.
-   {"action": "tool", "tool": "query_structured_source", "args": {"question": "<natural language data question>", "database_id": null}, "thought": "<why>"}
-   Note: "database_id" must be an integer ID or null (never a database name string).
-3. lookup_glossary_and_joins: Look up approved business glossary terms, formulas, and governed table joins.
-   {"action": "tool", "tool": "lookup_glossary_and_joins", "args": {"terms": ["<term1>"], "database_id": null}, "thought": "<why>"}
-4. check_column_enum_values: Inspect non-PII sample/enum values for a specific table column.
-   {"action": "tool", "tool": "check_column_enum_values", "args": {"table_name": "<table>", "column_name": "<column>", "database_id": null}, "thought": "<why>"}
-5. finish: Stop gathering evidence and synthesize the final answer.
-   {"action": "finish", "thought": "<summary of gathered evidence>"}"""
+_TOOL_DESCRIPTION_LINES: Dict[str, str] = {
+    "search_knowledge_base": (
+        "search_knowledge_base: Search tenant documents and policies.\n"
+        '   {"action": "tool", "tool": "search_knowledge_base", "args": {"query": "<search query>", "top_k": 5}, "thought": "<why>"}'
+    ),
+    "query_structured_source": (
+        "query_structured_source: Query a connected SQL or MongoDB database using natural language.\n"
+        '   {"action": "tool", "tool": "query_structured_source", "args": {"question": "<natural language data question>", "database_id": null}, "thought": "<why>"}\n'
+        '   Note: "database_id" must be an integer ID or null (never a database name string).'
+    ),
+    "lookup_glossary_and_joins": (
+        "lookup_glossary_and_joins: Look up approved business glossary terms, formulas, and governed table joins.\n"
+        '   {"action": "tool", "tool": "lookup_glossary_and_joins", "args": {"terms": ["<term1>"], "database_id": null}, "thought": "<why>"}'
+    ),
+    "check_column_enum_values": (
+        "check_column_enum_values: Inspect non-PII sample/enum values for a specific table column.\n"
+        '   {"action": "tool", "tool": "check_column_enum_values", "args": {"table_name": "<table>", "column_name": "<column>", "database_id": null}, "thought": "<why>"}'
+    ),
+}
+
+_ALL_TOOL_NAMES = (
+    "search_knowledge_base",
+    "query_structured_source",
+    "lookup_glossary_and_joins",
+    "check_column_enum_values",
+)
+
+
+def _allowed_tools_for_source_preference(source_preference: Optional[str]) -> set:
+    pref = (source_preference or "auto").strip().lower()
+    if pref in ("documents", "docs", "rag", "knowledge_base", "document"):
+        return {"search_knowledge_base", "lookup_glossary_and_joins"}
+    if pref in ("database", "db", "sql", "structured", "databases"):
+        return {"query_structured_source", "lookup_glossary_and_joins", "check_column_enum_values"}
+    return set(_ALL_TOOL_NAMES)
+
+
+def _build_tool_descriptions(allowed_tools: Optional[set] = None) -> str:
+    tools = allowed_tools if allowed_tools is not None else set(_ALL_TOOL_NAMES)
+    lines = ["Available tools (respond with ONE JSON object only):"]
+    idx = 1
+    for name in _ALL_TOOL_NAMES:
+        if name in tools:
+            lines.append(f"{idx}. {_TOOL_DESCRIPTION_LINES[name]}")
+            idx += 1
+    lines.append(
+        f"{idx}. finish: Stop gathering evidence and synthesize the final answer.\n"
+        '   {"action": "finish", "thought": "<summary of gathered evidence>"}'
+    )
+    return "\n".join(lines)
+
+
+_TOOL_DESCRIPTIONS = _build_tool_descriptions()
 
 
 # ---------------------------------------------------------------------------
@@ -82,6 +124,7 @@ class HybridAgentResult(BaseModel):
     retrieved_chunks: List[Dict[str, Any]] = Field(default_factory=list)
     citations: List[Any] = Field(default_factory=list)
     sql_results: List[Dict[str, Any]] = Field(default_factory=list)
+    all_sql_results: List[Dict[str, Any]] = Field(default_factory=list)
     last_sql_response: Optional[Any] = None
     structured_evidence_chunks: List[Dict[str, Any]] = Field(default_factory=list)
     synthesis_prompt: str = ""
@@ -94,16 +137,25 @@ class HybridAgentResult(BaseModel):
 # Helpers
 # ---------------------------------------------------------------------------
 
-def _normalize_tool_args(value: Any) -> Any:
+def _normalize_tool_args(value: Any, parent_key: Optional[str] = None) -> Any:
     if isinstance(value, str):
-        return " ".join(value.split()).lower()
+        stripped = re.sub(r"[^\w\s]", " ", value)
+        return " ".join(stripped.split()).lower()
     if isinstance(value, dict):
-        return {
-            str(k): _normalize_tool_args(v)
-            for k, v in sorted(value.items(), key=lambda kv: str(kv[0]))
-        }
+        normalized: Dict[str, Any] = {}
+        for k, v in value.items():
+            key_str = str(k).strip().lower()
+            if key_str == "top_k":
+                continue
+            if key_str == "preferred_database_id":
+                key_str = "database_id"
+            normalized[key_str] = _normalize_tool_args(v, parent_key=key_str)
+        return {k: normalized[k] for k in sorted(normalized.keys())}
     if isinstance(value, (list, tuple)):
-        return [_normalize_tool_args(v) for v in value]
+        items = [_normalize_tool_args(v, parent_key=parent_key) for v in value]
+        if parent_key == "terms":
+            items = sorted(items, key=lambda x: json.dumps(x, sort_keys=True, default=str))
+        return items
     return value
 
 
@@ -189,12 +241,57 @@ def _strip_json_fences(raw: str) -> str:
     return text.strip()
 
 
+def _extract_first_json_object(text: str) -> Optional[str]:
+    """Extract the first balanced {...} JSON object from text with optional preamble/postscript."""
+    start = text.find("{")
+    while start != -1:
+        depth = 0
+        in_string = False
+        escaped = False
+        for idx in range(start, len(text)):
+            ch = text[idx]
+            if escaped:
+                escaped = False
+                continue
+            if in_string:
+                if ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+                continue
+            if ch == '"':
+                in_string = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    candidate = text[start : idx + 1]
+                    try:
+                        obj = json.loads(candidate)
+                        if isinstance(obj, dict):
+                            return candidate
+                    except Exception:
+                        break
+        start = text.find("{", start + 1)
+    return None
+
+
 def _parse_planner_action(raw: str) -> Optional[Dict[str, Any]]:
     cleaned = _strip_json_fences(raw)
     if not cleaned or cleaned.startswith("Sorry, all AI providers"):
         return None
     try:
         parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except Exception:
+        pass
+    extracted = _extract_first_json_object(cleaned)
+    if not extracted:
+        return None
+    try:
+        parsed = json.loads(extracted)
     except Exception:
         return None
     if not isinstance(parsed, dict):
@@ -309,7 +406,7 @@ def build_synthesis_prompt(
 class HybridAgentOrchestrator:
     """Bounded 4-step ReAct orchestrator over 4 typed tools."""
 
-    def __init__(self, max_steps: int = 4, deadline_seconds: float = 20.0):
+    def __init__(self, max_steps: int = 4, deadline_seconds: float = 35.0):
         self.max_steps = max(1, int(max_steps))
         self.deadline_seconds = max(0.0, float(deadline_seconds))
 
@@ -377,11 +474,11 @@ class HybridAgentOrchestrator:
                 retrieved_chunks.append(ch)
                 added += 1
             src = meta.get("source", "document")
-            snippets.append(f"[{src}] {sanitize_evidence_text((ch.get('content') or '').strip()[:180])}")
+            snippets.append(f"[{src}] {sanitize_evidence_text((ch.get('content') or '').strip()[:400])}")
 
         if not chunks:
             return "No matching documents found in the knowledge base.", 0
-        summary = f"Found {len(chunks)} document chunk(s) ({added} new): " + " | ".join(snippets[:3])
+        summary = f"Found {len(chunks)} document chunk(s) ({added} new): " + " | ".join(snippets[:5])
         return summary, len(chunks)
 
     def _exec_query_structured_source(
@@ -437,14 +534,26 @@ class HybridAgentOrchestrator:
         if is_mongo:
             exec_res = execute_mongo_query(db_conn, gen_sql, max_rows=100, timeout_ceiling=min(10.0, remaining_timeout))
         else:
+            repair_kwargs: Dict[str, Any] = {
+                "db_session": db,
+                "allowed_tables": allowed_tables,
+                "max_rows": 100,
+                "timeout_ceiling": remaining_timeout,
+            }
+            if deadline_ts is not None:
+                try:
+                    sig = inspect.signature(execute_sql_with_zero_row_repair)
+                    if "deadline_ts" in sig.parameters or any(
+                        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+                    ):
+                        repair_kwargs["deadline_ts"] = deadline_ts
+                except (TypeError, ValueError):
+                    pass
             exec_res, nl_res = execute_sql_with_zero_row_repair(
                 db_conn,
                 nl_res,
                 args.question,
-                db_session=db,
-                allowed_tables=allowed_tables,
-                max_rows=100,
-                timeout_ceiling=remaining_timeout,
+                **repair_kwargs,
             )
             gen_sql = (nl_res or {}).get("sql") or gen_sql
 
@@ -626,10 +735,11 @@ class HybridAgentOrchestrator:
         structured_context_text: str,
         observations: List[str],
         step_num: int,
+        allowed_tools: Optional[set] = None,
     ) -> str:
         parts = [
             "You are a ReAct planner for DataSpeakAI. Decide the next single tool call or finish.",
-            _TOOL_DESCRIPTIONS,
+            _build_tool_descriptions(allowed_tools),
             f"Step {step_num} of {self.max_steps}.",
             f"Connected databases: {db_list_summary or 'None'}",
         ]
@@ -657,6 +767,7 @@ class HybridAgentOrchestrator:
         budget_guard: Optional[Callable[[], bool]] = None,
         cancel_event: Optional[threading.Event] = None,
         deadline_ts: Optional[float] = None,
+        source_preference: Optional[str] = "auto",
     ) -> HybridAgentResult:
         from services.llm_generation_service import llm_gateway
         from routers.chat import build_grounded_rag_context
@@ -674,6 +785,7 @@ class HybridAgentOrchestrator:
         truncated = False
         truncation_reason: Optional[str] = None
 
+        allowed_tools = _allowed_tools_for_source_preference(source_preference)
         conns = _resolve_authorized_databases(db, current_user, tenant_id)
         authorized_db_ids = {c.id for c in conns}
         effective_preferred_db_id = (
@@ -690,6 +802,9 @@ class HybridAgentOrchestrator:
         )
 
         finished_cleanly = False
+        finish_rejected_once = False
+        parse_retry_used = False
+        validation_retry_used = False
         for step_num in range(1, self.max_steps + 1):
             if cancel_event is not None and cancel_event.is_set():
                 truncated = True
@@ -711,6 +826,7 @@ class HybridAgentOrchestrator:
                 structured_context_text=structured_context_text,
                 observations=observations,
                 step_num=step_num,
+                allowed_tools=allowed_tools,
             )
 
             try:
@@ -729,21 +845,75 @@ class HybridAgentOrchestrator:
 
             action_obj = _parse_planner_action(raw_plan or "")
             if action_obj is None:
+                if not parse_retry_used and step_num < self.max_steps:
+                    parse_retry_used = True
+                    observations.append(
+                        f"Step {step_num} (planner): Your previous output was not a valid JSON object. "
+                        "Respond with ONE valid JSON object only."
+                    )
+                    continue
                 truncated = True
                 truncation_reason = "planner_malformed_json"
                 break
 
             action = str(action_obj.get("action") or "").strip().lower()
             if action == "finish":
+                if (
+                    step_num == 1
+                    and not retrieved_chunks
+                    and not sql_results
+                    and not finish_rejected_once
+                    and step_num < self.max_steps
+                ):
+                    finish_rejected_once = True
+                    observations.append(
+                        f"Step {step_num} (finish): Cannot finish before collecting evidence. "
+                        "Call an available tool to retrieve verified data first."
+                    )
+                    continue
                 finished_cleanly = True
                 break
 
             tool_name = str(action_obj.get("tool") or "").strip()
             raw_args = action_obj.get("args") or {}
             if not isinstance(raw_args, dict):
+                if not validation_retry_used and step_num < self.max_steps:
+                    validation_retry_used = True
+                    observations.append(
+                        f"Step {step_num} ({tool_name}): Tool 'args' must be a JSON object. Retry with valid args."
+                    )
+                    continue
                 truncated = True
                 truncation_reason = "invalid_tool_args"
                 break
+
+            if tool_name not in allowed_tools:
+                blocked_summary = (
+                    f"Tool '{tool_name}' is not permitted for source_preference='{source_preference or 'auto'}'."
+                )
+                steps.append(
+                    HybridAgentStep(
+                        step=step_num,
+                        tool=tool_name,
+                        status="blocked",
+                        summary=blocked_summary,
+                        duration_ms=0.0,
+                        args=raw_args,
+                    )
+                )
+                observations.append(f"Step {step_num} ({tool_name}): {blocked_summary}")
+                _emit_step_event(
+                    on_step,
+                    {
+                        "step": step_num,
+                        "tool": tool_name,
+                        "status": "blocked",
+                        "summary": blocked_summary,
+                        "duration_ms": 0.0,
+                        "args": raw_args,
+                    },
+                )
+                continue
 
             coerced_args = _coerce_tool_args(tool_name, raw_args, conns)
             try:
@@ -760,6 +930,13 @@ class HybridAgentOrchestrator:
                     truncation_reason = f"unknown_tool:{tool_name}"
                     break
             except ValidationError:
+                if not validation_retry_used and step_num < self.max_steps:
+                    validation_retry_used = True
+                    observations.append(
+                        f"Step {step_num} ({tool_name}): Invalid arguments for {tool_name}. "
+                        "Provide all required typed fields as a valid JSON object."
+                    )
+                    continue
                 truncated = True
                 truncation_reason = f"invalid_args:{tool_name}"
                 break
@@ -794,7 +971,6 @@ class HybridAgentOrchestrator:
                     },
                 )
                 continue
-            seen_tool_keys.add(canon_key)
 
             if tool_name in (
                 "query_structured_source",
@@ -894,6 +1070,9 @@ class HybridAgentOrchestrator:
                 summary = f"Tool {tool_name} failed ({type(exc).__name__}): {exc}"
                 observation = summary
 
+            if step_status == "completed":
+                seen_tool_keys.add(canon_key)
+
             duration_ms = round((time.monotonic() - t0) * 1000.0, 2)
             step_record = HybridAgentStep(
                 step=step_num,
@@ -944,7 +1123,7 @@ class HybridAgentOrchestrator:
         )
 
         fallback_answer: Optional[str] = None
-        if truncated and not retrieved_chunks and not sql_results:
+        if (truncated or len(steps) == 0) and not retrieved_chunks and not sql_results:
             fallback_answer = (
                 "I could not complete multi-step evidence gathering for this question. "
                 "Please rephrase or narrow your request to a specific document or database metric."
@@ -955,6 +1134,7 @@ class HybridAgentOrchestrator:
             retrieved_chunks=retrieved_chunks,
             citations=citations,
             sql_results=sql_results,
+            all_sql_results=list(sql_results),
             last_sql_response=last_sql_response,
             structured_evidence_chunks=structured_evidence_chunks,
             synthesis_prompt=synthesis_prompt,

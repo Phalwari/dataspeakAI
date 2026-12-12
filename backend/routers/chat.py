@@ -1819,6 +1819,7 @@ def chat_endpoint(
                 history_text=history_text,
                 structured_context_text=structured_ctx_text,
                 preferred_database_id=hybrid_preferred_db_id,
+                source_preference=req.source_preference,
             )
             trace_builder.set_route(route_type, fast_path=False, react_steps=len(agent_res.steps))
             trace_builder.set_step_trace(
@@ -1903,6 +1904,20 @@ def chat_endpoint(
                     assistant_answer,
                     grounding_res,
                     struct_ev=hybrid_struct_ev or agent_res.structured_evidence_chunks,
+                    rag_ev=retrieved_chunks,
+                )
+            else:
+                empty_grounding = {
+                    "status": "unsupported",
+                    "grounding_status": "unsupported",
+                    "claim_coverage_ratio": 0.0,
+                    "has_contradiction": False,
+                }
+                _apply_grounding_result(empty_grounding, update_msg_sources=True)
+                assistant_answer, _ = _apply_output_policy(
+                    assistant_answer,
+                    empty_grounding,
+                    struct_ev=agent_res.structured_evidence_chunks,
                     rag_ev=retrieved_chunks,
                 )
 
@@ -2688,6 +2703,20 @@ def chat_endpoint(
                             rag_ev=agent_res.retrieved_chunks,
                             grounding_failed=True,
                         )
+                else:
+                    empty_grounding = {
+                        "status": "unsupported",
+                        "grounding_status": "unsupported",
+                        "claim_coverage_ratio": 0.0,
+                        "has_contradiction": False,
+                    }
+                    _apply_grounding_result(empty_grounding, update_msg_sources=True)
+                    persisted_answer, guardrail_blocked = _apply_output_policy(
+                        full_answer,
+                        empty_grounding,
+                        struct_ev=agent_res.structured_evidence_chunks,
+                        rag_ev=agent_res.retrieved_chunks,
+                    )
 
                 if isinstance(agent_res.last_sql_response, dict):
                     last_sql = agent_res.last_sql_response
@@ -2839,6 +2868,7 @@ def chat_endpoint(
                     query_type=route_type,
                     on_complete=on_hybrid_stream_complete,
                     reveal_pii=bool(req.reveal_pii),
+                    source_preference=req.source_preference,
                 ),
                 media_type="text/event-stream",
                 headers={"Cache-Control": "no-cache"},
