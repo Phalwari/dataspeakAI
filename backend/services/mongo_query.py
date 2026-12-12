@@ -310,7 +310,13 @@ def generate_mongo_query(connection, question, *, allowed_tables=None, conversat
         if normalized_allowed is not None:
             catalog = {name:info for name, info in catalog.items() if name in normalized_allowed}
         t_id = tenant_id or getattr(connection, "tenant_id", None)
-        glossary_text = get_approved_glossary_context(db_session, t_id, getattr(connection, "id", None))
+        glossary_text = get_approved_glossary_context(
+            db_session,
+            t_id,
+            getattr(connection, "id", None),
+            user_question=question,
+            include_sql_expressions=False,
+        )
         glossary_ctx = f"{glossary_text}\n" if glossary_text else ""
         structured_ctx = f"{structured_context_text}\n" if structured_context_text else ""
         base_prompt = (

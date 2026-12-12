@@ -185,18 +185,23 @@ class SchemaLinker:
         ).lower()
         q_tokens = {tok for tok in re.findall(r"[a-z0-9_]+", text_blob) if len(tok) > 2}
 
+        def _has_word_boundary_match(term: str) -> bool:
+            if not term:
+                return False
+            return bool(re.search(rf"\b{re.escape(term)}\b", text_blob))
+
         scored: list[tuple[int, str]] = []
         for tbl in tables:
             t_name = tbl.table_name
             t_lower = t_name.lower()
             score = 0
-            if t_lower in text_blob:
+            if _has_word_boundary_match(t_lower):
                 score += 10
             t_tokens = {p for p in t_lower.split("_") if len(p) > 2}
             score += 4 * len(t_tokens & q_tokens)
             for col in cols_by_table.get(t_name, []):
                 c_lower = col.lower()
-                if len(c_lower) > 2 and c_lower in text_blob:
+                if len(c_lower) > 2 and _has_word_boundary_match(c_lower):
                     score += 3
                 else:
                     c_tokens = {p for p in c_lower.split("_") if len(p) > 2}
@@ -208,15 +213,18 @@ class SchemaLinker:
         selected: list[str] = []
         seen: set[str] = set()
 
-        for name in direct_matches:
+        # Reserve slots for 1-hop FK / approved-join neighbors of the highest-scoring
+        # direct matches before filling the remaining capacity to max_tables.
+        seed_budget = max(1, limit // 2) if direct_matches else 0
+        seed_tables = direct_matches[:seed_budget]
+        for name in seed_tables:
             if len(selected) >= limit:
                 break
             if name not in seen:
                 selected.append(name)
                 seen.add(name)
 
-        # Expand 1-hop neighbors for direct matches without dropping direct matches
-        for name in list(selected):
+        for name in seed_tables:
             for nb in sorted(neighbors.get(name, set())):
                 if len(selected) >= limit:
                     break
@@ -224,7 +232,15 @@ class SchemaLinker:
                     selected.append(nb)
                     seen.add(nb)
 
-        # Fill remaining slots if < limit
+        # Fill remaining slots from remaining direct matches
+        for name in direct_matches[seed_budget:]:
+            if len(selected) >= limit:
+                break
+            if name not in seen:
+                selected.append(name)
+                seen.add(name)
+
+        # Fill remaining slots if still < limit
         for _, name in scored:
             if len(selected) >= limit:
                 break
@@ -755,7 +771,11 @@ class SQLAgent:
 
         from services.glossary_service import get_approved_glossary_context
         glossary_text = get_approved_glossary_context(
-            db_session, t_id, getattr(db_conn, "id", None)
+            db_session,
+            t_id,
+            getattr(db_conn, "id", None),
+            user_question=user_question,
+            include_sql_expressions=True,
         )
         glossary_ctx = f"{glossary_text}\n\n" if glossary_text else ""
         structured_ctx = f"{structured_context_text}\n\n" if structured_context_text else ""
@@ -785,7 +805,12 @@ class SQLAgent:
                 schema_ctx = f"{schema_ctx}\n\n{enum_hints}"
 
         from services.join_service import get_approved_joins_prompt_context, validate_sql_joins_ast
-        joins_ctx = get_approved_joins_prompt_context(db_session, t_id, getattr(db_conn, "id", None))
+        joins_ctx = get_approved_joins_prompt_context(
+            db_session,
+            t_id,
+            getattr(db_conn, "id", None),
+            selected_tables=effective_tables or None,
+        )
         if joins_ctx:
             schema_ctx = f"{schema_ctx}\n\n{joins_ctx}"
 
@@ -913,7 +938,16 @@ class SQLAgent:
                     )
                     continue
             except Exception as join_exc:
-                logger.debug(f"Join validation skipped: {join_exc}")
+                logger.error(f"[SQLAgent] Join validation failed unexpectedly on attempt {attempt}: {join_exc}")
+                return {
+                    "sql": "",
+                    "explanation": f"Join validation error: {join_exc}",
+                    "schema_context": schema_ctx,
+                    "attempts": attempt,
+                    "corrections_made": attempt > 1,
+                    "status": "failed",
+                    "error": f"Join validation error: {join_exc}",
+                }
 
             # 2c. Deterministic SQL Semantic Lints (NULLIF, date truncation, GROUP BY)
             linted_sql, lint_errors, lint_rewritten = lint_sql_semantics(candidate_sql, dialect=dialect)
