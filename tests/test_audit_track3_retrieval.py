@@ -264,5 +264,16 @@ def test_search_documents_single_modality_fallback_keeps_rank1(tmp_path, monkeyp
         res = documents_router.search_documents(req, current_user=user, db=db)
         assert len(res["results"]) == 1
         assert res["results"][0]["metadata"]["document_id"] == doc.id
+
+        # In hybrid mode, 0 BM25 overlap + failing CrossEncoder must still abstain
+        req_hybrid = schemas.SearchQuery(
+            query="unrelated spaceship banana query",
+            top_k=5,
+            search_mode="hybrid",
+            re_rank=True,
+            synthesize=False,
+        )
+        res_hybrid = documents_router.search_documents(req_hybrid, current_user=user, db=db)
+        assert res_hybrid["results"] == []
     finally:
         db.close()

@@ -1143,11 +1143,7 @@ def search_documents(
                     min_fallback_rrf = float(raw_floor)
                 except ValueError:
                     min_fallback_rrf = 0.020
-                is_single_modality = (
-                    query.search_mode in ("semantic", "keyword")
-                    or not (dense_results and sparse_results)
-                )
-                if is_single_modality:
+                if query.search_mode in ("semantic", "keyword"):
                     min_fallback_rrf = min(min_fallback_rrf, 1.0 / (60 + 5))
                 print(f"[RAG] search_documents CrossEncoder fallback ({rerank_err}); applying RRF floor {min_fallback_rrf}")
                 top_results = [
