@@ -148,9 +148,28 @@ class SemanticHierarchicalChunker:
 
     @staticmethod
     def _split_markdown_table(table_text: str, max_chunk_size: int) -> List[str]:
-        """Split a markdown pipe table into row-batched slices preserving header + separator."""
+        """Split a markdown pipe table (or HTML table fallback) into row-batched slices preserving header + separator."""
         stripped = (table_text or "").strip()
-        if not stripped or len(stripped) <= max_chunk_size:
+        if not stripped:
+            return []
+
+        if "<table" in stripped.lower():
+            try:
+                from bs4 import BeautifulSoup
+                from ingestion.extractors import table_to_markdown
+
+                soup = BeautifulSoup(stripped, "html.parser")
+                raw_rows: List[List[str]] = []
+                for tr in soup.find_all("tr"):
+                    cells = [c.get_text(" ", strip=True) for c in tr.find_all(["th", "td"])]
+                    if cells:
+                        raw_rows.append(cells)
+                if raw_rows:
+                    stripped = table_to_markdown(raw_rows).strip()
+            except Exception:
+                pass
+
+        if len(stripped) <= max_chunk_size:
             return [stripped] if stripped else []
 
         lines = [line.strip() for line in stripped.splitlines() if line.strip()]
@@ -204,14 +223,19 @@ class SemanticHierarchicalChunker:
 
         # 1. Process Narrative Blocks
         narrative_blocks = getattr(extracted_content, "narrative_chunks", [])
+        current_heading: Optional[str] = None
         for block in narrative_blocks:
             block_text = replace_ref_placeholders(getattr(block, "text", ""), ref_pages)
             page_num = getattr(block, "page_number", None)
             base_heading = getattr(block, "section_heading", None)
+            if base_heading:
+                current_heading = base_heading
 
             sections = self._split_into_sections(block_text)
             for heading, sec_body in sections:
-                effective_heading = heading or base_heading or "Overview"
+                if heading:
+                    current_heading = heading
+                effective_heading = heading or base_heading or current_heading or "Overview"
                 p_idx = len(parents)
 
                 # Parent chunk: Full section

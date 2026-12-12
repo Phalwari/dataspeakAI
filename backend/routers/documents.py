@@ -61,23 +61,8 @@ def resolve_tenant_vector_index_path(tenant_id: int, model_name: str = "all-Mini
 
 
 def table_to_markdown(table):
-    if not table or not table[0]:
-        return ""
-    # Convert cell values to clean strings and remove nested newlines to avoid breaking markdown formatting
-    clean_table = []
-    for row in table:
-        clean_table.append([str(cell or "").strip().replace("\n", " ") for cell in row])
-        
-    headers = clean_table[0]
-    if not any(headers):
-        headers = [f"Column {i+1}" for i in range(len(headers))]
-        
-    markdown = f"| {' | '.join(headers)} |\n"
-    markdown += f"| {' | '.join(['---'] * len(headers))} |\n"
-    
-    for row in clean_table[1:]:
-        markdown += f"| {' | '.join(row)} |\n"
-    return markdown
+    from ingestion.extractors import table_to_markdown as _extractors_table_to_markdown
+    return _extractors_table_to_markdown(table)
 
 import uuid
 from ingestion.extractors import (
