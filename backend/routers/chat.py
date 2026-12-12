@@ -6,6 +6,7 @@ from typing import List, Optional, Dict, Any, Tuple, Set
 import os
 import re
 import sys
+import logging
 import asyncio
 from services.knowledge_gap_service import schedule_gap_capture
 import threading
@@ -1797,7 +1798,6 @@ def chat_endpoint(
                 estimated_output_tokens=max(1, len(answer_text or "") // 4),
             )
         except Exception as usage_err:
-            import logging
             logging.getLogger("dataspeak.chat").warning(
                 "chat usage recording failed: %s", type(usage_err).__name__
             )
@@ -2168,7 +2168,6 @@ def chat_endpoint(
                             )
 
                 except Exception as ex:
-                    import logging
                     logging.getLogger("dataspeak.chat").error(f"[SQL Execution Error] Database `{db_conn.name}`: {ex}")
                     guidance, suggestions = generate_sql_error_guidance(db_conn, user_query, str(ex), db_session=db)
                     assistant_answer = guidance
