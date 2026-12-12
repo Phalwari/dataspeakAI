@@ -3,7 +3,7 @@ title: "A widget can have its own look as an independent copy, the proactive gre
 author: Waliurehman
 date: 2026-12-11
 branch: feat/chatbot-ui-upgrade
-cost: { minutes: 148, tokens: 1185815 }
+cost: { minutes: 155, tokens: 1231534 }
 id: l-fa66221b
 scope: repo
 status: active
@@ -50,6 +50,10 @@ touches:
 - `_twilio_numbers()` in `backend/routers/voice.py` decides which side is ours. When `Direction` starts with "outbound" (calls placed through the REST API, such as the dashboard test call), our Twilio number is in `From` and the person called is in `To`. The incoming webhook and the connect-action both use it.
 - The test call sends Twilio the same `/api/voice/twilio/incoming` URL as a real inbound call, so it exercises the real phone path. There is no separate outbound flow to keep in sync.
 - `PUBLIC_API_BASE_URL` gives the address Twilio used (a tunnel or proxy). Twilio signs that public URL, not `http://localhost:8000/...`, so the signature check and the stream and action URLs are rebuilt from it.
+- `services/connection_cleanup.detach_connection_dependents()` runs before deleting a `DatabaseConnection`, in both `routers/databases.py` and `routers/connections.py`.
+  - Unlink: `query_logs` (the monthly quota counts these rows, so they are never deleted), `dashboard_layouts`, connector installations, and alert rules' `kpi_id`.
+  - Delete: `user_database_access`, `schema_registry`, `kpi_definitions` (their `connection_id` is NOT NULL).
+- The fix is in code, not a migration. Migration 001 builds the schema from `models.py`, where these FKs have no `ondelete`. Their constraint names on Postgres were never declared, so changing the constraints in place is riskier than clearing the rows.
 
 ## Tried and ruled out
 - Patching the host page's `history.pushState` to notice SPA navigation: it changes a customer's page globally. The widget re-checks page rules on `popstate`, `hashchange` and a 1 s `location.pathname` poll instead. Page rules only hide the widget; they are not access control.
@@ -63,6 +67,7 @@ touches:
 - Stripping each piece and joining with " ", which is what the code did before. Live browser calls stream real-time 20 ms mic frames, Gemini then splits words across pieces, and the transcript read "What time do you o pen on Su nday ?". Sending a whole WAV in 100 ms chunks gave whole-word pieces, which hid the bug.
 - Leaving the old mapping in place: every `en-*Neural` name fell back to Gemini "Aoede", so the five options in the dropdown sounded the same on Gemini Live. Measured pitch now: female voices 255–293 Hz, male voices 144–187 Hz.
 - Leaving the lookup on `To` only: on a call Twilio placed, `To` is the user's phone, so no config matched and the call heard "This support number is not active."
+- Testing the delete on plain SQLite: it doesn't enforce foreign keys, so the delete "worked" locally while production Postgres returned a 500 ("Failed to delete database").
 
 ## Watch out
 - In `FloatingWidgetPreview.tsx` the layout message must include `teaser`. Without it the bridge sets the teaser to `visibility:hidden`, and the greeting silently never shows in the dashboard preview.
@@ -88,3 +93,6 @@ In the code: src/app/pages/dashboard/FloatingWidgetPreview.tsx (layoutFor's open
 - After changing `src/widget/`, run `npm run build:widget`. The backend serves `public/widget.js`, and the brand-site test pages load it from there.
 - `VoicePicker.test.tsx` must build the fake audio body from a `Uint8Array`. A jsdom `Blob` inside Node's `Response` throws "object.stream is not a function".
 - `POST /api/voice/test-call` can dial any number on the organization's Twilio account. Keep it limited to key managers and rate-limited (3 calls per 10 minutes). Keep the number masked in logs.
+- Tests for delete paths need `PRAGMA foreign_keys=ON` (see `tests/test_database_delete.py`).
+- A new table that points at `database_connections` needs `ondelete=` set, or an entry in the cleanup helper.
+- Deleting a connector's database also disconnects the connector (status `disconnected`, secrets wiped), and the route reports `connector_disconnected`. Disconnect alone keeps the database. The user chose this so each button means one thing: an active Shopify install re-registers its warehouse on the next sync, so a deleted database would otherwise come back.

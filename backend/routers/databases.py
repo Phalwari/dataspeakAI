@@ -8,7 +8,7 @@ from database import get_db
 from dependencies import assert_database_capacity, get_current_user, require_source_manager, require_query_executor
 import time
 from sqlalchemy import create_engine, inspect, text
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from services.db_utils import get_connection_url, encrypt_password, decrypt_password
 from services.connection_factory import DatabaseConnectionFactory
 from services.db_pool import get_engine, invalidate_engine
@@ -204,9 +204,21 @@ def delete_database(
     from services.mongo_query import evict_mongo_catalog_cache
     evict_engine_pool(db_id)
     evict_mongo_catalog_cache(db_id)
+
+    from services.connection_cleanup import detach_connection_dependents
+
+    connector_disconnected = detach_connection_dependents(db, db_conn)
     db.delete(db_conn)
-    db.commit()
-    return {"message": "Database deleted successfully"}
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        logger.warning("Database %s delete blocked by a remaining reference", db_id)
+        raise HTTPException(
+            status_code=409,
+            detail="This database is still used elsewhere in the workspace and could not be deleted.",
+        ) from None
+    return {"message": "Database deleted successfully", "connector_disconnected": connector_disconnected}
 
 
 @router.get("/{db_id}/tables")
