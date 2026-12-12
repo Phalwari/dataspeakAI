@@ -323,9 +323,10 @@ def extract_pdf_split_router(
                                 )
                             )
                             content.placeholders[ref_id] = clean_ocr
-                            # Anchor reference only — avoid double-indexing OCR text into both visual & narrative chunks
+                            # Keep OCR text in narrative_chunks for downstream text extractors; semantic_chunker dedupes scanned_page visual_chunks
                             page_text = (
-                                f"[Scanned Page {page_num} OCR & Visual Parsing]\n\n"
+                                f"[Scanned Page {page_num} OCR & Visual Parsing]\n"
+                                f"{clean_ocr}\n\n"
                                 f"[[{ref_id}]]\n\n"
                             )
                     except Exception as vis_err:

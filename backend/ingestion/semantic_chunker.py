@@ -337,11 +337,21 @@ class SemanticHierarchicalChunker:
                 children.append(child_table)
 
         # 3. Process Visual Blocks (OCR & diagrams)
+        narrative_texts_by_page = {
+            getattr(b, "page_number", None): getattr(b, "text", "") or ""
+            for b in narrative_blocks
+        }
         visual_blocks = getattr(extracted_content, "visual_chunks", [])
         for vis in visual_blocks:
             desc = getattr(vis, "description", "")
             p_num = getattr(vis, "page_number", None)
             ref_id = getattr(vis, "reference_id", None)
+            if (
+                getattr(vis, "visual_type", "") == "scanned_page"
+                and desc
+                and desc.strip() in (narrative_texts_by_page.get(p_num) or "")
+            ):
+                continue
 
             p_idx = len(parents)
             parent_vis = SemanticChunkSpec(

@@ -741,6 +741,12 @@ def classify_query_route(
             deep_analysis=deep_analysis,
         )
 
+    if is_policy_rule_query and not has_operational_data_intent:
+        return _finalize_route_decision(
+            QueryRouteDecision("rag", 0.90, "Policy rule query matched (RAG)"),
+            deep_analysis=deep_analysis,
+        )
+
     if sql_score >= 2 and (rag_score == 0 or sql_score >= rag_score * 2):
         return _finalize_route_decision(
             QueryRouteDecision("sql", 0.85, f"SQL heuristic matched (score: {sql_score}, rag: {rag_score})", database_id=selected_db.id if selected_db else None),
@@ -893,8 +899,8 @@ def classify_query_route(
             QueryRouteDecision("rag", 0.7, "Heuristic majority to RAG"),
             deep_analysis=deep_analysis,
         )
-    # Tie (including 0 == 0): honest low-confidence fallback
-    if doc_count > 0 and len(db_connections) > 0 and sql_score > 0 and rag_score > 0:
+    # Tie (including 0 == 0): only escalate to hybrid when operational data intent is also present
+    if doc_count > 0 and len(db_connections) > 0 and sql_score > 0 and rag_score > 0 and has_operational_data_intent:
         return _finalize_route_decision(
             QueryRouteDecision(
                 "hybrid",
@@ -903,6 +909,11 @@ def classify_query_route(
                 database_id=selected_db.id if selected_db else None,
                 execution_mode="agentic_react",
             ),
+            deep_analysis=deep_analysis,
+        )
+    if rag_score >= sql_score and rag_score > 0 and doc_count > 0:
+        return _finalize_route_decision(
+            QueryRouteDecision("rag", 0.65, "Heuristic tie/lean to RAG"),
             deep_analysis=deep_analysis,
         )
     return _finalize_route_decision(

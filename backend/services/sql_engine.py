@@ -846,8 +846,9 @@ def execute_safe_sql(
                 conn_handle.execute(text("PRAGMA busy_timeout = 10000;"))
             elif "postgres" in db_type:
                 try:
-                    if hasattr(conn_handle, "begin_nested"):
-                        with conn_handle.begin_nested():
+                    nested_ctx = conn_handle.begin_nested() if hasattr(conn_handle, "begin_nested") else None
+                    if nested_ctx is not None and hasattr(nested_ctx, "__enter__"):
+                        with nested_ctx:
                             conn_handle.execute(text(f"SET LOCAL statement_timeout = {effective_statement_timeout_ms};"))
                     else:
                         conn_handle.execute(text(f"SET LOCAL statement_timeout = {effective_statement_timeout_ms};"))

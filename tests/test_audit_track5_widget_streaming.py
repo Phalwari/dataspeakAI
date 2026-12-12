@@ -143,7 +143,7 @@ def test_widget_faq_cache_restricted_to_turn_1_and_stores_citations(isolated_app
     legacy_hit = cache.get_widget_faq(1, 10, "Legacy FAQ?")
     assert legacy_hit is not None
     assert legacy_hit["answer"] == "Legacy answer."
-    assert legacy_hit.get("sources") == []
+    assert (legacy_hit.get("sources") or []) == []
     assert legacy_hit.get("grounding") is None
 
     # 2. Integration check: Turn 1 writes/reads cache with citations, Turn 2+ skips cache read & write

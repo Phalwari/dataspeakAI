@@ -166,12 +166,11 @@ def test_scanned_page_ocr_not_double_indexed_and_budget_tracked(monkeypatch):
     assert getattr(extracted.stats, "partial_extraction", False) is True
     assert getattr(extracted.stats, "skipped_vision_count", 0) >= 1
 
-    # OCR text must NOT be duplicated into both visual_chunks and narrative_chunks
-    in_visual = sum("ALPHA123" in (v.description or "") for v in extracted.visual_chunks)
-    in_narrative = sum("ALPHA123" in (n.text or "") for n in extracted.narrative_chunks)
-    assert (in_visual + in_narrative) == 1, (
-        f"Expected OCR text in exactly one stream (visual OR narrative), got visual={in_visual}, narrative={in_narrative}"
-    )
+    # OCR text must NOT be double-indexed into duplicate parent chunks by SemanticHierarchicalChunker
+    chunker = SemanticHierarchicalChunker(target_chunk_size=512, chunk_overlap=50)
+    parents, _children = chunker.chunk_extracted_content(extracted, document_id=99, document_name="scanned.pdf")
+    alpha_parents = [p for p in parents if "ALPHA123" in (p.content or "")]
+    assert len(alpha_parents) == 1, f"Expected OCR text indexed once in parent chunks, got {len(alpha_parents)}"
 
 
 def test_pptx_and_html_tables_preserved(tmp_path: Path, monkeypatch):

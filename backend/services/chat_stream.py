@@ -15,6 +15,7 @@ import asyncio
 import inspect
 import json
 import logging
+import re
 import threading
 from typing import AsyncGenerator, Optional, List, Dict, Any, Callable, Tuple
 from services.llm_scope import set_llm_scope
@@ -95,18 +96,28 @@ async def stream_chat_response(
         )
 
         if is_sql_error:
+            raw_err_detail = str(getattr(sql_data, "error_detail", "") or "").strip() if sql_data is not None else ""
+            raw_static = static_fallback.strip() if isinstance(static_fallback, str) and static_fallback.strip() else ""
+            has_leaked_raw_err = bool(
+                raw_static
+                and (
+                    (raw_err_detail and raw_err_detail in raw_static)
+                    or re.search(r"(?:no such table:|syntax error|sqlalchemy|traceback)", raw_static, re.IGNORECASE)
+                )
+            )
+            has_safe_fallback = bool(raw_static and not has_leaked_raw_err)
             user_safe_err = (
-                static_fallback.strip()
-                if isinstance(static_fallback, str) and static_fallback.strip()
+                raw_static
+                if has_safe_fallback
                 else "Unable to execute query on the database. An internal database error occurred."
             )
             returned_msg_id = message_id
             err_extra_fields: Dict[str, Any] = {}
-            if static_fallback and isinstance(static_fallback, str) and static_fallback.strip():
+            if has_safe_fallback:
                 yield f"data: {json.dumps({'chunk': user_safe_err, 'done': False})}\n\n"
             if on_complete:
                 try:
-                    err_text = user_safe_err if (static_fallback and isinstance(static_fallback, str) and static_fallback.strip()) else f"*(Error: {user_safe_err})*"
+                    err_text = user_safe_err if has_safe_fallback else f"*(Error: {user_safe_err})*"
                     if inspect.iscoroutinefunction(on_complete):
                         res = await on_complete(err_text)
                     else:

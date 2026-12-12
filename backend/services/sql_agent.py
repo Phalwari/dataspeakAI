@@ -739,7 +739,11 @@ class SQLAgent:
                         conn.execute(text("PRAGMA busy_timeout = 6000;"))
                     elif "postgres" in db_type_lower:
                         try:
-                            with conn.begin_nested():
+                            sp_pg = conn.begin_nested()
+                            if hasattr(sp_pg, "__enter__"):
+                                with sp_pg:
+                                    conn.execute(text("SET LOCAL statement_timeout = 6000"))
+                            else:
                                 conn.execute(text("SET LOCAL statement_timeout = 6000"))
                         except Exception:
                             pass
@@ -776,7 +780,11 @@ class SQLAgent:
                     # Attempt wrapped subquery with LIMIT 1 inside an inner savepoint
                     # so PostgreSQL does not abort the outer transaction if it fails.
                     # Never fall back to unbounded direct execution.
-                    with conn.begin_nested():
+                    sp_dry = conn.begin_nested()
+                    if hasattr(sp_dry, "__enter__"):
+                        with sp_dry:
+                            conn.execute(text(bounded_dry_sql))
+                    else:
                         conn.execute(text(bounded_dry_sql))
                 finally:
                     nested.rollback()

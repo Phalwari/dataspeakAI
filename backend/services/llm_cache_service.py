@@ -121,7 +121,7 @@ class LLMCacheService:
             if not (isinstance(parsed, dict) and parsed.get("answer")):
                 return None
             result = dict(parsed)
-            if not isinstance(result.get("sources"), list):
+            if "sources" in result and not isinstance(result.get("sources"), list):
                 result["sources"] = []
             if result.get("grounding") is not None and not isinstance(result.get("grounding"), dict):
                 result["grounding"] = None
@@ -149,14 +149,15 @@ class LLMCacheService:
         if not normalized:
             return
         normalized_payload: Dict[str, Any] = dict(payload)
-        raw_sources = normalized_payload.get("sources")
-        if isinstance(raw_sources, list):
-            normalized_payload["sources"] = [
-                s.model_dump() if hasattr(s, "model_dump") else s
-                for s in raw_sources
-            ]
-        else:
-            normalized_payload["sources"] = []
+        if "sources" in normalized_payload:
+            raw_sources = normalized_payload.get("sources")
+            if isinstance(raw_sources, list):
+                normalized_payload["sources"] = [
+                    s.model_dump() if hasattr(s, "model_dump") else s
+                    for s in raw_sources
+                ]
+            else:
+                normalized_payload["sources"] = []
         raw_grounding = normalized_payload.get("grounding")
         if raw_grounding is not None and not isinstance(raw_grounding, dict):
             normalized_payload["grounding"] = None

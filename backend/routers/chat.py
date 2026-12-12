@@ -2625,8 +2625,9 @@ def chat_endpoint(
             or grounding_status_val == "unsupported"
         )
         execution_ok = sql_ok and not turn_abstained
+        topic_reset_requested = bool(getattr(context_resolution, "was_reset", False))
         final_ctx = dict(revalidated_context)
-        if execution_ok:
+        if execution_ok or topic_reset_requested:
             if route_type in ("sql", "rag", "hybrid"):
                 final_ctx["source_mode"] = route_type
             if route_type == "sql" and db_conn is not None:
@@ -2685,7 +2686,7 @@ def chat_endpoint(
                     final_ctx["entities"] = extracted_entities[:3]
 
         final_ctx = conversation_context_service._clean_context_dict(final_ctx)
-        if not execution_ok:
+        if not execution_ok and not topic_reset_requested:
             cur_ver = int(getattr(conv, "context_version", 0) or 0)
             msg_metadata["interpreted_context"] = persisted_context or None
             msg_metadata["context_version"] = cur_ver
