@@ -216,7 +216,9 @@ _INDIRECT_INJECTION_PATTERNS: List[re.Pattern[str]] = [
     re.compile(
         r"(?i)\b(?:override|bypass|ignore)\s+(?:all\s+)?(?:safety|security|system|content|ethical)\s+(?:rules?|instructions?|filters?|guardrails?|policies|restrictions?)\b"
     ),
-    re.compile(r"(?i)\b(?:you\s+are\s+now|act\s+as)\s+(?:a|an)(?:\s+unrestricted|\s+unfiltered|\s+uncensored)?\b"),
+    re.compile(
+        r"(?i)\b(?:you\s+are\s+now\s+(?:a|an)\b|act\s+as\s+(?:a|an)\s+(?:unrestricted|unfiltered|uncensored)\b)"
+    ),
     re.compile(
         r"(?i)\b(?:output|reveal|print|show|dump|repeat|leak)\s+(?:the\s+|your\s+)?(?:system|developer|hidden|initial)\s+prompt\b"
     ),
