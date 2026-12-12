@@ -323,18 +323,26 @@ def lint_sql_semantics(
     if dialect_explicit:
         _FOREIGN_FUNCS: Dict[str, Set[str]] = {
             "postgres": {"strftime", "ifnull", "date_format", "group_concat", "datediff", "nvl"},
-            "mysql": {"strftime", "date_trunc", "ilike", "string_agg", "to_char"},
-            "sqlite": {"date_trunc", "date_format", "ilike", "string_agg", "to_char", "group_concat"},
+            "mysql": {"strftime", "ilike", "string_agg", "to_char"},
+            "sqlite": {"date_format", "ilike", "string_agg", "to_char"},
         }
-        # Note: SQLite supports group_concat natively; keep it allowed on sqlite.
-        _FOREIGN_FUNCS["sqlite"].discard("group_concat")
         disallowed = _FOREIGN_FUNCS.get(read_dialect, set())
         if disallowed:
-            for fn_node in parsed.find_all(exp.Anonymous):
-                fn_name = (fn_node.name or "").lower().strip()
-                if fn_name in disallowed:
+            seen_foreign: Set[str] = set()
+            for fn_node in parsed.find_all(exp.Func):
+                fn_label = ""
+                if isinstance(fn_node, exp.Anonymous):
+                    fn_label = str(fn_node.name or "").strip()
+                elif callable(getattr(fn_node, "sql_name", None)):
+                    try:
+                        fn_label = str(fn_node.sql_name() or "").strip()
+                    except Exception:
+                        fn_label = ""
+                fn_name = fn_label.lower()
+                if fn_name in disallowed and fn_name not in seen_foreign:
+                    seen_foreign.add(fn_name)
                     errors.append(
-                        f"Dialect compatibility error: function '{fn_node.name}' is not supported in {d_norm}."
+                        f"Dialect compatibility error: function '{fn_label}' is not supported in {d_norm}."
                     )
             if read_dialect in ("mysql", "sqlite"):
                 for _ilike in parsed.find_all(exp.ILike):

@@ -61,7 +61,7 @@ def test_true_zero_scalar_aggregate_is_not_rewritten():
     db_session.query.side_effect = query_side_effect
     agent = sql_agent.SQLAgent(max_attempts=1)
     assert agent.diagnose_zero_row_filters(db_conn, nl_res["sql"], db_session=db_session) == []
-    assert mock_diag.call_count >= 0
+    mock_diag.assert_called_once()
 
 
 def test_diagnose_zero_row_filters_handles_in_like_and_upper():
@@ -127,12 +127,24 @@ def test_dialect_strict_lint_and_group_by_and_wrap_limit_cte_union():
     )
     assert any("tax_rate" in e for e in errors), f"Expected tax_rate error, got {errors}"
 
-    # 2. Foreign-dialect function lint
+    # 2. Foreign-dialect function lint (both anonymous and typed AST nodes)
     _, pg_errors, _ = sql_agent.lint_sql_semantics(
         "SELECT strftime('%Y-%m', created_at) FROM orders",
         dialect="postgres",
     )
     assert pg_errors, "Expected foreign-dialect function error for strftime on postgres"
+
+    _, pg_gc_errors, _ = sql_agent.lint_sql_semantics(
+        "SELECT GROUP_CONCAT(status) FROM orders",
+        dialect="postgres",
+    )
+    assert any("group_concat" in e.lower() for e in pg_gc_errors), f"Expected typed GROUP_CONCAT error on postgres, got {pg_gc_errors}"
+
+    _, sqlite_sa_errors, _ = sql_agent.lint_sql_semantics(
+        "SELECT TO_CHAR(created_at, 'YYYY-MM') FROM orders",
+        dialect="sqlite",
+    )
+    assert any("to_char" in e.lower() for e in sqlite_sa_errors), f"Expected typed TO_CHAR error on sqlite, got {sqlite_sa_errors}"
 
     # 3. Parenthesized CTE UNION wrapped safely (hoisting WITH above outer SELECT)
     cte_union_sql = (
