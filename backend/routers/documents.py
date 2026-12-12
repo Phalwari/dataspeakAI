@@ -1,7 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 from typing import Tuple, List, Optional, Dict, Any
 from datetime import datetime
+import json
+import logging
 import re
 import hashlib
 import models, schemas
@@ -9,6 +12,8 @@ from database import get_db, SessionLocal
 from dependencies import get_current_user, require_source_manager, require_query_executor, require_rag_reader
 import os
 import io
+
+logger = logging.getLogger(__name__)
 
 # Move heavy imports inside functions to prevent OOM on startup
 has_ai_libs = True 
@@ -202,6 +207,20 @@ def _process_document(document_id: int, file_path: str, tenant_id: int, chunk_si
             target_chunk_size=chunk_size,
             chunk_overlap=chunk_overlap
         )
+        _strategy_separators = {
+            "paragraph": ["\n\n", "\n", ". ", "; ", " ", ""],
+            "line": ["\n", ". ", "; ", " ", ""],
+            "sentence": [". ", "! ", "? ", "; ", " ", ""],
+            "fixed": [" ", ""],
+        }
+        normalized_strategy = (strategy or "fixed").strip().lower()
+        if normalized_strategy in _strategy_separators:
+            from langchain_text_splitters import RecursiveCharacterTextSplitter
+            chunker.child_splitter = RecursiveCharacterTextSplitter(
+                chunk_size=chunk_size,
+                chunk_overlap=chunk_overlap,
+                separators=_strategy_separators[normalized_strategy],
+            )
         parent_specs, child_specs = chunker.chunk_extracted_content(
             extracted_content=extracted,
             document_id=document_id,
@@ -402,7 +421,9 @@ def _reembed_stored_chunks(document_id: int, tenant_id: int, db: Session = None)
         doc.progress = 0.1
         db.commit()
 
-        model_name = getattr(doc, "embedding_model", "all-MiniLM-L6-v2") or "all-MiniLM-L6-v2"
+        from services.embedding_provider import get_active_embedding_model_name
+        model_name = get_active_embedding_model_name()
+        doc.embedding_model = model_name
         active_embeddings = _document_embeddings(model_name)
 
         db_chunks = db.query(models.DocumentChunk).filter(
@@ -548,6 +569,60 @@ def get_document_status(
         last_heartbeat_at=doc.last_heartbeat_at
     )
 
+def _ingestion_params_key(tenant_id: int, doc_id: int) -> str:
+    return f"documents/{tenant_id}/{doc_id}.ingestion_params.json"
+
+
+def _save_ingestion_params(
+    tenant_id: int,
+    doc_id: int,
+    chunk_size: int,
+    chunk_overlap: int,
+    chunking_strategy: str,
+) -> None:
+    try:
+        from services.storage import storage_service
+        payload = json.dumps({
+            "chunk_size": int(chunk_size),
+            "chunk_overlap": int(chunk_overlap),
+            "chunking_strategy": str(chunking_strategy or "fixed"),
+        }).encode("utf-8")
+        storage_service.put_bytes(
+            _ingestion_params_key(tenant_id, doc_id),
+            payload,
+            content_type="application/json",
+        )
+    except Exception as exc:
+        logger.warning("Failed to persist ingestion params for doc %s: %s", doc_id, exc)
+
+
+def _load_ingestion_params(doc: models.Document) -> Tuple[int, int, str]:
+    chunk_size = getattr(doc, "chunk_size", None)
+    chunk_overlap = getattr(doc, "chunk_overlap", None)
+    chunking_strategy = getattr(doc, "chunking_strategy", None)
+    if chunk_size is not None and chunk_overlap is not None and chunking_strategy is not None:
+        return int(chunk_size), int(chunk_overlap), str(chunking_strategy)
+
+    try:
+        from services.storage import storage_service
+        raw = storage_service.get_bytes(_ingestion_params_key(doc.tenant_id, doc.id))
+        if raw:
+            data = json.loads(raw.decode("utf-8"))
+            return (
+                int(chunk_size if chunk_size is not None else data.get("chunk_size", 512)),
+                int(chunk_overlap if chunk_overlap is not None else data.get("chunk_overlap", 50)),
+                str(chunking_strategy if chunking_strategy is not None else data.get("chunking_strategy", "fixed")),
+            )
+    except Exception as exc:
+        logger.warning("Failed to load ingestion params for doc %s: %s", doc.id, exc)
+
+    return (
+        int(chunk_size if chunk_size is not None else 512),
+        int(chunk_overlap if chunk_overlap is not None else 50),
+        str(chunking_strategy if chunking_strategy is not None else "fixed"),
+    )
+
+
 @router.post("/upload", response_model=schemas.DocumentResponse)
 async def upload_document(
     background_tasks: BackgroundTasks,
@@ -555,6 +630,7 @@ async def upload_document(
     chunk_size: int = Form(512),
     chunk_overlap: int = Form(50),
     chunking_strategy: str = Form("fixed"),
+    publish_to_widgets: bool = Form(False),
     current_user: models.User = Depends(require_source_manager), 
     db: Session = Depends(get_db)
 ):
@@ -612,6 +688,21 @@ async def upload_document(
     from services.embedding_provider import get_active_embedding_model_name
     active_model_name = get_active_embedding_model_name()
 
+    existing_same = (
+        db.query(models.Document)
+        .filter(
+            models.Document.tenant_id == current_user.tenant_id,
+            models.Document.is_deleted == False,
+            or_(
+                models.Document.name == safe_filename,
+                models.Document.content_sha256 == content_hash,
+            ),
+        )
+        .order_by(models.Document.version.desc())
+        .first()
+    )
+    next_version = (int(existing_same.version) + 1) if existing_same and existing_same.version else 1
+
     doc = models.Document(
         tenant_id=current_user.tenant_id,
         name=safe_filename,
@@ -622,7 +713,7 @@ async def upload_document(
         ingestion_job_id=job_id,
         content_sha256=content_hash,
         embedding_model=active_model_name,
-        version=1,
+        version=next_version,
         embeddings_count=0,
         progress=0.05,
         last_heartbeat_at=datetime.utcnow(),
@@ -640,19 +731,27 @@ async def upload_document(
     db.commit()
     db.refresh(doc)
 
-    # Auto-publish newly uploaded document to all active widget keys in the tenant (Grill-Me decision)
-    active_widget_keys = db.query(models.WidgetKey).filter(
-        models.WidgetKey.tenant_id == current_user.tenant_id,
-        models.WidgetKey.enabled == True
-    ).all()
-    for wk in active_widget_keys:
-        assoc = models.WidgetKeyDocument(
-            widget_key_id=wk.id,
-            document_id=doc.id
-        )
-        db.add(assoc)
-    if active_widget_keys:
-        db.commit()
+    _save_ingestion_params(current_user.tenant_id, doc.id, chunk_size, chunk_overlap, chunking_strategy)
+
+    # RAG-04: Uploads are private by default; bind to active widget keys only when explicitly published.
+    if publish_to_widgets:
+        active_widget_keys = db.query(models.WidgetKey).filter(
+            models.WidgetKey.tenant_id == current_user.tenant_id,
+            models.WidgetKey.enabled == True
+        ).all()
+        for wk in active_widget_keys:
+            assoc = models.WidgetKeyDocument(
+                widget_key_id=wk.id,
+                document_id=doc.id
+            )
+            db.add(assoc)
+        if active_widget_keys:
+            db.commit()
+            try:
+                from services.llm_cache_service import llm_cache
+                llm_cache.bump_tenant_doc_epoch(current_user.tenant_id)
+            except Exception as exc:
+                logger.warning("Failed to bump tenant doc epoch on upload publish: %s", exc)
     
     if os.getenv("CELERY_BROKER_URL"):
         from ingestion.task_queue import process_document_task
@@ -705,13 +804,30 @@ def retry_document_ingestion(
     db.commit()
     db.refresh(doc)
 
+    saved_chunk_size, saved_chunk_overlap, saved_strategy = _load_ingestion_params(doc)
+
     if os.getenv("CELERY_BROKER_URL"):
         from ingestion.task_queue import process_document_task
-        task = process_document_task.delay(doc.id, file_to_process, current_user.tenant_id, 512, 50, "fixed")
+        task = process_document_task.delay(
+            doc.id,
+            file_to_process,
+            current_user.tenant_id,
+            saved_chunk_size,
+            saved_chunk_overlap,
+            saved_strategy,
+        )
         doc.celery_task_id = task.id
         db.commit()
     else:
-        background_tasks.add_task(process_document, doc.id, file_to_process, current_user.tenant_id, 512, 50, "fixed")
+        background_tasks.add_task(
+            process_document,
+            doc.id,
+            file_to_process,
+            current_user.tenant_id,
+            saved_chunk_size,
+            saved_chunk_overlap,
+            saved_strategy,
+        )
     return doc
 
 @router.delete("/{document_id}")
@@ -744,7 +860,8 @@ def delete_document(
         db.commit()
 
         try:
-            model_name = getattr(doc, "embedding_model", "all-MiniLM-L6-v2") or "all-MiniLM-L6-v2"
+            from services.embedding_provider import get_active_embedding_model_name
+            model_name = get_active_embedding_model_name()
             emb = _document_embeddings(model_name)
             index_path, exists = resolve_tenant_vector_index_path(current_user.tenant_id, model_name)
             if exists and os.path.exists(index_path):
@@ -757,17 +874,17 @@ def delete_document(
                         models.Document.is_deleted == False).all()},
                 )
         except Exception as e:
-            print(f"Failed to delete embeddings for document {document_id}: {e}")
+            logger.warning("Failed to delete embeddings for document %s: %s", document_id, e)
         try:
             from search.index_cache import get_tenant_index_cache
             get_tenant_index_cache().invalidate_tenant(current_user.tenant_id)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to invalidate index cache for tenant %s: %s", current_user.tenant_id, e)
         try:
             from services.llm_cache_service import llm_cache
             llm_cache.bump_tenant_doc_epoch(current_user.tenant_id)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("Failed to bump tenant doc epoch for tenant %s: %s", current_user.tenant_id, e)
 
     return {"message": "Document deleted"}
 
