@@ -1290,6 +1290,18 @@ def process_widget_chat(
                             trace_builder.add_guardrail(policy_res.get("reason") or "output_contradiction_blocked")
                     except Exception as g_err:
                         print(f"Widget stream grounding error: {g_err}")
+                        from services.guardrail_service import enforce_output_policy
+                        policy_res = enforce_output_policy(
+                            full_answer,
+                            {},
+                            structured_evidence=structured_evidence or None,
+                            retrieved_chunks=rag_hits,
+                            grounding_failed=True,
+                        )
+                        if policy_res.get("blocked"):
+                            persisted_answer = policy_res["answer"]
+                            guardrail_blocked = True
+                            trace_builder.add_guardrail(policy_res.get("reason") or "output_unsupported_abstention")
 
                 from routers.chat import extract_suggested_followups
                 stream_sugg = extract_suggested_followups(persisted_answer)
@@ -1305,6 +1317,8 @@ def process_widget_chat(
                     "citations": [c.model_dump() for c in verified_citations],
                     "suggestions": stream_sugg
                 }
+                if guardrail_blocked:
+                    meta_json["guardrail_blocked"] = True
                 if grounding_data:
                     meta_json["grounding"] = grounding_data
                 in_toks = max(1, len(prompt or user_query) // 4)
@@ -1479,6 +1493,18 @@ def process_widget_chat(
             except Exception as g_err:
                 sync_grounding_failed = True
                 print(f"Widget sync grounding error: {g_err}")
+                from services.guardrail_service import enforce_output_policy
+                policy_res = enforce_output_policy(
+                    assistant_answer,
+                    {},
+                    structured_evidence=structured_evidence or None,
+                    retrieved_chunks=rag_hits,
+                    grounding_failed=True,
+                )
+                if policy_res.get("blocked"):
+                    sync_guardrail_blocked = True
+                    assistant_answer = policy_res["answer"]
+                    trace_builder.add_guardrail(policy_res.get("reason") or "output_unsupported_abstention")
 
         if (
             route_type == "rag"
@@ -1516,6 +1542,8 @@ def process_widget_chat(
             "citations": [c.model_dump() for c in verified_citations],
             "suggestions": sync_sugg
         }
+        if sync_guardrail_blocked:
+            meta_json["guardrail_blocked"] = True
         if grounding_data:
             meta_json["grounding"] = grounding_data
         in_toks = max(1, len(prompt or user_query) // 4)

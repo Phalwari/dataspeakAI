@@ -356,23 +356,30 @@ def _format_verified_structured_table(
     return "\n\n".join(blocks)
 
 
+ABSTENTION_MESSAGE = (
+    "I could not verify an answer against the available source evidence. "
+    "Please review the cited sources directly or rephrase your question."
+)
+
+
 def enforce_output_policy(
     answer_text: str,
     grounding_result: Dict[str, Any],
     structured_evidence: Optional[List[Dict[str, Any]]] = None,
     retrieved_chunks: Optional[List[Dict[str, Any]]] = None,
     mode: Optional[str] = None,
+    grounding_failed: bool = False,
 ) -> Dict[str, Any]:
-    """Enforce tiered output grounding policy (CE-4.1-B-T04).
+    """Enforce tiered output grounding policy (CE-4.1-B-T04 / GUARD-03 / GUARD-05).
 
-    Under ``enforce`` mode (default), any response flagged with ``has_contradiction=True``
-    (including offline deterministic contradiction checks when embeddings are unavailable)
-    is replaced with a deterministic verified summary or honest abstention notice.
-    When structured query rows exist, the replacement carries every verified row as a
-    table, so a withheld sentence never hides correct data. Lead-in claims ending in
-    ``:`` are dropped because the list they introduced was withheld.
-    Non-contradicted responses (including ``partially_supported``) and ``advisory`` mode
-    preserve ``answer_text`` unmodified.
+    Under ``enforce`` mode (default):
+    - Hard abstains (``reason="output_unsupported_abstention"``) when ``grounding_failed``
+      is True, when ``grounding_status``/``status`` is ``"unsupported"``, or when
+      ``claim_coverage_ratio == 0.0`` with at least one extracted claim.
+    - Replaces any response flagged with ``has_contradiction=True`` with a deterministic
+      verified summary or PII-masked verified table (or honest abstention notice).
+    - Non-contradicted supported/partially-supported responses and ``advisory`` mode
+      preserve ``answer_text`` unmodified.
     """
     raw_mode = mode if mode is not None else os.getenv("GUARDRAIL_OUTPUT_MODE", "enforce")
     effective_mode = (raw_mode or "enforce").strip().lower()
@@ -380,18 +387,46 @@ def enforce_output_policy(
     if effective_mode != "enforce":
         return {"answer": answer_text, "blocked": False, "reason": None}
 
-    if not isinstance(grounding_result, dict) or not grounding_result.get("has_contradiction"):
+    if grounding_failed:
+        return {
+            "answer": ABSTENTION_MESSAGE,
+            "blocked": True,
+            "reason": "output_unsupported_abstention",
+        }
+
+    if not isinstance(grounding_result, dict):
         return {"answer": answer_text, "blocked": False, "reason": None}
+
+    if not grounding_result.get("has_contradiction"):
+        status_val = str(
+            grounding_result.get("grounding_status")
+            or grounding_result.get("status")
+            or ""
+        ).strip().lower()
+        coverage = grounding_result.get("claim_coverage_ratio")
+        total_claims = grounding_result.get("total_claims_count")
+        if total_claims is None:
+            total_claims = len(grounding_result.get("claims") or [])
+        if status_val == "unsupported" or (coverage == 0.0 and total_claims > 0):
+            return {
+                "answer": ABSTENTION_MESSAGE,
+                "blocked": True,
+                "reason": "output_unsupported_abstention",
+            }
+        return {"answer": answer_text, "blocked": False, "reason": None}
+
+    from services.pii_service import mask_pii_text
 
     verified_claims: List[str] = []
     for claim_obj in grounding_result.get("claims") or []:
         if isinstance(claim_obj, dict) and claim_obj.get("is_grounded"):
             claim_text = str(claim_obj.get("claim") or "").strip()
             if claim_text and not claim_text.rstrip("*_ ").endswith(":"):
-                verified_claims.append(claim_text)
+                verified_claims.append(mask_pii_text(claim_text))
 
     rows_table = _format_verified_structured_table(structured_evidence)
     if rows_table:
+        rows_table = mask_pii_text(rows_table)
         # Table rows are shown in full below; keep only the prose findings.
         prose_claims = [c for c in verified_claims if not _is_table_row_claim(c)]
         parts = [
@@ -409,7 +444,7 @@ def enforce_output_policy(
             f"Verified findings from the available sources:\n\n{bullets}"
         )
     else:
-        row_lines = _format_verified_structured_rows(structured_evidence)
+        row_lines = [mask_pii_text(line) for line in _format_verified_structured_rows(structured_evidence)]
         if row_lines:
             bullets = "\n".join(f"- {line}" for line in row_lines)
             safe_answer = (

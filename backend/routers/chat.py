@@ -1737,6 +1737,7 @@ def chat_endpoint(
         grounding_res: Dict[str, Any],
         struct_ev: Optional[List[Dict[str, Any]]] = None,
         rag_ev: Optional[List[Dict[str, Any]]] = None,
+        grounding_failed: bool = False,
     ) -> Tuple[str, bool]:
         from services.guardrail_service import enforce_output_policy
 
@@ -1745,8 +1746,10 @@ def chat_endpoint(
             grounding_res,
             structured_evidence=struct_ev,
             retrieved_chunks=rag_ev,
+            grounding_failed=grounding_failed,
         )
         if policy_res.get("blocked"):
+            msg_metadata["guardrail_blocked"] = True
             trace_builder.add_guardrail(policy_res.get("reason") or "output_contradiction_blocked")
             return policy_res["answer"], True
         return text, False
@@ -2113,6 +2116,12 @@ def chat_endpoint(
                             )
                         except Exception as g_err:
                             print(f"SQL grounding verification note: {g_err}")
+                            assistant_answer, _ = _apply_output_policy(
+                                assistant_answer,
+                                {},
+                                struct_ev=structured_evidence,
+                                grounding_failed=True,
+                            )
 
                 except Exception as ex:
                     import logging
@@ -2652,6 +2661,13 @@ def chat_endpoint(
                         )
                     except Exception as g_err:
                         print(f"Hybrid streaming grounding verification note: {g_err}")
+                        persisted_answer, guardrail_blocked = _apply_output_policy(
+                            full_answer,
+                            {},
+                            struct_ev=hybrid_struct_ev or agent_res.structured_evidence_chunks,
+                            rag_ev=agent_res.retrieved_chunks,
+                            grounding_failed=True,
+                        )
 
                 if isinstance(agent_res.last_sql_response, dict):
                     last_sql = agent_res.last_sql_response
@@ -2832,6 +2848,13 @@ def chat_endpoint(
                     )
                 except Exception as g_err:
                     print(f"Streaming grounding verification note: {g_err}")
+                    persisted_answer, guardrail_blocked = _apply_output_policy(
+                        full_answer,
+                        {},
+                        struct_ev=structured_evidence or None,
+                        rag_ev=retrieved_chunks,
+                        grounding_failed=True,
+                    )
 
             # Extract or assign suggestions
             extracted_stream_suggestions = extract_suggested_followups(persisted_answer)
