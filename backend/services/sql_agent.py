@@ -302,9 +302,11 @@ def lint_sql_semantics(
     from sqlglot import exp
 
     d_norm = (dialect or "postgres").lower().strip()
-    read_dialect = {"postgresql": "postgres", "mariadb": "mysql"}.get(d_norm, d_norm)
+    read_dialect = {"postgresql": "postgres", "mariadb": "mysql", "sqlite3": "sqlite"}.get(d_norm, d_norm)
+    dialect_explicit = dialect is not None and d_norm not in ("", "sql")
+    parse_candidates = [read_dialect] if dialect_explicit and read_dialect in ("postgres", "mysql", "sqlite") else [read_dialect, "postgres", "mysql", "sqlite", None]
     parsed = None
-    for d in [read_dialect, "postgres", "mysql", "sqlite", None]:
+    for d in parse_candidates:
         try:
             parsed = sqlglot.parse_one(sql_query, read=d)
             if parsed is not None:
@@ -316,6 +318,29 @@ def lint_sql_semantics(
 
     rewritten = False
     errors: List[str] = []
+
+    # 0. Strict target-dialect foreign function lint
+    if dialect_explicit:
+        _FOREIGN_FUNCS: Dict[str, Set[str]] = {
+            "postgres": {"strftime", "ifnull", "date_format", "group_concat", "datediff", "nvl"},
+            "mysql": {"strftime", "date_trunc", "ilike", "string_agg", "to_char"},
+            "sqlite": {"date_trunc", "date_format", "ilike", "string_agg", "to_char", "group_concat"},
+        }
+        # Note: SQLite supports group_concat natively; keep it allowed on sqlite.
+        _FOREIGN_FUNCS["sqlite"].discard("group_concat")
+        disallowed = _FOREIGN_FUNCS.get(read_dialect, set())
+        if disallowed:
+            for fn_node in parsed.find_all(exp.Anonymous):
+                fn_name = (fn_node.name or "").lower().strip()
+                if fn_name in disallowed:
+                    errors.append(
+                        f"Dialect compatibility error: function '{fn_node.name}' is not supported in {d_norm}."
+                    )
+            if read_dialect in ("mysql", "sqlite"):
+                for _ilike in parsed.find_all(exp.ILike):
+                    errors.append(
+                        f"Dialect compatibility error: operator 'ILIKE' is not supported in {d_norm}."
+                    )
 
     # 1. Division-by-zero guard
     for div in list(parsed.find_all(exp.Div)):
@@ -396,13 +421,17 @@ def lint_sql_semantics(
                 target = target.this
             if proj.alias and proj.alias.lower().strip() in grouped_exprs:
                 continue
-            if target.find(exp.AggFunc) is not None or target.find(exp.Window) is not None:
-                continue
             if isinstance(target, exp.Literal):
                 continue
             if target.sql().lower().strip() in grouped_exprs:
                 continue
+            # Check every column reference in the projection that is NOT enclosed inside an
+            # aggregate or window function (catches e.g. SUM(amount) + tax_rate).
             for col in target.find_all(exp.Column):
+                if col.find_ancestor(exp.Select) is not sel:
+                    continue
+                if col.find_ancestor(exp.AggFunc) is not None or col.find_ancestor(exp.Window) is not None:
+                    continue
                 col_sql = col.sql().lower().strip()
                 col_name = col.name.lower().strip()
                 if col_sql not in grouped_exprs and col_name not in grouped_exprs:
@@ -516,8 +545,11 @@ class SQLAgent:
         clean_sql = re.sub(r'/\*.*?\*/', ' ', clean_sql, flags=re.DOTALL).strip()
 
         dialect = getattr(db_conn, "db_type", None)
+        d_norm = (dialect or "").lower().strip()
+        read_dialect = {"postgresql": "postgres", "mariadb": "mysql", "sqlite3": "sqlite"}.get(d_norm, d_norm)
+        parse_candidates = [read_dialect] if read_dialect in ("postgres", "mysql", "sqlite") else [dialect, "postgres", "mysql", "sqlite", None]
         parsed = None
-        for d in [dialect, "postgres", "mysql", "sqlite", None]:
+        for d in parse_candidates:
             try:
                 parsed = sqlglot.parse_one(clean_sql, read=d)
                 if parsed is not None:
@@ -526,7 +558,7 @@ class SQLAgent:
                 continue
 
         if parsed is None:
-            return False, "Failed to parse SQL AST deterministically."
+            return False, f"Failed to parse SQL AST deterministically for dialect '{dialect or 'SQL'}'."
 
         allowed_set = {t.lower().strip() for t in allowed_tables} if allowed_tables else None
         known_schema = self.get_known_schema(db_conn, db_session)
@@ -673,7 +705,7 @@ class SQLAgent:
             # Set a fast 6.0 second timeout for dry-run verification
             db_type_lower = (db_conn.db_type or "").lower()
             connect_args = {}
-            if db_type_lower == "sqlite":
+            if "sqlite" in db_type_lower:
                 connect_args = {"timeout": 6.0}
             elif "postgres" in db_type_lower:
                 connect_args = {"connect_timeout": 6}
@@ -694,21 +726,33 @@ class SQLAgent:
             with engine.connect() as conn:
                 nested = conn.begin_nested()
                 try:
-                    if db_type_lower == "sqlite":
+                    if "sqlite" in db_type_lower:
                         conn.execute(text("PRAGMA query_only = ON;"))
+                        conn.execute(text("PRAGMA busy_timeout = 6000;"))
                     elif "postgres" in db_type_lower:
                         try:
-                            conn.execute(text("SET LOCAL statement_timeout = 6000"))
+                            with conn.begin_nested():
+                                conn.execute(text("SET LOCAL statement_timeout = 6000"))
                         except Exception:
                             pass
-                    elif db_type_lower in ("mysql", "mariadb"):
-                        if db_type_lower == "mysql":
-                            try:
-                                conn.execute(
-                                    text("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'ANSI_QUOTES');")
-                                )
-                            except Exception:
-                                pass
+                    elif "mariadb" in db_type_lower:
+                        try:
+                            conn.execute(
+                                text("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'ANSI_QUOTES');")
+                            )
+                        except Exception:
+                            pass
+                        try:
+                            conn.execute(text("SET SESSION max_statement_time = 10.0;"))
+                        except Exception:
+                            pass
+                    elif "mysql" in db_type_lower:
+                        try:
+                            conn.execute(
+                                text("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'ANSI_QUOTES');")
+                            )
+                        except Exception:
+                            pass
                         try:
                             conn.execute(text("SET SESSION max_execution_time = 6000;"))
                         except Exception:
@@ -721,14 +765,11 @@ class SQLAgent:
                         dialect=db_type_lower,
                         alias="__dry_sub",
                     )
-                    # First attempt wrapped subquery with LIMIT 1 inside an inner savepoint
+                    # Attempt wrapped subquery with LIMIT 1 inside an inner savepoint
                     # so PostgreSQL does not abort the outer transaction if it fails.
-                    try:
-                        with conn.begin_nested():
-                            conn.execute(text(bounded_dry_sql))
-                    except Exception:
-                        # Fallback to direct statement dry-run
-                        conn.execute(text(sql_query))
+                    # Never fall back to unbounded direct execution.
+                    with conn.begin_nested():
+                        conn.execute(text(bounded_dry_sql))
                 finally:
                     nested.rollback()
             return True, None
@@ -829,6 +870,10 @@ class SQLAgent:
             "  1. Carefully inspect the previous executed SQL queries and referenced tables in the CONVERSATION CONTEXT.\n"
             "  2. Build upon the preceding query and table structure rather than querying disconnected tables or failing.\n"
             "  3. Retain existing valid filters from preceding queries unless the user explicitly requests replacing them.\n\n"
+            "OUTPUT SHAPING & SEMANTIC PRECISION RULES:\n"
+            "- Retain requested intermediate columns (e.g., numerators and denominators) alongside calculated ratios, rates, or percentages.\n"
+            "- Match the exact temporal granularity requested (e.g., quarterly formatted as YYYY-Q# vs monthly YYYY-MM).\n"
+            "- When grouping or filtering by foreign keys (e.g., contract, payer, product), join the lookup/dimension table (such as payer_contracts, products) to include human-readable display names alongside IDs.\n\n"
             f"DATABASE SCHEMA:\n{schema_ctx}\n\n"
             f"{glossary_ctx}"
             f"{structured_ctx}"
@@ -1070,44 +1115,18 @@ class SQLAgent:
                     for c_row in t_row.columns:
                         col_meta_map[(t_low, c_row.column_name.lower().strip())] = c_row
 
-        mismatches: List[Dict[str, Any]] = []
-        probes_run = 0
-        for eq in parsed.find_all(exp.EQ):
-            if eq.find_ancestor(exp.Where) is None:
-                continue
-            col_node, lit_node = None, None
-            if isinstance(eq.left, exp.Column) and isinstance(eq.right, exp.Literal):
-                col_node, lit_node = eq.left, eq.right
-            elif isinstance(eq.right, exp.Column) and isinstance(eq.left, exp.Literal):
-                col_node, lit_node = eq.right, eq.left
-            elif isinstance(eq.left, exp.Lower) and isinstance(eq.left.this, exp.Column) and isinstance(eq.right, exp.Literal):
-                col_node, lit_node = eq.left.this, eq.right
-            if col_node is None or lit_node is None or not lit_node.is_string:
-                continue
+        def _unwrap_col(node) -> Tuple[Optional[exp.Column], bool]:
+            if isinstance(node, exp.Column):
+                return node, False
+            if isinstance(node, (exp.Lower, exp.Upper)) and isinstance(node.this, exp.Column):
+                return node.this, True
+            return None, False
 
-            col_name = col_node.name.lower().strip()
-            lit_val = str(lit_node.this)
-            qual = (col_node.table or "").lower().strip()
-            tbl_name = aliases.get(qual, qual) if qual else (from_tables[0] if len(from_tables) == 1 else "")
-            if not tbl_name:
-                # Try matching column across referenced tables
-                for candidate_t in from_tables:
-                    if (candidate_t, col_name) in col_meta_map:
-                        tbl_name = candidate_t
-                        break
-            if not tbl_name:
-                continue
-
-            if is_pii_column_name(col_name):
-                continue
-            c_meta = col_meta_map.get((tbl_name, col_name))
-            if c_meta is not None and getattr(c_meta, "is_pii", False):
-                continue
-
-            distinct_vals: List[str] = []
+        def _get_distinct_vals(tbl_name: str, col_name: str, c_meta: Any) -> List[str]:
+            nonlocal probes_run
             if c_meta is not None and isinstance(c_meta.sample_data, list) and len(c_meta.sample_data) > 0:
-                distinct_vals = [str(v) for v in c_meta.sample_data]
-            elif probes_run < 1:
+                return [str(v) for v in c_meta.sample_data]
+            if probes_run < 3:
                 probes_run += 1
                 try:
                     d_low = str(dialect or "").lower()
@@ -1117,17 +1136,96 @@ class SQLAgent:
                     engine = get_pooled_engine(db_conn)
                     with engine.connect() as conn:
                         rows = conn.execute(text(probe_sql)).fetchall()
-                        distinct_vals = [str(r[0]).strip() for r in rows if r[0] is not None and str(r[0]).strip()]
+                        return [str(r[0]).strip() for r in rows if r[0] is not None and str(r[0]).strip()]
                 except Exception:
-                    distinct_vals = []
+                    return []
+            return []
 
-            if distinct_vals and lit_val not in distinct_vals:
+        def _resolve_table(col_node: exp.Column) -> str:
+            col_name = col_node.name.lower().strip()
+            qual = (col_node.table or "").lower().strip()
+            tbl_name = aliases.get(qual, qual) if qual else (from_tables[0] if len(from_tables) == 1 else "")
+            if not tbl_name:
+                for candidate_t in from_tables:
+                    if (candidate_t, col_name) in col_meta_map:
+                        return candidate_t
+            return tbl_name
+
+        def _record_mismatch_if_needed(
+            col_node: exp.Column,
+            lit_val: str,
+            *,
+            case_insensitive: bool = False,
+            is_like: bool = False,
+        ) -> None:
+            col_name = col_node.name.lower().strip()
+            tbl_name = _resolve_table(col_node)
+            if not tbl_name or is_pii_column_name(col_name):
+                return
+            c_meta = col_meta_map.get((tbl_name, col_name))
+            if c_meta is not None and getattr(c_meta, "is_pii", False):
+                return
+            distinct_vals = _get_distinct_vals(tbl_name, col_name, c_meta)
+            if not distinct_vals:
+                return
+            if is_like:
+                core = lit_val.strip("%_")
+                if not core:
+                    return
+                pattern = "^" + re.escape(lit_val).replace("%", ".*").replace("_", ".") + "$"
+                flags = re.IGNORECASE if case_insensitive else 0
+                matched = any(re.match(pattern, v, flags) for v in distinct_vals)
+            elif case_insensitive:
+                lv = lit_val.lower()
+                matched = any(v.lower() == lv for v in distinct_vals)
+            else:
+                matched = lit_val in distinct_vals
+            if not matched:
                 mismatches.append({
                     "table": tbl_name,
                     "column": col_name,
                     "queried_value": lit_val,
                     "actual_values": distinct_vals[:25],
                 })
+
+        mismatches: List[Dict[str, Any]] = []
+        probes_run = 0
+        # 1. Equality predicates (including LOWER(col) / UPPER(col))
+        for eq in parsed.find_all(exp.EQ):
+            if eq.find_ancestor(exp.Where) is None:
+                continue
+            col_node, lit_node, ci = None, None, False
+            left_col, left_ci = _unwrap_col(eq.left)
+            right_col, right_ci = _unwrap_col(eq.right)
+            if left_col is not None and isinstance(eq.right, exp.Literal):
+                col_node, lit_node, ci = left_col, eq.right, left_ci
+            elif right_col is not None and isinstance(eq.left, exp.Literal):
+                col_node, lit_node, ci = right_col, eq.left, right_ci
+            if col_node is None or lit_node is None or not lit_node.is_string:
+                continue
+            _record_mismatch_if_needed(col_node, str(lit_node.this), case_insensitive=ci)
+
+        # 2. IN (...) predicates (including LOWER(col) / UPPER(col))
+        for in_node in parsed.find_all(exp.In):
+            if in_node.find_ancestor(exp.Where) is None:
+                continue
+            col_node, ci = _unwrap_col(in_node.this)
+            if col_node is None:
+                continue
+            for item in in_node.expressions or []:
+                if isinstance(item, exp.Literal) and item.is_string:
+                    _record_mismatch_if_needed(col_node, str(item.this), case_insensitive=ci)
+
+        # 3. LIKE / ILIKE predicates (including LOWER(col) / UPPER(col))
+        for like_node in (*parsed.find_all(exp.Like), *parsed.find_all(exp.ILike)):
+            if like_node.find_ancestor(exp.Where) is None:
+                continue
+            col_node, col_ci = _unwrap_col(like_node.this)
+            pat_node = like_node.expression
+            if col_node is None or not isinstance(pat_node, exp.Literal) or not pat_node.is_string:
+                continue
+            is_ci = col_ci or isinstance(like_node, exp.ILike)
+            _record_mismatch_if_needed(col_node, str(pat_node.this), case_insensitive=is_ci, is_like=True)
 
         return mismatches
 

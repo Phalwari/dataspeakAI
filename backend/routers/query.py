@@ -125,10 +125,17 @@ def execute_nl_to_sql_query(
             error_detail=gen_error or "No SQL query generated."
         )
 
-    # 3. Safely Execute SQL (with 1-attempt runtime error repair)
+    # 3. Safely Execute SQL (with 1-attempt zero-row filter & runtime error repair)
     try:
         try:
-            exec_res = sql_engine.execute_safe_sql(db_conn, generated_sql)
+            exec_res, updated_nl = sql_engine.execute_sql_with_zero_row_repair(
+                db_conn=db_conn,
+                nl_res={"sql": generated_sql, "explanation": explanation, "attempts": 1},
+                user_question=payload.query,
+                db_session=db,
+            )
+            generated_sql = updated_nl.get("sql", generated_sql)
+            explanation = updated_nl.get("explanation") or explanation
         except Exception as first_exec_err:
             if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
                 raise

@@ -694,14 +694,62 @@ def wrap_sql_with_limit(
             continue
 
     if parsed is not None:
+        from sqlglot import exp as _exp
+
+        emit_dialect = glot_dialect
+        # Handle top-level WITH / WITH RECURSIVE CTEs
         with_clause = parsed.args.get("with_")
         if with_clause is not None:
             body_node = parsed.copy()
             body_node.set("with_", None)
-            emit_dialect = glot_dialect
             with_sql = with_clause.sql(dialect=emit_dialect)
             body_sql = body_node.sql(dialect=emit_dialect)
             return f"{with_sql} SELECT * FROM ({body_sql}) AS {alias} LIMIT {fetch_limit}"
+
+        # Handle parenthesized CTE UNIONs: e.g. (WITH a AS (...) SELECT ...) UNION ALL SELECT ...
+        if isinstance(parsed, _exp.Union):
+            left_node = parsed.this
+            if isinstance(left_node, _exp.Subquery) and left_node.this is not None:
+                inner_with = left_node.this.args.get("with_")
+                if inner_with is not None:
+                    left_body = left_node.this.copy()
+                    left_body.set("with_", None)
+                    union_copy = parsed.copy()
+                    union_copy.set("this", left_body)
+                    with_sql = inner_with.sql(dialect=emit_dialect)
+                    body_sql = union_copy.sql(dialect=emit_dialect)
+                    return f"{with_sql} SELECT * FROM ({body_sql}) AS {alias} LIMIT {fetch_limit}"
+
+        # Handle duplicate projected column names by applying LIMIT directly to the query
+        # instead of wrapping in a subquery that SQL engines reject for duplicate columns.
+        if isinstance(parsed, _exp.Select):
+            seen_names: set[str] = set()
+            has_dup = False
+            for proj in parsed.expressions or []:
+                out_name = ""
+                if isinstance(proj, _exp.Alias) and proj.alias:
+                    out_name = proj.alias.lower().strip()
+                elif isinstance(proj, _exp.Column) and proj.name:
+                    out_name = proj.name.lower().strip()
+                if out_name:
+                    if out_name in seen_names:
+                        has_dup = True
+                        break
+                    seen_names.add(out_name)
+            if has_dup:
+                existing_limit = parsed.args.get("limit")
+                apply_new_limit = True
+                if existing_limit is not None and isinstance(existing_limit.expression, _exp.Literal):
+                    try:
+                        if int(existing_limit.expression.this) <= fetch_limit:
+                            apply_new_limit = False
+                    except Exception:
+                        pass
+                if apply_new_limit:
+                    bounded = parsed.copy()
+                    bounded.set("limit", _exp.Limit(expression=_exp.Literal.number(fetch_limit)))
+                    return bounded.sql(dialect=emit_dialect)
+                return parsed.sql(dialect=emit_dialect)
 
     return f"SELECT * FROM ({sql_no_semi}) AS {alias} LIMIT {fetch_limit}"
 
@@ -798,12 +846,22 @@ def execute_safe_sql(
                 conn_handle.execute(text("PRAGMA busy_timeout = 10000;"))
             elif "postgres" in db_type:
                 try:
-                    conn_handle.execute(text(f"SET LOCAL statement_timeout = {effective_statement_timeout_ms};"))
+                    if hasattr(conn_handle, "begin_nested"):
+                        with conn_handle.begin_nested():
+                            conn_handle.execute(text(f"SET LOCAL statement_timeout = {effective_statement_timeout_ms};"))
+                    else:
+                        conn_handle.execute(text(f"SET LOCAL statement_timeout = {effective_statement_timeout_ms};"))
                 except Exception as timeout_err:
                     logger.error("PostgreSQL statement timeout could not be applied (%s)", type(timeout_err).__name__)
                 conn_handle.execute(text("SET TRANSACTION READ ONLY;"))
             elif "mariadb" in db_type:
                 conn_handle.execute(text("SET SESSION TRANSACTION READ ONLY;"))
+                try:
+                    conn_handle.execute(
+                        text("SET SESSION sql_mode = CONCAT_WS(',', NULLIF(@@sql_mode, ''), 'ANSI_QUOTES');")
+                    )
+                except Exception as var_err:
+                    logger.warning("Could not apply MariaDB ANSI_QUOTES mode (%s)", type(var_err).__name__)
                 try:
                     conn_handle.execute(text("SET SESSION max_statement_time = 10.0;"))
                 except Exception as var_err:
@@ -938,14 +996,28 @@ def execute_safe_sql(
         raise RuntimeError(timeout_msg)
 
 
-def _is_effectively_empty_result(exec_res: Dict[str, Any]) -> bool:
+def _is_effectively_empty_result(
+    exec_res: Dict[str, Any],
+    *,
+    has_filter_mismatch: Optional[bool] = None,
+) -> bool:
     if exec_res.get("row_count", 0) == 0:
         return True
     rows = exec_res.get("rows") or []
     if len(rows) == 1 and len(rows[0]) == 1:
         val = next(iter(rows[0].values()))
-        if val is None or val == 0 or val == 0.0:
+        if val is None:
             return True
+        if val == 0 or val == 0.0:
+            return bool(has_filter_mismatch) if has_filter_mismatch is not None else False
+    return False
+
+
+def _is_zero_scalar_result(exec_res: Dict[str, Any]) -> bool:
+    rows = exec_res.get("rows") or []
+    if len(rows) == 1 and len(rows[0]) == 1:
+        val = next(iter(rows[0].values()))
+        return val == 0 or val == 0.0
     return False
 
 
@@ -969,13 +1041,13 @@ def execute_sql_with_zero_row_repair(
     exec_res = exec_fn(db_conn, gen_sql, max_rows=max_rows, timeout_ceiling=timeout_ceiling)
     if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
         return exec_res, nl_res
-    if not _is_effectively_empty_result(exec_res):
+    if not _is_effectively_empty_result(exec_res) and not _is_zero_scalar_result(exec_res):
         return exec_res, nl_res
 
     from services.sql_agent import SQLAgent
     agent = SQLAgent(max_attempts=1)
     mismatches = agent.diagnose_zero_row_filters(db_conn, gen_sql, db_session=db_session)
-    if not mismatches:
+    if not mismatches or not _is_effectively_empty_result(exec_res, has_filter_mismatch=bool(mismatches)):
         return exec_res, nl_res
 
     hint_lines = [
