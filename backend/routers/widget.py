@@ -1053,15 +1053,45 @@ def process_widget_chat(
                                 try:
                                     with trace_builder.stage("sql_ms"):
                                         from services.sql_engine import execute_sql_with_zero_row_repair
-                                        exec_res, nl_res = execute_sql_with_zero_row_repair(
-                                            db_conn,
-                                            nl_res,
-                                            user_query,
-                                            db_session=db,
-                                            allowed_tables=effective_allowed_tables,
-                                            max_rows=50,
-                                            executor=execute_safe_sql,
-                                        )
+                                        try:
+                                            exec_res, nl_res = execute_sql_with_zero_row_repair(
+                                                db_conn,
+                                                nl_res,
+                                                user_query,
+                                                db_session=db,
+                                                allowed_tables=effective_allowed_tables,
+                                                max_rows=50,
+                                                executor=execute_safe_sql,
+                                            )
+                                        except Exception as first_sql_err:
+                                            if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
+                                                raise
+                                            from services.sql_agent import SQLAgent
+
+                                            repaired = SQLAgent(max_attempts=1).run(
+                                                db_conn=db_conn,
+                                                user_question=user_query,
+                                                db_session=db,
+                                                tenant_id=tenant_id,
+                                                allowed_tables=effective_allowed_tables,
+                                                conversation_history=history_text,
+                                                runtime_error_feedback=f"{first_sql_err}\nPrevious SQL: {gen_sql}",
+                                            )
+                                            repaired_sql = (repaired or {}).get("sql", "")
+                                            if (repaired or {}).get("status") != "success" or not repaired_sql:
+                                                raise first_sql_err
+                                            is_rep_valid, rep_err = validate_widget_sql(
+                                                repaired_sql, allowed_tables=effective_allowed_tables
+                                            )
+                                            if not is_rep_valid:
+                                                raise ValueError(f"Widget SQL Guardrail Violation: {rep_err}")
+                                            nl_res = dict(nl_res)
+                                            nl_res["sql"] = repaired_sql
+                                            nl_res["explanation"] = repaired.get("explanation") or nl_res.get("explanation", "")
+                                            nl_res["attempts"] = int(nl_res.get("attempts", 1)) + 1
+                                            nl_res["corrections_made"] = True
+                                            gen_sql = repaired_sql
+                                            exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=50)
                                     sql_executed = True
                                     route_type = "sql"
 

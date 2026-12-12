@@ -49,12 +49,74 @@ class SchemaLinker:
             .filter(models.DatabaseSchema.connection_id == db_conn.id)
             .first()
         )
-        if not cached_schema or not cached_schema.tables:
+        raw_tables: list[Any] = []
+        schema_id: Optional[int] = None
+        if cached_schema and cached_schema.tables:
+            raw_tables = list(cached_schema.tables)
+            schema_id = cached_schema.id
+        else:
+            from types import SimpleNamespace
+
+            reg_entries = (
+                db_session.query(models.SchemaRegistry)
+                .filter(models.SchemaRegistry.connection_id == db_conn.id)
+                .all()
+            )
+            if reg_entries:
+                grouped: dict[str, list[Any]] = {}
+                for entry in reg_entries:
+                    t_name = str(entry.table_name)
+                    grouped.setdefault(t_name, []).append(
+                        SimpleNamespace(
+                            column_name=str(entry.column_name),
+                            data_type=str(getattr(entry, "data_type", "UNKNOWN") or "UNKNOWN"),
+                            is_primary_key=bool(getattr(entry, "is_primary_key", False)),
+                            is_foreign_key=bool(getattr(entry, "is_foreign_key", False)),
+                            foreign_key_target=getattr(entry, "foreign_key_target", None),
+                            is_pii=bool(getattr(entry, "is_pii", False)),
+                        )
+                    )
+                raw_tables = [
+                    SimpleNamespace(table_name=t_name, columns=cols)
+                    for t_name, cols in sorted(grouped.items())
+                ]
+            else:
+                conn_url = DatabaseConnectionFactory.get_connection_url(db_conn)
+                if conn_url:
+                    eng = None
+                    try:
+                        eng = create_engine(conn_url, poolclass=NullPool)
+                        inspector = inspect(eng)
+                        for tbl_name in inspector.get_table_names():
+                            pk_cols = set((inspector.get_pk_constraint(tbl_name) or {}).get("constrained_columns", []))
+                            fk_map: dict[str, str] = {}
+                            for fk in inspector.get_foreign_keys(tbl_name) or []:
+                                for lc, rc in zip(fk.get("constrained_columns", []), fk.get("referred_columns", [])):
+                                    fk_map[lc] = f"{fk.get('referred_table')}.{rc}"
+                            cols = [
+                                SimpleNamespace(
+                                    column_name=c["name"],
+                                    data_type=str(c.get("type", "UNKNOWN")),
+                                    is_primary_key=c["name"] in pk_cols,
+                                    is_foreign_key=c["name"] in fk_map,
+                                    foreign_key_target=fk_map.get(c["name"]),
+                                    is_pii=False,
+                                )
+                                for c in inspector.get_columns(tbl_name)
+                            ]
+                            raw_tables.append(SimpleNamespace(table_name=tbl_name, columns=cols))
+                    except Exception as e:
+                        logger.debug(f"SchemaLinker live reflection note: {e}")
+                    finally:
+                        if eng is not None:
+                            eng.dispose()
+
+        if not raw_tables:
             return [], {}, {}
 
         allowed_set = {t.lower().strip() for t in allowed_tables} if allowed_tables else None
         tables = [
-            tbl for tbl in cached_schema.tables
+            tbl for tbl in raw_tables
             if not allowed_set or tbl.table_name.lower().strip() in allowed_set
         ]
         table_names = {t.table_name.lower().strip(): t.table_name for t in tables}
@@ -73,16 +135,17 @@ class SchemaLinker:
                         neighbors[table_names[ref_tbl]].add(tbl.table_name)
             cols_by_table[tbl.table_name] = col_names
 
-        for rel in (
-            db_session.query(models.TableRelationship)
-            .filter(models.TableRelationship.schema_id == cached_schema.id)
-            .all()
-        ):
-            src = table_names.get((rel.source_table or "").lower().strip())
-            tgt = table_names.get((rel.target_table or "").lower().strip())
-            if src and tgt and src != tgt:
-                neighbors[src].add(tgt)
-                neighbors[tgt].add(src)
+        if schema_id is not None:
+            for rel in (
+                db_session.query(models.TableRelationship)
+                .filter(models.TableRelationship.schema_id == schema_id)
+                .all()
+            ):
+                src = table_names.get((rel.source_table or "").lower().strip())
+                tgt = table_names.get((rel.target_table or "").lower().strip())
+                if src and tgt and src != tgt:
+                    neighbors[src].add(tgt)
+                    neighbors[tgt].add(src)
 
         for aj in (
             db_session.query(models.ApprovedJoin)
@@ -495,7 +558,33 @@ class SQLAgent:
             and not t.name.lower().strip().startswith("safe_limit_wrapper")
         ]
 
-        # 2. Validate qualified column identifiers (e.g., users.email) and single-table unqualified columns
+        def _select_direct_sources(sel_node) -> Tuple[List[str], bool]:
+            """Return (physical_table_names, has_derived_source) for direct FROM/JOIN clauses of a SELECT."""
+            sources = []
+            from_clause = sel_node.args.get("from_") or sel_node.args.get("from")
+            if from_clause is not None and from_clause.this is not None:
+                sources.append(from_clause.this)
+            for j in (sel_node.args.get("joins") or []):
+                if j is not None and j.this is not None:
+                    sources.append(j.this)
+
+            src_tables: List[str] = []
+            has_derived = False
+            for src in sources:
+                if isinstance(src, exp.Table):
+                    raw_t = src.name.lower().strip()
+                    if not raw_t:
+                        continue
+                    if raw_t in ctes or raw_t.startswith("safe_limit_wrapper"):
+                        has_derived = True
+                    else:
+                        src_tables.append(raw_t.split(".")[-1])
+                else:
+                    has_derived = True
+            return src_tables, has_derived
+
+        # 2. Validate qualified column identifiers (e.g., users.email) and unqualified columns
+        #    across single-table queries, multi-table JOINs, and CTE inner queries.
         for col in parsed.find_all(exp.Column):
             col_name = col.name.lower().strip()
             tbl_qualifier = col.table.lower().strip() if col.table else None
@@ -514,12 +603,26 @@ class SQLAgent:
                     if valid_cols and col_name not in valid_cols:
                         sorted_cols = sorted(list(valid_cols))
                         return False, f"Column '{col_name}' does not exist on table '{resolved_table}'. Available columns: {sorted_cols}"
-            elif not ctes and len(physical_tables) == 1 and col_name not in select_aliases:
-                only_table = physical_tables[0]
-                valid_cols = known_schema.get(only_table)
-                if valid_cols and col_name not in valid_cols:
-                    sorted_cols = sorted(list(valid_cols))
-                    return False, f"Column '{col_name}' does not exist on table '{only_table}'. Available columns: {sorted_cols}"
+            elif col_name not in select_aliases:
+                enclosing_sel = col.find_ancestor(exp.Select)
+                if enclosing_sel is not None:
+                    src_tables, has_derived = _select_direct_sources(enclosing_sel)
+                    if not has_derived and src_tables and all(t in known_schema and known_schema[t] for t in src_tables):
+                        union_cols: Set[str] = set()
+                        for t in src_tables:
+                            union_cols.update(known_schema[t])
+                        if col_name not in union_cols:
+                            if len(src_tables) == 1:
+                                only_table = src_tables[0]
+                                sorted_cols = sorted(list(union_cols))
+                                return False, f"Column '{col_name}' does not exist on table '{only_table}'. Available columns: {sorted_cols}"
+                            return False, f"Column '{col_name}' does not exist on any joined table {sorted(set(src_tables))}. Available columns: {sorted(list(union_cols))}"
+                elif not ctes and len(physical_tables) == 1:
+                    only_table = physical_tables[0]
+                    valid_cols = known_schema.get(only_table)
+                    if valid_cols and col_name not in valid_cols:
+                        sorted_cols = sorted(list(valid_cols))
+                        return False, f"Column '{col_name}' does not exist on table '{only_table}'. Available columns: {sorted_cols}"
 
         return True, None
 
@@ -547,7 +650,7 @@ class SQLAgent:
 
         conn_url = DatabaseConnectionFactory.get_connection_url(db_conn)
         if not conn_url:
-            return True, None
+            return False, "Connection unavailable for dry-run verification"
 
         engine = None
         try:
@@ -630,6 +733,7 @@ class SQLAgent:
         conversation_history: Optional[str] = None,
         structured_context_text: Optional[str] = None,
         deadline_ts: Optional[float] = None,
+        runtime_error_feedback: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Runs the self-correcting agent execution loop.
@@ -708,6 +812,8 @@ class SQLAgent:
         )
 
         feedback_history: List[str] = []
+        if runtime_error_feedback:
+            feedback_history.append(f"[Runtime Execution Error]: {runtime_error_feedback}")
         last_generated_sql = ""
         last_explanation = ""
         last_error = None
@@ -823,16 +929,15 @@ class SQLAgent:
                 candidate_sql = linted_sql
                 any_lint_rewritten = True
 
-            # 3. SAVEPOINT Rollback Dry-Run (skip on attempt 1 when clean AST SELECT/WITH passed)
-            if attempt > 1:
-                dry_run_ok, dry_err = self.execute_dry_run_rollback(db_conn, candidate_sql, allowed_tables=allowed_tables)
-                if not dry_run_ok:
-                    logger.info(f"[SQLAgent] SAVEPOINT dry-run failed on attempt {attempt}: {dry_err}")
-                    last_error = dry_err
-                    feedback_history.append(
-                        f"[Attempt {attempt} Engine Error]: {dry_err}\nAttempted SQL was: {candidate_sql}"
-                    )
-                    continue
+            # 3. SAVEPOINT Rollback Dry-Run (run on every attempt including attempt 1)
+            dry_run_ok, dry_err = self.execute_dry_run_rollback(db_conn, candidate_sql, allowed_tables=allowed_tables)
+            if not dry_run_ok:
+                logger.info(f"[SQLAgent] SAVEPOINT dry-run failed on attempt {attempt}: {dry_err}")
+                last_error = dry_err
+                feedback_history.append(
+                    f"[Attempt {attempt} Engine Error]: {dry_err}\nAttempted SQL was: {candidate_sql}"
+                )
+                continue
 
             # If all checks pass, return success!
             logger.info(f"[SQLAgent] Succeeded on attempt {attempt} (corrections: {attempt > 1})")

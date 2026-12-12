@@ -1942,9 +1942,33 @@ def chat_endpoint(
                 try:
                     _sql_t0 = time.monotonic()
                     from services.sql_engine import execute_sql_with_zero_row_repair
-                    exec_res, nl_res = execute_sql_with_zero_row_repair(
-                        db_conn, nl_res, user_query, db_session=db, max_rows=100, executor=execute_safe_sql
-                    )
+                    try:
+                        exec_res, nl_res = execute_sql_with_zero_row_repair(
+                            db_conn, nl_res, user_query, db_session=db, max_rows=100, executor=execute_safe_sql
+                        )
+                    except Exception as first_sql_err:
+                        if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
+                            raise
+                        from services.sql_agent import SQLAgent
+
+                        repaired = SQLAgent(max_attempts=1).run(
+                            db_conn=db_conn,
+                            user_question=user_query,
+                            db_session=db,
+                            tenant_id=tenant_id,
+                            conversation_history=history_text,
+                            structured_context_text=structured_ctx_text,
+                            runtime_error_feedback=f"{first_sql_err}\nPrevious SQL: {gen_sql}",
+                        )
+                        repaired_sql = (repaired or {}).get("sql", "")
+                        if (repaired or {}).get("status") != "success" or not repaired_sql:
+                            raise first_sql_err
+                        nl_res = dict(nl_res)
+                        nl_res["sql"] = repaired_sql
+                        nl_res["explanation"] = repaired.get("explanation") or nl_res.get("explanation", "")
+                        nl_res["attempts"] = int(nl_res.get("attempts", 1)) + 1
+                        nl_res["corrections_made"] = True
+                        exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=100)
                     gen_sql = nl_res["sql"]
                     msg_metadata["sql_agent"] = {
                         "attempts": nl_res.get("attempts", 1),
@@ -2245,9 +2269,33 @@ def chat_endpoint(
             if not nl_res.get("error"):
                 try:
                     from services.sql_engine import execute_sql_with_zero_row_repair
-                    exec_res, nl_res = execute_sql_with_zero_row_repair(
-                        db_conn, nl_res, user_query, db_session=db, max_rows=50, executor=execute_safe_sql
-                    )
+                    try:
+                        exec_res, nl_res = execute_sql_with_zero_row_repair(
+                            db_conn, nl_res, user_query, db_session=db, max_rows=50, executor=execute_safe_sql
+                        )
+                    except Exception as first_sql_err:
+                        if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
+                            raise
+                        from services.sql_agent import SQLAgent
+
+                        repaired = SQLAgent(max_attempts=1).run(
+                            db_conn=db_conn,
+                            user_question=user_query,
+                            db_session=db,
+                            tenant_id=tenant_id,
+                            conversation_history=history_text,
+                            structured_context_text=structured_ctx_text,
+                            runtime_error_feedback=f"{first_sql_err}\nPrevious SQL: {nl_res.get('sql', '')}",
+                        )
+                        repaired_sql = (repaired or {}).get("sql", "")
+                        if (repaired or {}).get("status") != "success" or not repaired_sql:
+                            raise first_sql_err
+                        nl_res = dict(nl_res)
+                        nl_res["sql"] = repaired_sql
+                        nl_res["explanation"] = repaired.get("explanation") or nl_res.get("explanation", "")
+                        nl_res["attempts"] = int(nl_res.get("attempts", 1)) + 1
+                        nl_res["corrections_made"] = True
+                        exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=50)
                     msg_metadata["sql_agent"] = {
                         "attempts": nl_res.get("attempts", 1),
                         "corrections_made": nl_res.get("corrections_made", False),

@@ -125,9 +125,28 @@ def execute_nl_to_sql_query(
             error_detail=gen_error or "No SQL query generated."
         )
 
-    # 3. Safely Execute SQL
+    # 3. Safely Execute SQL (with 1-attempt runtime error repair)
     try:
-        exec_res = sql_engine.execute_safe_sql(db_conn, generated_sql)
+        try:
+            exec_res = sql_engine.execute_safe_sql(db_conn, generated_sql)
+        except Exception as first_exec_err:
+            if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
+                raise
+            from services.sql_agent import SQLAgent
+
+            repaired = SQLAgent(max_attempts=1).run(
+                db_conn=db_conn,
+                user_question=payload.query,
+                db_session=db,
+                tenant_id=current_user.tenant_id,
+                runtime_error_feedback=f"{first_exec_err}\nPrevious SQL: {generated_sql}",
+            )
+            repaired_sql = (repaired or {}).get("sql", "")
+            if (repaired or {}).get("status") != "success" or not repaired_sql:
+                raise first_exec_err
+            generated_sql = repaired_sql
+            explanation = repaired.get("explanation") or explanation
+            exec_res = sql_engine.execute_safe_sql(db_conn, generated_sql)
         exec_ms = exec_res.get("execution_time_ms", 0.0)
         row_cnt = exec_res.get("row_count", 0)
         known_pii = get_pii_columns_for_database(db, db_conn.id)

@@ -293,41 +293,13 @@ def get_db_schema_context(
             # Inspection fallback if physical DB connection fails
             logger.error("Database introspection failed (%s)", type(err).__name__)
 
-    # Fallback simulated schema for demo / non-relational / unreachable DBs
-    simulated_tables = {
-        "users": [
-            "  - id (INTEGER) [PRIMARY KEY]",
-            "  - email (VARCHAR)",
-            "  - full_name (VARCHAR)",
-            "  - role (VARCHAR)",
-            "  - is_active (BOOLEAN)",
-            "  - created_at (TIMESTAMP)"
-        ],
-        "orders": [
-            "  - id (INTEGER) [PRIMARY KEY]",
-            "  - user_id (INTEGER) [FOREIGN KEY -> users.id]",
-            "  - total_amount (DECIMAL)",
-            "  - status (VARCHAR)",
-            "  - created_at (TIMESTAMP)"
-        ],
-        "products": [
-            "  - id (INTEGER) [PRIMARY KEY]",
-            "  - name (VARCHAR)",
-            "  - category (VARCHAR)",
-            "  - price (DECIMAL)",
-            "  - stock_quantity (INTEGER)"
-        ]
-    }
-    schema_lines = [
+    return "\n".join([
         f"Database Name: {db_conn.database}",
         f"Database Type: {db_conn.db_type}",
-        "--- SIMULATED SCHEMA DETAILS ---"
-    ]
-    for tbl_name, cols in simulated_tables.items():
-        if not allowed_set or tbl_name.lower().strip() in allowed_set:
-            schema_lines.append(f"\nTable: {tbl_name}")
-            schema_lines.extend(cols)
-    return "\n".join(schema_lines)
+        "Total Tables: 0",
+        "--- SCHEMA UNAVAILABLE ---",
+        "Database schema metadata could not be retrieved because the connection URL or catalog is unavailable.",
+    ])
 
 
 def validate_read_only_sql(sql_query: str, dialect: Optional[str] = None) -> Tuple[bool, str]:
