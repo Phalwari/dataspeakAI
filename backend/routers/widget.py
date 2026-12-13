@@ -781,6 +781,8 @@ def process_widget_chat(
             from services.engine_trace import EngineTraceBuilder
             tool_trace = EngineTraceBuilder()
             tool_trace.set_route("connector_tool", fast_path=True, react_steps=0)
+            if not tool_outcome.ok and tool_outcome.tool_name == "check_product_stock":
+                tool_trace.set_abstained(True)
             tool_meta = {
                 "source": "widget",
                 "connector_tool": tool_outcome.tool_name,
@@ -976,8 +978,44 @@ def process_widget_chat(
                         route_type = "hybrid"
                         if getattr(agent_res, "retrieved_chunks", None):
                             rag_hits = list(agent_res.retrieved_chunks)
-                        if getattr(agent_res, "structured_evidence", None):
+                        covered_steps = set()
+                        agent_sql_results = getattr(agent_res, "sql_results", None) or []
+                        if agent_sql_results:
+                            from services.pii_service import mask_for_llm_egress
+                            for entry in agent_sql_results:
+                                if not isinstance(entry, dict) or entry.get("error"):
+                                    continue
+                                cols = list(entry.get("columns") or [])
+                                egress = mask_for_llm_egress(
+                                    list(entry.get("rows") or [])[:25],
+                                    cols,
+                                    pii_columns=set(entry.get("pii_columns") or []) or None,
+                                )
+                                safe_rows = sanitize_structured_rows(egress)
+                                structured_evidence.append(
+                                    {
+                                        "source": str(entry.get("database_name") or "Database"),
+                                        "query_summary": str(entry.get("sql") or ""),
+                                        "columns": cols,
+                                        "rows": safe_rows,
+                                        "database_id": entry.get("database_id"),
+                                        "row_count": entry.get("row_count") if entry.get("row_count") is not None else len(safe_rows),
+                                    }
+                                )
+                                covered_steps.add(entry.get("step"))
+                        elif getattr(agent_res, "structured_evidence", None):
                             structured_evidence = list(agent_res.structured_evidence)
+                        leftover_struct_chunks = [
+                            ch for ch in (getattr(agent_res, "structured_evidence_chunks", None) or [])
+                            if isinstance(ch, dict) and (ch.get("metadata") or {}).get("step") not in covered_steps
+                        ]
+                        if leftover_struct_chunks:
+                            rag_hits = list(rag_hits) + leftover_struct_chunks
+                        if getattr(agent_res, "step_trace", None):
+                            trace_builder.set_step_trace(
+                                [s for s in agent_res.step_trace if isinstance(s, dict)],
+                                partial_synthesis=bool(getattr(agent_res, "partial_synthesis", False)),
+                            )
                         if getattr(agent_res, "citations", None):
                             citations = agent_res.citations
                         if getattr(agent_res, "fallback_answer", None):
@@ -1360,6 +1398,8 @@ def process_widget_chat(
                             retrieved_chunks=rag_hits,
                             structured_evidence=structured_evidence or None,
                             embedding_model=get_embeddings(),
+                            query_context=f"{user_query}\n{history_text or ''}",
+                            prior_context_text=history_text or "",
                         )
                         if route_type == "rag" and grounding_res.get("citations"):
                             verified_citations = grounding_res["citations"]
@@ -1561,6 +1601,8 @@ def process_widget_chat(
                     retrieved_chunks=rag_hits,
                     structured_evidence=structured_evidence or None,
                     embedding_model=get_embeddings(),
+                    query_context=f"{user_query}\n{history_text or ''}",
+                    prior_context_text=history_text or "",
                 )
                 if route_type == "rag" and grounding_res.get("citations"):
                     verified_citations = grounding_res["citations"]

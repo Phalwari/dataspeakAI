@@ -33,6 +33,38 @@ NEGATION_TOKENS = {
     "unable", "lacks",
 }
 
+# Domain-noun collocations where "denied"/"rejected"/"failed" name a record/category
+# (e.g., "denied billed amount", "failed webhook deliveries") rather than negating a claim.
+_DOMAIN_STATUS_COLLOCATION_RE = re.compile(
+    r"\b(?:denied|rejected)\s+(?:claims?|amount|amounts|billed|requests?|webhooks?|deliveries|count|counts|rate|rates|payments?|transactions?|orders?|codes?)\b"
+    r"|\bfailed\s+(?:webhooks?|deliveries|payments?|transactions?|jobs?|requests?|attempts?|logins?|orders?|syncs?)\b"
+    r"|(?:^|\|\s*)(?:denied|rejected|failed)(?=\s*(?:\||$))",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+_ABSTENTION_CLAIM_RE = re.compile(
+    r"\b(?:"
+    r"does\s+not\s+(?:mention|provide|contain|include|specify|list|cover|state)|"
+    r"do\s+not\s+(?:mention|provide|contain|include|specify|list|cover|state)|"
+    r"no\s+(?:details|information|data|excerpts?|references?|mention)\s+(?:on|about|for|regarding|to|available|in\s+the)|"
+    r"no\s+conclusions?\s+can\s+be\s+drawn|"
+    r"cannot\s+(?:answer|be\s+(?:assessed|validated|confirmed|determined|verified))|"
+    r"lack\s+of\s+(?:relevant\s+)?data|"
+    r"missing\s+[a-z0-9_\s]{0,30}data|"
+    r"not\s+(?:mentioned|available|found|present|covered|specified|included|accounted\s+for|required\s+for)\s+(?:in\s+(?:the|your|this)|for\s+(?:any|the)|in\b)|"
+    r"not\s+accounted\s+for|"
+    r"not\s+required\s+for|"
+    r"only\s+(?:covers?|includes?|contains?|pertains?\s+to|focuses?\s+on)"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_IDIOM_NUMBER_RE = re.compile(r"\b(?:24/7|365/24|7/24)\b")
+_CITATION_LABEL_RE = re.compile(
+    r"\b(?:Document\s+ID|Doc\s+ID|Page|Chunk\s+ID)\s*[:#]?\s*\d+\b",
+    re.IGNORECASE,
+)
+
 _MONTH_NAME_TO_NUM = {
     "jan": "01", "january": "01",
     "feb": "02", "february": "02",
@@ -73,10 +105,12 @@ def extract_numbers_and_dates(text: str) -> Set[str]:
 
     text = re.sub(r'(\d)\s+%', r'\1%', text)
     text = re.sub(r'(\d)\s*[–—]\s*(\d)', r'\1-\2', text)
+    text = _IDIOM_NUMBER_RE.sub(" ", text)
+    text = _CITATION_LABEL_RE.sub(" ", text)
     
     tokens = set()
     # Currency with amounts: $10M, $12.4 million, €50, $313,750, etc.
-    currency_matches = re.findall(r'[\$€£]\s*\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:million|billion|thousand|[kKmMbBtT]))?', text)
+    currency_matches = re.findall(r'[\$€£]\s*\d+(?:,\d{3})*(?:\.\d+)?(?:\s*(?:million|billion|thousand|[kKmMbBtT])\b)?', text)
     for m in currency_matches:
         clean_m = re.sub(r'[\s,]+', '', m.lower())
         tokens.add(clean_m)
@@ -95,11 +129,12 @@ def extract_numbers_and_dates(text: str) -> Set[str]:
         elif num_part.endswith('billion'):
             tokens.add(num_part[:-7] + 'b')
     
-    # Percentages: 40%, 12.5%
-    pct_matches = re.findall(r'\b\d+(?:\.\d+)?%', text)
+    # Percentages: 40%, 12.5%, 2,700%
+    pct_matches = re.findall(r'\b\d+(?:,\d{3})*(?:\.\d+)?%', text)
     for m in pct_matches:
-        tokens.add(m.lower())
-        tokens.add(m.rstrip('%'))
+        clean_p = m.replace(',', '').lower()
+        tokens.add(clean_p)
+        tokens.add(clean_p.rstrip('%'))
     
     # Quarters: Q1 2024, Q4 2023, 2026-Q3, 2026 Q3
     for q_num, yr in re.findall(r'\bq([1-4])[\s\-]*((?:19|20)\d{2})\b', text.lower()):
@@ -186,8 +221,9 @@ def _dedupe_citations(citations: List[Any]) -> List[Any]:
 
 
 def has_negation(text: str) -> bool:
-    """Checks whether the text contains explicit negation tokens (excluding benign phrases)."""
+    """Checks whether the text contains explicit negation tokens (excluding benign phrases and status-noun labels)."""
     cleaned = _BENIGN_NEGATION_RE.sub(" ", text or "")
+    cleaned = _DOMAIN_STATUS_COLLOCATION_RE.sub(" ", cleaned)
     words = set(re.findall(r'\b\w+\b', cleaned.lower()))
     return bool(words & NEGATION_TOKENS)
 
@@ -310,7 +346,135 @@ def _numbers_match(claim_token: Any, evidence_token: Any) -> bool:
     return abs(round(ev_val, claim_decimals) - claim_val) <= 1e-9 * max(1.0, abs(claim_val))
 
 
-def verify_numerical_and_negation(claim: str, chunk_content: str) -> Tuple[bool, Optional[str]]:
+def _extract_calendar_tokens(text: str) -> Set[str]:
+    """Extract normalized calendar/date tokens (quarters, years, year-months) from filter context."""
+    if not text:
+        return set()
+    cal: Set[str] = set()
+    low = text.lower()
+    for q_num, yr in re.findall(r'\bq([1-4])[\s\-]*((?:19|20)\d{2})\b', low):
+        cal.update({f'q{q_num}{yr}', f'{yr}-q{q_num}', yr})
+    for yr, q_num in re.findall(r'\b((?:19|20)\d{2})[\s\-]*q([1-4])\b', low):
+        cal.update({f'q{q_num}{yr}', f'{yr}-q{q_num}', yr})
+    for yr, mo in re.findall(r'\b((?:19|20)\d{2})-(0[1-9]|1[0-2])\b', low):
+        cal.update({f'{yr}-{mo}', yr})
+    for mon, yr in re.findall(
+        r'\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember))\b(?:\s+\d{1,2},?)?\s+\b(19\d{2}|20\d{2})\b',
+        low,
+    ):
+        cal.add(f'{mon} {yr}')
+        mo_num = _MONTH_NAME_TO_NUM.get(mon)
+        if mo_num:
+            cal.add(f'{yr}-{mo_num}')
+        cal.add(yr)
+    for yr in re.findall(r'\b(?:19|20)\d{2}\b', low):
+        cal.add(yr)
+    return cal
+
+
+def _compute_derived_sql_numbers(structured_evidence: Optional[List[Dict[str, Any]]]) -> Set[float]:
+    """Compute deterministic derived figures across returned SQL/Mongo rows.
+
+    Includes column sums, row count, min/max/mean, row-to-column percentage shares,
+    and 2-value percentage change / delta / ratio so faithful executive summaries
+    of query results are not falsely flagged as numeric contradictions.
+    """
+    derived: Set[float] = set()
+    if not structured_evidence:
+        return derived
+    for item in structured_evidence:
+        if not isinstance(item, dict):
+            continue
+        rows = [r for r in (item.get("rows") or []) if isinstance(r, dict)]
+        if not rows:
+            continue
+        rows = rows[:200]
+        derived.add(float(len(rows)))
+        col_values: Dict[str, List[float]] = {}
+        for r in rows:
+            for k, v in r.items():
+                if isinstance(v, bool) or v is None:
+                    continue
+                if isinstance(v, (int, float)):
+                    col_values.setdefault(str(k), []).append(float(v))
+                elif isinstance(v, str):
+                    parsed = _parse_number(v)
+                    if parsed is not None:
+                        col_values.setdefault(str(k), []).append(parsed[0])
+
+        for vals in col_values.values():
+            if not vals:
+                continue
+            total = sum(vals)
+            derived.add(total)
+            derived.add(min(vals))
+            derived.add(max(vals))
+            derived.add(total / len(vals))
+            if total != 0:
+                for v in vals:
+                    derived.add((v / total) * 100.0)
+                    derived.add(v / total)
+            if 2 <= len(vals) <= 24:
+                for idx in range(len(vals) - 1):
+                    a, b = vals[idx], vals[idx + 1]
+                    derived.add(b - a)
+                    derived.add(abs(b - a))
+                    if a != 0:
+                        pct_chg = ((b - a) / a) * 100.0
+                        derived.add(pct_chg)
+                        derived.add(abs(pct_chg))
+                        derived.add(b / a)
+                    if b != 0:
+                        derived.add(abs(((a - b) / b) * 100.0))
+            if 2 <= len(vals) <= 20:
+                for i in range(len(vals)):
+                    for j in range(i + 1, len(vals)):
+                        pair_sum = vals[i] + vals[j]
+                        derived.add(pair_sum)
+                        if total != 0:
+                            derived.add((pair_sum / total) * 100.0)
+
+        # Single-row horizontal pairs (e.g. q2_eu_breaches=1, q3_eu_breaches=28)
+        if len(rows) == 1 and 2 <= len(col_values) <= 8:
+            singles = [vals[0] for vals in col_values.values() if len(vals) == 1]
+            for i in range(len(singles)):
+                for j in range(len(singles)):
+                    if i == j:
+                        continue
+                    a, b = singles[i], singles[j]
+                    derived.add(b - a)
+                    derived.add(abs(b - a))
+                    if a != 0:
+                        derived.add(((b - a) / a) * 100.0)
+                        derived.add(b / a)
+    return derived
+
+
+def _matches_derived_number(claim_tok: str, derived_numbers: Set[float]) -> bool:
+    parsed = _parse_number(claim_tok)
+    if parsed is None or not derived_numbers:
+        return False
+    c_val, c_dec = parsed
+    tol_rel = 0.015 if c_dec <= 1 else 0.005
+    for d_val in derived_numbers:
+        if d_val != d_val or d_val in (float("inf"), float("-inf")):
+            continue
+        if _numbers_match(claim_tok, d_val):
+            return True
+        if abs(d_val) > 0 and abs(c_val - d_val) / abs(d_val) <= tol_rel and c_dec <= 2:
+            # Allow rounding of derived ratios/percentages ("35.6%" vs 35.6001, "8.5x" vs 8.45)
+            return True
+    return False
+
+
+def verify_numerical_and_negation(
+    claim: str,
+    chunk_content: str,
+    *,
+    query_context: str = "",
+    derived_numbers: Optional[Set[float]] = None,
+    prior_context_text: str = "",
+) -> Tuple[bool, Optional[str]]:
     """
     Deterministically verifies that numbers/dates and negation polarity in a claim
     are supported by the source chunk content.
@@ -318,6 +482,16 @@ def verify_numerical_and_negation(claim: str, chunk_content: str) -> Tuple[bool,
     """
     claim_nums = extract_numbers_and_dates(claim)
     chunk_nums = extract_numbers_and_dates(chunk_content)
+    allowed_ctx_cal = _extract_calendar_tokens(query_context) if query_context else set()
+    prior_nums: Set[str] = set()
+    if prior_context_text and claim_nums:
+        # Only borrow figures from prior turns when the claim is also anchored in current evidence
+        # (so purely fabricated numbers still fail contradiction checks).
+        has_current_anchor = bool(get_sentence_words(claim) & get_sentence_words(chunk_content)) or bool(
+            claim_nums & chunk_nums
+        )
+        if has_current_anchor:
+            prior_nums = extract_numbers_and_dates(prior_context_text)
 
     # If the claim asserts specific numbers/dates that don't appear in the chunk
     missing_nums = []
@@ -330,6 +504,8 @@ def verify_numerical_and_negation(claim: str, chunk_content: str) -> Tuple[bool,
             num in chunk_nums
             or num_clean in chunk_nums
             or any(v in chunk_nums for v in cal_variants)
+            or (allowed_ctx_cal and (num_clean.lower() in allowed_ctx_cal or any(v in allowed_ctx_cal for v in cal_variants)))
+            or (prior_nums and (num in prior_nums or num_clean in prior_nums or any(v in prior_nums for v in cal_variants)))
             or _token_in_text_word_boundary(num.lower(), chunk_lower)
             or any(_token_in_text_word_boundary(v, chunk_lower) for v in cal_variants)
         )
@@ -349,12 +525,19 @@ def verify_numerical_and_negation(claim: str, chunk_content: str) -> Tuple[bool,
                     if p_parsed is not None and _numbers_match(num_clean, p_parsed[0] / 100.0):
                         num_has_match = True
                         break
+            if not num_has_match and derived_numbers:
+                num_has_match = _matches_derived_number(num_clean, derived_numbers)
         if not num_has_match:
             missing_nums.append(num)
             
     if missing_nums:
         return False, f"Numerical/date token mismatch: {missing_nums} not found in source evidence"
     
+    # Honest abstention / scope-limitation statements ("does not mention X", "no details on Y")
+    # are not factual contradictions of the retrieved chunk.
+    if _ABSTENTION_CLAIM_RE.search(claim or ""):
+        return True, None
+
     # Check negation polarity mismatch against the best matching sentence rather than entire chunk
     claim_neg = has_negation(claim)
     best_matching_sent = find_best_matching_sentence(claim, chunk_content)
@@ -638,6 +821,9 @@ class CitationService:
         *,
         strict: bool = False,
         drop_non_factual: bool = False,
+        query_context: str = "",
+        derived_numbers: Optional[Set[float]] = None,
+        prior_context_text: str = "",
     ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[int, float], int]:
         """Deterministic word-overlap grounding with numeric and negation checks.
 
@@ -669,7 +855,13 @@ class CitationService:
                 if sim > best_score:
                     best_score = sim
                     best_chunk_idx = ch_idx
-                valid, _ = verify_numerical_and_negation(claim_text, evidence)
+                valid, _ = verify_numerical_and_negation(
+                    claim_text,
+                    evidence,
+                    query_context=query_context,
+                    derived_numbers=derived_numbers,
+                    prior_context_text=prior_context_text,
+                )
                 if valid and sim > best_valid_score:
                     best_valid_score, best_valid_idx = sim, ch_idx
 
@@ -683,9 +875,21 @@ class CitationService:
             matched_chunk = chunks[best_chunk_idx] if best_chunk_idx >= 0 else {}
             chunk_content = chunk_texts[best_chunk_idx] if best_chunk_idx >= 0 else ""
             meta = matched_chunk.get("metadata", {}) or {}
-            num_ok, num_err = verify_numerical_and_negation(claim_text, chunk_content)
+            num_ok, num_err = verify_numerical_and_negation(
+                claim_text,
+                chunk_content,
+                query_context=query_context,
+                derived_numbers=derived_numbers,
+                prior_context_text=prior_context_text,
+            )
 
-            if not num_ok and self._clauses_verified_per_chunk(claim_text, chunk_texts):
+            if not num_ok and self._clauses_verified_per_chunk(
+                claim_text,
+                chunk_texts,
+                query_context=query_context,
+                derived_numbers=derived_numbers,
+                prior_context_text=prior_context_text,
+            ):
                 num_ok, num_err = True, None
 
             if not num_ok:
@@ -718,7 +922,14 @@ class CitationService:
         return verified_claims, contradicted_claims, chunk_claim_scores, dropped
 
     @staticmethod
-    def _clauses_verified_per_chunk(claim_text: str, evidence_texts: List[str]) -> bool:
+    def _clauses_verified_per_chunk(
+        claim_text: str,
+        evidence_texts: List[str],
+        *,
+        query_context: str = "",
+        derived_numbers: Optional[Set[float]] = None,
+        prior_context_text: str = "",
+    ) -> bool:
         if not re.search(r",\s+(?:and|while|whereas|but)\s+|;\s+", claim_text, flags=re.IGNORECASE):
             return False
         sub_clauses = [
@@ -734,7 +945,13 @@ class CitationService:
             sc_matched = False
             for idx, ev_text in enumerate(evidence_texts):
                 if len(sc_words & ev_words[idx]) >= 1:
-                    sc_ok, _ = verify_numerical_and_negation(sc, ev_text)
+                    sc_ok, _ = verify_numerical_and_negation(
+                        sc,
+                        ev_text,
+                        query_context=query_context,
+                        derived_numbers=derived_numbers,
+                        prior_context_text=prior_context_text,
+                    )
                     if sc_ok:
                         sc_matched = True
                         break
@@ -749,6 +966,8 @@ class CitationService:
         embedding_model: Any = None,
         answer: str = None,
         structured_evidence: Optional[List[Dict[str, Any]]] = None,
+        query_context: str = "",
+        prior_context_text: str = "",
         **kwargs
     ) -> Dict[str, Any]:
         """
@@ -758,6 +977,8 @@ class CitationService:
         When the embedding budget is exceeded the deterministic lexical check is used instead.
         """
         actual_text = re.sub(r"[\u00a0\u202f]", " ", answer or response_text or "")
+        derived_numbers = _compute_derived_sql_numbers(structured_evidence)
+        effective_query_context = query_context or str(kwargs.get("sql_query") or "")
         original_chunks = list(retrieved_chunks or []) + self._format_structured_evidence_chunks(structured_evidence)
         evidence_label = self._evidence_label(retrieved_chunks, structured_evidence)
         combined_evidence_text = "\n".join(
@@ -978,6 +1199,9 @@ class CitationService:
                 combined_evidence_text,
                 strict=lexical_fallback,
                 drop_non_factual=sql_only_fast_path,
+                query_context=effective_query_context,
+                derived_numbers=derived_numbers,
+                prior_context_text=prior_context_text,
             )
             skipped_count += dropped
             if not verified_claims:
@@ -996,7 +1220,13 @@ class CitationService:
                     best_score = sim
                     best_chunk_idx = ch_idx
                 evidence = chunks[ch_idx].get("evidence_content") or chunks[ch_idx].get("content", "")
-                valid, _ = verify_numerical_and_negation(claim_text, evidence)
+                valid, _ = verify_numerical_and_negation(
+                    claim_text,
+                    evidence,
+                    query_context=effective_query_context,
+                    derived_numbers=derived_numbers,
+                    prior_context_text=prior_context_text,
+                )
                 if valid and sim > best_valid_score:
                     best_valid_score, best_valid_idx = sim, ch_idx
 
@@ -1005,7 +1235,13 @@ class CitationService:
                     best_score, best_chunk_idx = best_valid_score, best_valid_idx
                 elif best_chunk_idx >= 0:
                     best_ev = chunks[best_chunk_idx].get("evidence_content") or chunks[best_chunk_idx].get("content", "")
-                    best_ok, _ = verify_numerical_and_negation(claim_text, best_ev)
+                    best_ok, _ = verify_numerical_and_negation(
+                        claim_text,
+                        best_ev,
+                        query_context=effective_query_context,
+                        derived_numbers=derived_numbers,
+                        prior_context_text=prior_context_text,
+                    )
                     if not best_ok:
                         best_score, best_chunk_idx = best_valid_score, best_valid_idx
 
@@ -1014,11 +1250,20 @@ class CitationService:
             meta = matched_chunk.get("metadata", {}) or {}
 
             # Perform deterministic numerical and negation checks (no cross-chunk union masking)
-            num_ok, num_err = verify_numerical_and_negation(claim_text, chunk_content)
+            num_ok, num_err = verify_numerical_and_negation(
+                claim_text,
+                chunk_content,
+                query_context=effective_query_context,
+                derived_numbers=derived_numbers,
+                prior_context_text=prior_context_text,
+            )
             
             if not num_ok and self._clauses_verified_per_chunk(
                 claim_text,
                 [ch.get("evidence_content") or ch.get("content", "") for ch in chunks],
+                query_context=effective_query_context,
+                derived_numbers=derived_numbers,
+                prior_context_text=prior_context_text,
             ):
                 num_ok, num_err = True, None
 

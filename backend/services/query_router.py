@@ -747,6 +747,28 @@ def classify_query_route(
             deep_analysis=deep_analysis,
         )
 
+    # Preserve RAG continuity on anaphoric follow-ups ("that credit again", "it", "that policy")
+    # unless the user explicitly asks for SQL/aggregation/table operations.
+    if sticky_rag_mode and not is_platform_help and not is_greeting_only:
+        q_low = (query or "").lower()
+        has_anaphora = bool(
+            re.search(
+                r"\b(?:that|those|it|this|again|same|the\s+credit|that\s+policy|that\s+tier|earlier)\b",
+                q_low,
+            )
+        )
+        has_explicit_sql_cmd = bool(
+            re.search(
+                r"\b(?:how\s+many|count\b|sum\b|group\s+by|break\s+down|filter\s+to|list\s+all|top\s+\d+|query\s+the|select\b|switch\s+to)\b",
+                q_low,
+            )
+        )
+        if has_anaphora and not has_explicit_sql_cmd and not find_explicit_database_matches(query, db_connections):
+            return _finalize_route_decision(
+                QueryRouteDecision("rag", 0.86, "Continuing RAG context on anaphoric follow-up"),
+                deep_analysis=deep_analysis,
+            )
+
     if sql_score >= 2 and (rag_score == 0 or sql_score >= rag_score * 2):
         return _finalize_route_decision(
             QueryRouteDecision("sql", 0.85, f"SQL heuristic matched (score: {sql_score}, rag: {rag_score})", database_id=selected_db.id if selected_db else None),
