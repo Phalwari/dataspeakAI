@@ -1897,6 +1897,8 @@ def chat_endpoint(
                             retrieved_chunks=grounding_chunks,
                             structured_evidence=hybrid_struct_ev or None,
                             embedding_model=get_embeddings(),
+                            query_context=f"{user_query}\n{structured_ctx_text or ''}\n{history_text or ''}",
+                            prior_context_text=history_text or "",
                         )
                     if grounding_res.get("citations"):
                         citations = grounding_res["citations"]
@@ -2151,6 +2153,8 @@ def chat_endpoint(
                                     retrieved_chunks=[],
                                     structured_evidence=structured_evidence,
                                     embedding_model=get_embeddings(),
+                                    query_context=f"{user_query}\n{structured_ctx_text or ''}\n{history_text or ''}",
+                            prior_context_text=history_text or "",
                                 )
                             _apply_grounding_result(grounding_res, update_msg_sources=False)
                             assistant_answer, _ = _apply_output_policy(
@@ -2269,7 +2273,9 @@ def chat_endpoint(
                     grounding_res = citation_service.verify_grounding(
                         response_text=assistant_answer,
                         retrieved_chunks=retrieved_chunks,
-                        embedding_model=get_embeddings()
+                        embedding_model=get_embeddings(),
+                        query_context=f"{user_query}\n{structured_ctx_text or ''}\n{history_text or ''}",
+                            prior_context_text=history_text or "",
                     )
                     if grounding_res.get("citations"):
                         citations = grounding_res["citations"]
@@ -2528,6 +2534,8 @@ def chat_endpoint(
                     retrieved_chunks=retrieved_chunks,
                     structured_evidence=structured_evidence or None,
                     embedding_model=get_embeddings(),
+                    query_context=f"{user_query}\n{structured_ctx_text or ''}\n{history_text or ''}",
+                            prior_context_text=history_text or "",
                 )
                 if grounding_res.get("citations"):
                     citations = grounding_res["citations"]
@@ -2750,6 +2758,8 @@ def chat_endpoint(
                                 retrieved_chunks=grounding_chunks,
                                 structured_evidence=hybrid_struct_ev or None,
                                 embedding_model=get_embeddings(),
+                                query_context=f"{user_query}\n{structured_ctx_text or ''}\n{history_text or ''}",
+                            prior_context_text=history_text or "",
                             )
                         _apply_grounding_result(grounding_res, update_msg_sources=True)
                         persisted_answer, guardrail_blocked = _apply_output_policy(
@@ -2953,6 +2963,8 @@ def chat_endpoint(
                             retrieved_chunks=retrieved_chunks,
                             structured_evidence=structured_evidence or None,
                             embedding_model=get_embeddings(),
+                            query_context=f"{user_query}\n{structured_ctx_text or ''}\n{history_text or ''}",
+                            prior_context_text=history_text or "",
                         )
                     _apply_grounding_result(grounding_res, update_msg_sources=True)
                     persisted_answer, guardrail_blocked = _apply_output_policy(

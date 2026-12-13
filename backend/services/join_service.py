@@ -540,9 +540,15 @@ def validate_sql_joins_ast(
             q = q.filter(models.ApprovedJoin.tenant_id == eff_tenant)
         all_policies = q.all()
 
+    fk_edges = _load_fk_fallback_edges(db_session, conn_id)
     has_configured_policies = len(all_policies) > 0
     if has_configured_policies:
-        allowed_edges = [
+        blocked_pairs = {
+            frozenset(((j.source_table or "").lower().strip(), (j.target_table or "").lower().strip()))
+            for j in all_policies
+            if str(j.status or "").lower().strip() in ("rejected", "disabled", "blocked")
+        }
+        approved_edges = [
             {
                 "source_table": (j.source_table or "").lower().strip(),
                 "source_columns": [c.lower().strip() for c in (j.source_columns or [])],
@@ -553,8 +559,31 @@ def validate_sql_joins_ast(
             for j in all_policies
             if j.status == "approved"
         ]
+        seen_edge_keys = {
+            (
+                e["source_table"],
+                tuple(e["source_columns"]),
+                e["target_table"],
+                tuple(e["target_columns"]),
+            )
+            for e in approved_edges
+        }
+        allowed_edges = list(approved_edges)
+        for fk in fk_edges:
+            pair = frozenset((fk["source_table"], fk["target_table"]))
+            if pair in blocked_pairs:
+                continue
+            key = (
+                fk["source_table"],
+                tuple(fk["source_columns"]),
+                fk["target_table"],
+                tuple(fk["target_columns"]),
+            )
+            if key not in seen_edge_keys:
+                allowed_edges.append(fk)
+                seen_edge_keys.add(key)
     else:
-        allowed_edges = _load_fk_fallback_edges(db_session, conn_id)
+        allowed_edges = fk_edges
 
     def _resolve_table_name(raw_name: str) -> Optional[str]:
         if raw_name in cte_names:
