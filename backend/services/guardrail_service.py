@@ -414,10 +414,12 @@ def enforce_output_policy(
         if total_claims is None:
             total_claims = len(grounding_result.get("claims") or [])
         if status_val == "unsupported" or (coverage == 0.0 and total_claims > 0):
-            # Preserve answers that are already honest abstentions / scope disclaimers.
-            from services.citation_service import _ABSTENTION_CLAIM_RE
-            if _ABSTENTION_CLAIM_RE.search(answer_text or ""):
-                return {"answer": answer_text, "blocked": False, "reason": None}
+            # Preserve answers that are already honest abstentions / scope disclaimers
+            # (but still hard-abstain on unverified embedding outages).
+            if status_val == "unsupported" and not grounding_result.get("unverified_reason"):
+                from services.citation_service import _ABSTENTION_CLAIM_RE
+                if _ABSTENTION_CLAIM_RE.search(answer_text or ""):
+                    return {"answer": answer_text, "blocked": False, "reason": None}
             # If citations matched retrieved chunks with strong lexical overlap and no
             # numeric/negation mismatch, allow short factual answers whose embedding cosine
             # merely dipped below the threshold (prevents false abstentions like AUDIT-PAR-04/08).
