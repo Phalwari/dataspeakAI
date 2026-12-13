@@ -1,226 +1,267 @@
 # DataSpeakAI
 
-DataSpeakAI is an enterprise-grade Conversational AI and Business Intelligence SaaS platform that enables users to query relational databases and document knowledge bases using natural language. It combines schema introspection and Natural Language to SQL (NL-to-SQL) with a multi-modal Retrieval-Augmented Generation (RAG) engine to deliver conversational insights, interactive data exploration, and embeddable chatbot capabilities.
+[![CI/CD Pipeline](https://github.com/Phalwari/dataspeakAI/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/Phalwari/dataspeakAI/actions/workflows/ci-cd.yml)
+![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white)
+![React 18](https://img.shields.io/badge/React-18.3-61DAFB?logo=react&logoColor=111827)
+![TypeScript](https://img.shields.io/badge/TypeScript-Frontend-3178C6?logo=typescript&logoColor=white)
+![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)
+
+**DataSpeakAI** is a multi-tenant Conversational AI and Business Intelligence SaaS platform that lets teams query relational/document databases and unstructured business files in natural language. It combines parameterized NL-to-SQL, deterministic Insights V2, hybrid RAG with citation grounding, an embeddable chatbot widget, and a dual-channel AI voice agent inside a single modular platform.
+
+---
+
+## Table of Contents
+
+- [Core Capabilities](#core-capabilities)
+- [How It Works](#how-it-works)
+- [Tech Stack](#tech-stack)
+- [Quickstart](#quickstart)
+- [Configuration](#configuration)
+- [Repository Structure](#repository-structure)
+- [Testing, CI/CD & Deployment](#testing-cicd--deployment)
+- [Security & Multi-Tenancy Highlights](#security--multi-tenancy-highlights)
+- [Documentation & Architecture Decisions](#documentation--architecture-decisions)
+
+---
+
+## Core Capabilities
+
+| Pillar | What It Does |
+| :--- | :--- |
+| **NL-to-SQL & Insights V2** | Schema introspection, parameterized read-only SQL execution, governed cross-table joins, interactive ERD (`@xyflow/react` + Dagre), deterministic schema-derived **Insights V2** planner, and CSV/Excel AutoML analytics. |
+| **Hybrid RAG & Grounding** | Multi-modal ingestion (PDF, DOCX, XLSX, PPTX, HTML, images via Vision OCR), **FAISS** dense + **BM25** sparse search fused with RRF and **Cross-Encoder** re-ranking, `CitationService` grounding checks with hard abstention, and PII-scrubbed **Knowledge Gap** auto-capture. |
+| **Embeddable Widget & Voice Agent** | Standalone `public/widget.js` bundle with customizable appearance and origin-checked HMAC sessions, paired with a dual-channel **AI Voice Agent** (`Azure Realtime` → `Gemini Live` → cascaded fallback), **Twilio** PSTN webhooks, and a live escalation inbox. |
+| **Pluggable Connectors & Demo Sites** | Connect **PostgreSQL**, **MySQL/MariaDB**, **SQLite**, **MongoDB**, and **Shopify** (OAuth, webhooks, and fixture mode). Includes three standalone tenant demo sites under [`demo-sites/`](demo-sites/) (`cloudpulse`, `medvista`, `northstar`). |
+| **Multi-Tenancy & Governance** | Tenant isolation, RBAC, **OIDC SSO** + **SCIM 2.0**, organization/personal **BYOK** (`TenantLLMProvider`), **Stripe** billing & budgets, atomic usage ledger/quotas, KPI alerts, schema drift/quality monitoring, and a dedicated **Platform Operator Console** (`/platform/*`). |
+
+---
+
+## How It Works
+
+```mermaid
+flowchart LR
+    subgraph Clients["Clients & Channels"]
+        SPA["React 18 SPA (Vite + TypeScript)"]
+        Widget["Embeddable Widget (public/widget.js)"]
+        Voice["Twilio Voice & Demo Sites"]
+    end
+
+    API["FastAPI Backend (31 Routers)"]
+
+    subgraph Engines["Core Intelligence Engines"]
+        LLM["LLMGateway (Failover + BYOK + Cache)"]
+        SQL["NL-to-SQL & Insights V2"]
+        RAG["Hybrid RAG (FAISS + BM25 + Re-rank)"]
+        VC["Voice Agent & Pluggable Connectors"]
+    end
+
+    subgraph Data["Async & Data Layer"]
+        Async["Celery + Redis + Beat"]
+        DB["App DB (SQLite / PostgreSQL)"]
+        Store["Vector Indexes & Object Storage (Local / S3)"]
+        Ext["External DBs & Shopify API"]
+    end
+
+    SPA --> API
+    Widget --> API
+    Voice --> API
+
+    API --> LLM
+    API --> SQL
+    API --> RAG
+    API --> VC
+
+    SQL --> Ext
+    VC --> Ext
+    RAG --> Store
+    API --> Async
+    API --> DB
+    Async --> Store
+    Async --> DB
+```
+
+**Primary runtime flows:**
+
+- **NL-to-SQL & Insights V2:** User questions pass through schema context lookup and governed join policies; SQL is generated via `LLMGateway`, validated, and executed with parameterized bindings and watchdog timeouts. Insights V2 profiles connected schemas deterministically to compile KPIs and charts without silent fallbacks.
+- **Hybrid RAG & Grounding:** Uploaded files are extracted (including tables and OCR/vision), chunked, and indexed into per-tenant FAISS + BM25 stores (async via Celery when enabled, or in-process `BackgroundTasks`). Queries run RRF fusion + Cross-Encoder re-ranking, then `CitationService` verifies grounded answers or abstains and logs a PII-scrubbed knowledge gap.
+- **Widget & Voice:** Host websites load `public/widget.js` with a publishable key (`pk_live_...`), exchange an origin-checked request for a short-lived HMAC session token, and stream chat responses. Voice calls verify `X-Twilio-Signature` and route through `VOICE_PRIMARY_ENGINE=auto` (Azure Realtime → Gemini Live → cascaded fallback) with live escalation support.
 
 ---
 
 ## Tech Stack
 
-The project consists of a React single-page application frontend and a FastAPI backend microservice.
-
-### Frontend
-- **Runtime & Build Tooling**: Node.js, Vite (`vite` 6.3.5, `@vitejs/plugin-react` 4.7.0), TypeScript
-- **Framework & Routing**: React 18.3.1 (`react`, `react-dom`), React Router v7 (`react-router` ^7.13.0)
-- **Styling & Animation**: Tailwind CSS v4 (`@tailwindcss/vite`, `tailwindcss`), Emotion (`@emotion/react`, `@emotion/styled`), Framer Motion (`motion`), Lucide React (`lucide-react`)
-- **UI Components**: MUI v7 (`@mui/material`, `@mui/icons-material`), Radix UI Primitives (`@radix-ui/react-*`), Sonner (`sonner`), CMDK (`cmdk`), Vaul (`vaul`)
-- **Data Visualization & Layout**: Recharts (`recharts`), React DnD (`react-dnd`), React Resizable Panels (`react-resizable-panels`), React Hook Form (`react-hook-form`)
-
-### Backend
-- **Runtime & Framework**: Python 3.10+, FastAPI, Uvicorn ASGI Server
-- **Database & ORM**: SQLAlchemy 2.0+, SQLite (default), PostgreSQL (`psycopg2-binary`), MySQL / MariaDB (`pymysql`)
-- **Validation & Serialization**: Pydantic v2 (`pydantic[email]`)
-- **Authentication & Security**: Passlib with bcrypt (`passlib[bcrypt]`), PyJWT (`PyJWT`), Cryptography (`cryptography`)
-- **Background Tasks**: Celery (`celery`), Redis (`redis`), Flower (`flower`), FastAPI `BackgroundTasks` fallback
-
-### AI, RAG & Data Extraction
-- **Embeddings & Vector Index**: HuggingFace Sentence Transformers (`sentence-transformers`, `all-MiniLM-L6-v2`), FAISS (`faiss-cpu`), LangChain (`langchain`, `langchain-huggingface`, `langchain-community`, `langchain-text-splitters`)
-- **Sparse Search & Re-Ranking**: Rank-BM25 (`rank-bm25`), Cross-Encoder (`sentence-transformers/ms-marco-MiniLM-L-6-v2`)
-- **Document & Multi-Modal Ingestion**: PyMuPDF (`fitz`), pdfplumber, python-docx, openpyxl, python-pptx, BeautifulSoup4, Pandas
-- **AI & Vision APIs**: Google Gemini API (`gemini-2.5-flash`), Google Auth (`google-auth`)
-- **Email Delivery**: Resend API (`resend`), Python `smtplib` fallback
+| Layer | Technologies |
+| :--- | :--- |
+| **Frontend** | React 18.3, Vite 6.3, TypeScript, React Router v7, Tailwind CSS v4, MUI v7, Radix UI, Framer Motion, Recharts, `@xyflow/react` + Dagre, Sonner, standalone `widget.js` build |
+| **Backend** | Python 3.10+, FastAPI, Uvicorn, SQLAlchemy 2.0 (**87 ORM models**), Alembic (**30 migrations**, head `030_widget_key_appearance`), **31 API routers**, Pydantic v2, PyJWT, Passlib (bcrypt), Cryptography (Fernet) |
+| **AI, RAG & Voice** | Multi-provider `LLMGateway` (Azure AI Foundry, Gemini, Groq, Cloudflare AI, OpenRouter, SambaNova, Mistral), BYOK, FAISS (`all-MiniLM-L6-v2`), `rank-bm25`, Cross-Encoder (`ms-marco-MiniLM-L-6-v2`), LangChain splitters, `PyMuPDF`, `pdfplumber`, `python-docx`, `openpyxl`, `python-pptx`, Vision APIs, Twilio Voice |
+| **Data, Async & Infra** | PostgreSQL, MySQL/MariaDB, SQLite, MongoDB, Redis, Celery + Celery Beat, MinIO / S3-compatible object storage, Docker Compose, GitHub Actions, AWS Lightsail, Vercel |
 
 ---
 
 ## Quickstart
 
-Follow these steps to set up and run DataSpeakAI locally.
-
 ### Prerequisites
-- **Node.js** (v18.0 or higher) and **npm**
-- **Python** (v3.10 or higher)
 
-### 1. Clone the Repository
-```bash
-git clone <repository-url>
-cd dataspeak
-```
+- **Node.js** 18+ and **npm**
+- **Python** 3.10+
+- **Docker & Docker Compose** (recommended for Option 1)
 
-### 2. Backend Setup
-Navigate to the `backend` directory, create a virtual environment, and install dependencies:
+### Option 1: Docker Compose (Recommended)
+
+Starts `postgres`, `redis`, `minio`, `minio-init`, `api`, and `worker` (plus optional `mongo` and `mariadb` services defined in [`docker-compose.yml`](docker-compose.yml)).
 
 ```bash
-cd backend
-
-# Create a virtual environment
-python -m venv venv
-
-# Activate the virtual environment
-# On Windows (PowerShell):
-.\venv\Scripts\Activate.ps1
-# On Windows (Command Prompt):
-.\venv\Scripts\activate.bat
-# On macOS/Linux:
-source venv/bin/activate
-
-# Install Python dependencies
-pip install -r requirements.txt
-```
-
-### 3. Frontend Setup
-Open a new terminal at the repository root and install dependencies:
-
-```bash
-# From repository root
-npm install
-```
-
-### 4. Configuration
-Create your local environment files based on the provided templates:
-
-**Frontend configuration (project root):**
-```bash
+git clone https://github.com/Phalwari/dataspeakAI.git
+cd dataspeakAI
 cp .env.example .env
+# Edit .env with your SECRET_KEY, WIDGET_HMAC_SECRET, and at least one LLM API key
+docker compose up --build
 ```
-*(On Windows PowerShell: `Copy-Item .env.example .env`)*
 
-**Backend configuration (`backend` folder):**
-```bash
-cp backend/.env.example backend/.env
-```
-*(On Windows PowerShell: `Copy-Item backend\.env.example backend\.env`)*
+- **FastAPI Backend & OpenAPI Docs:** `http://localhost:8000/docs`
+- **Frontend:** Run `npm install && npm run dev` at the repo root (`http://localhost:5173`).
 
-Update the `.env` files with your secret keys and credentials (see [Configuration](#configuration) below).
+### Option 2: Local Development
 
-### 5. Running the Application
+**1. Backend**
 
-Start both the backend and frontend development servers.
-
-**Terminal 1 — Backend Server:**
 ```bash
 cd backend
-.\venv\Scripts\Activate.ps1
+python -m venv venv
+# Windows PowerShell: .\venv\Scripts\Activate.ps1
+# macOS / Linux:      source venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
 python -m uvicorn main:app --reload --port 8000
 ```
-The FastAPI backend will start at `http://localhost:8000`. Interactive OpenAPI documentation is available at `http://localhost:8000/docs`.
 
-**Terminal 2 — Frontend Server:**
+**2. Frontend**
+
 ```bash
-# From repository root
+# From repository root (new terminal)
+cp .env.example .env
+npm install
 npm run dev
 ```
-The Vite development server will start at `http://localhost:5173`.
 
-**Terminal 3 (Optional) — Celery Worker (for asynchronous document ingestion):**
+**3. Optional — Async Worker & Widget Bundle**
+
 ```bash
-cd backend
-# Ensure virtual environment is active and Redis is running
+# Celery worker (from backend/, with Redis running; falls back to in-process tasks if omitted)
 celery -A celery_app.celery_app worker --loglevel=info
+
+# Build standalone embeddable widget -> public/widget.js (from repo root)
+npm run build:widget
 ```
-*Note: If Celery/Redis is not configured, the backend automatically falls back to in-process background tasks.*
 
 ---
 
 ## Configuration
 
-The platform is configured via environment variables defined in root `.env` and `backend/.env`.
+Configure the frontend in root `.env` and the backend in `backend/.env`.
 
-| Variable | Scope | Default Value | Description |
+### Essential Variables
+
+| Variable | Scope | Default | Purpose |
 | :--- | :--- | :--- | :--- |
-| `VITE_API_BASE_URL` | Frontend | `http://localhost:8000` | Target FastAPI backend URL for client-side API requests |
-| `VITE_APP_NAME` | Frontend | `DataSpeakAI` | Application branding name displayed across the UI |
-| `DATABASE_URL` | Backend | `sqlite:///./app.db` | SQLAlchemy database connection string (SQLite, PostgreSQL, or MySQL) |
-| `ENVIRONMENT` | Backend | `development` | Runtime mode (`production` fails closed if `SECRET_KEY` or `WIDGET_HMAC_SECRET` is unset) |
-| `SECRET_KEY` | Backend | — | Cryptographic secret key used to sign JWT access tokens and derive encryption keys |
-| `WIDGET_HMAC_SECRET` | Backend | — | HMAC signing secret for standalone chatbot widget visitor sessions |
-| `REDIS_URL` | Backend | `redis://localhost:6379/0` | Redis URL for caching, rate limiting, and stream lease accounting |
-| `INSIGHTS_PLANNER` | Backend | `v2` | Schema-derived Insights planner (`v2` default; `legacy` explicit rollback flag) |
-| `ALGORITHM` | Backend | `HS256` | JWT signing algorithm |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | Backend | `1440` | JWT access token validity period in minutes |
-| `FRONTEND_URL` | Backend | `http://localhost:5173` | Frontend application origin used for CORS and tenant invitation links |
-| `GEMINI_API_KEY` | Backend | — | Google Gemini API key used for query intent routing, multimodal VLM OCR, and conversational SQL/RAG synthesis |
-| `GITHUB_CLIENT_ID` | Backend | — | GitHub OAuth application Client ID for third-party authentication |
-| `GITHUB_CLIENT_SECRET` | Backend | — | GitHub OAuth application Client Secret |
-| `RESEND_API_KEY` | Backend | — | Resend API key for sending email verification codes and password reset OTPs |
-| `EMAIL_USER` | Backend | — | SMTP username (fallback email delivery when Resend is unconfigured) |
-| `EMAIL_PASS` | Backend | — | SMTP password for fallback email delivery |
-| `EMAIL_HOST` | Backend | `smtp.gmail.com` | SMTP host server address |
-| `EMAIL_PORT` | Backend | `587` | SMTP port number |
-| `CELERY_BROKER_URL` | Backend | `redis://localhost:6379/0` | Redis broker URL for asynchronous Celery worker tasks |
-| `CELERY_RESULT_BACKEND` | Backend | `redis://localhost:6379/1` | Redis result backend URL for Celery |
-| `ENCRYPTION_KEY` | Backend | Falls back to `SECRET_KEY` | Symmetric Fernet key for encrypting external database passwords at rest |
-| `DEFAULT_ADMIN_EMAIL` | Backend | `admin@dataspeak.ai` | Pre-seeded superadmin email for local development |
-| `DEFAULT_ADMIN_PASSWORD` | Backend | `AdminPassword123!` | Pre-seeded superadmin password for local development |
-| `DEFAULT_ADMIN_NAME` | Backend | `Super Admin` | Pre-seeded superadmin display name |
-| `DEFAULT_ORG_NAME` | Backend | `DataSpeak Enterprise` | Pre-seeded superadmin tenant organization name |
+| `VITE_API_BASE_URL` | Frontend | `http://localhost:8000` | Base URL for FastAPI backend requests |
+| `ENVIRONMENT` | Backend | `development` | Runtime mode (`production` fails closed if core secrets are unset) |
+| `DATABASE_URL` | Backend | `sqlite:///./app.db` | App database connection string (SQLite, PostgreSQL, or MySQL) |
+| `SECRET_KEY` | Backend | — | JWT signing secret (required in production) |
+| `WIDGET_HMAC_SECRET` | Backend | — | HMAC signing secret for widget visitor sessions (required in production) |
+| `REDIS_URL` | Backend | `redis://localhost:6379/0` | Caching, rate limiting, and stream lease accounting |
+| `GEMINI_API_KEY` / `AZURE_OPENAI_API_KEY` | Backend | — | Primary LLM provider credentials (see failover chain below) |
+| `FRONTEND_URL` | Backend | `http://localhost:5173` | Allowed frontend origin for CORS and invite links |
+
+<details>
+<summary><strong>Optional & Integration Environment Variables</strong></summary>
+
+See [`.env.example`](.env.example) and [`backend/.env.example`](backend/.env.example) for the complete annotated list. Key groups include:
+
+- **Multi-Provider LLM Failover & Caching:** `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT`, `GEMINI_API_KEYS`, `GROQ_API_KEY`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_AI_API_TOKEN`, `OPENROUTER_API_KEY`, `SAMBANOVA_API_KEY`, `MISTRAL_API_KEY`, `LLM_PROVIDER_ORDER`, `LLM_FAST_PROVIDER_ORDER`, `VISION_PROVIDER_ORDER`, `LLM_CACHE_ENABLED`, `LLM_STRICT_PRIVACY_MODE`
+- **Encryption & Storage:** `DATA_ENCRYPTION_KEY`, `ENCRYPTION_KEY`, `STORAGE_BACKEND` (`local` \| `s3`), `S3_ENDPOINT_URL`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`
+- **Celery & Beat:** `CELERY_BROKER_URL`, `CELERY_RESULT_BACKEND`, `BEAT_ANALYSIS_POLL_SECONDS`, `BEAT_ALERT_POLL_SECONDS`
+- **Auth & Email:** `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `RESEND_API_KEY`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_USER`, `EMAIL_PASS`
+- **Shopify Connector:** `CONNECTORS_SHOPIFY_ENABLED`, `BACKEND_PUBLIC_URL`, `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SHOPIFY_API_VERSION`, `SHOPIFY_FIXTURE_MODE`
+- **Voice & Twilio:** `VOICE_AGENT_ENABLED`, `VOICE_PRIMARY_ENGINE` (`auto`), `TWILIO_VOICE_ENABLED`, `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `PUBLIC_API_BASE_URL`
+- **Feature & Rollback Flags:** `INSIGHTS_PLANNER` (`v2` \| `legacy`), `HYBRID_ENGINE_MODE`, `GUARDRAIL_OUTPUT_MODE`, `SUPERADMIN_WRITE_ACTIONS_ENABLED`, `KNOWLEDGE_GAP_AUTOCAPTURE_ENABLED`
+- **Proxy & Widget Security:** `TRUSTED_PROXIES`, `WIDGET_RATE_LIMIT_KEY_PER_MIN`, `WIDGET_RATE_LIMIT_IP_PER_MIN`, `WIDGET_RATE_LIMIT_SESSION_PER_MIN`, `ALLOW_PRIVATE_DB_HOSTS`
+
+</details>
 
 ---
 
-## Project Structure
+## Repository Structure
 
+```text
+dataspeakAI/
+├── backend/                   # FastAPI API (31 routers), 87 ORM models, services, search, ingestion, migrations (001–030)
+├── src/                       # React 18 + TypeScript SPA (dashboard, platform console, auth) & standalone widget source
+├── demo-sites/                # 3 standalone tenant demo websites (cloudpulse, medvista, northstar)
+├── docs/                      # Architecture, ADRs, database schemas, setup, runbooks, and feature docs
+├── tests/                     # Backend pytest suite (security, RAG, SQL, Insights V2, voice, connectors, QA)
+├── scripts/                   # Repository utility and diff scripts
+├── public/                    # Static assets and compiled standalone widget bundle (widget.js)
+├── docker-compose.yml         # Local full-stack development environment
+├── docker-compose.prod.yml    # Production Docker Compose topology
+├── .github/workflows/         # GitHub Actions CI/CD Pipeline
+├── AGENTS.md                  # Engineering standards & AI agent context guide
+└── CHANGELOG.md               # Release history and change log
 ```
-dataspeak/
-├── backend/                           # FastAPI backend microservice
-│   ├── main.py                        # Application entry point, CORS, table creation & router mounts
-│   ├── database.py                    # SQLAlchemy database engine and get_db session dependency
-│   ├── models.py                      # SQLAlchemy ORM models (Tenant, User, Document, Chat, etc.)
-│   ├── schemas.py                     # Pydantic request and response schemas
-│   ├── auth.py                        # Passlib bcrypt password hashing and PyJWT token generation
-│   ├── dependencies.py                # Authentication dependencies (get_current_user)
-│   ├── crypto.py                      # Fernet symmetric credential encryption utilities
-│   ├── celery_app.py                  # Celery application configuration and task broker bindings
-│   ├── requirements.txt               # Backend Python dependencies
-│   ├── ingestion/                     # Multimodal file extraction & document chunking
-│   │   ├── extractor.py               # File format parsers (PDF, DOCX, XLSX, PPTX, CSV, HTML, TXT)
-│   │   ├── chunking.py                # Recursive text splitter and table anchor strategies
-│   │   └── task_queue.py              # Celery tasks for asynchronous ingestion & re-indexing
-│   ├── migrations/                    # Alembic migrations (001..022, head: 022_structured_conversation_context)
-│   ├── routers/                       # 26 FastAPI endpoint route controllers (auth, tenants, databases,
-│   │                                  # erd, query, documents, chat, widget, insights, analytics, usage,
-│   │                                  # billing, enterprise_identity, alerts, monitoring, joins, etc.)
-│   ├── search/                        # Hybrid dense-sparse retrieval and ranking
-│   │   ├── bm25_index.py              # BM25Okapi sparse index manager per tenant
-│   │   └── hybrid.py                  # Reciprocal Rank Fusion (RRF) and Cross-Encoder re-ranking
-│   ├── services/                      # Core business logic services (insights V2, billing, OIDC/SCIM, etc.)
-│   │   ├── insights/                  # Deterministic Insights Planner V2 (catalog, profiler, roles, compiler)
-│   │   ├── query_router.py            # Query intent classification and auto-database routing
-│   │   └── sql_engine.py              # Schema context extraction, SQL generation & safe execution
-│   └── scripts/                       # Maintenance & initialization scripts
-│       ├── seed_admin.py              # Local development superadmin auto-seeder
-│       └── migrate_embeddings.py      # Embedding model migration and index rebuild CLI
-├── src/                               # React + Vite frontend application (Direction B dual-theme UI)
-│   ├── main.tsx                       # React DOM entry point
-│   ├── styles/                        # Master stylesheet, Tailwind v4 imports, theme tokens
-│   └── app/
-│       ├── App.tsx                    # Root component with RouterProvider and Sonner Toaster
-│       ├── routes.ts                  # React Router v7 configuration (lazy-loaded dashboard/admin routes)
-│       ├── config/
-│       │   └── api.ts                 # Central API configuration (VITE_API_BASE_URL)
-│       ├── components/
-│       │   ├── DashboardLayout.tsx    # Authenticated dashboard frame (sidebar, header, user menu)
-│       │   └── ui/                    # Reusable UI primitives (buttons, dialogs, dropdowns, tables)
-│       └── pages/                     # Frontend views
-│           ├── LandingPage.tsx        # Public landing page & GitHub OAuth callback
-│           ├── LoginPage.tsx          # Authentication page with dev auto-fill shortcut
-│           ├── SignupPage.tsx         # Tenant & user registration
-│           ├── ForgotPasswordPage.tsx # 3-step OTP password reset
-│           ├── EmailVerificationPage.tsx # Email verification code entry
-│           ├── admin/
-│           │   └── AdminPanel.tsx     # Superadmin management panel
-│           └── dashboard/
-│               ├── DashboardOverview.tsx  # Executive metrics overview & activity charts
-│               ├── ChatPage.tsx           # Conversational AI Assistant interface
-│               ├── DatabasesPage.tsx      # Database connection management & table browser
-│               ├── KnowledgeBasePage.tsx  # Document management & semantic search testing
-│               ├── UploadDocumentsPage.tsx# Document upload with real-time extraction progress
-│               ├── AnalyticsPage.tsx      # Analytics dashboard
-│               ├── AIInsightsPage.tsx     # Automated AI insights feed
-│               ├── ChatbotWidgetPage.tsx  # Embeddable widget configuration
-│               ├── UsagePage.tsx          # Resource meter & quota tracking
-│               ├── LogsPage.tsx           # Execution audit & activity logs
-│               └── SettingsPage.tsx       # Tenant profile & account settings
-├── docs/                              # Project documentation (architecture, database schemas, setup)
-├── .env.example                       # Root environment variable template
-├── package.json                       # Frontend dependencies and npm scripts
-├── vite.config.ts                     # Vite build configuration
-└── README.md                          # Project documentation
+
+---
+
+## Testing, CI/CD & Deployment
+
+### Local Verification
+
+```bash
+# Backend test suite (from repo root)
+pytest
+
+# Frontend unit tests, typecheck, production build & widget bundle (from repo root)
+npm run test
+npm run typecheck
+npm run build
+npm run build:widget
 ```
+
+### CI/CD Pipeline
+
+[`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) runs on pushes and pull requests across five jobs:
+
+- **`backend-ci`** — Python linting (`ruff`) and `pytest`
+- **`frontend-ci`** — TypeScript typecheck, `vitest`, and Vite build
+- **`integration-ci`** — Integration verification across services
+- **`deploy-backend`** — Tag-gated (`v*`) production deployment to **AWS Lightsail** via SSH using [`docker-compose.prod.yml`](docker-compose.prod.yml)
+- **`deploy-frontend`** — Production frontend deployment to **Vercel** via CLI
+
+---
+
+## Security & Multi-Tenancy Highlights
+
+- **Parameterized SQL only:** All dynamic queries use SQLAlchemy `text()` parameter bindings; identifiers are validated against schema metadata before execution.
+- **Encrypted credentials at rest:** External database connection passwords are encrypted with symmetric Fernet encryption (`backend/crypto.py`).
+- **Fail-closed production config:** Setting `ENVIRONMENT=production` without `SECRET_KEY` or `WIDGET_HMAC_SECRET` aborts startup; dev superadmin seeding and login quick-fill are disabled in production.
+- **Origin-checked HMAC widget sessions:** Standalone widgets authenticate via publishable keys (`pk_live_...`) and short-lived HMAC tokens scoped to the verified tenant and origin allowlist.
+- **Enterprise governance:** Strict tenant scoping, centralized RBAC, OIDC SSO + SCIM 2.0 provisioning, Twilio webhook signature verification (`X-Twilio-Signature`), output guardrails, and PII-scrubbed knowledge gap capture.
+
+---
+
+## Documentation & Architecture Decisions
+
+| Document | Description |
+| :--- | :--- |
+| [`AGENTS.md`](AGENTS.md) | Engineering standards, architecture map, and security conventions |
+| [`CHANGELOG.md`](CHANGELOG.md) | Release notes and change history |
+| [`docs/adr/0001-readme-as-architecture-entry-point.md`](docs/adr/0001-readme-as-architecture-entry-point.md) | ADR 0001: Why this README serves as an executive architecture hub |
+| [`docs/architecture/RAG_SYSTEM_ARCHITECTURE.md`](docs/architecture/RAG_SYSTEM_ARCHITECTURE.md) | Hybrid RAG ingestion, retrieval, and re-ranking architecture |
+| [`docs/architecture/conversational_retrieval_architecture.md`](docs/architecture/conversational_retrieval_architecture.md) | Conversational context, routing, and retrieval flow |
+| [`docs/database/Full_Project_Schemas.sql`](docs/database/Full_Project_Schemas.sql) | Canonical enterprise SQL schema reference |
+| [`docs/widget.md`](docs/widget.md) | Standalone embeddable widget integration and security |
+| [`docs/erd.md`](docs/erd.md) | Interactive database ERD subsystem documentation |
+| [`docs/streaming.md`](docs/streaming.md) | SSE streaming architecture and lease management |
+| [`docs/setup/DEPLOYMENT_LIGHTSAIL_AZURE.md`](docs/setup/DEPLOYMENT_LIGHTSAIL_AZURE.md) | Production deployment guide (Lightsail & Azure) |
+| [`docs/setup/DEMO_TENANT_WEBSITES.md`](docs/setup/DEMO_TENANT_WEBSITES.md) | Running and configuring the 3 standalone demo sites |
