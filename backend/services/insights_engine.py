@@ -51,7 +51,7 @@ def generate(
         temperature=temperature,
         tenant_id=tenant_id,
         user=user,
-        purpose="insights",
+        purpose="ai_insights",
         deadline=deadline,
     )
     resolved = getattr(gateway, "last_provider", None) or provider or "auto"
@@ -268,11 +268,14 @@ def _build_grounded_recommendations(
         for rec in llm_recs[:2]:
             if not isinstance(rec, dict):
                 continue
-            action_url = _normalize_action_url(rec.get("action_url"), fallback="/dashboard/insights")
-            matched_action = (
-                by_kind.get(rec.get("action_kind"))
-                or by_url.get(action_url)
-                or (available[0] if available else None)
+            raw_url = rec.get("action_url")
+            norm_url = _normalize_action_url(raw_url, fallback=None) if raw_url else None
+            matched_action = by_kind.get(rec.get("action_kind")) or (
+                by_url.get(norm_url) if norm_url else None
+            )
+            action_url = _normalize_action_url(
+                norm_url or (matched_action.get("action_url") if matched_action else None),
+                fallback="/dashboard/insights",
             )
             payload = (
                 copy.deepcopy(matched_action.get("action_payload_json"))
@@ -536,13 +539,17 @@ class InsightsEngine:
         grounded in a verified ``FactPacket`` (or legacy telemetry).
         """
         facts = (fact_packet or {}).get("facts") or []
-        if facts:
-            return InsightsEngine._synthesize_from_fact_packet(
-                telemetry=telemetry,
-                deterministic_anomalies=deterministic_anomalies,
-                database_id=database_id,
-                fact_packet=fact_packet,  # type: ignore[arg-type]
-                user=user,
+        if fact_packet is not None:
+            if facts:
+                return InsightsEngine._synthesize_from_fact_packet(
+                    telemetry=telemetry,
+                    deterministic_anomalies=deterministic_anomalies,
+                    database_id=database_id,
+                    fact_packet=fact_packet,
+                    user=user,
+                )
+            return InsightsEngine.generate_deterministic_fallback(
+                telemetry, deterministic_anomalies, database_id, fact_packet=fact_packet
             )
 
         # If tenant has no telemetry at all, return empty list (honest onboarding state)
@@ -775,33 +782,72 @@ Return ONLY a raw JSON array:
             f for f in ((fact_packet or {}).get("facts") or [])
             if isinstance(f, dict) and f.get("fact_id")
         ]
-        if facts:
-            sev_rank = {"critical": 0, "warning": 1, "alert": 2, "opportunity": 3}
-            ranked = sorted(
-                enumerate(facts),
-                key=lambda pair: (sev_rank.get(str(pair[1].get("severity", "")).lower(), 4), pair[0]),
-            )
-            selected = [pair[1] for pair in ranked[:6]]
-            score_by_sev = {"critical": 8.8, "warning": 7.6, "alert": 6.8, "opportunity": 6.2}
-            grounded: List[Dict[str, Any]] = []
-            for fact in selected:
-                sev = str(fact.get("severity") or "opportunity").lower()[:50]
-                grounded.append({
-                    "database_id": fact.get("database_id"),
-                    "title": scrub_internal_ids(fact.get("headline") or "Workspace Insight")[:255],
-                    "category": normalize_insight_category(fact.get("category")),
-                    "severity": sev,
-                    "summary": _build_fact_summary(fact),
-                    "impact_score": score_by_sev.get(sev, 6.5),
-                    "confidence_score": 0.95,
-                    "chart_json": copy.deepcopy(fact.get("chart_json")),
-                    "sources_json": copy.deepcopy(fact.get("sources_json")),
-                    "evidence_json": copy.deepcopy(fact.get("evidence_json")),
+        if fact_packet is not None:
+            if facts:
+                sev_rank = {"critical": 0, "warning": 1, "alert": 2, "opportunity": 3}
+                ranked = sorted(
+                    enumerate(facts),
+                    key=lambda pair: (sev_rank.get(str(pair[1].get("severity", "")).lower(), 4), pair[0]),
+                )
+                selected = [pair[1] for pair in ranked[:6]]
+                score_by_sev = {"critical": 8.8, "warning": 7.6, "alert": 6.8, "opportunity": 6.2}
+                grounded: List[Dict[str, Any]] = []
+                for fact in selected:
+                    sev = str(fact.get("severity") or "opportunity").lower()[:50]
+                    grounded.append({
+                        "database_id": fact.get("database_id"),
+                        "title": scrub_internal_ids(fact.get("headline") or "Workspace Insight")[:255],
+                        "category": normalize_insight_category(fact.get("category")),
+                        "severity": sev,
+                        "summary": _build_fact_summary(fact),
+                        "impact_score": score_by_sev.get(sev, 6.5),
+                        "confidence_score": 0.95,
+                        "chart_json": copy.deepcopy(fact.get("chart_json")),
+                        "sources_json": copy.deepcopy(fact.get("sources_json")),
+                        "evidence_json": copy.deepcopy(fact.get("evidence_json")),
+                        "generation_mode": "deterministic",
+                        "llm_provider": "deterministic",
+                        "recommendations": _build_grounded_recommendations(None, fact),
+                    })
+                return grounded
+
+            source_warnings = [
+                scrub_internal_ids(w)
+                for w in (fact_packet.get("source_warnings") or [])
+                if isinstance(w, str) and w.strip()
+            ]
+            if not source_warnings:
+                return []
+            return [
+                {
+                    "database_id": database_id,
+                    "title": "Data Source Collection Notice",
+                    "category": "Operational",
+                    "severity": "warning",
+                    "summary": " ".join(source_warnings[:3]),
+                    "impact_score": 5.5,
+                    "confidence_score": 0.9,
+                    "chart_json": None,
+                    "sources_json": [{"type": "monitoring", "id": None, "name": "Source Health"}],
+                    "evidence_json": {
+                        "metrics": [],
+                        "sql": None,
+                        "time_window": "Current refresh",
+                        "chat_samples": [],
+                    },
                     "generation_mode": "deterministic",
                     "llm_provider": "deterministic",
-                    "recommendations": _build_grounded_recommendations(None, fact),
-                })
-            return grounded
+                    "recommendations": [
+                        {
+                            "action_step": "Check database connection health and retry refresh.",
+                            "priority": "medium",
+                            "action_type": "navigate_databases",
+                            "action_url": "/dashboard/databases",
+                            "action_payload_json": None,
+                        }
+                    ],
+                }
+            ]
 
         if not telemetry.get("has_data"):
             return []

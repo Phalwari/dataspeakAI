@@ -34,9 +34,13 @@ export function InsightMiniChart({ chart }: InsightMiniChartProps) {
     const delta = typeof chart.delta_pct === "number" ? chart.delta_pct : null;
     const isPositive = delta !== null && delta > 0;
     const isNegative = delta !== null && delta < 0;
+    const fallbackVal =
+      data.length > 0 ? data[0]?.[yKey] ?? data[0]?.value : undefined;
     const formattedDelta =
       delta !== null
         ? `${delta > 0 ? "+" : ""}${delta.toFixed(1)}%`
+        : fallbackVal !== undefined && fallbackVal !== null
+        ? String(fallbackVal)
         : "—";
 
     return (

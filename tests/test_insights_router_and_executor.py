@@ -448,3 +448,103 @@ def test_refresh_stream_sse_emits_stages_and_complete(env, monkeypatch):
     assert complete_ev["refreshed_count"] == 1
     assert len(complete_ev["insights"]) == 1
     assert complete_ev["insights"][0]["title"] == "Streamed Insight"
+    assert res.headers.get("cache-control") == "no-cache"
+    assert res.headers.get("x-accel-buffering") == "no"
+
+
+def test_execute_writes_audit_log_and_validates_alert_and_action_kind_override(env):
+    db = env["db"]
+    client = env["client"]
+
+    insight = models.GeneratedInsight(
+        tenant_id=1,
+        database_id=1,
+        title="Audit & Validation Insight",
+        category="Operational",
+        severity="warning",
+        summary="Check alert validation",
+        impact_score=0.7,
+        confidence_score=0.9,
+        status="active",
+    )
+    db.add(insight)
+    db.flush()
+
+    rec_bad_sql = models.Recommendation(
+        insight_id=insight.id,
+        action_step="Create alert without SQL",
+        priority="high",
+        action_type="navigate_analytics",
+        action_url="/dashboard/alerts",
+        status="pending",
+        action_payload_json={
+            "action_kind": "create_alert",
+            "connection_id": 1,
+            "title": "Missing SQL Alert",
+            "threshold_value": 10,
+        },
+    )
+    rec_bad_thresh = models.Recommendation(
+        insight_id=insight.id,
+        action_step="Create alert with bool threshold",
+        priority="high",
+        action_type="navigate_analytics",
+        action_url="/dashboard/alerts",
+        status="pending",
+        action_payload_json={
+            "action_kind": "create_alert",
+            "connection_id": 1,
+            "title": "Bad Threshold Alert",
+            "glossary_sql": "SELECT 1 AS metric_value",
+            "threshold_value": True,
+        },
+    )
+    rec_valid = models.Recommendation(
+        insight_id=insight.id,
+        action_step="Create valid alert",
+        priority="high",
+        action_type="navigate_analytics",
+        action_url="/dashboard/alerts",
+        status="pending",
+        action_payload_json={
+            "action_kind": "create_alert",
+            "connection_id": 1,
+            "title": "Valid Alert",
+            "glossary_sql": "SELECT COUNT(*) AS metric_value FROM orders",
+            "threshold_value": 5,
+            "comparison_op": "gt",
+            "cadence": "daily",
+        },
+    )
+    db.add_all([rec_bad_sql, rec_bad_thresh, rec_valid])
+    db.commit()
+
+    r1 = client.post(f"/api/insights/recommendations/{rec_bad_sql.id}/execute", json={})
+    assert r1.status_code == 400
+
+    r2 = client.post(f"/api/insights/recommendations/{rec_bad_thresh.id}/execute", json={})
+    assert r2.status_code == 400
+
+    r_mismatch = client.post(
+        f"/api/insights/recommendations/{rec_valid.id}/execute",
+        json={"action_kind": "save_analysis"},
+    )
+    assert r_mismatch.status_code == 400
+
+    r_ok = client.post(
+        f"/api/insights/recommendations/{rec_valid.id}/execute",
+        json={"action_kind": "create_alert"},
+    )
+    assert r_ok.status_code == 200
+    body = r_ok.json()
+    audit = (
+        db.query(models.AuditLog)
+        .filter(
+            models.AuditLog.tenant_id == 1,
+            models.AuditLog.action == "insight_execute:create_alert",
+        )
+        .first()
+    )
+    assert audit is not None
+    assert audit.target_type == "alert_rule"
+    assert audit.target_id == str(body["executed_resource_id"])

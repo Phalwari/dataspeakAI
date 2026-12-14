@@ -58,11 +58,19 @@ def test_sqlite_path_redaction_across_os_formats():
         status="connected",
         connection_string="postgresql://analyst:topsecret@db.example.com:5432/analytics",
     )
+    bare = DatabaseConnectionResponse(
+        id=7,
+        name="Bare",
+        db_type="sqlite",
+        status="connected",
+        connection_string="sqlite:///demo.db",
+    )
 
     assert posix.connection_string == "sqlite:///.../shopify_t21_5.db"
     assert win.connection_string == "sqlite:///.../demo.db"
     assert win_backslash.connection_string == "sqlite:///.../demo.db"
     assert mem.connection_string == "sqlite:///:memory:"
+    assert bare.connection_string == "sqlite:///demo.db"
     assert encrypted_posix.connection_string == "sqlite:///.../shopify_t21_5.db"
     assert pg.connection_string == "postgresql://analyst:***@db.example.com:5432/analytics"
 

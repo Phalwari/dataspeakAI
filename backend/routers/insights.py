@@ -17,7 +17,7 @@ import time
 
 import models
 import schemas
-from database import get_db
+from database import SessionLocal, get_db
 from dependencies import get_current_user
 from services.db_pipeline_service import (
     db_pipeline_service, _normalize_date_range, InsightConnectionNotFound, InvalidInsightScope,
@@ -362,6 +362,7 @@ def stream_refresh_ai_insights(
     started = time.monotonic()
     tenant_id = current_user.tenant_id
     user_id = getattr(current_user, "id", None)
+    bind = db.get_bind()
 
     def event_generator():
         ev_queue: queue.Queue = queue.Queue()
@@ -372,20 +373,32 @@ def stream_refresh_ai_insights(
             ev_queue.put({"stage": stage, "message": message})
 
         def worker() -> None:
-            set_llm_scope(tenant_id, user_id)
+            worker_db = Session(bind=bind) if bind is not None else SessionLocal()
             try:
+                set_llm_scope(tenant_id, user_id)
+                worker_user = (
+                    worker_db.query(models.User).filter(models.User.id == user_id).first()
+                    if user_id is not None
+                    else None
+                )
                 refreshed = insights_engine.refresh_tenant_insights(
                     tenant_id=tenant_id,
                     database_id=database_id,
-                    db=db,
-                    user=current_user,
+                    db=worker_db,
+                    user=worker_user,
                     progress_cb=progress_cb,
                 )
-                result_holder["insights"] = refreshed
+                result_holder["insights"] = [
+                    _serialize_insight(i).model_dump(mode="json") for i in refreshed
+                ]
             except Exception as exc:
                 logger.error("Insights refresh stream failed (%s)", type(exc).__name__)
                 result_holder["error"] = "Insights refresh stream failed"
             finally:
+                try:
+                    worker_db.close()
+                except Exception:
+                    pass
                 ev_queue.put(sentinel)
 
         thread = threading.Thread(target=worker, daemon=True)
@@ -402,8 +415,7 @@ def stream_refresh_ai_insights(
             if "error" in result_holder:
                 yield f"data: {json.dumps({'stage': 'error', 'message': result_holder['error']})}\n\n"
             else:
-                refreshed = result_holder.get("insights") or []
-                serialized = [_serialize_insight(i).model_dump(mode="json") for i in refreshed]
+                serialized = result_holder.get("insights") or []
                 result_status = "success"
                 payload = {
                     "stage": "complete",
@@ -413,12 +425,25 @@ def stream_refresh_ai_insights(
                 }
                 yield f"data: {json.dumps(payload)}\n\n"
         finally:
-            _record_insight_audit(
-                db, tenant_id=tenant_id, user_id=user_id,
-                connection_id=database_id, action="refresh", result_status=result_status, started=started,
-            )
+            audit_db = Session(bind=bind) if bind is not None else SessionLocal()
+            try:
+                _record_insight_audit(
+                    audit_db, tenant_id=tenant_id, user_id=user_id,
+                    connection_id=database_id, action="refresh", result_status=result_status, started=started,
+                )
+            except Exception:
+                logger.warning("SSE refresh audit write skipped")
+            finally:
+                try:
+                    audit_db.close()
+                except Exception:
+                    pass
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/recommendations/{recommendation_id}/execute", response_model=schemas.RecommendationExecuteResponse)

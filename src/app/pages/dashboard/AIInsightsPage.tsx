@@ -271,7 +271,7 @@ export function AIInsightsPage() {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
+        buffer = (buffer + decoder.decode(value, { stream: true })).replace(/\r\n/g, "\n");
 
         const chunks = buffer.split("\n\n");
         buffer = chunks.pop() ?? "";
@@ -331,7 +331,7 @@ export function AIInsightsPage() {
   }, [selectedDb, token, fetchInsights, runPostRefreshFallback]);
 
   const handleRefreshClick = () => {
-    if (insights.length > 0 && statusFilter === "active") {
+    if (summary.total_insights > 0) {
       setRefreshConfirmOpen(true);
     } else {
       void runRefresh();
@@ -969,12 +969,17 @@ export function AIInsightsPage() {
                         >
                           {insight.category}
                         </Badge>
-                        {insight.database_name && (
-                          <span className="text-xs text-muted-foreground flex items-center gap-1 font-mono">
-                            <Database className="w-3 h-3" />
-                            {insight.database_name}
-                          </span>
-                        )}
+                        {insight.database_name &&
+                          !sources.some(
+                            (s) =>
+                              s.type === "database" &&
+                              s.name.toLowerCase() === insight.database_name?.toLowerCase()
+                          ) && (
+                            <span className="text-xs text-muted-foreground flex items-center gap-1 font-mono">
+                              <Database className="w-3 h-3" />
+                              {insight.database_name}
+                            </span>
+                          )}
                         {sources.map((src, idx) => (
                           <Badge
                             key={`${src.type}-${src.id ?? idx}`}

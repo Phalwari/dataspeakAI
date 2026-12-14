@@ -278,3 +278,74 @@ def test_refresh_archives_prior_active_insights_without_orphans(db_session):
         len(i.recommendations) for i in refreshed_2
     )
     assert total_recs == expected_recs
+
+
+def test_build_grounded_recommendations_does_not_blindly_attach_first_payload():
+    primary_fact = {
+        "available_actions": [
+            {
+                "action_kind": "create_alert",
+                "action_step": "Create alert",
+                "action_url": "/dashboard/alerts",
+                "action_payload_json": {"action_kind": "create_alert", "threshold_value": 100},
+            }
+        ]
+    }
+    recs_unmatched = ie._build_grounded_recommendations(
+        [{"action_step": "Check logs", "action_url": "/dashboard/logs"}],
+        primary_fact,
+    )
+    assert len(recs_unmatched) == 1
+    assert recs_unmatched[0]["action_url"] == "/dashboard/logs"
+    assert recs_unmatched[0]["action_payload_json"] is None
+
+    recs_by_kind_no_url = ie._build_grounded_recommendations(
+        [{"action_kind": "create_alert", "action_step": "Alert on drop"}],
+        primary_fact,
+    )
+    assert recs_by_kind_no_url[0]["action_url"] == "/dashboard/alerts"
+    assert recs_by_kind_no_url[0]["action_payload_json"]["action_kind"] == "create_alert"
+
+
+def test_generate_records_resolved_provider_and_ai_insights_purpose():
+    captured = {}
+
+    class _FakeGateway:
+        def __init__(self):
+            self.last_provider = None
+
+        def generate_sync(self, **kwargs):
+            captured.update(kwargs)
+            self.last_provider = "groq"
+            return "[]"
+
+    with patch.object(ie, "LLMGateway", _FakeGateway):
+        ie.generate("test prompt", provider="auto")
+
+    assert captured["purpose"] == "ai_insights"
+    assert ie._last_llm_provider.get() == "groq"
+
+
+def test_empty_fact_packet_never_falls_back_to_zero_tables_mapped():
+    telemetry = {
+        "has_data": True,
+        "queries": {"total": 0, "failed": 0, "failure_rate_pct": 0.0, "avg_latency_ms": 0.0},
+        "databases": {"count": 1, "total_tables": 0, "connections": [{"id": 1, "name": "DB", "db_type": "postgresql", "tables_count": 0}]},
+        "knowledge_base": {"documents_count": 0, "chunks_count": 0},
+    }
+    packet_with_warning = {
+        "facts": [],
+        "source_warnings": ["Primary DB is currently unreachable or timed out."],
+    }
+    res_warn = ie.InsightsEngine.synthesize_insights_with_ai(
+        telemetry, [], database_id=1, fact_packet=packet_with_warning
+    )
+    assert len(res_warn) == 1
+    assert res_warn[0]["title"] == "Data Source Collection Notice"
+    assert "0 Tables" not in str(res_warn)
+    assert "Unprofiled" not in str(res_warn)
+
+    res_empty = ie.InsightsEngine.generate_deterministic_fallback(
+        telemetry, [], database_id=1, fact_packet={"facts": [], "source_warnings": []}
+    )
+    assert res_empty == []

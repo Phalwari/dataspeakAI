@@ -28,11 +28,21 @@ from services.insights_engine import (
     scrub_internal_ids,
 )
 from services.knowledge_gap_service import scrub_question
+from services.sql_engine import validate_read_only_sql
 
 logger = logging.getLogger("dataspeak.insights_fact_collector")
 
 _WINDOW_DAYS = 14
 _MAX_CHART_POINTS = 12
+_MAX_DB_CONNECTIONS = 6
+_PER_CONN_BUDGET_SECONDS = 1.2
+_SAFE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_STOP_WORDS = frozenset({
+    "the", "and", "for", "are", "with", "from", "this", "that", "what", "how",
+    "why", "when", "where", "which", "who", "last", "days", "about", "into",
+    "have", "has", "was", "were", "can", "could", "would", "should", "our",
+    "your", "their", "there", "here", "does", "did", "not", "all", "any",
+})
 _FORBIDDEN_SQL_RE = re.compile(
     r"\b(insert|update|delete|drop|alter|create|truncate|replace|grant|revoke|exec|execute|pragma)\b",
     re.IGNORECASE,
@@ -56,7 +66,7 @@ def _notify(
         logger.debug("progress_cb failed for stage=%s", stage, exc_info=True)
 
 
-def _is_valid_select_sql(sql: Any) -> bool:
+def _is_valid_select_sql(sql: Any, dialect: Optional[str] = None) -> bool:
     """Return True only when ``sql`` is a single read-only SELECT statement."""
     if not isinstance(sql, str):
         return False
@@ -65,7 +75,36 @@ def _is_valid_select_sql(sql: Any) -> bool:
         return False
     if not cleaned.lower().startswith("select "):
         return False
-    return _FORBIDDEN_SQL_RE.search(cleaned) is None
+    if _FORBIDDEN_SQL_RE.search(cleaned) is not None:
+        return False
+    try:
+        validate_read_only_sql(cleaned, dialect=dialect)
+    except Exception:
+        return False
+    return True
+
+
+def _synthesize_metric_sql(
+    conn: models.DatabaseConnection,
+    metric: Dict[str, Any],
+) -> Optional[str]:
+    """Synthesize a validated read-only SELECT query from a V2 metric's table/measure."""
+    db_type = str(conn.db_type or "").lower()
+    if db_type in DOCUMENT_DB_TYPES:
+        return None
+    table = metric.get("table")
+    if not isinstance(table, str) or not _SAFE_IDENT_RE.match(table):
+        return None
+    measure = metric.get("measure")
+    kind = str(metric.get("kind") or "").lower()
+    if isinstance(measure, str) and _SAFE_IDENT_RE.match(measure):
+        if kind in {"average", "avg"}:
+            sql = f"SELECT ROUND(AVG({measure}), 2) AS metric_value FROM {table}"
+        else:
+            sql = f"SELECT SUM({measure}) AS metric_value FROM {table}"
+    else:
+        sql = f"SELECT COUNT(*) AS metric_value FROM {table}"
+    return sql if _is_valid_select_sql(sql, dialect=conn.db_type) else None
 
 
 def _unit_from_format(fmt: Optional[str]) -> Optional[str]:
@@ -172,7 +211,7 @@ def _build_db_actions(
     label = scrub_internal_ids(metric.get("label") or metric.get("title") or "Metric")
     actions: List[Dict[str, Any]] = []
 
-    if not is_doc_db and _is_valid_select_sql(sql_text):
+    if not is_doc_db and _is_valid_select_sql(sql_text, dialect=conn.db_type):
         numeric_val = float(raw_value) if isinstance(raw_value, (int, float)) else 100.0
         threshold = round(numeric_val * 0.85, 2) if category == "Revenue" else round(numeric_val * 1.15, 2)
         comparison_op = "lt" if category == "Revenue" else "gt"
@@ -195,18 +234,35 @@ def _build_db_actions(
         )
 
     metric_recipe = metric.get("metric_recipe")
-    has_recipe_or_sql = isinstance(metric_recipe, dict) or _is_valid_select_sql(sql_text)
-    if has_recipe_or_sql and (not is_doc_db or isinstance(metric_recipe, dict)):
+    recipe_target_ref = None
+    if isinstance(metric_recipe, dict):
+        recipe_target_ref = metric_recipe.get("target_ref")
+        if not recipe_target_ref and metric_recipe.get("table") and metric_recipe.get("measure"):
+            recipe_target_ref = f"{metric_recipe['table']}.{metric_recipe['measure']}"
+    has_valid_recipe = isinstance(metric_recipe, dict) and bool(recipe_target_ref)
+    has_valid_sql = not is_doc_db and _is_valid_select_sql(sql_text, dialect=conn.db_type)
+    if (is_doc_db and has_valid_recipe) or (not is_doc_db and (isinstance(metric_recipe, dict) or has_valid_sql)):
         analysis_type = "metric_recipe" if isinstance(metric_recipe, dict) else "query_template"
-        definition = (
-            metric_recipe
-            if isinstance(metric_recipe, dict)
-            else {
+        if isinstance(metric_recipe, dict):
+            definition = dict(metric_recipe)
+            definition.setdefault("database_id", conn.id)
+            if recipe_target_ref and not definition.get("target_ref"):
+                definition["target_ref"] = recipe_target_ref
+            if has_valid_sql and not definition.get("sql"):
+                definition["sql"] = sql_text.strip()
+        else:
+            table = metric.get("table")
+            measure = metric.get("measure")
+            kind = str(metric.get("kind") or "").lower()
+            definition = {
                 "sql": sql_text.strip(),
-                "table": metric.get("table"),
-                "measure": metric.get("measure"),
+                "database_id": conn.id,
+                "table": table,
+                "measure": measure,
             }
-        )
+            if isinstance(table, str) and table and isinstance(measure, str) and measure:
+                definition["target_ref"] = f"{table}.{measure}"
+                definition["aggregation"] = "AVG" if kind in {"average", "avg"} else "SUM"
         actions.append(
             {
                 "action_kind": "save_analysis",
@@ -279,7 +335,15 @@ def _collect_database_facts(
     conn_summaries: List[Dict[str, Any]] = []
     total_tables = 0
 
-    for conn in connections:
+    capped_connections = connections[:_MAX_DB_CONNECTIONS]
+    if len(connections) > _MAX_DB_CONNECTIONS:
+        warnings.append(
+            scrub_internal_ids(
+                f"Scanned first {_MAX_DB_CONNECTIONS} of {len(connections)} connected databases within time budget."
+            )
+        )
+
+    for conn in capped_connections:
         db_type = str(conn.db_type or "").lower()
         table_count: Optional[int] = _count_connection_tables(conn, db)
         if table_count == 0 and db_type in DOCUMENT_DB_TYPES:
@@ -294,9 +358,11 @@ def _collect_database_facts(
             }
         )
 
-        if time.monotonic() >= deadline:
-            warnings.append(f"Skipped {conn.name}: collection time budget exceeded.")
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            warnings.append(scrub_internal_ids(f"Skipped {conn.name}: collection time budget exceeded."))
             continue
+        conn_deadline = time.monotonic() + min(remaining, _PER_CONN_BUDGET_SECONDS)
 
         try:
             pipeline_res = db_pipeline_service.run_db_pipeline(
@@ -318,8 +384,11 @@ def _collect_database_facts(
             )
             continue
 
+        if time.monotonic() > conn_deadline:
+            logger.info("Fact collection for %s exceeded %.1fs soft budget.", conn.name, _PER_CONN_BUDGET_SECONDS)
+
         if not isinstance(pipeline_res, dict) or pipeline_res.get("success") is False:
-            warnings.append(f"{conn.name} returned an incomplete insights payload.")
+            warnings.append(scrub_internal_ids(f"{conn.name} returned an incomplete insights payload."))
             continue
 
         key_metrics = [
@@ -352,8 +421,10 @@ def _collect_database_facts(
             category = _infer_db_category(metric.get("semantic"), label)
             severity = _infer_db_severity(category, chart_json.get("delta_pct"), raw_val)
             sql_text = metric.get("glossary_sql") or metric.get("sql")
-            if sql_text and not _is_valid_select_sql(sql_text):
+            if sql_text and not _is_valid_select_sql(sql_text, dialect=conn.db_type):
                 sql_text = None
+            if sql_text is None:
+                sql_text = _synthesize_metric_sql(conn, metric)
 
             delta_note = (
                 f" ({chart_json['delta_pct']:+.1f}% latest period)"
@@ -820,17 +891,22 @@ def _collect_query_log_facts(
     }
 
     # Only emit a Performance fact when QueryLog is genuinely anomalous.
-    if total == 0 or (failure_rate < 5.0 and avg_latency < 2000.0):
+    if total == 0 or (failure_rate < 5.0 and avg_latency < 1200.0):
         return [], telemetry
 
     severity = "critical" if failure_rate >= 20.0 else "warning"
+    headline = (
+        f"Query failure rate elevated at {failure_rate:.1f}% ({failed}/{total} failed)"
+        if failure_rate >= 5.0
+        else f"Average query latency elevated at {avg_latency}ms"
+    )
     fact = {
         "fact_id": "query_perf_anomaly",
         "category": "Performance",
         "severity": severity,
         "database_id": database_id,
         "db_type": None,
-        "headline": f"Query failure rate elevated at {failure_rate:.1f}% ({failed}/{total} failed)",
+        "headline": headline,
         "summary_facts": telemetry,
         "chart_json": _normalize_chart_payload(
             {
@@ -877,6 +953,39 @@ def _collect_query_log_facts(
     return [fact], telemetry
 
 
+def _find_overlapping_db_fact(
+    db_facts: List[Dict[str, Any]],
+    q_lower: str,
+) -> Optional[Dict[str, Any]]:
+    q_tokens = {
+        tok for tok in re.findall(r"[a-z0-9]{3,}", q_lower)
+        if tok not in _STOP_WORDS
+    }
+    for f in db_facts:
+        sources = f.get("sources_json") or []
+        conn_name = str(sources[0].get("name", "")).strip().lower() if sources else ""
+        if conn_name and len(conn_name) >= 2 and conn_name in q_lower:
+            return f
+        sf = f.get("summary_facts") or {}
+        fact_text = " ".join(
+            str(v)
+            for v in (
+                sf.get("table"),
+                sf.get("metric_label"),
+                sf.get("chart_title"),
+                f.get("headline"),
+            )
+            if v
+        ).lower()
+        fact_tokens = {
+            tok for tok in re.findall(r"[a-z0-9]{3,}", fact_text)
+            if tok not in _STOP_WORDS
+        }
+        if q_tokens & fact_tokens:
+            return f
+    return None
+
+
 def _pair_cross_source_facts(
     db_facts: List[Dict[str, Any]],
     open_gaps: List[models.KnowledgeGap],
@@ -888,15 +997,9 @@ def _pair_cross_source_facts(
     for gap in open_gaps[:3]:
         scrubbed_q = scrub_question(gap.scrubbed_question)
         q_lower = scrubbed_q.lower()
-        matching_db_fact = next(
-            (
-                f
-                for f in db_facts
-                if f.get("sources_json")
-                and str(f["sources_json"][0].get("name", "")).lower() in q_lower
-            ),
-            db_facts[0],
-        )
+        matching_db_fact = _find_overlapping_db_fact(db_facts, q_lower)
+        if matching_db_fact is None:
+            continue
         db_source = matching_db_fact["sources_json"][0]
         conn_id = db_source.get("id")
         conn_name = db_source.get("name", "Database")

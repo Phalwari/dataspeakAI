@@ -214,6 +214,12 @@ def _redact_sqlite_url(url: str) -> str:
     if path_part.strip().lower() == ":memory:":
         return url
     normalized = re.sub(r"^[A-Za-z]:", "", path_part.replace("\\", "/")).rstrip("/")
+    if "/" not in normalized:
+        return (
+            f"{prefix}{normalized}{sep}{query}"
+            if normalized
+            else (f"{prefix}.../{sep}{query}" if sep else f"{prefix}...")
+        )
     basename = normalized.rsplit("/", 1)[-1]
     if not basename:
         return f"{prefix}.../{sep}{query}" if sep else f"{prefix}..."

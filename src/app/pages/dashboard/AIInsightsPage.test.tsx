@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { AIInsightsPage } from "./AIInsightsPage";
+import { InsightMiniChart } from "./ai-insights/InsightMiniChart";
 import { parseChatLaunchParams } from "./ChatPage";
 import { DashboardLayout } from "../../components/DashboardLayout";
 
@@ -328,5 +329,103 @@ describe("AIInsightsPage Decision Hub", () => {
       expect(screen.getAllByText("Workspace").length).toBeGreaterThan(0);
     });
     expect(screen.queryByText("Loading...")).toBeNull();
+  });
+
+  it("InsightMiniChart shows data[0].value for kpi_delta when delta_pct is null", () => {
+    render(
+      <InsightMiniChart
+        chart={{
+          kind: "kpi_delta",
+          title: "Active Orders",
+          delta_pct: null,
+          data: [{ label: "Current", value: 420 }],
+        }}
+      />
+    );
+    expect(screen.getByTestId("insight-kpi-delta").textContent).toContain("420");
+  });
+
+  it("deduplicates database badge when sources_json already includes the database and handles CRLF SSE frames", async () => {
+    const encoder = new TextEncoder();
+    const sseBody = new ReadableStream({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            'data: {"stage":"databases","message":"Scanning DB"}\r\n\r\n' +
+              'data: {"stage":"complete","message":"Done","refreshed_count":1,"insights":[]}\r\n\r\n'
+          )
+        );
+        controller.close();
+      },
+    });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/databases")) {
+        return new Response(JSON.stringify([{ id: 18, name: "Prod_DB", db_type: "postgresql" }]), {
+          status: 200,
+        });
+      }
+      if (url.includes("/api/insights/refresh/stream")) {
+        return new Response(sseBody, {
+          status: 200,
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }
+      if (url.includes("/api/insights")) {
+        return new Response(
+          JSON.stringify({
+            summary: {
+              total_insights: 0,
+              critical_count: 0,
+              opportunities_count: 0,
+              pending_actions_count: 0,
+            },
+            insights: [
+              {
+                id: 71,
+                tenant_id: 1,
+                database_id: 18,
+                title: "Duplicate Badge Check",
+                category: "Performance",
+                severity: "warning",
+                summary: "Latency check",
+                impact_score: 7.0,
+                confidence_score: 0.9,
+                status: "active",
+                created_at: "2026-12-14T10:00:00Z",
+                database_name: "Prod_DB",
+                sources_json: [{ type: "database", id: 18, name: "Prod_DB" }],
+                recommendations: [],
+              },
+            ],
+            has_connected_sources: true,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    });
+
+    render(
+      <MemoryRouter>
+        <AIInsightsPage />
+      </MemoryRouter>
+    );
+
+    const dbLabels = await screen.findAllByText("Prod_DB");
+    // Once in the database selector / once in the source badge (not twice on the card)
+    const cardBadges = dbLabels.filter((el) => el.closest("[data-slot='card-header']") !== null);
+    expect(cardBadges.length).toBe(1);
+
+    const refreshBtn = screen.getByRole("button", { name: /Refresh AI Insights/i });
+    fireEvent.click(refreshBtn);
+
+    await waitFor(() => {
+      const streamCalls = (globalThis.fetch as any).mock.calls.filter(([u]: [string]) =>
+        String(u).includes("/api/insights/refresh/stream")
+      );
+      expect(streamCalls.length).toBe(1);
+    });
   });
 });

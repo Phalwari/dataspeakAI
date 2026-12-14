@@ -175,6 +175,7 @@ def _metric_payload(metric: MetricSpec, result: Any) -> dict[str, Any]:
         "reason": result.reason,
         "format": value_format,
         "table": metric.table,
+        "measure": metric.measure,
         "semantic": metric.semantic,
         "tier": getattr(metric, "tier", "detail"),
         "date_column": metric.date_column,

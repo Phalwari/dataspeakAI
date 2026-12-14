@@ -679,6 +679,7 @@ class LLMGateway:
     """
 
     def __init__(self, request_timeout: Optional[float] = None):
+        self.last_provider: Optional[str] = None
         if request_timeout is not None:
             self.request_timeout = float(request_timeout)
         else:
@@ -1154,6 +1155,7 @@ class LLMGateway:
     ) -> str:
         """Execute a single BYOK provider request (used for runtime BYOK and /test probe)."""
         start_time = time.time()
+        self.last_provider = None
         if deadline is None:
             deadline = time.monotonic() + _configured_seconds("LLM_GENERATE_DEADLINE_SECONDS", 15.0)
         prompt_tokens_est = max(1, len(prompt) // 4)
@@ -1194,6 +1196,7 @@ class LLMGateway:
         and configurable provider failover.
         """
         start_time = time.time()
+        self.last_provider = None
         if deadline is None:
             deadline = time.monotonic() + _configured_seconds("LLM_GENERATE_DEADLINE_SECONDS", 15.0)
         prompt_tokens_est = max(1, len(prompt) // 4)
@@ -1235,6 +1238,7 @@ class LLMGateway:
                 output_tokens=byok_usage.get("completion_tokens"),
             )
             if text_out is not None:
+                self.last_provider = byok.provider
                 return text_out
             if err is not None:
                 last_err = err
@@ -1275,16 +1279,19 @@ class LLMGateway:
                         err=None,
                         output_tokens=sys_usage.get("completion_tokens"),
                     )
+                self.last_provider = current_provider
                 return text_out
             if err is not None:
                 last_err = err
 
         # ── Ollama Local Fallback (if running) ────────────────────────────────
         try:
-            return generate_with_ollama(
+            ollama_out = generate_with_ollama(
                 prompt, model or os.getenv("OLLAMA_MODEL", "llama3"), temperature,
                 timeout=_remaining(deadline, self.request_timeout),
             )
+            self.last_provider = "ollama"
+            return ollama_out
         except Exception as ex:
             if last_err is None:
                 last_err = _classify_failure(ex)

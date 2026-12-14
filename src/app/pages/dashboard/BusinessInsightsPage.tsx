@@ -162,8 +162,16 @@ export function BusinessInsightsPage() {
       const j = await databaseConnectionsAPI.listConnections();
       const list = j.connections || [];
       setConnections(list);
+      const paramConnId =
+        typeof window !== 'undefined'
+          ? new URLSearchParams(window.location.search).get('connection_id')
+          : null;
+      const requestedMatch = paramConnId
+        ? list.find((c: any) => String(c.id) === String(paramConnId))
+        : undefined;
       setSelectedConnection((current) => {
         if (current && list.some((c: any) => c.id === current)) return current;
+        if (requestedMatch) return requestedMatch.id;
         return list.length > 0 ? list[0].id : '';
       });
     } catch (e: any) {

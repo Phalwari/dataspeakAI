@@ -340,3 +340,194 @@ def test_collect_fact_packet_query_log_only_when_anomalous(isolated_db):
     assert len(perf_facts) == 1
     action_kinds = {a["action_kind"] for a in perf_facts[0]["available_actions"]}
     assert "open_logs" in action_kinds
+
+
+def test_sql_synthesis_for_v2_metrics_and_runner_measure_field(isolated_db):
+    import models
+    from services.insights.planner import MetricSpec
+    from services.insights.runner import _metric_payload
+    from services.insights_fact_collector import collect_fact_packet
+
+    spec = MetricSpec(
+        id="orders_avg",
+        kind="average",
+        table="orders",
+        measure="total_amount",
+        semantic="revenue",
+    )
+
+    class _FakeRes:
+        status = "available"
+        value = 42.5
+        reason = None
+
+    payload = _metric_payload(spec, _FakeRes())
+    assert payload["measure"] == "total_amount"
+
+    tenant = models.Tenant(name="V2 SQL Synth Co")
+    isolated_db.add(tenant)
+    isolated_db.flush()
+    pg_conn = models.DatabaseConnection(
+        tenant_id=tenant.id,
+        name="Warehouse",
+        db_type="postgresql",
+        connection_string="postgresql://u:p@localhost:5432/dw",
+        status="connected",
+    )
+    isolated_db.add(pg_conn)
+    isolated_db.commit()
+
+    v2_payload = {
+        "planner_mode": "v2",
+        "success": True,
+        "key_metrics": [
+            {
+                "id": "orders_avg",
+                "kind": "average",
+                "label": "Avg Order Value",
+                "value": "$42.50",
+                "raw_value": 42.5,
+                "status": "available",
+                "format": "currency",
+                "table": "orders",
+                "measure": "total_amount",
+                "semantic": "revenue",
+            }
+        ],
+        "charts": [],
+    }
+    with patch(
+        "services.db_pipeline_service.db_pipeline_service.run_db_pipeline",
+        return_value=v2_payload,
+    ):
+        packet = collect_fact_packet(isolated_db, tenant.id)
+
+    db_facts = [f for f in packet["facts"] if f["database_id"] == pg_conn.id]
+    assert len(db_facts) == 1
+    sql = db_facts[0]["evidence_json"]["sql"]
+    assert sql == "SELECT ROUND(AVG(total_amount), 2) AS metric_value FROM orders"
+
+    actions = {a["action_kind"]: a for a in db_facts[0]["available_actions"]}
+    assert "create_alert" in actions
+    assert actions["create_alert"]["action_payload_json"]["glossary_sql"] == sql
+    assert "save_analysis" in actions
+    defn = actions["save_analysis"]["action_payload_json"]["definition_json"]
+    assert defn["sql"] == sql
+    assert defn["database_id"] == pg_conn.id
+    assert defn["target_ref"] == "orders.total_amount"
+    assert defn["aggregation"] == "AVG"
+
+
+def test_mongo_without_target_ref_omits_save_analysis_and_alert():
+    import models
+    from services.insights_fact_collector import _build_db_actions
+
+    conn = models.DatabaseConnection(id=9, tenant_id=1, name="Mongo", db_type="mongodb")
+    actions = _build_db_actions(
+        conn,
+        {"label": "Docs", "metric_recipe": {"metric_id": "m1"}},
+        sql_text=None,
+        raw_value=10,
+        category="Operational",
+    )
+    kinds = {a["action_kind"] for a in actions}
+    assert "create_alert" not in kinds
+    assert "save_analysis" not in kinds
+
+
+def test_query_log_latency_1200ms_threshold_and_headline(isolated_db):
+    import models
+    from services.insights_fact_collector import collect_fact_packet
+
+    tenant = models.Tenant(name="Latency Co")
+    isolated_db.add(tenant)
+    isolated_db.flush()
+    now = _utc_now()
+    for i in range(4):
+        isolated_db.add(
+            models.QueryLog(
+                tenant_id=tenant.id,
+                natural_query=f"slow query {i}",
+                status="success",
+                execution_time_ms=1350,
+                created_at=now - timedelta(minutes=10 + i),
+            )
+        )
+    isolated_db.commit()
+
+    packet = collect_fact_packet(isolated_db, tenant.id)
+    perf = [f for f in packet["facts"] if f["fact_id"] == "query_perf_anomaly"]
+    assert len(perf) == 1
+    assert "Average query latency elevated at 1350" in perf[0]["headline"]
+
+
+def test_cross_source_pairing_requires_keyword_overlap(isolated_db):
+    import models
+    from services.insights_fact_collector import _pair_cross_source_facts
+
+    db_facts = [
+        {
+            "fact_id": "db_1_kpi_0",
+            "headline": "Warehouse: Gross Revenue at $12,000",
+            "summary_facts": {"table": "orders", "metric_label": "Gross Revenue"},
+            "chart_json": {"kind": "kpi_delta", "title": "Gross Revenue", "data": []},
+            "sources_json": [{"type": "database", "id": 1, "name": "Warehouse"}],
+            "evidence_json": {"metrics": [], "sql": None},
+        }
+    ]
+    unrelated_gap = models.KnowledgeGap(
+        id=77,
+        tenant_id=1,
+        scrubbed_question="How do I reset my SSO password?",
+        source_channel="widget",
+        occurrence_count=3,
+        visibility="public",
+    )
+    assert _pair_cross_source_facts(db_facts, [unrelated_gap]) == []
+
+    related_gap = models.KnowledgeGap(
+        id=78,
+        tenant_id=1,
+        scrubbed_question="Why are orders missing from revenue reports?",
+        source_channel="widget",
+        occurrence_count=2,
+        visibility="internal",
+    )
+    paired = _pair_cross_source_facts(db_facts, [related_gap])
+    assert len(paired) == 1
+    assert paired[0]["fact_id"] == "cross_1_gap_78"
+
+
+def test_collect_fact_packet_caps_connections_at_six(isolated_db):
+    import models
+    from services.insights_fact_collector import collect_fact_packet
+
+    tenant = models.Tenant(name="Many DBs Co")
+    isolated_db.add(tenant)
+    isolated_db.flush()
+    for i in range(8):
+        isolated_db.add(
+            models.DatabaseConnection(
+                tenant_id=tenant.id,
+                name=f"DB_{i}",
+                db_type="postgresql",
+                connection_string="postgresql://u:p@localhost:5432/db",
+                status="connected",
+            )
+        )
+    isolated_db.commit()
+
+    called_ids = []
+
+    def _fake_pipeline(**kwargs):
+        called_ids.append(kwargs["connection_id"])
+        return {"planner_mode": "v2", "success": True, "key_metrics": [], "charts": []}
+
+    with patch(
+        "services.db_pipeline_service.db_pipeline_service.run_db_pipeline",
+        side_effect=_fake_pipeline,
+    ):
+        packet = collect_fact_packet(isolated_db, tenant.id)
+
+    assert len(called_ids) == 6
+    assert any("first 6 of 8" in w for w in packet["source_warnings"])

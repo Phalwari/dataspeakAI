@@ -75,11 +75,13 @@ def _execute_create_alert(
     dialect = conn.db_type if conn else None
 
     title = (overrides.title or payload.get("title") or rec.action_step or insight.title).strip()[:200]
-    glossary_sql = payload.get("glossary_sql")
-    if isinstance(glossary_sql, str) and glossary_sql.strip():
-        glossary_sql = _validate_sql_or_400(glossary_sql, dialect)
-    else:
-        glossary_sql = None
+    raw_sql = payload.get("glossary_sql")
+    if not isinstance(raw_sql, str) or not raw_sql.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="create_alert requires a valid non-empty glossary_sql.",
+        )
+    glossary_sql = _validate_sql_or_400(raw_sql, dialect)
 
     comparison_op = (overrides.comparison_op or payload.get("comparison_op") or "gt").lower()
     if comparison_op not in _VALID_COMPARISON_OPS:
@@ -92,7 +94,12 @@ def _execute_create_alert(
     threshold_value = overrides.threshold_value
     if threshold_value is None:
         raw_thresh = payload.get("threshold_value")
-        threshold_value = float(raw_thresh) if isinstance(raw_thresh, (int, float)) else None
+        if isinstance(raw_thresh, bool) or not isinstance(raw_thresh, (int, float)):
+            raise HTTPException(
+                status_code=400,
+                detail="create_alert requires a numeric threshold_value.",
+            )
+        threshold_value = float(raw_thresh)
 
     term = models.GlossaryTerm(
         tenant_id=tenant_id,
@@ -268,7 +275,14 @@ def execute_recommendation_action(
         raise HTTPException(status_code=404, detail="Recommendation not found.")
 
     payload: Dict[str, Any] = rec.action_payload_json if isinstance(rec.action_payload_json, dict) else {}
-    action_kind = (overrides.action_kind or payload.get("action_kind") or "").strip().lower()
+    payload_kind = str(payload.get("action_kind") or "").strip().lower()
+    override_kind = str(overrides.action_kind or "").strip().lower()
+    if override_kind and payload_kind and override_kind != payload_kind:
+        raise HTTPException(
+            status_code=400,
+            detail=f"action_kind override '{override_kind}' does not match recommendation action_kind '{payload_kind}'.",
+        )
+    action_kind = override_kind or payload_kind
 
     if rec.status == "completed" and rec.executed_resource_type and rec.executed_resource_url:
         return schemas.RecommendationExecuteResponse(
@@ -309,6 +323,22 @@ def execute_recommendation_action(
     rec.executed_resource_id = res_id
     rec.executed_resource_url = res_url
     rec.executed_at = now
+    db.add(
+        models.AuditLog(
+            tenant_id=current_user.tenant_id,
+            user_id=current_user.id,
+            actor_email=getattr(current_user, "email", None),
+            action=f"insight_execute:{action_kind}",
+            target_type=res_type,
+            target_id=str(res_id),
+            details={
+                "status": "success",
+                "recommendation_id": rec.id,
+                "insight_id": insight.id if insight else None,
+                "resource_url": res_url,
+            },
+        )
+    )
     db.commit()
     db.refresh(rec)
 
