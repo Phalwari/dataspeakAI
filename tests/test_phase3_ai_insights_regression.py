@@ -316,8 +316,8 @@ def test_get_ai_insights_filtering(test_env):
     for item in res_crit.json()["insights"]:
         assert item["severity"].lower() == "critical"
 
-    # 3. Filter by Database ID
-    res_db = client.get("/api/insights?database_id=1")
+    # 3. Filter by Database ID (include_global=true preserves Phase 3 tenant-wide fallback visibility)
+    res_db = client.get("/api/insights?database_id=1&include_global=true")
     assert res_db.status_code == 200
     assert len(res_db.json()["insights"]) > 0
 
