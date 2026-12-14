@@ -708,7 +708,14 @@ class GeneratedInsight(Base):
     summary = Column(Text, nullable=False)
     impact_score = Column(Float, default=0.0)
     confidence_score = Column(Float, default=1.0)
-    status = Column(String(50), default="active")          # active, dismissed, actioned
+    status = Column(String(50), default="active")          # active, dismissed, actioned, archived
+    batch_id = Column(String(64), nullable=True, index=True)
+    chart_json = Column(JSON, nullable=True)
+    sources_json = Column(JSON, nullable=True)
+    evidence_json = Column(JSON, nullable=True)
+    generation_mode = Column(String(32), nullable=True)
+    llm_provider = Column(String(64), nullable=True)
+    helpful_vote = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
     tenant = relationship("Tenant")
@@ -726,6 +733,11 @@ class Recommendation(Base):
     action_type = Column(String(50), default="general")    # navigate_logs, navigate_databases, navigate_analytics, general
     action_url = Column(String(255), nullable=True)
     status = Column(String(50), default="pending")         # pending, completed
+    action_payload_json = Column(JSON, nullable=True)
+    executed_resource_type = Column(String(50), nullable=True)
+    executed_resource_id = Column(Integer, nullable=True)
+    executed_resource_url = Column(String(255), nullable=True)
+    executed_at = Column(DateTime, nullable=True)
 
     insight = relationship("GeneratedInsight", back_populates="recommendations")
 

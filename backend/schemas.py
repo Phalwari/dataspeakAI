@@ -204,6 +204,22 @@ class AIConnectRequest(BaseModel):
     input_text: str
     db_name: Optional[str] = "Auto-Connected DB"
 
+def _redact_sqlite_url(url: str) -> str:
+    """Redacts directory prefixes from sqlite:/// URLs across OS formats while preserving :memory:."""
+    match = re.match(r"^(sqlite(?:\+[^:]+)?:///)(.*)$", url, re.IGNORECASE)
+    if not match:
+        return url
+    prefix, rest = match.group(1), match.group(2)
+    path_part, sep, query = rest.partition("?")
+    if path_part.strip().lower() == ":memory:":
+        return url
+    normalized = re.sub(r"^[A-Za-z]:", "", path_part.replace("\\", "/")).rstrip("/")
+    basename = normalized.rsplit("/", 1)[-1]
+    if not basename:
+        return f"{prefix}.../{sep}{query}" if sep else f"{prefix}..."
+    return f"{prefix}.../{basename}{sep}{query}"
+
+
 class DatabaseConnectionResponse(DatabaseConnectionBase):
     id: int
     status: str
@@ -218,7 +234,7 @@ class DatabaseConnectionResponse(DatabaseConnectionBase):
         if self.connection_string:
             from services.crypto_service import redact_connection_url, decrypt_secret
             raw_url = decrypt_secret(self.connection_string) if str(self.connection_string).startswith("v1:") else self.connection_string
-            self.connection_string = redact_connection_url(raw_url)
+            self.connection_string = _redact_sqlite_url(redact_connection_url(raw_url))
         return self
 
     class Config:
@@ -1290,6 +1306,61 @@ class AdminTenantItem(BaseModel):
 # Phase 3: AI Insights & Recommendation Engine Schemas
 # ==========================================
 
+class InsightChartPayload(BaseModel):
+    kind: Literal["trend", "bar", "kpi_delta"]
+    title: str
+    unit: Optional[str] = None
+    x_key: str = "label"
+    y_key: str = "value"
+    data: List[Dict[str, Any]] = Field(default_factory=list)
+    delta_pct: Optional[float] = None
+
+
+class InsightSourceChip(BaseModel):
+    type: str
+    id: Optional[int] = None
+    name: str
+
+
+class InsightEvidencePayload(BaseModel):
+    metrics: List[Dict[str, Any]] = Field(default_factory=list)
+    sql: Optional[str] = None
+    time_window: Optional[str] = None
+    chat_samples: List[str] = Field(default_factory=list)
+
+    @field_validator("metrics", "chat_samples", mode="before")
+    @classmethod
+    def _coerce_none_list(cls, v: Any) -> Any:
+        return [] if v is None else v
+
+
+class RecommendationExecuteRequest(BaseModel):
+    action_kind: Optional[str] = None
+    title: Optional[str] = None
+    threshold_value: Optional[float] = None
+    comparison_op: Optional[str] = None
+    cadence: Optional[str] = None
+    answer_markdown: Optional[str] = None
+    visibility: Optional[str] = None
+    question_override: Optional[str] = None
+
+
+class RecommendationExecuteResponse(BaseModel):
+    recommendation_id: int
+    status: str
+    action_kind: str
+    executed_resource_type: str
+    executed_resource_id: Optional[int] = None
+    executed_resource_url: str
+    executed_at: Optional[datetime] = None
+    already_executed: bool = False
+    message: Optional[str] = None
+
+
+class InsightFeedbackRequest(BaseModel):
+    helpful_vote: Literal[-1, 0, 1]
+
+
 class RecommendationItem(BaseModel):
     id: int
     insight_id: int
@@ -1298,6 +1369,11 @@ class RecommendationItem(BaseModel):
     action_type: Optional[str] = "general"  # navigate_logs, navigate_databases, navigate_analytics, general
     action_url: Optional[str] = None
     status: str = "pending"  # pending, completed
+    action_payload_json: Optional[Dict[str, Any]] = None
+    executed_resource_type: Optional[str] = None
+    executed_resource_id: Optional[int] = None
+    executed_resource_url: Optional[str] = None
+    executed_at: Optional[datetime] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -1317,15 +1393,27 @@ class GeneratedInsightItem(BaseModel):
     summary: str
     impact_score: float = 0.0
     confidence_score: float = 1.0
-    status: str = "active"  # active, dismissed, actioned
+    status: str = "active"  # active, dismissed, actioned, archived
     created_at: datetime
-    recommendations: List[RecommendationItem] = []
+    batch_id: Optional[str] = None
+    chart_json: Optional[InsightChartPayload] = None
+    sources_json: List[InsightSourceChip] = Field(default_factory=list)
+    evidence_json: Optional[InsightEvidencePayload] = None
+    generation_mode: Optional[str] = None
+    llm_provider: Optional[str] = None
+    helpful_vote: Optional[int] = None
+    recommendations: List[RecommendationItem] = Field(default_factory=list)
+
+    @field_validator("sources_json", "recommendations", mode="before")
+    @classmethod
+    def _coerce_none_list(cls, v: Any) -> Any:
+        return [] if v is None else v
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class GeneratedInsightStatusUpdate(BaseModel):
-    status: str  # active, dismissed, actioned
+    status: str  # active, dismissed, actioned, archived
 
 
 class AIInsightsSummaryStats(BaseModel):
