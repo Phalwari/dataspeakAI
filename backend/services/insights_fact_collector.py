@@ -223,6 +223,7 @@ def _build_db_actions(
                 "action_type": "navigate_analytics",
                 "action_url": "/dashboard/alerts",
                 "action_payload_json": {
+                    "action_kind": "create_alert",
                     "connection_id": conn.id,
                     "title": f"{conn.name}: {label} Alert",
                     "glossary_sql": sql_text.strip(),
@@ -241,7 +242,7 @@ def _build_db_actions(
             recipe_target_ref = f"{metric_recipe['table']}.{metric_recipe['measure']}"
     has_valid_recipe = isinstance(metric_recipe, dict) and bool(recipe_target_ref)
     has_valid_sql = not is_doc_db and _is_valid_select_sql(sql_text, dialect=conn.db_type)
-    if (is_doc_db and has_valid_recipe) or (not is_doc_db and (isinstance(metric_recipe, dict) or has_valid_sql)):
+    if (is_doc_db and has_valid_recipe) or (not is_doc_db and (has_valid_recipe or has_valid_sql)):
         analysis_type = "metric_recipe" if isinstance(metric_recipe, dict) else "query_template"
         if isinstance(metric_recipe, dict):
             definition = dict(metric_recipe)
@@ -271,6 +272,7 @@ def _build_db_actions(
                 "action_type": "navigate_analytics",
                 "action_url": "/dashboard/saved-analyses",
                 "action_payload_json": {
+                    "action_kind": "save_analysis",
                     "connection_id": conn.id,
                     "analysis_type": analysis_type,
                     "title": f"{conn.name} — {label}",
@@ -699,6 +701,7 @@ def _collect_chat_and_gap_facts(
                         "action_type": "general",
                         "action_url": "/dashboard/knowledge-base",
                         "action_payload_json": {
+                            "action_kind": "resolve_knowledge_gap",
                             "gap_id": gap.id,
                             "question": scrubbed_q,
                             "visibility": gap.visibility,
@@ -1043,6 +1046,7 @@ def _pair_cross_source_facts(
                         "action_type": "general",
                         "action_url": "/dashboard/knowledge-base",
                         "action_payload_json": {
+                            "action_kind": "resolve_knowledge_gap",
                             "gap_id": gap.id,
                             "question": scrubbed_q,
                             "visibility": gap.visibility,

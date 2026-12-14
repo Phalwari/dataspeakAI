@@ -1175,6 +1175,7 @@ class LLMGateway:
                 follow_redirects=(prov != "custom"),
             )
         if text_out is not None:
+            self.last_provider = prov
             return text_out
         raise err or LLMFailure("ProviderError")
 

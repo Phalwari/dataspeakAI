@@ -251,6 +251,9 @@ def _merge_fact_sources(matched_facts: List[Dict[str, Any]]) -> List[Dict[str, A
     return merged
 
 
+_EXECUTABLE_ACTION_KINDS = frozenset({"create_alert", "save_analysis", "resolve_knowledge_gap"})
+
+
 def _build_grounded_recommendations(
     llm_recs: Any,
     primary_fact: Dict[str, Any],
@@ -262,6 +265,15 @@ def _build_grounded_recommendations(
         for a in available
         if a.get("action_url")
     }
+
+    def _with_action_kind(action_obj: Optional[Dict[str, Any]], raw_payload: Any) -> Any:
+        if not isinstance(raw_payload, dict):
+            return copy.deepcopy(raw_payload)
+        payload_copy = copy.deepcopy(raw_payload)
+        ak = (action_obj or {}).get("action_kind")
+        if ak in _EXECUTABLE_ACTION_KINDS:
+            payload_copy.setdefault("action_kind", ak)
+        return payload_copy
 
     normalized: List[Dict[str, Any]] = []
     if isinstance(llm_recs, list):
@@ -278,7 +290,7 @@ def _build_grounded_recommendations(
                 fallback="/dashboard/insights",
             )
             payload = (
-                copy.deepcopy(matched_action.get("action_payload_json"))
+                _with_action_kind(matched_action, matched_action.get("action_payload_json"))
                 if matched_action and matched_action.get("action_payload_json") is not None
                 else None
             )
@@ -300,7 +312,7 @@ def _build_grounded_recommendations(
                 "priority": str(act.get("priority", "medium")).lower()[:20],
                 "action_type": str(act.get("action_type", "general"))[:50],
                 "action_url": _normalize_action_url(act.get("action_url"), fallback="/dashboard/insights"),
-                "action_payload_json": copy.deepcopy(act.get("action_payload_json")),
+                "action_payload_json": _with_action_kind(act, act.get("action_payload_json")),
             })
     return normalized
 

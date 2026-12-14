@@ -548,3 +548,66 @@ def test_execute_writes_audit_log_and_validates_alert_and_action_kind_override(e
     assert audit is not None
     assert audit.target_type == "alert_rule"
     assert audit.target_id == str(body["executed_resource_id"])
+
+
+def test_end_to_end_collect_refresh_and_execute_without_overrides(env, monkeypatch):
+    db = env["db"]
+    client = env["client"]
+
+    v2_payload = {
+        "planner_mode": "v2",
+        "success": True,
+        "key_metrics": [
+            {
+                "id": "orders_sum",
+                "kind": "sum",
+                "label": "Gross Sales",
+                "value": "$5,000.00",
+                "raw_value": 5000.0,
+                "status": "available",
+                "format": "currency",
+                "table": "orders",
+                "measure": "amount",
+                "semantic": "revenue",
+            }
+        ],
+        "charts": [],
+    }
+    monkeypatch.setattr(
+        "services.db_pipeline_service.db_pipeline_service.run_db_pipeline",
+        lambda **kwargs: v2_payload,
+    )
+    monkeypatch.setattr(
+        "services.insights_engine.generate",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("offline")),
+    )
+    monkeypatch.setattr(
+        "services.insights_action_executor.evaluate_alert_rule",
+        lambda *args, **kwargs: None,
+    )
+
+    refreshed = insights_engine.refresh_tenant_insights(tenant_id=1, database_id=1, db=db)
+    assert len(refreshed) >= 1
+
+    list_res = client.get("/api/insights?database_id=1")
+    assert list_res.status_code == 200
+    items = list_res.json()["insights"]
+    assert len(items) >= 1
+    recs = items[0]["recommendations"]
+    alert_rec = next(
+        r for r in recs
+        if isinstance(r.get("action_payload_json"), dict)
+        and r["action_payload_json"].get("action_kind") == "create_alert"
+    )
+    assert alert_rec["action_payload_json"]["action_kind"] == "create_alert"
+
+    exec_res = client.post(
+        f"/api/insights/recommendations/{alert_rec['id']}/execute",
+        json={},
+    )
+    assert exec_res.status_code == 200
+    exec_body = exec_res.json()
+    assert exec_body["action_kind"] == "create_alert"
+    assert exec_body["executed_resource_type"] == "alert_rule"
+    rule = db.query(models.AlertRule).filter(models.AlertRule.id == exec_body["executed_resource_id"]).first()
+    assert rule is not None
