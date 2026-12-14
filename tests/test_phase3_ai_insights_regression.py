@@ -452,14 +452,22 @@ def test_child_recommendations_not_orphaned_on_refresh(test_env):
     persisted_1 = insights_engine.refresh_tenant_insights(tenant_id=1, database_id=1, db=session)
     count_recs_1 = session.query(models.Recommendation).count()
     assert count_recs_1 > 0
+    batch_1_ids = [i.id for i in persisted_1]
 
-    # Second refresh replaces active insights
+    # Second refresh archives prior active insights and creates a new active batch
     persisted_2 = insights_engine.refresh_tenant_insights(tenant_id=1, database_id=1, db=session)
     count_recs_2 = session.query(models.Recommendation).count()
 
-    # Recommendations must NOT accumulate as orphaned rows
-    assert count_recs_2 == sum(len(i.recommendations) for i in persisted_2)
-    # Zero orphaned recommendations without parent insight
+    prior_rows = (
+        session.query(models.GeneratedInsight)
+        .filter(models.GeneratedInsight.id.in_(batch_1_ids))
+        .all()
+    )
+    assert all(i.status == "archived" for i in prior_rows)
+    assert all(i.status == "active" for i in persisted_2)
+
+    # Prior recommendations stay attached to archived parents; no orphans
+    assert count_recs_2 == count_recs_1 + sum(len(i.recommendations) for i in persisted_2)
     orphaned_count = session.query(models.Recommendation).filter(models.Recommendation.insight == None).count()
     assert orphaned_count == 0
 
