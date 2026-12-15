@@ -1,14 +1,17 @@
 """Subscriptions, Stripe REST/HMAC webhook billing, entitlements & measured-spend budgets (NR-5.2-B)."""
 
+import base64
 import hashlib
 import hmac
+import json
 import os
+import re
 import secrets
 import time
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import httpx
 from fastapi import HTTPException, status
@@ -16,6 +19,7 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+import auth
 import models
 import schemas
 from services import audit_service, usage_ledger_service
@@ -158,6 +162,75 @@ def get_billing_mode() -> str:
     return "live" if os.getenv("STRIPE_SECRET_KEY", "").strip() else "test"
 
 
+def get_gateway_mode() -> str:
+    key = os.getenv("STRIPE_SECRET_KEY", "").strip()
+    if not key:
+        return "sandbox"
+    if key.startswith("sk_test_"):
+        return "stripe_test"
+    return "stripe_live"
+
+
+def _sandbox_signing_key() -> bytes:
+    secret = os.getenv("SECRET_KEY", "").strip() or getattr(auth, "SECRET_KEY", "")
+    if not secret:
+        raise RuntimeError("SECRET_KEY is required for sandbox checkout signing")
+    return secret.encode("utf-8")
+
+
+def _sandbox_checkout_origin(success_url: str) -> str:
+    frontend_url = os.getenv("FRONTEND_URL", "").strip().rstrip("/")
+    if frontend_url:
+        parsed_env = urlparse(frontend_url)
+        if parsed_env.scheme in ("http", "https") and parsed_env.netloc:
+            return frontend_url
+    parsed = urlparse(success_url)
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def mint_sandbox_session_token(
+    *,
+    tenant_id: int,
+    plan_tier: str,
+    success_url: str,
+    cancel_url: str,
+    ttl_seconds: int = 1800,
+) -> str:
+    payload = {
+        "t": tenant_id,
+        "p": plan_tier,
+        "s": success_url,
+        "c": cancel_url,
+        "n": secrets.token_hex(8),
+        "e": int(time.time()) + ttl_seconds,
+    }
+    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = hmac.new(_sandbox_signing_key(), b64.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"cs_test_{b64}.{sig}"
+
+
+def verify_sandbox_session_token(session_id: str, expected_tenant_id: int) -> Dict[str, Any]:
+    raw_token = (session_id or "").strip()
+    if not raw_token.startswith("cs_test_") or "." not in raw_token:
+        raise HTTPException(status_code=400, detail="Invalid sandbox checkout session token")
+    body = raw_token[len("cs_test_") :]
+    b64_part, sig_part = body.rsplit(".", 1)
+    expected_sig = hmac.new(_sandbox_signing_key(), b64_part.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig_part, expected_sig):
+        raise HTTPException(status_code=400, detail="Invalid sandbox checkout session signature")
+    try:
+        padded = b64_part + "=" * ((4 - len(b64_part) % 4) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Malformed sandbox checkout session payload")
+    if int(payload.get("e") or 0) < int(time.time()):
+        raise HTTPException(status_code=400, detail="Sandbox checkout session has expired")
+    if int(payload.get("t") or 0) != int(expected_tenant_id):
+        raise HTTPException(status_code=403, detail="Checkout session does not belong to this tenant")
+    return payload
+
+
 def get_plans_catalog() -> Dict[str, Any]:
     return {
         "plan_version": PLAN_VERSION,
@@ -222,7 +295,12 @@ def get_effective_entitlements(db: Session, tenant_id: int) -> Dict[str, Any]:
     spec = PLAN_CATALOG[effective_tier].copy()
     spec["features"] = dict(spec["features"])
 
-    if sub.stripe_id or sub.stripe_customer_id or (sub.last_event_created or 0) > 0:
+    if (
+        sub.stripe_id
+        or sub.stripe_customer_id
+        or (sub.last_event_created or 0) > 0
+        or (sub.checkout_mode or "") == "sandbox"
+    ):
         spec["quota_source"] = "subscription"
     else:
         tenant = db.query(models.Tenant).filter(models.Tenant.id == tenant_id).first()
@@ -287,9 +365,14 @@ def create_checkout_session(
         session_id = data["id"]
         checkout_url = data["url"]
     else:
-        session_id = f"cs_test_{secrets.token_hex(12)}"
-        sep = "&" if "?" in success_url else "?"
-        checkout_url = f"{success_url}{sep}session_id={session_id}&plan_tier={plan_tier}"
+        session_id = mint_sandbox_session_token(
+            tenant_id=tenant_id,
+            plan_tier=plan_tier,
+            success_url=success_url,
+            cancel_url=cancel_url,
+        )
+        origin = _sandbox_checkout_origin(success_url)
+        checkout_url = f"{origin}/checkout/sandbox/{quote(session_id, safe='')}?plan_tier={plan_tier}"
 
     audit_service.record_audit_event(
         db=db,
@@ -300,7 +383,7 @@ def create_checkout_session(
         target_type="subscription",
         target_id=str(sub.id),
         ip_address=ip_address,
-        details={"plan_tier": plan_tier, "mode": mode, "checkout_session_id": session_id},
+        details={"plan_tier": plan_tier, "mode": mode, "gateway_mode": get_gateway_mode(), "checkout_session_id": session_id},
     )
 
     return {
@@ -310,6 +393,515 @@ def create_checkout_session(
         "unit_amount_minor": spec["unit_amount_minor"],
         "currency": spec["currency"],
         "mode": mode,
+        "gateway_mode": get_gateway_mode(),
+    }
+
+
+def _reference_hash(reference_id: str) -> str:
+    return hashlib.sha256(reference_id.encode("utf-8")).hexdigest()[:24]
+
+
+def activate_subscription_checkout(
+    db: Session,
+    *,
+    tenant_id: int,
+    plan_tier: str,
+    reference_id: str,
+    checkout_mode: str,
+    stripe_subscription_id: Optional[str] = None,
+    stripe_customer_id: Optional[str] = None,
+    stripe_price_id: Optional[str] = None,
+    stripe_invoice_id_override: Optional[str] = None,
+    current_period_end: Optional[datetime] = None,
+    payment_method: str = "card",
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+    ip_address: Optional[str] = None,
+) -> Dict[str, Any]:
+    normalized_tier = normalize_plan_tier(plan_tier)
+    if normalized_tier not in ("pro", "enterprise"):
+        raise HTTPException(status_code=400, detail="Only 'pro' or 'enterprise' plans can be activated via checkout")
+
+    spec = PLAN_CATALOG[normalized_tier]
+    now = _utc_now()
+    ref_hash = _reference_hash(f"{tenant_id}:{reference_id}")
+    inv_key = stripe_invoice_id_override or f"inv_{ref_hash}"
+    pi_key = f"pi_{ref_hash}"
+    receipt_num = f"RCP-{now.strftime('%Y%m')}-{ref_hash[:8].upper()}"
+
+    sub = get_or_init_subscription(db, tenant_id)
+    existing_inv = (
+        db.query(models.Invoice)
+        .filter(
+            models.Invoice.stripe_invoice_id == inv_key,
+            models.Invoice.tenant_id == tenant_id,
+        )
+        .first()
+    )
+    if existing_inv and (existing_inv.status or "").lower() == "paid":
+        existing_pay = (
+            db.query(models.Payment)
+            .filter(models.Payment.invoice_id == existing_inv.id)
+            .first()
+        )
+        return {
+            "already_processed": True,
+            "subscription": sub,
+            "invoice": existing_inv,
+            "payment": existing_pay,
+        }
+
+    period_end = current_period_end or _to_naive_utc(now + timedelta(days=30))
+    sub.plan_tier = normalized_tier
+    sub.status = "active"
+    sub.checkout_mode = checkout_mode
+    sub.unit_amount_minor = spec["unit_amount_minor"]
+    sub.currency = spec["currency"]
+    sub.cancel_at_period_end = False
+    sub.grace_period_ends_at = None
+    sub.current_period_end = period_end
+    sub.last_event_created = max(sub.last_event_created or 0, int(time.time()))
+    if stripe_subscription_id:
+        sub.stripe_id = stripe_subscription_id
+    if stripe_customer_id:
+        sub.stripe_customer_id = stripe_customer_id
+    if stripe_price_id:
+        sub.stripe_price_id = stripe_price_id
+    elif checkout_mode == "stripe":
+        sub.stripe_price_id = _stripe_price_for_tier(normalized_tier)
+
+    _sync_tenant_plan_name(db, tenant_id, normalized_tier)
+
+    inv = existing_inv or models.Invoice(
+        subscription_id=sub.id,
+        tenant_id=tenant_id,
+        stripe_invoice_id=inv_key,
+    )
+    inv.receipt_number = inv.receipt_number or receipt_num
+    inv.amount_due = round(spec["unit_amount_minor"] / 100.0, 2)
+    inv.amount_due_minor = spec["unit_amount_minor"]
+    inv.amount_paid_minor = spec["unit_amount_minor"]
+    inv.currency = spec["currency"]
+    inv.billing_period_start = _to_naive_utc(now)
+    inv.billing_period_end = period_end
+    inv.status = "paid"
+    inv.failure_reason = None
+    if existing_inv is None:
+        db.add(inv)
+    db.flush()
+
+    pay = (
+        db.query(models.Payment)
+        .filter(models.Payment.stripe_payment_intent_id == pi_key)
+        .first()
+    )
+    if pay is None:
+        pay = models.Payment(
+            invoice_id=inv.id,
+            tenant_id=tenant_id,
+            stripe_payment_intent_id=pi_key,
+            payment_method=payment_method,
+            status="succeeded",
+            amount_minor=spec["unit_amount_minor"],
+            currency=spec["currency"],
+            transaction_id=pi_key,
+        )
+        db.add(pay)
+
+    audit_service.record_audit_event(
+        db=db,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        actor_email=actor_email,
+        action="billing.subscription_activated",
+        target_type="subscription",
+        target_id=str(sub.id),
+        ip_address=ip_address,
+        details={
+            "plan_tier": normalized_tier,
+            "checkout_mode": checkout_mode,
+            "invoice_id": inv.id,
+            "receipt_number": inv.receipt_number,
+        },
+        commit=False,
+    )
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        existing_inv = (
+            db.query(models.Invoice)
+            .filter(models.Invoice.stripe_invoice_id == inv_key)
+            .first()
+        )
+        sub = get_or_init_subscription(db, tenant_id)
+        return {
+            "already_processed": True,
+            "subscription": sub,
+            "invoice": existing_inv,
+            "payment": None,
+        }
+
+    db.refresh(sub)
+    db.refresh(inv)
+    return {
+        "already_processed": False,
+        "subscription": sub,
+        "invoice": inv,
+        "payment": pay,
+    }
+
+
+def confirm_checkout_session(
+    db: Session,
+    *,
+    tenant_id: int,
+    session_id: str,
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+    ip_address: Optional[str] = None,
+) -> Dict[str, Any]:
+    clean_session_id = (session_id or "").strip()
+    if clean_session_id.startswith("cs_test_") and "." in clean_session_id:
+        payload = verify_sandbox_session_token(clean_session_id, tenant_id)
+        ref_hash = _reference_hash(f"{tenant_id}:{payload['n']}")
+        inv_key = f"inv_{ref_hash}"
+        sub = get_or_init_subscription(db, tenant_id)
+        inv = (
+            db.query(models.Invoice)
+            .filter(models.Invoice.stripe_invoice_id == inv_key, models.Invoice.tenant_id == tenant_id)
+            .first()
+        )
+        if inv and (inv.status or "").lower() == "paid":
+            return {
+                "status": "already_active",
+                "plan_tier": sub.plan_tier,
+                "checkout_mode": sub.checkout_mode or "sandbox",
+                "invoice_id": inv.id,
+                "receipt_number": inv.receipt_number,
+                "subscription": sub,
+            }
+        return {
+            "status": "pending",
+            "plan_tier": sub.plan_tier,
+            "checkout_mode": sub.checkout_mode or "sandbox",
+            "invoice_id": None,
+            "receipt_number": None,
+            "subscription": sub,
+        }
+
+    secret_key = os.getenv("STRIPE_SECRET_KEY", "").strip()
+    if not secret_key:
+        raise HTTPException(status_code=400, detail="Stripe secret key is not configured for session confirmation")
+
+    try:
+        resp = httpx.get(
+            f"https://api.stripe.com/v1/checkout/sessions/{clean_session_id}",
+            headers={"Authorization": f"Bearer {secret_key}"},
+            timeout=10.0,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Failed to verify Stripe checkout session: {exc}")
+
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=400, detail="Stripe checkout session could not be verified")
+
+    data = resp.json()
+    metadata = data.get("metadata") or {}
+    ref_tenant = str(data.get("client_reference_id") or metadata.get("tenant_id") or "").strip()
+    if ref_tenant and ref_tenant != str(tenant_id):
+        raise HTTPException(status_code=403, detail="Stripe checkout session belongs to another tenant")
+
+    if (data.get("payment_status") or "").lower() != "paid":
+        sub = get_or_init_subscription(db, tenant_id)
+        return {
+            "status": "pending",
+            "plan_tier": sub.plan_tier,
+            "checkout_mode": sub.checkout_mode or "stripe",
+            "invoice_id": None,
+            "receipt_number": None,
+            "subscription": sub,
+        }
+
+    plan_tier = normalize_plan_tier(metadata.get("plan_tier") or "pro")
+    if plan_tier == "free":
+        plan_tier = "pro"
+    stripe_invoice_id = str(data.get("invoice")) if data.get("invoice") else None
+    result = activate_subscription_checkout(
+        db,
+        tenant_id=tenant_id,
+        plan_tier=plan_tier,
+        reference_id=clean_session_id,
+        checkout_mode="stripe",
+        stripe_subscription_id=str(data.get("subscription")) if data.get("subscription") else None,
+        stripe_customer_id=str(data.get("customer")) if data.get("customer") else None,
+        stripe_invoice_id_override=stripe_invoice_id,
+        payment_method="stripe",
+        actor_user_id=actor_user_id,
+        actor_email=actor_email,
+        ip_address=ip_address,
+    )
+    inv = result["invoice"]
+    sub = result["subscription"]
+    return {
+        "status": "already_active" if result["already_processed"] else "activated",
+        "plan_tier": sub.plan_tier,
+        "checkout_mode": sub.checkout_mode or "stripe",
+        "invoice_id": inv.id if inv else None,
+        "receipt_number": inv.receipt_number if inv else None,
+        "subscription": sub,
+    }
+
+
+def complete_sandbox_checkout(
+    db: Session,
+    *,
+    tenant_id: int,
+    payload: schemas.SandboxCheckoutCompleteRequest,
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+    ip_address: Optional[str] = None,
+) -> Dict[str, Any]:
+    token_data = verify_sandbox_session_token(payload.session_id, tenant_id)
+    plan_tier = normalize_plan_tier(token_data.get("p"))
+    if plan_tier not in ("pro", "enterprise"):
+        raise HTTPException(status_code=400, detail="Invalid plan tier in sandbox session")
+
+    digits = re.sub(r"\D", "", payload.card_number or "")
+    spec = PLAN_CATALOG[plan_tier]
+
+    if digits.startswith("4000"):
+        sub = get_or_init_subscription(db, tenant_id)
+        fail_ref = f"fail_{secrets.token_hex(8)}"
+        inv = models.Invoice(
+            subscription_id=sub.id,
+            tenant_id=tenant_id,
+            stripe_invoice_id=f"inv_{fail_ref}",
+            amount_due=round(spec["unit_amount_minor"] / 100.0, 2),
+            amount_due_minor=spec["unit_amount_minor"],
+            amount_paid_minor=0,
+            currency=spec["currency"],
+            status="failed",
+            failure_reason="Your card was declined.",
+        )
+        db.add(inv)
+        db.flush()
+        db.add(
+            models.Payment(
+                invoice_id=inv.id,
+                tenant_id=tenant_id,
+                stripe_payment_intent_id=f"pi_{fail_ref}",
+                payment_method="sandbox_card",
+                status="failed",
+                amount_minor=spec["unit_amount_minor"],
+                currency=spec["currency"],
+                transaction_id=f"pi_{fail_ref}",
+                failure_message="Your card was declined.",
+            )
+        )
+        audit_service.record_audit_event(
+            db=db,
+            tenant_id=tenant_id,
+            actor_user_id=actor_user_id,
+            actor_email=actor_email,
+            action="billing.sandbox_payment_declined",
+            target_type="subscription",
+            target_id=str(sub.id),
+            ip_address=ip_address,
+            details={"plan_tier": plan_tier, "invoice_id": inv.id},
+            commit=False,
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=402,
+            detail="Card declined: test card 4000 simulates a declined payment.",
+        )
+
+    if not digits.startswith("4242"):
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported sandbox test card. Use 4242... to approve or 4000... to decline.",
+        )
+
+    result = activate_subscription_checkout(
+        db,
+        tenant_id=tenant_id,
+        plan_tier=plan_tier,
+        reference_id=str(token_data["n"]),
+        checkout_mode="sandbox",
+        payment_method="sandbox_card",
+        actor_user_id=actor_user_id,
+        actor_email=actor_email,
+        ip_address=ip_address,
+    )
+    inv = result["invoice"]
+    success_url = str(token_data["s"])
+    sep = "&" if "?" in success_url else "?"
+    redirect_url = f"{success_url}{sep}session_id={quote(payload.session_id, safe='')}&plan_tier={plan_tier}"
+    return {
+        "status": "succeeded",
+        "plan_tier": plan_tier,
+        "invoice_id": inv.id,
+        "receipt_number": inv.receipt_number or f"RCP-{inv.id:06d}",
+        "redirect_url": redirect_url,
+    }
+
+
+def cancel_tenant_subscription(
+    db: Session,
+    *,
+    tenant_id: int,
+    immediate: bool = False,
+    reason: Optional[str] = None,
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+    ip_address: Optional[str] = None,
+) -> models.Subscription:
+    sub = get_or_init_subscription(db, tenant_id)
+    if normalize_plan_tier(sub.plan_tier) == "free" and (sub.status or "").lower() in ("active", "canceled", "cancelled"):
+        raise HTTPException(status_code=400, detail="Tenant is already on the Starter (Free) plan")
+
+    secret_key = os.getenv("STRIPE_SECRET_KEY", "").strip()
+    if secret_key and sub.stripe_id:
+        try:
+            if immediate:
+                resp = httpx.delete(
+                    f"https://api.stripe.com/v1/subscriptions/{sub.stripe_id}",
+                    headers={"Authorization": f"Bearer {secret_key}"},
+                    timeout=10.0,
+                )
+            else:
+                resp = httpx.post(
+                    f"https://api.stripe.com/v1/subscriptions/{sub.stripe_id}",
+                    data={"cancel_at_period_end": "true"},
+                    headers={"Authorization": f"Bearer {secret_key}"},
+                    timeout=10.0,
+                )
+            if resp.status_code >= 400:
+                raise HTTPException(status_code=502, detail="Stripe failed to update subscription cancellation")
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"Stripe cancellation request failed: {exc}")
+
+    now_naive = _to_naive_utc(_utc_now())
+    if immediate:
+        sub.plan_tier = "free"
+        sub.status = "canceled"
+        sub.unit_amount_minor = 0
+        sub.cancel_at_period_end = False
+        sub.grace_period_ends_at = None
+        sub.current_period_end = now_naive
+        _sync_tenant_plan_name(db, tenant_id, "free")
+    else:
+        sub.cancel_at_period_end = True
+        if sub.current_period_end is None:
+            sub.current_period_end = _to_naive_utc(_utc_now() + timedelta(days=30))
+
+    audit_service.record_audit_event(
+        db=db,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        actor_email=actor_email,
+        action="billing.subscription_canceled",
+        target_type="subscription",
+        target_id=str(sub.id),
+        ip_address=ip_address,
+        details={"immediate": immediate, "reason": reason, "plan_tier": sub.plan_tier},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(sub)
+    return sub
+
+
+def resume_tenant_subscription(
+    db: Session,
+    *,
+    tenant_id: int,
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+    ip_address: Optional[str] = None,
+) -> models.Subscription:
+    sub = get_or_init_subscription(db, tenant_id)
+    if not sub.cancel_at_period_end:
+        raise HTTPException(status_code=400, detail="Subscription is not scheduled for cancellation")
+
+    secret_key = os.getenv("STRIPE_SECRET_KEY", "").strip()
+    if secret_key and sub.stripe_id:
+        try:
+            resp = httpx.post(
+                f"https://api.stripe.com/v1/subscriptions/{sub.stripe_id}",
+                data={"cancel_at_period_end": "false"},
+                headers={"Authorization": f"Bearer {secret_key}"},
+                timeout=10.0,
+            )
+            if resp.status_code >= 400:
+                raise HTTPException(status_code=502, detail="Stripe failed to resume subscription")
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"Stripe resume request failed: {exc}")
+
+    sub.cancel_at_period_end = False
+    sub.status = "active"
+    audit_service.record_audit_event(
+        db=db,
+        tenant_id=tenant_id,
+        actor_user_id=actor_user_id,
+        actor_email=actor_email,
+        action="billing.subscription_resumed",
+        target_type="subscription",
+        target_id=str(sub.id),
+        ip_address=ip_address,
+        details={"plan_tier": sub.plan_tier},
+        commit=False,
+    )
+    db.commit()
+    db.refresh(sub)
+    return sub
+
+
+def get_invoice_receipt(db: Session, tenant_id: int, invoice_id: int) -> Dict[str, Any]:
+    inv = (
+        db.query(models.Invoice)
+        .filter(models.Invoice.id == invoice_id, models.Invoice.tenant_id == tenant_id)
+        .first()
+    )
+    if not inv:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+
+    sub = (
+        db.query(models.Subscription)
+        .filter(models.Subscription.id == inv.subscription_id)
+        .first()
+    )
+    tenant = db.query(models.Tenant).filter(models.Tenant.id == tenant_id).first()
+    payment = (
+        db.query(models.Payment)
+        .filter(models.Payment.invoice_id == inv.id)
+        .order_by(models.Payment.id.desc())
+        .first()
+    )
+
+    plan_tier = normalize_plan_tier(sub.plan_tier if sub else None)
+    spec = PLAN_CATALOG[plan_tier]
+    created_at = inv.created_at or _to_naive_utc(_utc_now())
+    receipt_number = inv.receipt_number or f"RCP-{created_at.strftime('%Y%m')}-{inv.id:06d}"
+
+    return {
+        "invoice_id": inv.id,
+        "receipt_number": receipt_number,
+        "tenant_name": tenant.name if tenant else f"Tenant #{tenant_id}",
+        "plan_tier": plan_tier,
+        "plan_display_name": spec["display_name"],
+        "amount_due_minor": int(inv.amount_due_minor or 0),
+        "amount_paid_minor": int(inv.amount_paid_minor or 0),
+        "currency": inv.currency or DEFAULT_CURRENCY,
+        "status": inv.status or "paid",
+        "checkout_mode": (sub.checkout_mode if sub and sub.checkout_mode else "stripe"),
+        "payment_method": payment.payment_method if payment else None,
+        "transaction_id": payment.transaction_id if payment else None,
+        "billing_period_start": inv.billing_period_start,
+        "billing_period_end": inv.billing_period_end,
+        "created_at": created_at,
     }
 
 
@@ -967,4 +1559,5 @@ def get_billing_overview(db: Session, tenant_id: int) -> Dict[str, Any]:
         "budget_policy": budget_policy,
         "invoices": invoices,
         "billing_mode": get_billing_mode(),
+        "gateway_mode": get_gateway_mode(),
     }

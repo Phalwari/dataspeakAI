@@ -13,6 +13,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
+import { PlanLimitBanner } from "../../components/PlanLimitBanner";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
@@ -244,6 +245,7 @@ export function UploadDocumentsPage() {
 
   return (
     <div className="space-y-6">
+      <PlanLimitBanner resource="documents" />
       <div className="flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2 mb-1">

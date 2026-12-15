@@ -54,8 +54,9 @@ def _seed_tenant_admin(isolated_db, slug_suffix: str = "probe"):
 
 
 def test_hp2_i03_billing_stub_mode_checkout_is_noop(isolated_app, isolated_db, monkeypatch):
-    """HP2-0.1-A-T02: When STRIPE_SECRET_KEY is unset, checkout loops straight to success_url
-    with plan_tier stuck on 'free' and zero Invoice/Payment rows created.
+    """HP2-0.1-A-T02 / HP2-2.1-B: When STRIPE_SECRET_KEY is unset, checkout redirects
+    to the Interactive Sandbox Checkout gateway (/checkout/sandbox/cs_test_...) while
+    keeping plan_tier on 'free' and zero Invoice/Payment rows until payment completes.
     """
     monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
     monkeypatch.setenv("STRIPE_SECRET_KEY", "")
@@ -75,8 +76,9 @@ def test_hp2_i03_billing_stub_mode_checkout_is_noop(isolated_app, isolated_db, m
     payload = res.json()
 
     assert payload["mode"] == "test"
+    assert payload["gateway_mode"] == "sandbox"
     assert payload["checkout_url"].startswith(
-        "http://localhost:5173/dashboard/billing?checkout=success"
+        "http://localhost:5173/checkout/sandbox/cs_test_"
     )
 
     sub = (
