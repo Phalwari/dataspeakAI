@@ -10,17 +10,20 @@ from typing import Optional, Dict, Any, List
 import json
 import html
 import logging
+import queue
 import re
+import threading
 import time
 
 import models
 import schemas
-from database import get_db
+from database import SessionLocal, get_db
 from dependencies import get_current_user
 from services.db_pipeline_service import (
     db_pipeline_service, _normalize_date_range, InsightConnectionNotFound, InvalidInsightScope,
 )
 from services.llm_scope import set_llm_scope
+from services.insights_action_executor import execute_recommendation_action
 from services.insights_engine import INSIGHT_CATEGORIES, insights_engine
 
 router = APIRouter(prefix="/api/insights", tags=["Database Insights"])
@@ -86,6 +89,52 @@ def _validated_dates(date_from: Optional[str], date_to: Optional[str]) -> tuple[
 
 # ── Phase 3: Dynamic AI Insights & Recommendation Engine ──────────────────
 
+_ROUTE_REMAPS = {
+    "/dashboard/analytics": "/dashboard/insights",
+    "/dashboard/saved-analyses": "/dashboard/analyses",
+    "/dashboard/business-insights": "/dashboard/insights",
+}
+
+_VALID_DASHBOARD_ROUTES = {
+    "/dashboard",
+    "/dashboard/chat",
+    "/dashboard/databases",
+    "/dashboard/knowledge-base",
+    "/dashboard/knowledge",
+    "/dashboard/glossary",
+    "/dashboard/evidence",
+    "/dashboard/analyses",
+    "/dashboard/feedback",
+    "/dashboard/alerts",
+    "/dashboard/monitoring",
+    "/dashboard/joins",
+    "/dashboard/upload-documents",
+    "/dashboard/insights",
+    "/dashboard/csv-analytics",
+    "/dashboard/ai-insights",
+    "/dashboard/ai-credentials",
+    "/dashboard/chatbot",
+    "/dashboard/widget",
+    "/dashboard/voice-support",
+    "/dashboard/usage",
+    "/dashboard/logs",
+    "/dashboard/settings",
+}
+
+
+def _sanitize_action_url(url: Optional[str]) -> Optional[str]:
+    if not isinstance(url, str):
+        return None
+    trimmed = url.strip()
+    if not trimmed:
+        return None
+    path, sep, query = trimmed.partition("?")
+    path = _ROUTE_REMAPS.get(path, path)
+    if path in _VALID_DASHBOARD_ROUTES or re.fullmatch(r"/dashboard/databases/\d+/erd", path):
+        return f"{path}{sep}{query}" if sep else path
+    return None
+
+
 def _serialize_insight(insight: models.GeneratedInsight) -> schemas.GeneratedInsightItem:
     return schemas.GeneratedInsightItem(
         id=insight.id,
@@ -100,6 +149,13 @@ def _serialize_insight(insight: models.GeneratedInsight) -> schemas.GeneratedIns
         confidence_score=insight.confidence_score,
         status=insight.status,
         created_at=insight.created_at,
+        batch_id=insight.batch_id,
+        chart_json=insight.chart_json,
+        sources_json=insight.sources_json or [],
+        evidence_json=insight.evidence_json,
+        generation_mode=insight.generation_mode,
+        llm_provider=insight.llm_provider,
+        helpful_vote=insight.helpful_vote,
         recommendations=[
             schemas.RecommendationItem(
                 id=rec.id,
@@ -107,11 +163,16 @@ def _serialize_insight(insight: models.GeneratedInsight) -> schemas.GeneratedIns
                 action_step=rec.action_step,
                 priority=rec.priority,
                 action_type=rec.action_type,
-                action_url=rec.action_url,
+                action_url=_sanitize_action_url(rec.action_url),
                 status=rec.status,
+                action_payload_json=rec.action_payload_json,
+                executed_resource_type=rec.executed_resource_type,
+                executed_resource_id=rec.executed_resource_id,
+                executed_resource_url=_sanitize_action_url(rec.executed_resource_url),
+                executed_at=rec.executed_at,
             )
             for rec in insight.recommendations
-        ]
+        ],
     )
 
 
@@ -119,15 +180,16 @@ def _serialize_insight(insight: models.GeneratedInsight) -> schemas.GeneratedIns
 @router.get("/", response_model=schemas.AIInsightsOverviewResponse)
 def get_ai_insights(
     database_id: Optional[int] = Query(None, description="Optional database connection filter"),
+    include_global: bool = Query(False, description="Include tenant-wide insights when filtering by database_id"),
     category: Optional[str] = Query(None, description="Category filter (All, Revenue, Performance, etc.)"),
     severity: Optional[str] = Query(None, description="Severity filter (critical, warning, alert, opportunity)"),
-    status: Optional[str] = Query("active", description="Status filter (active, dismissed, all)"),
+    status: Optional[str] = Query("active", description="Status filter (active, dismissed, archived, all)"),
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Retrieves tenant-wide or database-scoped dynamic AI insights and recommendations.
-    If no insights exist yet for the tenant, triggers initial synthesis.
+    If no insights exist yet for the tenant (and no database_id filter is active), triggers initial synthesis.
     """
     if not current_user.tenant_id:
         raise HTTPException(status_code=403, detail="User must belong to a tenant.")
@@ -143,18 +205,15 @@ def get_ai_insights(
         if not db_conn:
             raise HTTPException(status_code=404, detail="Database connection not found.")
 
-    # Check if any insights exist for this tenant (scoped to database_id if provided)
-    check_query = db.query(models.GeneratedInsight).filter(
-        models.GeneratedInsight.tenant_id == tenant_id
-    )
-    if database_id is not None:
-        check_query = check_query.filter(models.GeneratedInsight.database_id == database_id)
-
-    # Opportunistically generate initial insights if empty and tenant has data
-    if check_query.count() == 0:
-        telemetry = insights_engine.collect_tenant_telemetry(tenant_id, database_id, db)
-        if telemetry.get("has_data"):
-            insights_engine.refresh_tenant_insights(tenant_id, database_id, db)
+    # Opportunistically generate initial insights ONLY when unfiltered and tenant has 0 insights of any status
+    if database_id is None:
+        total_tenant_insights = db.query(models.GeneratedInsight).filter(
+            models.GeneratedInsight.tenant_id == tenant_id
+        ).count()
+        if total_tenant_insights == 0:
+            telemetry = insights_engine.collect_tenant_telemetry(tenant_id, None, db)
+            if telemetry.get("has_data"):
+                insights_engine.refresh_tenant_insights(tenant_id, None, db, user=current_user)
 
     # Base query for tenant
     base_query = db.query(models.GeneratedInsight).filter(
@@ -162,14 +221,17 @@ def get_ai_insights(
     )
 
     if database_id is not None:
-        base_query = base_query.filter(
-            (models.GeneratedInsight.database_id == database_id) | (models.GeneratedInsight.database_id.is_(None))
-        )
+        if include_global:
+            base_query = base_query.filter(
+                (models.GeneratedInsight.database_id == database_id) | (models.GeneratedInsight.database_id.is_(None))
+            )
+        else:
+            base_query = base_query.filter(models.GeneratedInsight.database_id == database_id)
 
     # Summary metrics across active insights
     active_insights = base_query.filter(models.GeneratedInsight.status == "active").all()
     total_active = len(active_insights)
-    critical_count = sum(1 for i in active_insights if i.severity in ("critical", "warning"))
+    critical_count = sum(1 for i in active_insights if i.severity in ("critical", "warning", "alert"))
     opportunities_count = sum(1 for i in active_insights if i.severity == "opportunity")
 
     # Pending recommendations count
@@ -193,9 +255,12 @@ def get_ai_insights(
         models.GeneratedInsight.tenant_id == tenant_id
     )
     if database_id is not None:
-        filtered_query = filtered_query.filter(
-            (models.GeneratedInsight.database_id == database_id) | (models.GeneratedInsight.database_id.is_(None))
-        )
+        if include_global:
+            filtered_query = filtered_query.filter(
+                (models.GeneratedInsight.database_id == database_id) | (models.GeneratedInsight.database_id.is_(None))
+            )
+        else:
+            filtered_query = filtered_query.filter(models.GeneratedInsight.database_id == database_id)
 
     if status and status.lower() != "all":
         filtered_query = filtered_query.filter(models.GeneratedInsight.status == status.lower())
@@ -254,9 +319,11 @@ def refresh_ai_insights(
                 db=db, tenant_id=current_user.tenant_id, connection_id=database_id,
             )
 
-        # Tenant-wide refresh still applies only to the legacy insights engine.
         refreshed = insights_engine.refresh_tenant_insights(
-            tenant_id=current_user.tenant_id, database_id=database_id, db=db,
+            tenant_id=current_user.tenant_id,
+            database_id=database_id,
+            db=db,
+            user=current_user,
         )
     except Exception:
         _record_insight_audit(
@@ -274,6 +341,153 @@ def refresh_ai_insights(
         refreshed_count=len(refreshed),
         insights=[_serialize_insight(i) for i in refreshed],
     )
+
+
+@router.get("/refresh/stream")
+def stream_refresh_ai_insights(
+    database_id: Optional[int] = Query(None, description="Optional database connection filter"),
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """SSE streaming endpoint for Decision Hub multi-source refresh progress."""
+    if not current_user.tenant_id:
+        raise HTTPException(status_code=403, detail="User must belong to a tenant.")
+
+    if database_id is not None:
+        _owned_connection(db, database_id, current_user.tenant_id)
+        db_pipeline_service.invalidate_connection_cache(
+            db=db, tenant_id=current_user.tenant_id, connection_id=database_id,
+        )
+
+    started = time.monotonic()
+    tenant_id = current_user.tenant_id
+    user_id = getattr(current_user, "id", None)
+    bind = db.get_bind()
+
+    def event_generator():
+        ev_queue: queue.Queue = queue.Queue()
+        sentinel = object()
+        result_holder: Dict[str, Any] = {}
+
+        def progress_cb(stage: str, message: str) -> None:
+            ev_queue.put({"stage": stage, "message": message})
+
+        def worker() -> None:
+            worker_db = Session(bind=bind) if bind is not None else SessionLocal()
+            try:
+                set_llm_scope(tenant_id, user_id)
+                worker_user = (
+                    worker_db.query(models.User).filter(models.User.id == user_id).first()
+                    if user_id is not None
+                    else None
+                )
+                refreshed = insights_engine.refresh_tenant_insights(
+                    tenant_id=tenant_id,
+                    database_id=database_id,
+                    db=worker_db,
+                    user=worker_user,
+                    progress_cb=progress_cb,
+                )
+                result_holder["insights"] = [
+                    _serialize_insight(i).model_dump(mode="json") for i in refreshed
+                ]
+            except Exception as exc:
+                logger.error("Insights refresh stream failed (%s)", type(exc).__name__)
+                result_holder["error"] = "Insights refresh stream failed"
+            finally:
+                try:
+                    worker_db.close()
+                except Exception:
+                    pass
+                ev_queue.put(sentinel)
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+
+        result_status = "error"
+        try:
+            while True:
+                item = ev_queue.get()
+                if item is sentinel:
+                    break
+                yield f"data: {json.dumps(item)}\n\n"
+
+            if "error" in result_holder:
+                yield f"data: {json.dumps({'stage': 'error', 'message': result_holder['error']})}\n\n"
+            else:
+                serialized = result_holder.get("insights") or []
+                result_status = "success"
+                payload = {
+                    "stage": "complete",
+                    "message": "AI insights and recommendations successfully synthesized.",
+                    "refreshed_count": len(serialized),
+                    "insights": serialized,
+                }
+                yield f"data: {json.dumps(payload)}\n\n"
+        finally:
+            audit_db = Session(bind=bind) if bind is not None else SessionLocal()
+            try:
+                _record_insight_audit(
+                    audit_db, tenant_id=tenant_id, user_id=user_id,
+                    connection_id=database_id, action="refresh", result_status=result_status, started=started,
+                )
+            except Exception:
+                logger.warning("SSE refresh audit write skipped")
+            finally:
+                try:
+                    audit_db.close()
+                except Exception:
+                    pass
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/recommendations/{recommendation_id}/execute", response_model=schemas.RecommendationExecuteResponse)
+def execute_recommendation(
+    recommendation_id: int,
+    payload: Optional[schemas.RecommendationExecuteRequest] = None,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Idempotently executes a one-click recommendation action within the caller's tenant."""
+    return execute_recommendation_action(
+        db,
+        current_user,
+        recommendation_id,
+        payload or schemas.RecommendationExecuteRequest(),
+    )
+
+
+@router.post("/{insight_id}/feedback", response_model=schemas.GeneratedInsightItem)
+def submit_insight_feedback(
+    insight_id: int,
+    payload: schemas.InsightFeedbackRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Records helpfulness vote (-1, 0, 1) on a generated insight."""
+    if not current_user.tenant_id:
+        raise HTTPException(status_code=403, detail="User must belong to a tenant.")
+
+    insight = (
+        db.query(models.GeneratedInsight)
+        .filter(
+            models.GeneratedInsight.id == insight_id,
+            models.GeneratedInsight.tenant_id == current_user.tenant_id,
+        )
+        .first()
+    )
+    if not insight:
+        raise HTTPException(status_code=404, detail="Insight not found.")
+
+    insight.helpful_vote = payload.helpful_vote
+    db.commit()
+    db.refresh(insight)
+    return _serialize_insight(insight)
 
 
 @router.put("/recommendations/{recommendation_id}/status", response_model=schemas.RecommendationItem)

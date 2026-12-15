@@ -50,11 +50,13 @@ export function DashboardLayout() {
   const isDark = resolvedTheme === "dark";
   const isChatRoute = pathname.replace(/\/$/, "") === "/dashboard/chat";
 
-  const [userName, setUserName] = useState("Loading...");
-  const [userRole, setUserRole] = useState("Member");
-  const [userAvatar, setUserAvatar] = useState("");
   const [currentUser, setCurrentUser] = useState<PermissionUser | null>(() => getStoredUser());
-  const [organizationName, setOrganizationName] = useState("Loading...");
+  const [userName, setUserName] = useState(
+    () => currentUser?.full_name || currentUser?.email || "User"
+  );
+  const [userRole, setUserRole] = useState(() => currentUser?.role || "Member");
+  const [userAvatar, setUserAvatar] = useState("");
+  const [organizationName, setOrganizationName] = useState("Workspace");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(() => {
@@ -151,10 +153,13 @@ export function DashboardLayout() {
         });
         if (tenantRes.ok) {
           const tenantData = await tenantRes.json();
-          setOrganizationName(tenantData.name);
+          setOrganizationName(tenantData?.name?.trim() || "Workspace");
+        } else {
+          setOrganizationName("Workspace");
         }
       } catch (err) {
         console.error("Failed to fetch profile", err);
+        setOrganizationName((prev) => (!prev || prev === "Loading..." ? "Workspace" : prev));
       }
     };
     fetchProfile();

@@ -105,10 +105,11 @@ export function stripSuggestedFollowups(text: string): string {
   return before && tail ? `${before}\n\n${tail}` : before || tail;
 }
 
-/** Launch parameters from a deep link such as /dashboard/chat?database_id=18&source=database. */
+/** Launch parameters from a deep link such as /dashboard/chat?database_id=18&source=database&prompt=... */
 export function parseChatLaunchParams(params: URLSearchParams): {
   databaseId: number | null;
   source: "auto" | "documents" | "database" | null;
+  prompt?: string;
 } {
   const rawId = params.get("database_id");
   const parsedId = rawId && /^\d+$/.test(rawId) ? Number(rawId) : null;
@@ -120,7 +121,9 @@ export function parseChatLaunchParams(params: URLSearchParams): {
       : databaseId
       ? "database"
       : null;
-  return { databaseId, source };
+  const rawPrompt = params.get("prompt");
+  const prompt = rawPrompt && rawPrompt.trim().length > 0 ? rawPrompt.trim() : undefined;
+  return prompt ? { databaseId, source, prompt } : { databaseId, source };
 }
 
 interface SourceCitation {
@@ -354,14 +357,14 @@ export function ChatPage() {
   const outletCtx = useOutletContext<DashboardOutletContext | undefined>();
   const currentUser = outletCtx?.currentUser ?? getStoredUser();
   const userCanExecuteQueries = canExecuteQueries(currentUser);
+  // H5: deep links (DB Insights "Ask AI Analyst" / Decision Hub) preselect source, connection, and prompt.
+  const [searchParams] = useSearchParams();
+  const [launchParams] = useState(() => parseChatLaunchParams(searchParams));
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [activeConvId, setActiveConvId] = useState<number | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [inputText, setInputText] = useState("");
+  const [inputText, setInputText] = useState(() => launchParams.prompt ?? "");
   const [isLoading, setIsLoading] = useState(false);
-  // H5: deep links (DB Insights "Ask AI Analyst") preselect the database source and connection.
-  const [searchParams] = useSearchParams();
-  const [launchParams] = useState(() => parseChatLaunchParams(searchParams));
   const [pinnedDatabaseId] = useState<number | null>(() =>
     userCanExecuteQueries ? launchParams.databaseId : null
   );

@@ -11,27 +11,117 @@ using Google Gemini 2.5 Flash via llm_generation_service with multi-key rotation
 deterministic zero-hallucination fallback.
 """
 
+import contextvars
 import copy
 import json
 import logging
 import re
+import time
+import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
+from urllib.parse import urlsplit
 from sqlalchemy.orm import Session
 from sqlalchemy import func, desc
 
 import models
-from services.llm_generation_service import generate
+from services.llm_generation_service import LLMGateway
 
 logger = logging.getLogger("dataspeak.insights_engine")
+
+_last_llm_provider: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "_last_llm_provider", default=None
+)
+
+
+def generate(
+    prompt: str,
+    *,
+    provider: str = "auto",
+    temperature: float = 0.2,
+    tenant_id: Optional[int] = None,
+    user: Optional[Any] = None,
+    deadline: Optional[float] = None,
+) -> str:
+    """Synchronous LLM text generation via ``LLMGateway`` with provider tracking."""
+    gateway = LLMGateway()
+    result = gateway.generate_sync(
+        prompt=prompt,
+        provider=provider,
+        temperature=temperature,
+        tenant_id=tenant_id,
+        user=user,
+        purpose="ai_insights",
+        deadline=deadline,
+    )
+    resolved = getattr(gateway, "last_provider", None) or provider or "auto"
+    _last_llm_provider.set(str(resolved))
+    return result
+
+
+def collect_fact_packet(
+    db: Session,
+    tenant_id: int,
+    database_id: Optional[int] = None,
+    *,
+    budget_seconds: float = 3.5,
+    progress_cb: Optional[Callable[[str, str], None]] = None,
+) -> Dict[str, Any]:
+    """Lazy bridge to ``insights_fact_collector.collect_fact_packet`` (avoids circular import)."""
+    from services.insights_fact_collector import collect_fact_packet as _collect
+
+    return _collect(
+        db,
+        tenant_id,
+        database_id,
+        budget_seconds=budget_seconds,
+        progress_cb=progress_cb,
+    )
 
 
 INSIGHT_CATEGORIES = ("Revenue", "Performance", "Customer Success", "Operational")
 DOCUMENT_DB_TYPES = {"mongodb", "firebase"}
+ALLOWED_ACTION_PATHS = frozenset({
+    "/dashboard/insights",
+    "/dashboard/chat",
+    "/dashboard/alerts",
+    "/dashboard/analyses",
+    "/dashboard/knowledge-base",
+    "/dashboard/evidence",
+    "/dashboard/logs",
+    "/dashboard/databases",
+    "/dashboard/monitoring",
+    "/dashboard/chatbot",
+})
+_ACTION_PATH_REMAP = {
+    "/dashboard/analytics": "/dashboard/insights",
+    "/dashboard/business-insights": "/dashboard/insights",
+    "/dashboard/saved-analyses": "/dashboard/analyses",
+}
 _INTERNAL_ID_PATTERNS = (
     (re.compile(r"\btenant\s*#?\s*\d+", re.IGNORECASE), "your workspace"),
     (re.compile(r"\b(?:database|connection)\s*(?:id\s*)?#\s*\d+", re.IGNORECASE), "the database"),
 )
+
+
+def _normalize_action_url(
+    url: Any,
+    fallback: Optional[str] = "/dashboard/insights",
+) -> Optional[str]:
+    """Whitelist and remap action URLs against ``src/app/routes.ts``."""
+    if not url or not isinstance(url, str):
+        return fallback
+    raw = url.strip()
+    if not raw:
+        return fallback
+    parsed = urlsplit(raw)
+    if parsed.scheme or parsed.netloc:
+        return fallback
+    path = parsed.path.rstrip("/") or "/"
+    path = _ACTION_PATH_REMAP.get(path, path)
+    if path not in ALLOWED_ACTION_PATHS:
+        return fallback
+    return f"{path}?{parsed.query}" if parsed.query else path
 
 
 def scrub_internal_ids(text: Any) -> str:
@@ -111,6 +201,145 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
         return float(val)
     except (ValueError, TypeError):
         return default
+
+
+def _strip_json_fences(raw_response: str) -> str:
+    cleaned = raw_response.strip()
+    if cleaned.startswith("```json"):
+        cleaned = cleaned[7:]
+    if cleaned.startswith("```"):
+        cleaned = cleaned[3:]
+    if cleaned.endswith("```"):
+        cleaned = cleaned[:-3]
+    return cleaned.strip()
+
+
+def _scrub_prompt_value(val: Any) -> Any:
+    if isinstance(val, str):
+        return scrub_internal_ids(val)
+    if isinstance(val, dict):
+        return {
+            k: _scrub_prompt_value(v)
+            for k, v in val.items()
+            if k not in {"tenant_id", "database_id", "connection_id", "id"}
+        }
+    if isinstance(val, list):
+        return [_scrub_prompt_value(v) for v in val]
+    return val
+
+
+def _resolve_fact_database_id(matched_facts: List[Dict[str, Any]]) -> Optional[int]:
+    db_ids = [f.get("database_id") for f in matched_facts]
+    if db_ids and all(isinstance(d, int) and not isinstance(d, bool) for d in db_ids):
+        unique_ids = set(db_ids)
+        if len(unique_ids) == 1:
+            return db_ids[0]
+    return None
+
+
+def _merge_fact_sources(matched_facts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    merged: List[Dict[str, Any]] = []
+    seen = set()
+    for fact in matched_facts:
+        for src in fact.get("sources_json") or []:
+            if not isinstance(src, dict):
+                continue
+            key = (src.get("type"), src.get("id"), src.get("name"))
+            if key not in seen:
+                seen.add(key)
+                merged.append(copy.deepcopy(src))
+    return merged
+
+
+_EXECUTABLE_ACTION_KINDS = frozenset({"create_alert", "save_analysis", "resolve_knowledge_gap"})
+
+
+def _build_grounded_recommendations(
+    llm_recs: Any,
+    primary_fact: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    available = [a for a in (primary_fact.get("available_actions") or []) if isinstance(a, dict)]
+    by_kind = {a.get("action_kind"): a for a in available if a.get("action_kind")}
+    by_url = {
+        _normalize_action_url(a.get("action_url"), fallback=None): a
+        for a in available
+        if a.get("action_url")
+    }
+
+    def _with_action_kind(action_obj: Optional[Dict[str, Any]], raw_payload: Any) -> Any:
+        if not isinstance(raw_payload, dict):
+            return copy.deepcopy(raw_payload)
+        payload_copy = copy.deepcopy(raw_payload)
+        ak = (action_obj or {}).get("action_kind")
+        if ak in _EXECUTABLE_ACTION_KINDS:
+            payload_copy.setdefault("action_kind", ak)
+        return payload_copy
+
+    normalized: List[Dict[str, Any]] = []
+    if isinstance(llm_recs, list):
+        for rec in llm_recs[:2]:
+            if not isinstance(rec, dict):
+                continue
+            raw_url = rec.get("action_url")
+            norm_url = _normalize_action_url(raw_url, fallback=None) if raw_url else None
+            matched_action = by_kind.get(rec.get("action_kind")) or (
+                by_url.get(norm_url) if norm_url else None
+            )
+            action_url = _normalize_action_url(
+                norm_url or (matched_action.get("action_url") if matched_action else None),
+                fallback="/dashboard/insights",
+            )
+            payload = (
+                _with_action_kind(matched_action, matched_action.get("action_payload_json"))
+                if matched_action and matched_action.get("action_payload_json") is not None
+                else None
+            )
+            normalized.append({
+                "action_step": scrub_internal_ids(
+                    rec.get("action_step")
+                    or (matched_action.get("action_step") if matched_action else "Review insight details")
+                ),
+                "priority": str(rec.get("priority", "medium")).lower()[:20],
+                "action_type": str(rec.get("action_type", "general"))[:50],
+                "action_url": action_url,
+                "action_payload_json": payload,
+            })
+
+    if not normalized and available:
+        for act in available[:2]:
+            normalized.append({
+                "action_step": scrub_internal_ids(act.get("action_step", "")),
+                "priority": str(act.get("priority", "medium")).lower()[:20],
+                "action_type": str(act.get("action_type", "general"))[:50],
+                "action_url": _normalize_action_url(act.get("action_url"), fallback="/dashboard/insights"),
+                "action_payload_json": _with_action_kind(act, act.get("action_payload_json")),
+            })
+    return normalized
+
+
+def _build_fact_summary(fact: Dict[str, Any]) -> str:
+    headline = scrub_internal_ids(fact.get("headline") or "")
+    sf = fact.get("summary_facts") or {}
+    parts = [headline] if headline else []
+    if isinstance(sf, dict):
+        if sf.get("value") is not None and sf.get("metric_label"):
+            delta = sf.get("delta_pct")
+            delta_str = f" ({delta:+.1f}% vs prior period)" if isinstance(delta, (int, float)) else ""
+            parts.append(
+                scrub_internal_ids(f"{sf['metric_label']} is {sf['value']}{delta_str}.")
+            )
+        elif sf.get("gap_question"):
+            parts.append(
+                scrub_internal_ids(
+                    f"Unanswered question ({sf.get('gap_occurrences', 1)}x): {sf['gap_question']}."
+                )
+            )
+        elif sf.get("failure_rate_pct") is not None:
+            parts.append(
+                f"Failure rate is {sf.get('failure_rate_pct')}% across {sf.get('total', 0)} queries "
+                f"with {sf.get('avg_latency_ms', 0)}ms average latency."
+            )
+    return " ".join(p for p in parts if p).strip() or "Verified workspace metric."
 
 
 class InsightsEngine:
@@ -312,12 +541,29 @@ class InsightsEngine:
     def synthesize_insights_with_ai(
         telemetry: Dict[str, Any],
         deterministic_anomalies: List[Dict[str, Any]],
-        database_id: Optional[int] = None
+        database_id: Optional[int] = None,
+        *,
+        fact_packet: Optional[Dict[str, Any]] = None,
+        user: Optional[Any] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Invokes Google Gemini 2.5 Flash via llm_generation_service to synthesize
-        actionable, business-aware insights from verified metrics.
+        Synthesizes actionable, business-aware insights via ``LLMGateway``
+        grounded in a verified ``FactPacket`` (or legacy telemetry).
         """
+        facts = (fact_packet or {}).get("facts") or []
+        if fact_packet is not None:
+            if facts:
+                return InsightsEngine._synthesize_from_fact_packet(
+                    telemetry=telemetry,
+                    deterministic_anomalies=deterministic_anomalies,
+                    database_id=database_id,
+                    fact_packet=fact_packet,
+                    user=user,
+                )
+            return InsightsEngine.generate_deterministic_fallback(
+                telemetry, deterministic_anomalies, database_id, fact_packet=fact_packet
+            )
+
         # If tenant has no telemetry at all, return empty list (honest onboarding state)
         if not telemetry.get("has_data"):
             return []
@@ -337,7 +583,7 @@ Adhere strictly to:
 1. Real Data Only: Never fabricate numbers. Ground every observation in the telemetry provided above.
 2. Categories: Use only "Revenue", "Performance", "Customer Success", or "Operational". Use "Revenue" ONLY for insights about monetary metrics (sales, billing, revenue amounts); query health, latency, schemas and documents are "Performance" or "Operational".
 3. Severities: Classify accurately as "critical", "warning", "alert", or "opportunity".
-4. Actionable Recommendations: Every insight must provide 1 to 2 clear, concrete action steps with priority ("high", "medium", "low"), action_type ("navigate_logs", "navigate_databases", "navigate_analytics", "general"), and relative action_url (e.g. "/dashboard/logs", "/dashboard/databases", "/dashboard/analytics", "/dashboard/knowledge-base").
+4. Actionable Recommendations: Every insight must provide 1 to 2 clear, concrete action steps with priority ("high", "medium", "low"), action_type ("navigate_logs", "navigate_databases", "navigate_analytics", "general"), and relative action_url (e.g. "/dashboard/logs", "/dashboard/databases", "/dashboard/insights", "/dashboard/knowledge-base").
 5. Privacy: Never mention internal identifiers (tenant, workspace, database or connection ids/numbers). Refer to "your workspace" or to databases by name.
 6. A "tables_count" of null means a document database (e.g. MongoDB) whose collections are not catalogued yet. Never describe it as having 0 tables or as unprofiled.
 
@@ -364,22 +610,14 @@ Format the output strictly as a JSON array of objects with this schema:
 Return ONLY raw JSON. Do NOT wrap in markdown formatting or explanation text.
 """
         try:
+            _last_llm_provider.set(None)
             raw_response = generate(
                 prompt=prompt,
-                provider="gemini",
-                temperature=0.2
+                provider="auto",
+                temperature=0.2,
             )
-
-            cleaned = raw_response.strip()
-            if cleaned.startswith("```json"):
-                cleaned = cleaned[7:]
-            if cleaned.startswith("```"):
-                cleaned = cleaned[3:]
-            if cleaned.endswith("```"):
-                cleaned = cleaned[:-3]
-            cleaned = cleaned.strip()
-
-            parsed = json.loads(cleaned)
+            resolved_provider = _last_llm_provider.get() or "auto"
+            parsed = json.loads(_strip_json_fences(raw_response))
             if isinstance(parsed, list) and len(parsed) > 0:
                 valid_items = []
                 for item in parsed:
@@ -388,24 +626,241 @@ Return ONLY raw JSON. Do NOT wrap in markdown formatting or explanation text.
                         item["title"] = scrub_internal_ids(item.get("title"))
                         item["summary"] = scrub_internal_ids(item.get("summary"))
                         item["category"] = normalize_insight_category(item.get("category"))
+                        item["generation_mode"] = "llm"
+                        item["llm_provider"] = resolved_provider
+                        if isinstance(item.get("recommendations"), list):
+                            for rec in item["recommendations"]:
+                                if isinstance(rec, dict) and rec.get("action_url"):
+                                    rec["action_url"] = _normalize_action_url(
+                                        rec.get("action_url"), fallback="/dashboard/insights"
+                                    )
                         valid_items.append(item)
                 if valid_items:
                     return valid_items
         except Exception as ex:
             logger.warning(f"[InsightsEngine] AI synthesis failed or returned invalid JSON ({ex}). Falling back to deterministic engine.")
 
-        return InsightsEngine.generate_deterministic_fallback(telemetry, deterministic_anomalies, database_id)
+        return InsightsEngine.generate_deterministic_fallback(
+            telemetry, deterministic_anomalies, database_id, fact_packet=fact_packet
+        )
+
+    @staticmethod
+    def _synthesize_from_fact_packet(
+        *,
+        telemetry: Dict[str, Any],
+        deterministic_anomalies: List[Dict[str, Any]],
+        database_id: Optional[int],
+        fact_packet: Dict[str, Any],
+        user: Optional[Any] = None,
+    ) -> List[Dict[str, Any]]:
+        facts = [f for f in (fact_packet.get("facts") or []) if isinstance(f, dict) and f.get("fact_id")]
+        facts_by_id = {f["fact_id"]: f for f in facts}
+        tenant_name = scrub_internal_ids(fact_packet.get("tenant_name") or "Your Workspace")
+
+        prompt_facts = []
+        for f in facts:
+            prompt_actions = [
+                {
+                    "action_kind": a.get("action_kind"),
+                    "action_step": scrub_internal_ids(a.get("action_step")),
+                    "action_type": a.get("action_type"),
+                    "action_url": _normalize_action_url(a.get("action_url"), fallback="/dashboard/insights"),
+                }
+                for a in (f.get("available_actions") or [])
+                if isinstance(a, dict)
+            ]
+            prompt_facts.append({
+                "fact_id": f["fact_id"],
+                "category": f.get("category"),
+                "severity": f.get("severity"),
+                "headline": scrub_internal_ids(f.get("headline")),
+                "summary_facts": _scrub_prompt_value(f.get("summary_facts") or {}),
+                "available_actions": prompt_actions,
+            })
+
+        prompt = f"""
+You are an elite Business Intelligence and Operations Specialist for {tenant_name}.
+Analyze the following verified workspace facts (each keyed by "fact_id"):
+
+VERIFIED FACTS:
+{json.dumps(prompt_facts, indent=2)}
+
+Synthesize 3 to 6 high-value executive insights grounded strictly in the facts above.
+Rules:
+1. Grounding: Every insight MUST include "fact_ids": ["<fact_id>", ...] referencing ONLY fact_id values from VERIFIED FACTS above. Never invent numbers or claims not present in those facts.
+2. Categories: Use only "Revenue", "Performance", "Customer Success", or "Operational".
+3. Severities: Use only "critical", "warning", "alert", or "opportunity".
+4. Privacy: Never mention internal identifiers (tenant, workspace, database or connection ids/numbers).
+5. Recommendations: Include 1 to 2 recommendations per insight using action_url from the referenced fact's available_actions.
+
+Return ONLY a raw JSON array:
+[
+  {{
+    "title": "Concise executive title",
+    "category": "Revenue",
+    "severity": "opportunity",
+    "summary": "Grounded narrative citing verified numbers.",
+    "impact_score": 8.0,
+    "confidence_score": 0.94,
+    "fact_ids": ["db_1_kpi_0"],
+    "recommendations": [
+      {{
+        "action_kind": "create_alert",
+        "action_step": "Create KPI alert for Total Revenue",
+        "priority": "high",
+        "action_type": "navigate_analytics",
+        "action_url": "/dashboard/alerts"
+      }}
+    ]
+  }}
+]
+"""
+        try:
+            _last_llm_provider.set(None)
+            raw_response = generate(
+                prompt=prompt,
+                provider="auto",
+                temperature=0.2,
+                tenant_id=telemetry.get("tenant_id"),
+                user=user,
+                deadline=time.monotonic() + 8.0,
+            )
+            resolved_provider = _last_llm_provider.get() or "auto"
+            parsed = json.loads(_strip_json_fences(raw_response))
+            if isinstance(parsed, list) and parsed:
+                valid_items: List[Dict[str, Any]] = []
+                for item in parsed:
+                    if not isinstance(item, dict) or "title" not in item or "summary" not in item:
+                        continue
+                    raw_fids = item.get("fact_ids")
+                    if raw_fids is None and isinstance(item.get("fact_id"), str):
+                        raw_fids = [item["fact_id"]]
+                    if not isinstance(raw_fids, list):
+                        continue
+                    matched_facts = [
+                        facts_by_id[fid]
+                        for fid in raw_fids
+                        if isinstance(fid, str) and fid in facts_by_id
+                    ]
+                    if not matched_facts:
+                        continue
+
+                    primary_fact = matched_facts[0]
+                    valid_items.append({
+                        "database_id": _resolve_fact_database_id(matched_facts),
+                        "title": scrub_internal_ids(item.get("title")),
+                        "category": normalize_insight_category(
+                            item.get("category") or primary_fact.get("category")
+                        ),
+                        "severity": str(
+                            item.get("severity") or primary_fact.get("severity") or "opportunity"
+                        ).lower()[:50],
+                        "summary": scrub_internal_ids(item.get("summary")),
+                        "impact_score": _safe_float(item.get("impact_score"), 7.0),
+                        "confidence_score": _safe_float(item.get("confidence_score"), 0.92),
+                        "chart_json": copy.deepcopy(primary_fact.get("chart_json")),
+                        "sources_json": _merge_fact_sources(matched_facts),
+                        "evidence_json": copy.deepcopy(primary_fact.get("evidence_json")),
+                        "generation_mode": "llm",
+                        "llm_provider": resolved_provider,
+                        "recommendations": _build_grounded_recommendations(
+                            item.get("recommendations"), primary_fact
+                        ),
+                    })
+                if valid_items:
+                    return valid_items
+        except Exception as ex:
+            logger.warning(
+                f"[InsightsEngine] Grounded AI synthesis failed or returned invalid/ungrounded JSON ({ex}). Falling back to deterministic engine."
+            )
+
+        return InsightsEngine.generate_deterministic_fallback(
+            telemetry, deterministic_anomalies, database_id, fact_packet=fact_packet
+        )
 
     @staticmethod
     def generate_deterministic_fallback(
         telemetry: Dict[str, Any],
         deterministic_anomalies: List[Dict[str, Any]],
-        database_id: Optional[int] = None
+        database_id: Optional[int] = None,
+        *,
+        fact_packet: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Pure rule-based statistical fallback that formulates authentic insights
-        from verified telemetry when the LLM provider is offline.
+        from verified ``FactPacket`` facts or legacy telemetry when the LLM is offline.
         """
+        facts = [
+            f for f in ((fact_packet or {}).get("facts") or [])
+            if isinstance(f, dict) and f.get("fact_id")
+        ]
+        if fact_packet is not None:
+            if facts:
+                sev_rank = {"critical": 0, "warning": 1, "alert": 2, "opportunity": 3}
+                ranked = sorted(
+                    enumerate(facts),
+                    key=lambda pair: (sev_rank.get(str(pair[1].get("severity", "")).lower(), 4), pair[0]),
+                )
+                selected = [pair[1] for pair in ranked[:6]]
+                score_by_sev = {"critical": 8.8, "warning": 7.6, "alert": 6.8, "opportunity": 6.2}
+                grounded: List[Dict[str, Any]] = []
+                for fact in selected:
+                    sev = str(fact.get("severity") or "opportunity").lower()[:50]
+                    grounded.append({
+                        "database_id": fact.get("database_id"),
+                        "title": scrub_internal_ids(fact.get("headline") or "Workspace Insight")[:255],
+                        "category": normalize_insight_category(fact.get("category")),
+                        "severity": sev,
+                        "summary": _build_fact_summary(fact),
+                        "impact_score": score_by_sev.get(sev, 6.5),
+                        "confidence_score": 0.95,
+                        "chart_json": copy.deepcopy(fact.get("chart_json")),
+                        "sources_json": copy.deepcopy(fact.get("sources_json")),
+                        "evidence_json": copy.deepcopy(fact.get("evidence_json")),
+                        "generation_mode": "deterministic",
+                        "llm_provider": "deterministic",
+                        "recommendations": _build_grounded_recommendations(None, fact),
+                    })
+                return grounded
+
+            source_warnings = [
+                scrub_internal_ids(w)
+                for w in (fact_packet.get("source_warnings") or [])
+                if isinstance(w, str) and w.strip()
+            ]
+            if not source_warnings:
+                return []
+            return [
+                {
+                    "database_id": database_id,
+                    "title": "Data Source Collection Notice",
+                    "category": "Operational",
+                    "severity": "warning",
+                    "summary": " ".join(source_warnings[:3]),
+                    "impact_score": 5.5,
+                    "confidence_score": 0.9,
+                    "chart_json": None,
+                    "sources_json": [{"type": "monitoring", "id": None, "name": "Source Health"}],
+                    "evidence_json": {
+                        "metrics": [],
+                        "sql": None,
+                        "time_window": "Current refresh",
+                        "chat_samples": [],
+                    },
+                    "generation_mode": "deterministic",
+                    "llm_provider": "deterministic",
+                    "recommendations": [
+                        {
+                            "action_step": "Check database connection health and retry refresh.",
+                            "priority": "medium",
+                            "action_type": "navigate_databases",
+                            "action_url": "/dashboard/databases",
+                            "action_payload_json": None,
+                        }
+                    ],
+                }
+            ]
+
         if not telemetry.get("has_data"):
             return []
 
@@ -527,27 +982,19 @@ Return ONLY raw JSON. Do NOT wrap in markdown formatting or explanation text.
     ) -> List[models.GeneratedInsight]:
         """
         Stores freshly generated insights and recommendations atomically,
-        preserving dismissed insights while archiving previous active ones.
+        preserving dismissed and previously archived insights while
+        transitioning prior active ones in scope to ``"archived"``.
         """
-        # Archive / delete previous active insights for this tenant (and db if specified)
+        batch_id = uuid.uuid4().hex
         existing_active = db.query(models.GeneratedInsight).filter(
             models.GeneratedInsight.tenant_id == tenant_id,
-            models.GeneratedInsight.status == "active"
+            models.GeneratedInsight.status == "active",
         )
         if database_id is not None:
-            existing_active = existing_active.filter(models.GeneratedInsight.database_id == database_id)
-
-        # Explicitly delete child recommendations first to prevent orphaned records in SQLite
-        active_insights = existing_active.all()
-        active_insight_ids = [i.id for i in active_insights]
-        if active_insight_ids:
-            db.query(models.Recommendation).filter(
-                models.Recommendation.insight_id.in_(active_insight_ids)
-            ).delete(synchronize_session=False)
-
-        # Remove previous active insights cleanly from session and database
-        for ins in active_insights:
-            db.delete(ins)
+            existing_active = existing_active.filter(
+                models.GeneratedInsight.database_id == database_id
+            )
+        existing_active.update({"status": "archived"}, synchronize_session=False)
         db.flush()
 
         persisted_records: List[models.GeneratedInsight] = []
@@ -555,16 +1002,23 @@ Return ONLY raw JSON. Do NOT wrap in markdown formatting or explanation text.
         for data in insights_data:
             if not isinstance(data, dict):
                 continue
+            resolved_db_id = data.get("database_id") if database_id is None else database_id
             insight = models.GeneratedInsight(
                 tenant_id=tenant_id,
-                database_id=data.get("database_id") or database_id,
+                database_id=resolved_db_id,
                 title=scrub_internal_ids(data.get("title", "AI Business Insight"))[:255],
                 category=normalize_insight_category(data.get("category", "Operational")),
                 severity=str(data.get("severity", "opportunity")).lower()[:50],
                 summary=scrub_internal_ids(data.get("summary", "")),
                 impact_score=_safe_float(data.get("impact_score"), 0.0),
                 confidence_score=_safe_float(data.get("confidence_score"), 1.0),
-                status="active"
+                status="active",
+                batch_id=batch_id,
+                chart_json=data.get("chart_json"),
+                sources_json=data.get("sources_json"),
+                evidence_json=data.get("evidence_json"),
+                generation_mode=data.get("generation_mode"),
+                llm_provider=data.get("llm_provider"),
             )
             db.add(insight)
             db.flush()  # Flush to obtain insight.id
@@ -574,13 +1028,16 @@ Return ONLY raw JSON. Do NOT wrap in markdown formatting or explanation text.
                 for rec_data in recs:
                     if not isinstance(rec_data, dict):
                         continue
+                    raw_url = rec_data.get("action_url")
+                    norm_url = _normalize_action_url(raw_url, fallback=None) if raw_url else None
                     rec = models.Recommendation(
                         insight_id=insight.id,
                         action_step=scrub_internal_ids(rec_data.get("action_step", "")),
                         priority=str(rec_data.get("priority", "medium")).lower()[:20],
                         action_type=str(rec_data.get("action_type", "general"))[:50],
-                        action_url=str(rec_data.get("action_url", ""))[:255] if rec_data.get("action_url") else None,
-                        status="pending"
+                        action_url=norm_url[:255] if norm_url else None,
+                        status="pending",
+                        action_payload_json=rec_data.get("action_payload_json"),
                     )
                     db.add(rec)
 
@@ -605,24 +1062,48 @@ Return ONLY raw JSON. Do NOT wrap in markdown formatting or explanation text.
         cls,
         tenant_id: int,
         database_id: Optional[int],
-        db: Session
+        db: Session,
+        *,
+        user: Optional[models.User] = None,
+        progress_cb: Optional[Callable[[str, str], None]] = None,
     ) -> List[models.GeneratedInsight]:
         """
         Coordinates full fresh synthesis:
-        1. Collect telemetry
+        1. Collect bounded multi-source FactPacket & telemetry
         2. Detect deterministic anomalies
-        3. Synthesize via Gemini 2.5 Flash (or deterministic fallback)
-        4. Persist to DB
+        3. Synthesize via LLMGateway (or deterministic grounded fallback)
+        4. Archive prior active batch & persist new batch to DB
         """
+        try:
+            fact_packet = collect_fact_packet(
+                db, tenant_id, database_id, progress_cb=progress_cb
+            )
+        except Exception as ex:
+            logger.warning(f"[InsightsEngine] FactPacket collection failed ({ex}).")
+            fact_packet = None
+
         telemetry = cls.collect_tenant_telemetry(tenant_id, database_id, db)
         anomalies = cls.detect_deterministic_anomalies(telemetry)
-        insights_data = cls.synthesize_insights_with_ai(telemetry, anomalies, database_id)
+        if progress_cb is not None:
+            try:
+                progress_cb("synthesize", "Synthesizing grounded executive insights")
+            except Exception:
+                pass
+        insights_data = cls.synthesize_insights_with_ai(
+            telemetry,
+            anomalies,
+            database_id,
+            fact_packet=fact_packet,
+            user=user,
+        )
         try:
             persisted = cls.persist_tenant_insights(tenant_id, database_id, insights_data, db)
         except Exception as ex:
             logger.warning(f"[InsightsEngine] Persistence failed ({ex}). Retrying with deterministic fallback.")
             db.rollback()
-            fallback_data = cls.generate_deterministic_fallback(telemetry, anomalies, database_id)
+            fallback_data = cls.generate_deterministic_fallback(
+                telemetry, anomalies, database_id, fact_packet=fact_packet
+            )
             persisted = cls.persist_tenant_insights(tenant_id, database_id, fallback_data, db)
         return persisted
 
