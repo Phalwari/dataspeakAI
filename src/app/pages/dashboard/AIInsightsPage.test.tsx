@@ -292,7 +292,7 @@ describe("AIInsightsPage Decision Hub", () => {
     expect(parsed.prompt).toBe("Why did MRR drop");
 
     const withoutPrompt = parseChatLaunchParams(new URLSearchParams("database_id=18"));
-    expect(withoutPrompt.prompt).toBeNull();
+    expect(withoutPrompt.prompt).toBeUndefined();
   });
 
   it("DashboardLayout hydrates userName from stored user and falls back organizationName to Workspace", async () => {

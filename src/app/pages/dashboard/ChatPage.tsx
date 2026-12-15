@@ -109,7 +109,7 @@ export function stripSuggestedFollowups(text: string): string {
 export function parseChatLaunchParams(params: URLSearchParams): {
   databaseId: number | null;
   source: "auto" | "documents" | "database" | null;
-  prompt: string | null;
+  prompt?: string;
 } {
   const rawId = params.get("database_id");
   const parsedId = rawId && /^\d+$/.test(rawId) ? Number(rawId) : null;
@@ -122,8 +122,8 @@ export function parseChatLaunchParams(params: URLSearchParams): {
       ? "database"
       : null;
   const rawPrompt = params.get("prompt");
-  const prompt = rawPrompt && rawPrompt.trim().length > 0 ? rawPrompt.trim() : null;
-  return { databaseId, source, prompt };
+  const prompt = rawPrompt && rawPrompt.trim().length > 0 ? rawPrompt.trim() : undefined;
+  return prompt ? { databaseId, source, prompt } : { databaseId, source };
 }
 
 interface SourceCitation {
