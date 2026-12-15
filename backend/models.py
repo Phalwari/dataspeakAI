@@ -134,6 +134,7 @@ class User(Base):
     avatar_url = Column(String(500), nullable=True)
     phone = Column(String(50), nullable=True)
     scim_external_id = Column(String(255), nullable=True, index=True)
+    walkthrough_completed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
     tenant = relationship("Tenant", back_populates="users")
@@ -777,6 +778,7 @@ class Subscription(Base):
     plan_tier = Column(String(50), default="free")
     plan_version = Column(Integer, default=1, nullable=False)
     status = Column(String(50), default="active")
+    checkout_mode = Column(String(32), nullable=True, default="stripe")
     currency = Column(String(10), default="usd", nullable=False)
     unit_amount_minor = Column(Integer, default=0, nullable=False)
     cancel_at_period_end = Column(Boolean, default=False, nullable=False)
@@ -796,6 +798,7 @@ class Invoice(Base):
     subscription_id = Column(Integer, ForeignKey("subscriptions.id", ondelete="CASCADE"), nullable=False)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=True, index=True)
     stripe_invoice_id = Column(String(255), unique=True, nullable=True, index=True)
+    receipt_number = Column(String(64), nullable=True, index=True)
     amount_due = Column(Float, nullable=False, default=0.0)
     amount_due_minor = Column(Integer, default=0, nullable=False)
     amount_paid_minor = Column(Integer, default=0, nullable=False)

@@ -94,70 +94,87 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release HP2-R1 — Production Navigation Stability & Live Commercial Billing / Phase HP2-0 — Baseline Reproduction, Domain-Accurate Showcase Fixtures, and Migration Control (0/6); previous: Phase FE-5 (completed 6/6, docs/reports/fe_expansion_signoff.md) |
-| Planning status | Ready for implementation (0/6) — Phase HP2-0 mapped across Sprint HP2-0.1-A (4 tasks) and Sprint HP2-0.1-B (2 tasks); baseline probes and showcase fixtures ready to claim. |
-| Baseline revision / working directory | `fe8a47f` (`v1.7.5`, Alembic head `030_widget_key_appearance`, branch `docs/hp2-0-pathway-and-todo`) |
+| Selected release / phase | Release HP2-R1 — Production Navigation Stability & Live Commercial Billing / Phase HP2-1 — Production SPA Navigation, Chunk-Load Resilience, and Edge Caching (0/7); previous: Phase HP2-0 (completed 6/6) |
+| Planning status | Ready for implementation (0/7) — Phase HP2-1 mapped across Sprint HP2-1.1-A (4 tasks) and Sprint HP2-1.1-B (3 tasks); HP2-0.1-A-T01 prerequisite verified. |
+| Baseline revision / working directory | `3b7ac4a` (`v1.8.0`, Alembic head `032_billing_sandbox_and_walkthrough`, branch `pull_main_into_trail_v3`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `HP2-0.1-A-T01` (all 4 `HP2-0.1-A` tasks have `Depends on: None` and can run in parallel) |
-| Last update | 2026-12-15 — Mapped Phase HP2-0 (6 tasks) from docs/hardening_phase2_implementation_pathway.md. |
+| First ready task | `HP2-1.1-A-T01` |
+| Last update | 2026-12-15 — Completed & archived Phase HP2-0 (6/6) and mapped Phase HP2-1 (7 tasks). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
-<!-- phase-hp2-0-plan:start -->
-### Phase HP2-0 — Baseline Reproduction, Domain-Accurate Showcase Fixtures, and Migration Control (READY — 0/6)
+<!-- phase-hp2-1-plan:start -->
+### Phase HP2-1 — Production SPA Navigation, Chunk-Load Resilience, and Edge Caching (READY — 0/7)
 - Release: `HP2-R1` — Production Navigation Stability & Live Commercial Billing
-- Source: [Hardening Phase 2 Implementation Pathway — Section 6](docs/hardening_phase2_implementation_pathway.md#phase-hp2-0) (`HP2-0.1-A`, `HP2-0.1-B`)
-- Branch / baseline: `docs/hp2-0-pathway-and-todo` from `fe8a47f` (`v1.7.5`, Alembic head `030_widget_key_appearance`)
-- Exit criteria: All 4 defect-reproduction probes (`HP2-I01`, `HP2-I03`, `HP2-I06`/`HP2-I07`, `HP2-I12`) execute deterministically offline in `< 5s`; 3 non-leaky business CSV showcase datasets replace tautological fixtures (zero `R² >= 0.99` leakage warnings); additive Alembic migration `031_billing_sandbox_and_walkthrough.py` passes `upgrade` → `downgrade -1` → `upgrade` on SQLite and PostgreSQL.
+- Source: [Hardening Phase 2 Implementation Pathway — Section 7](docs/hardening_phase2_implementation_pathway.md#phase-hp2-1) (`HP2-1.1-A`, `HP2-1.1-B`); issues `HP2-I01`, `HP2-I02`.
+- Branch / baseline: `pull_main_into_trail_v3` (post-`HP2-0`, `3b7ac4a` + `HP2-0`, Alembic head `032_billing_sandbox_and_walkthrough`).
+- Prerequisite satisfied: `HP2-0.1-A-T01` (Vitest chunk-load failure probe) archived and passing.
+- Exit criteria: Navigating to any `/dashboard/*` or `/platform/*` route recovers automatically from transient chunk-fetch failures (`lazyWithRetry`, 3 jittered retries) and post-deploy chunk hash skew (`vite:preloadError` `sessionStorage`-guarded single reload); `npm run build` emits `dist/_headers` (`no-cache` on `/index.html`, `immutable` on `/assets/*`) and `dist/_redirects` (`/assets/* /404.html 404` before `/* /index.html 200`); post-deploy curl smoke gate added to `.github/workflows/ci-cd.yml`.
 
-#### Milestone HP2-0.1 — Defect Reproduction & Clean Showcase Fixtures
+#### Milestone HP2-1.1 — Lazy Chunk Retry, `preloadError` Recovery & Cloudflare Pages Cache Rules
 
-##### Sprint HP2-0.1-A — Reproduce `HP2-I01`–`HP2-I12` Findings as Automated Regression Probes
+##### Sprint HP2-1.1-A — Resilient Lazy Route Loader & `RouteErrorBoundary` Recovery
 
-- [ ] **HP2-0.1-A-T01** [P0 | Ready | Depends on: None] — **Vitest probe for failing dynamic `import()` chunk load on `/dashboard/insights`**
-  - **Purpose:** Reproduce `HP2-I01` (transient *"this page isn't available"* / `RouteErrorBoundary` crash when a lazy JS chunk fails to fetch in production).
-  - **Target files:** `src/app/__tests__/hp2_chunk_probe.test.tsx`, `src/app/routes.ts`, `src/app/pages/NotFoundPage.tsx`.
-  - **Implementation steps:** Add a Vitest test that mocks a dynamic route import failing on first load and asserts that `RouteErrorBoundary` currently renders without retry/recovery.
-  - **Acceptance criteria:** Probe runs offline in `< 2s` and cleanly reproduces the unretried `RouteErrorBoundary` failure state prior to `HP2-1.1-A`.
+- [ ] **HP2-1.1-A-T01** [P0 | Ready | Depends on: HP2-0.1-A-T01 (Archived)] — **Implement `lazyWithRetry(importer, { retries: 3, baseDelayMs: 350 })`**
+  - **Purpose:** Eliminate transient *"this page isn't available"* failures (`HP2-I01`) when dynamic JS chunks fail briefly over the network.
+  - **Target files:** `src/app/utils/lazyWithRetry.ts`, `src/app/__tests__/hp2_chunk_probe.test.tsx`.
+  - **Implementation steps:** Create `lazyWithRetry` wrapping dynamic `import()` with 3 exponential-backoff + jitter retries before surfacing an error.
+  - **Acceptance criteria:** Simulated 2-failure dynamic import succeeds transparently on attempt 3 without rendering `RouteErrorBoundary`.
   - **Verification:** `npx.cmd vitest run src/app/__tests__/hp2_chunk_probe.test.tsx`
 
-- [ ] **HP2-0.1-A-T02** [P0 | Ready | Depends on: None] — **Pytest probe for stub-mode `POST /api/billing/checkout-session`**
-  - **Purpose:** Reproduce `HP2-I03` (when `STRIPE_SECRET_KEY` is unset, checkout loops straight back to `success_url` with `plan_tier` stuck on `free` and zero `Invoice`/`Payment` rows).
-  - **Target files:** `tests/test_hp2_baseline_probes.py`, `backend/services/billing_service.py`, `backend/routers/billing.py`.
-  - **Implementation steps:** Add an isolated FastAPI `TestClient` probe calling `POST /api/billing/checkout-session` with `STRIPE_SECRET_KEY=""` and asserting the current no-op state.
-  - **Acceptance criteria:** Probe executes offline against SQLite and documents the baseline stub-mode gap prior to `HP2-2.1-B`.
-  - **Verification:** `python -m pytest tests/test_hp2_baseline_probes.py -k billing -v`
+- [ ] **HP2-1.1-A-T02** [P0 | Blocked | Depends on: HP2-1.1-A-T01] — **Add global `vite:preloadError` single-reload guard in `src/main.tsx`**
+  - **Purpose:** Recover cleanly when a new Cloudflare Pages deployment rotates chunk hashes while a user has an older `index.html` open.
+  - **Target files:** `src/main.tsx`, `src/app/utils/lazyWithRetry.ts`.
+  - **Implementation steps:** Register `window.addEventListener("vite:preloadError", ...)` in `src/main.tsx` and chunk-error fallback in `lazyWithRetry` using a `sessionStorage`-guarded single `window.location.reload()` (preventing infinite reload loops).
+  - **Acceptance criteria:** Persistent chunk-404 performs at most 1 automatic reload per session key before falling through to the recoverable error UI.
+  - **Verification:** `npx.cmd vitest run src/app/__tests__/hp2_chunk_probe.test.tsx`
 
-- [ ] **HP2-0.1-A-T03** [P1 | Ready | Depends on: None] — **Pytest probes for `cp1252`/semicolon CSV uploads and missing backing dataset files**
-  - **Purpose:** Reproduce `HP2-I06` (`pd.read_csv` failing on `cp1252` or `;`-delimited CSVs in `backend/routers/files.py`) and `HP2-I07` (dead `Dataset` rows failing with `404` in `backend/routers/file_insights.py`).
-  - **Target files:** `tests/test_hp2_baseline_probes.py`, `backend/routers/files.py`, `backend/routers/file_insights.py`.
-  - **Implementation steps:** Upload a `cp1252` semicolon-delimited CSV and query `GET /api/file-insights/ml-analysis/{id}` for a `Dataset` row whose backing file was deleted.
-  - **Acceptance criteria:** Both baseline failure modes are reproducibly captured in isolated tests prior to `HP2-3.1-B`.
-  - **Verification:** `python -m pytest tests/test_hp2_baseline_probes.py -k csv -v`
+- [ ] **HP2-1.1-A-T03** [P0 | Blocked | Depends on: HP2-1.1-A-T01, HP2-1.1-A-T02] — **Wrap all 29 lazy routes in `src/app/routes.ts` & add sidebar route preloading**
+  - **Purpose:** Ensure every `/dashboard/*` and `/platform/*` lazy route uses `lazyWithRetry`, and warm top sidebar chunks on hover/idle.
+  - **Target files:** `src/app/routes.ts`, `src/app/components/DashboardLayout.tsx`.
+  - **Implementation steps:** Replace all bare `import()` calls in `src/app/routes.ts` with `lazyWithRetry(...)`; add hover/idle prefetching for top sidebar links in `DashboardLayout.tsx`.
+  - **Acceptance criteria:** Zero bare `import()` calls remain in `src/app/routes.ts`; `npm run build` and `npm test` pass.
+  - **Verification:** `cmd.exe /c "npm run build" && npx.cmd vitest run`
 
-- [ ] **HP2-0.1-A-T04** [P2 | Ready | Depends on: None] — **Cross-stack role vocabulary parity test**
-  - **Purpose:** Reproduce `HP2-I12` (role string drift across `backend/auth.py`, `backend/schemas.py`, and `src/app/utils/permissions.ts`).
-  - **Target files:** `tests/test_hp2_baseline_probes.py`, `backend/auth.py`, `backend/schemas.py`, `src/app/utils/permissions.ts`.
-  - **Implementation steps:** Inspect role constants across backend `ROLE_CAPABILITIES` / `TENANT_ASSIGNABLE_ROLES` and frontend `formatRoleName` / `TENANT_INVITE_ROLES` and flag mismatches.
-  - **Acceptance criteria:** Test explicitly enumerates every role alias and label discrepancy prior to `HP2-5.1-A`.
-  - **Verification:** `python -m pytest tests/test_hp2_baseline_probes.py -k roles -v`
+- [ ] **HP2-1.1-A-T04** [P1 | Blocked | Depends on: HP2-1.1-A-T02] — **Upgrade `RouteErrorBoundary` in `NotFoundPage.tsx` with chunk/network recovery action**
+  - **Purpose:** Give users a clear **"Reload latest version"** button alongside navigation home if a chunk error persists after retry + single reload.
+  - **Target files:** `src/app/pages/NotFoundPage.tsx`, `src/app/__tests__/hp2_chunk_probe.test.tsx`.
+  - **Implementation steps:** Detect chunk/network errors in `RouteErrorBoundary` and render a prominent **"Reload latest version"** button that clears the reload guard and reloads cleanly.
+  - **Acceptance criteria:** Persistent chunk errors display the recoverable UI with **"Reload latest version"** and home link, covered by Vitest unit tests.
+  - **Verification:** `npx.cmd vitest run src/app/__tests__/hp2_chunk_probe.test.tsx`
 
-##### Sprint HP2-0.1-B — Non-Leaky Business Showcase Datasets & Additive Migration `031`
+##### Sprint HP2-1.1-B — Cloudflare Pages `_headers`, `_redirects`, and CD Smoke Check
 
-- [ ] **HP2-0.1-B-T01** [P1 | Blocked | Depends on: HP2-0.1-A-T03] — **Curate 3 domain-authentic, non-leaky business CSV showcase datasets**
-  - **Purpose:** Resolve `HP2-I08` (*"Poor Example"*) by replacing tautological/leaky sample CSVs (e.g., `stay_length * daily_cost` $R^2=0.998$) with 3 realistic business datasets.
-  - **Target files:** `backend/scripts/ce_demo_data/showcase_csvs/`, `backend/scripts/ce_demo_data/README.md`, `tests/test_hp2_showcase_csvs.py`.
-  - **Implementation steps:** Generate/curate **Retail Subscription Churn**, **Clinic Appointment No-Shows**, and **SaaS Expansion Pipeline** CSVs plus a plain-English data dictionary; verify AutoML produces realistic `0.76–0.88` AUC/$R^2$ without triggering leakage warnings.
-  - **Acceptance criteria:** All 3 CSVs load cleanly, contain zero deterministic target formulas, and include clear business context for live demos.
-  - **Verification:** `python -m pytest tests/test_hp2_showcase_csvs.py -v`
+- [ ] **HP2-1.1-B-T01** [P1 | Blocked | Depends on: HP2-1.1-A] — **Create `public/_headers` for Cloudflare Pages edge cache control**
+  - **Purpose:** Prevent browsers/edge from caching stale `index.html` after deployments while caching hashed `/assets/*` bundles immutably (`HP2-I02`).
+  - **Target files:** `public/_headers`.
+  - **Implementation steps:** Add `Cache-Control: no-cache, no-store, must-revalidate` for `/` and `/index.html`, and `Cache-Control: public, max-age=31536000, immutable` for `/assets/*`.
+  - **Acceptance criteria:** `npm run build` copies `_headers` into `dist/_headers` with exact cache directives.
+  - **Verification:** `cmd.exe /c "npm run build"` and verify `dist/_headers`
 
-- [ ] **HP2-0.1-B-T02** [P1 | Blocked | Depends on: HP2-0.1-A-T02] — **Author additive Alembic migration `031_billing_sandbox_and_walkthrough.py`**
-  - **Purpose:** Prepare schema columns needed for `HP2-2` (Interactive Sandbox Checkout & invoice receipts) and `HP2-4` (persisted guided walkthrough state) without breaking existing deployments.
-  - **Target files:** `backend/models.py`, `backend/migrations/versions/031_billing_sandbox_and_walkthrough.py`, `tests/test_hp2_migration_031.py`.
-  - **Implementation steps:** Add nullable/defaulted columns `Subscription.checkout_mode`, `Invoice.receipt_number`, and `User.walkthrough_completed_at`; author `031_billing_sandbox_and_walkthrough.py` on top of `030_widget_key_appearance`.
-  - **Acceptance criteria:** Single Alembic head `031_billing_sandbox_and_walkthrough`; `upgrade` → `downgrade -1` → `upgrade` and `schema_preflight.py` pass cleanly on SQLite and PostgreSQL.
-  - **Verification:** `python -m pytest tests/test_hp2_migration_031.py -v`
+- [ ] **HP2-1.1-B-T02** [P1 | Blocked | Depends on: HP2-1.1-A] — **Create `public/_redirects` to prevent `200 text/html` on missing JS chunks**
+  - **Purpose:** Ensure missing `/assets/*` requests return `404` instead of falling through to `/* /index.html 200` (`HP2-I02`).
+  - **Target files:** `public/_redirects`.
+  - **Implementation steps:** Add `/assets/* /404.html 404` before `/* /index.html 200`.
+  - **Acceptance criteria:** `npm run build` copies `_redirects` into `dist/_redirects` with asset 404 rule preceding SPA fallback.
+  - **Verification:** `cmd.exe /c "npm run build"` and verify `dist/_redirects`
+
+- [ ] **HP2-1.1-B-T03** [P1 | Blocked | Depends on: HP2-1.1-B-T01, HP2-1.1-B-T02] — **Add post-deploy Cloudflare Pages curl smoke check in `.github/workflows/ci-cd.yml`**
+  - **Purpose:** Automatically verify `/index.html` `Cache-Control` headers and `/dashboard/insights` HTTP `200` after `deploy-frontend`.
+  - **Target files:** `.github/workflows/ci-cd.yml`.
+  - **Implementation steps:** Add a post-deploy curl verification step in the `deploy-frontend` job checking `/index.html` headers and `/dashboard/insights` status `200`.
+  - **Acceptance criteria:** `.github/workflows/ci-cd.yml` remains valid YAML and includes the post-deploy smoke gate.
+  - **Verification:** Validate workflow YAML syntax and inspect `deploy-frontend` step.
+<!-- phase-hp2-1-plan:end -->
+
+<!-- phase-hp2-0-plan:start -->
+### Phase HP2-0 — Baseline Reproduction, Domain-Accurate Showcase Fixtures, and Migration Control (COMPLETED & VERIFIED — 6/6)
+- Release: `HP2-R1` — Production Navigation Stability & Live Commercial Billing
+- Source: [Hardening Phase 2 Implementation Pathway — Section 6](docs/hardening_phase2_implementation_pathway.md#phase-hp2-0) (`HP2-0.1-A`, `HP2-0.1-B`)
+- Branch / baseline: `pull_main_into_trail_v3` from `3b7ac4a` (`v1.8.0`, Alembic head `032_billing_sandbox_and_walkthrough`; bumped from `031` because `031_ai_insights_decision_hub.py` was already merged on `main`)
+- Progress summary: `Milestone HP2-0.1`: `6/6` completed (`Sprint HP2-0.1-A`: `4/4`; `Sprint HP2-0.1-B`: `2/2`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- Exit criteria (MET): `src/app/__tests__/hp2_chunk_probe.test.tsx` (1/1), `tests/test_hp2_baseline_probes.py` (4/4), `tests/test_hp2_showcase_csvs.py` (3/3, all 3 showcase CSVs score `0.8083–0.8300` with zero leakage), `tests/test_hp2_migration_032.py` + `tests/test_ai_insights_decision_hub_schema.py` (5/5, single head `032_billing_sandbox_and_walkthrough`, `schema_preflight.py` valid).
 <!-- phase-hp2-0-plan:end -->
 
 <!-- phase-fe0-plan:start -->
@@ -883,6 +900,14 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **HP2-0.1-A-T01..HP2-0.1-B-T02 (Phase HP2-0 Baseline Reproduction, Showcase Fixtures & Migration Control — 6/6)**:
+  - [x] **HP2-0.1-A-T01**: Vitest chunk-load failure probe (`src/app/__tests__/hp2_chunk_probe.test.tsx`) reproducing unretried `RouteErrorBoundary` failure on `/dashboard/insights`. [Completed: 2026-12-15 | Antigravity AI Engineer | `npx.cmd vitest run src/app/__tests__/hp2_chunk_probe.test.tsx` 1/1 passed]
+  - [x] **HP2-0.1-A-T02**: Pytest stub-mode billing probe (`tests/test_hp2_baseline_probes.py::test_hp2_i03_billing_stub_mode_checkout_is_noop`) verifying `mode == "test"` loops to `success_url` with `plan_tier == "free"` and 0 `Invoice`/`Payment` rows. [Completed: 2026-12-15 | Antigravity AI Engineer | `pytest tests/test_hp2_baseline_probes.py -k billing` 1/1 passed]
+  - [x] **HP2-0.1-A-T03**: Pytest CSV encoding/delimiter (`cp1252` `;` upload -> `400`) and orphaned dataset (`404`) probes (`tests/test_hp2_baseline_probes.py`). [Completed: 2026-12-15 | Antigravity AI Engineer | `pytest tests/test_hp2_baseline_probes.py -k csv` 2/2 passed]
+  - [x] **HP2-0.1-A-T04**: Cross-stack RBAC role vocabulary parity probe (`tests/test_hp2_baseline_probes.py::test_hp2_i12_roles_cross_stack_drift_baseline`). [Completed: 2026-12-15 | Antigravity AI Engineer | `pytest tests/test_hp2_baseline_probes.py -k roles` 1/1 passed]
+  - [x] **HP2-0.1-B-T01**: Curated 3 non-leaky business CSV showcase datasets (`retail_subscription_churn.csv`, `clinic_appointment_noshows.csv`, `saas_expansion_pipeline.csv`) + `backend/scripts/ce_demo_data/README.md` + `tests/test_hp2_showcase_csvs.py` (AutoML holdout scores `0.83`, `0.8083`, `0.8225`, zero leakage). [Completed: 2026-12-15 | Antigravity AI Engineer | `pytest tests/test_hp2_showcase_csvs.py` 3/3 passed]
+  - [x] **HP2-0.1-B-T02**: Additive Alembic migration `032_billing_sandbox_and_walkthrough.py` (on top of `031_ai_insights_decision_hub`, adding `Subscription.checkout_mode`, `Invoice.receipt_number`, `User.walkthrough_completed_at`) + `backend/models.py` + `tests/test_hp2_migration_032.py`. [Completed: 2026-12-15 | Antigravity AI Engineer | `pytest tests/test_hp2_migration_032.py tests/test_ai_insights_decision_hub_schema.py` 5/5 passed; `schema_preflight.py` valid]
 
 - [x] **WIDGET-APPEARANCE Chatbot widget appearance upgrade & "Sync with website"**: Full appearance editor (colors + dark/auto mode + contrast fix, typography incl. curated Google Fonts, shape & layout, branding & content incl. logo/avatar upload, starter chips, paid-plan "Powered by" toggle), 8 presets, live preview of unsaved edits, and one-time site sync (rules + LLM index pick, SSRF-pinned fetch). Alembic `029_widget_appearance`; contract in AGENTS.md §4.17. [Completed: 2026-12-12 | Claude Code | `tests/test_widget_appearance.py` 31/31, widget/chatbot/oidc/migration/security pytest 246/246, vitest 39 files incl. `appearance.test.ts` + `presets.test.ts`, `npm run build` and `npm run build:widget` pass]
 - [x] **WIDGET-APPEARANCE-2 Proactive greeting, phones & page rules, a look per widget, editor polish**: `appearance.behavior` (teaser off until enabled, optional chime, full screen or bottom sheet on phones, hide on phones, cosmetic page rules), Alembic `030_widget_key_appearance` with `GET/PUT/DELETE /api/keys/widget/{id}/appearance` (independent per-widget copy of look, title and greeting), dashboard widget switcher + Add widget + look-scope bar + Behavior section, Export/Import/Reset/Expand all, Glass and Rounded presets. [Completed: 2026-12-12 | Claude Code | pytest `tests/test_widget_appearance.py` 53 passed and wider widget/chatbot/branding/migration/privacy run 288 passed; vitest 62/62; `tsc --noEmit`, `npm run build` and `npm run build:widget` pass; manual Playwright QA of teaser, page rules, phone layouts, per-widget look and export/import, which found and fixed the hidden preview teaser and the preview token race on widget switch]

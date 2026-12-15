@@ -17,6 +17,11 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Added — Hardening Phase 2 (`HP2-0`): Baseline Probes, Clean Showcase CSVs & Migration `032` (2026-12-15)
+- **Baseline defect-reproduction probes (`HP2-0.1-A`):** Added `src/app/__tests__/hp2_chunk_probe.test.tsx` (`HP2-I01` lazy chunk failure) and `tests/test_hp2_baseline_probes.py` (`HP2-I03` stub billing checkout, `HP2-I06` `cp1252`/semicolon CSV upload, `HP2-I07` missing backing dataset `404`, and `HP2-I12` cross-stack RBAC role drift).
+- **Non-leaky business showcase CSVs (`HP2-0.1-B-T01`):** Added `retail_subscription_churn.csv`, `clinic_appointment_noshows.csv`, and `saas_expansion_pipeline.csv` under `backend/scripts/ce_demo_data/showcase_csvs/` with data dictionary (`README.md`) and `tests/test_hp2_showcase_csvs.py` (verified `0.8083–0.8300` holdout scores with zero leakage).
+- **Additive Alembic migration `032_billing_sandbox_and_walkthrough.py` (`HP2-0.1-B-T02`):** Added nullable/defaulted `Subscription.checkout_mode`, `Invoice.receipt_number` (indexed), and `User.walkthrough_completed_at` on top of `031_ai_insights_decision_hub`, verified with `tests/test_hp2_migration_032.py` and `schema_preflight.py`.
+
 ### Added — Widget appearance phase 2: proactive greeting, phones, page rules, a look per widget (2026-12-12)
 - **Behavior settings** (`appearance.behavior`, mirrored in `schemas.WidgetAppearanceBehavior` and `src/widget/appearance.ts`): a proactive greeting bubble beside the launcher (`src/widget/ui/Teaser.tsx`, `teaser.ts`; delay, text, once per visit / day / page load; **off until enabled**), an optional notification chime (`chime.ts`, off by default), full screen or bottom sheet on phones with safe-area padding, hide on phones, and page rules (every page / only on / everywhere except, glob paths, `pageRules.ts`). Saving the organization look keeps `welcome_delay`/`sound_enabled` in step; a stored `welcome_delay` of 0 is now served as 0.
 - **A look per widget:** Alembic `030_widget_key_appearance` adds `widget_keys.appearance_json`, `widget_title` and `greeting_message`. `GET/PUT/DELETE /api/keys/widget/{id}/appearance` (`backend/routers/api_keys.py`) give a widget its own copy of the look, title and greeting, or send it back to the organization look; `/api/widget/config` serves it. Key responses carry only `uses_own_look`.
