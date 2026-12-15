@@ -52,7 +52,8 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 
 **Subsequent & Active Pathways:**
 - **Completed:** [Core Hybrid Engine Hardening Pathway (`CE1`–`CE3` / `CE-0`–`CE-5`)](docs/core_engine_hardening_pathway.md) — Officially closed (`49/49` tasks, `docs/reports/ce_core_engine_signoff.md`).
-- **Active:** [Feature Expansion Pathway (`FE1`–`FE3` / `FE-0`–`FE-5`)](docs/feature_expansion_pathway.md) — Execution sequence: **`FE-0` → `FE-1` + `FE-2` → `FE-3` → `FE-4` → `FE-5`** (aligned in [Feature Expansion Proposal Alignment](docs/reports/feature_expansion_proposal_alignment.md)).
+- **Completed:** [Feature Expansion Pathway (`FE1`–`FE3` / `FE-0`–`FE-5`)](docs/feature_expansion_pathway.md) — Officially closed (`docs/reports/fe_expansion_signoff.md`).
+- **Active:** [Hardening Phase 2 Implementation Pathway (`HP2-R1`–`HP2-R3` / `HP2-0`–`HP2-5`)](docs/hardening_phase2_implementation_pathway.md) — Execution sequence: **`HP2-0` → `HP2-1` + `HP2-2` → `HP2-3` → `HP2-4` → `HP2-5`**.
 
 ### Planning session: map one whole phase
 
@@ -93,15 +94,71 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release FE3 — `$0` AI Voice Agent, 3-Tenant Showcase & Sign-Off / Phase FE-5 — 3-Tenant Live Demo Wiring, Expansion Eval Engine & RC Sign-Off (completed 6/6); previous: Phase FE-4 (completed 12/12), Phase FE-3 (completed 11/11), Phase FE-2 (completed 7/7), Phase FE-1 (completed 8/8), Phase FE-0 (completed 5/5) |
-| Planning status | **Completed & Verified (6/6)** — All Phase FE-5 tasks (`FE-5.1-A` 3/3, `FE-5.1-B` 3/3) verified and archived; Release `FE1`–`FE3` RC sign-off published at `docs/reports/fe_expansion_signoff.md`. |
-| Baseline revision / working directory | `main_trail_sync_latest` (Alembic head `027_voice_sessions_and_escalations`) |
+| Selected release / phase | Release HP2-R1 — Production Navigation Stability & Live Commercial Billing / Phase HP2-0 — Baseline Reproduction, Domain-Accurate Showcase Fixtures, and Migration Control (0/6); previous: Phase FE-5 (completed 6/6, docs/reports/fe_expansion_signoff.md) |
+| Planning status | Ready for implementation (0/6) — Phase HP2-0 mapped across Sprint HP2-0.1-A (4 tasks) and Sprint HP2-0.1-B (2 tasks); baseline probes and showcase fixtures ready to claim. |
+| Baseline revision / working directory | `fe8a47f` (`v1.7.5`, Alembic head `030_widget_key_appearance`, branch `docs/hp2-0-pathway-and-todo`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | None — Phase FE-5 complete (`docs/reports/fe_expansion_signoff.md`). |
-| Last update | 2026-12-09 — Phase FE-5 completed (6/6) and archived; `FE1`–`FE3` RC sign-off published. |
+| First ready task | `HP2-0.1-A-T01` (all 4 `HP2-0.1-A` tasks have `Depends on: None` and can run in parallel) |
+| Last update | 2026-12-15 — Mapped Phase HP2-0 (6 tasks) from docs/hardening_phase2_implementation_pathway.md. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
+
+<!-- phase-hp2-0-plan:start -->
+### Phase HP2-0 — Baseline Reproduction, Domain-Accurate Showcase Fixtures, and Migration Control (READY — 0/6)
+- Release: `HP2-R1` — Production Navigation Stability & Live Commercial Billing
+- Source: [Hardening Phase 2 Implementation Pathway — Section 6](docs/hardening_phase2_implementation_pathway.md#phase-hp2-0) (`HP2-0.1-A`, `HP2-0.1-B`)
+- Branch / baseline: `docs/hp2-0-pathway-and-todo` from `fe8a47f` (`v1.7.5`, Alembic head `030_widget_key_appearance`)
+- Exit criteria: All 4 defect-reproduction probes (`HP2-I01`, `HP2-I03`, `HP2-I06`/`HP2-I07`, `HP2-I12`) execute deterministically offline in `< 5s`; 3 non-leaky business CSV showcase datasets replace tautological fixtures (zero `R² >= 0.99` leakage warnings); additive Alembic migration `031_billing_sandbox_and_walkthrough.py` passes `upgrade` → `downgrade -1` → `upgrade` on SQLite and PostgreSQL.
+
+#### Milestone HP2-0.1 — Defect Reproduction & Clean Showcase Fixtures
+
+##### Sprint HP2-0.1-A — Reproduce `HP2-I01`–`HP2-I12` Findings as Automated Regression Probes
+
+- [ ] **HP2-0.1-A-T01** [P0 | Ready | Depends on: None] — **Vitest probe for failing dynamic `import()` chunk load on `/dashboard/insights`**
+  - **Purpose:** Reproduce `HP2-I01` (transient *"this page isn't available"* / `RouteErrorBoundary` crash when a lazy JS chunk fails to fetch in production).
+  - **Target files:** `src/app/__tests__/hp2_chunk_probe.test.tsx`, `src/app/routes.ts`, `src/app/pages/NotFoundPage.tsx`.
+  - **Implementation steps:** Add a Vitest test that mocks a dynamic route import failing on first load and asserts that `RouteErrorBoundary` currently renders without retry/recovery.
+  - **Acceptance criteria:** Probe runs offline in `< 2s` and cleanly reproduces the unretried `RouteErrorBoundary` failure state prior to `HP2-1.1-A`.
+  - **Verification:** `npx.cmd vitest run src/app/__tests__/hp2_chunk_probe.test.tsx`
+
+- [ ] **HP2-0.1-A-T02** [P0 | Ready | Depends on: None] — **Pytest probe for stub-mode `POST /api/billing/checkout-session`**
+  - **Purpose:** Reproduce `HP2-I03` (when `STRIPE_SECRET_KEY` is unset, checkout loops straight back to `success_url` with `plan_tier` stuck on `free` and zero `Invoice`/`Payment` rows).
+  - **Target files:** `tests/test_hp2_baseline_probes.py`, `backend/services/billing_service.py`, `backend/routers/billing.py`.
+  - **Implementation steps:** Add an isolated FastAPI `TestClient` probe calling `POST /api/billing/checkout-session` with `STRIPE_SECRET_KEY=""` and asserting the current no-op state.
+  - **Acceptance criteria:** Probe executes offline against SQLite and documents the baseline stub-mode gap prior to `HP2-2.1-B`.
+  - **Verification:** `python -m pytest tests/test_hp2_baseline_probes.py -k billing -v`
+
+- [ ] **HP2-0.1-A-T03** [P1 | Ready | Depends on: None] — **Pytest probes for `cp1252`/semicolon CSV uploads and missing backing dataset files**
+  - **Purpose:** Reproduce `HP2-I06` (`pd.read_csv` failing on `cp1252` or `;`-delimited CSVs in `backend/routers/files.py`) and `HP2-I07` (dead `Dataset` rows failing with `404` in `backend/routers/file_insights.py`).
+  - **Target files:** `tests/test_hp2_baseline_probes.py`, `backend/routers/files.py`, `backend/routers/file_insights.py`.
+  - **Implementation steps:** Upload a `cp1252` semicolon-delimited CSV and query `GET /api/file-insights/ml-analysis/{id}` for a `Dataset` row whose backing file was deleted.
+  - **Acceptance criteria:** Both baseline failure modes are reproducibly captured in isolated tests prior to `HP2-3.1-B`.
+  - **Verification:** `python -m pytest tests/test_hp2_baseline_probes.py -k csv -v`
+
+- [ ] **HP2-0.1-A-T04** [P2 | Ready | Depends on: None] — **Cross-stack role vocabulary parity test**
+  - **Purpose:** Reproduce `HP2-I12` (role string drift across `backend/auth.py`, `backend/schemas.py`, and `src/app/utils/permissions.ts`).
+  - **Target files:** `tests/test_hp2_baseline_probes.py`, `backend/auth.py`, `backend/schemas.py`, `src/app/utils/permissions.ts`.
+  - **Implementation steps:** Inspect role constants across backend `ROLE_CAPABILITIES` / `TENANT_ASSIGNABLE_ROLES` and frontend `formatRoleName` / `TENANT_INVITE_ROLES` and flag mismatches.
+  - **Acceptance criteria:** Test explicitly enumerates every role alias and label discrepancy prior to `HP2-5.1-A`.
+  - **Verification:** `python -m pytest tests/test_hp2_baseline_probes.py -k roles -v`
+
+##### Sprint HP2-0.1-B — Non-Leaky Business Showcase Datasets & Additive Migration `031`
+
+- [ ] **HP2-0.1-B-T01** [P1 | Blocked | Depends on: HP2-0.1-A-T03] — **Curate 3 domain-authentic, non-leaky business CSV showcase datasets**
+  - **Purpose:** Resolve `HP2-I08` (*"Poor Example"*) by replacing tautological/leaky sample CSVs (e.g., `stay_length * daily_cost` $R^2=0.998$) with 3 realistic business datasets.
+  - **Target files:** `backend/scripts/ce_demo_data/showcase_csvs/`, `backend/scripts/ce_demo_data/README.md`, `tests/test_hp2_showcase_csvs.py`.
+  - **Implementation steps:** Generate/curate **Retail Subscription Churn**, **Clinic Appointment No-Shows**, and **SaaS Expansion Pipeline** CSVs plus a plain-English data dictionary; verify AutoML produces realistic `0.76–0.88` AUC/$R^2$ without triggering leakage warnings.
+  - **Acceptance criteria:** All 3 CSVs load cleanly, contain zero deterministic target formulas, and include clear business context for live demos.
+  - **Verification:** `python -m pytest tests/test_hp2_showcase_csvs.py -v`
+
+- [ ] **HP2-0.1-B-T02** [P1 | Blocked | Depends on: HP2-0.1-A-T02] — **Author additive Alembic migration `031_billing_sandbox_and_walkthrough.py`**
+  - **Purpose:** Prepare schema columns needed for `HP2-2` (Interactive Sandbox Checkout & invoice receipts) and `HP2-4` (persisted guided walkthrough state) without breaking existing deployments.
+  - **Target files:** `backend/models.py`, `backend/migrations/versions/031_billing_sandbox_and_walkthrough.py`, `tests/test_hp2_migration_031.py`.
+  - **Implementation steps:** Add nullable/defaulted columns `Subscription.checkout_mode`, `Invoice.receipt_number`, and `User.walkthrough_completed_at`; author `031_billing_sandbox_and_walkthrough.py` on top of `030_widget_key_appearance`.
+  - **Acceptance criteria:** Single Alembic head `031_billing_sandbox_and_walkthrough`; `upgrade` → `downgrade -1` → `upgrade` and `schema_preflight.py` pass cleanly on SQLite and PostgreSQL.
+  - **Verification:** `python -m pytest tests/test_hp2_migration_031.py -v`
+<!-- phase-hp2-0-plan:end -->
 
 <!-- phase-fe0-plan:start -->
 ### Phase FE-0 — Governance Schema Foundation & Thin Scheduler/Alert Hooks (COMPLETED & VERIFIED — 5/5)
