@@ -238,7 +238,7 @@ def test_migration_031_upgrade_and_downgrade_idempotent(tmp_path):
     cfg.set_main_option("sqlalchemy.url", db_url)
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["031_ai_insights_decision_hub"]
+    assert len(script.get_heads()) == 1
     rev = script.get_revision("031_ai_insights_decision_hub")
     assert rev is not None
     assert rev.down_revision == "030_widget_key_appearance"

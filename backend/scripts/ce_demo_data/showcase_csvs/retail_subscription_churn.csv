@@ -1,0 +1,501 @@
+tenure_months,monthly_spend_usd,support_tickets_90d,login_days_30d,plan_tier,auto_renew,nps_score,region,churned
+6,65.93,3,10,Basic,0,8,Europe,0
+46,29.33,2,16,Basic,1,2,North America,0
+39,35.73,3,11,Plus,0,1,Europe,0
+26,114.84,3,21,Plus,0,1,Europe,1
+26,39.68,3,7,Plus,1,9,North America,0
+51,43.87,1,1,Basic,0,4,North America,0
+6,108.41,1,10,Basic,1,2,North America,0
+42,131.91,0,17,Plus,1,9,North America,0
+12,42.23,1,5,Plus,1,2,North America,1
+6,59.9,1,24,Plus,0,4,APAC,0
+32,75.51,3,0,Plus,1,1,North America,1
+58,106.03,1,2,Plus,0,7,Europe,0
+44,46.29,0,15,Plus,1,7,Europe,0
+45,62.6,1,15,Plus,1,8,North America,0
+43,85.1,2,8,Plus,0,3,North America,0
+47,77.56,0,7,Plus,0,4,North America,0
+31,59.72,2,2,Basic,0,10,Europe,0
+8,65.06,4,19,Basic,0,9,North America,0
+50,37.75,0,11,Plus,1,1,Europe,0
+27,62.76,2,3,Pro,1,7,APAC,0
+30,62.14,1,11,Plus,1,9,Europe,0
+22,73.11,1,28,Basic,0,6,APAC,1
+11,55.78,2,7,Plus,1,7,Europe,0
+55,78.37,2,26,Basic,0,1,APAC,0
+47,90.28,4,7,Plus,1,1,APAC,0
+38,71.42,1,5,Pro,0,1,Europe,1
+24,75.74,3,7,Plus,0,2,APAC,1
+49,69.17,3,9,Plus,1,10,APAC,0
+33,68.0,2,3,Basic,0,7,North America,1
+27,52.13,3,17,Basic,1,8,Europe,0
+27,74.96,3,10,Pro,1,3,Europe,0
+14,65.86,4,21,Plus,0,10,APAC,1
+6,114.05,3,14,Plus,1,2,North America,1
+33,102.61,1,13,Basic,1,10,APAC,0
+53,76.49,0,14,Basic,1,1,Europe,0
+4,51.21,4,4,Basic,1,1,APAC,1
+51,43.53,2,21,Basic,1,1,North America,0
+49,94.21,3,3,Basic,1,8,Europe,1
+17,73.78,1,21,Pro,1,3,Europe,0
+38,78.56,1,29,Plus,1,5,APAC,0
+10,29.62,0,22,Basic,0,5,APAC,0
+45,88.4,3,13,Basic,0,8,Europe,0
+42,78.0,0,9,Basic,1,4,Europe,0
+21,43.57,3,26,Pro,0,1,North America,0
+5,57.63,1,7,Basic,0,4,APAC,1
+58,73.8,1,14,Plus,0,3,North America,0
+27,69.15,0,23,Pro,1,8,Europe,1
+53,61.57,3,27,Basic,0,8,Europe,0
+40,65.72,0,27,Plus,1,1,North America,0
+46,62.46,1,2,Pro,1,8,North America,0
+45,71.36,6,26,Basic,1,1,North America,0
+12,100.37,0,3,Basic,0,7,APAC,0
+22,15.0,2,17,Pro,1,4,Europe,0
+28,62.79,3,27,Pro,1,4,North America,0
+30,71.88,1,19,Plus,1,5,Europe,0
+3,74.51,3,28,Plus,1,4,North America,0
+33,59.82,1,10,Basic,0,8,APAC,1
+10,29.35,2,9,Pro,1,10,North America,0
+44,75.22,1,9,Plus,0,9,North America,0
+41,106.0,1,10,Basic,1,5,North America,0
+55,34.26,2,20,Plus,1,6,Europe,1
+44,87.0,2,13,Pro,0,5,North America,0
+22,60.77,4,22,Pro,1,8,Europe,1
+58,66.65,1,12,Basic,0,6,North America,1
+25,44.84,0,9,Basic,1,5,North America,0
+20,60.64,4,5,Pro,1,5,North America,1
+54,96.6,2,16,Pro,0,4,North America,0
+22,80.82,0,26,Plus,0,6,APAC,0
+5,106.11,0,25,Plus,1,7,North America,0
+28,93.9,3,7,Plus,0,5,APAC,0
+47,77.66,1,14,Basic,1,9,North America,0
+12,106.37,1,21,Basic,1,9,North America,0
+28,77.66,0,18,Basic,1,5,North America,0
+8,86.22,3,2,Basic,0,10,North America,0
+41,61.48,2,17,Pro,1,2,Europe,0
+29,69.46,4,1,Basic,1,10,Europe,0
+20,52.66,2,3,Basic,0,3,North America,1
+14,89.77,3,19,Plus,0,6,Europe,0
+34,42.08,2,3,Basic,0,3,Europe,0
+40,85.21,2,10,Basic,1,5,APAC,1
+56,63.81,2,17,Plus,1,4,APAC,0
+26,93.77,1,19,Basic,1,8,Europe,0
+10,84.52,0,13,Plus,1,1,APAC,0
+50,108.05,3,2,Pro,0,9,Europe,0
+38,84.08,3,23,Basic,0,10,North America,0
+42,33.42,2,28,Pro,0,6,Europe,0
+6,66.53,1,26,Pro,1,6,North America,0
+19,42.22,1,22,Pro,1,7,Europe,0
+46,56.6,4,12,Plus,1,2,APAC,1
+50,101.25,3,26,Plus,1,8,North America,0
+26,82.03,3,14,Plus,0,3,APAC,1
+48,52.62,3,4,Plus,0,7,APAC,0
+50,45.7,1,25,Basic,0,4,North America,0
+23,68.72,1,9,Pro,1,8,Europe,0
+53,41.24,0,28,Plus,1,8,APAC,0
+18,53.23,3,11,Plus,1,3,APAC,0
+15,74.86,1,26,Basic,0,7,North America,0
+41,93.42,2,16,Basic,0,5,North America,0
+38,81.39,1,14,Plus,1,3,Europe,0
+9,17.59,1,8,Plus,1,6,North America,0
+50,74.7,3,25,Basic,1,10,North America,0
+12,69.58,4,1,Basic,1,1,North America,0
+48,77.11,3,14,Basic,1,10,North America,0
+1,103.56,1,11,Plus,1,9,Europe,1
+48,22.61,3,16,Basic,1,6,Europe,0
+47,55.0,3,7,Pro,1,7,Europe,0
+47,81.0,2,19,Basic,1,4,Europe,0
+40,33.2,5,11,Basic,1,2,North America,0
+28,100.47,3,5,Basic,0,6,North America,1
+42,76.1,1,5,Plus,1,9,North America,0
+17,86.62,1,20,Plus,0,3,North America,0
+47,55.44,2,7,Plus,1,8,North America,0
+33,85.9,2,9,Pro,1,8,North America,0
+28,91.51,0,18,Basic,1,8,North America,0
+30,73.12,3,9,Plus,1,4,North America,0
+34,73.16,1,11,Basic,1,4,Europe,0
+3,73.95,2,7,Basic,0,5,Europe,0
+9,49.01,0,10,Plus,0,9,APAC,0
+15,64.75,4,20,Basic,0,10,Europe,0
+7,64.64,0,16,Plus,1,5,Europe,0
+26,76.43,3,29,Plus,1,10,North America,0
+40,90.0,0,23,Plus,0,6,Europe,0
+39,44.71,1,0,Plus,1,4,North America,0
+28,65.25,2,11,Plus,1,1,North America,0
+51,100.59,5,8,Basic,1,7,North America,1
+34,51.64,3,17,Basic,1,7,North America,1
+5,49.91,1,7,Basic,0,10,North America,1
+46,72.45,3,28,Plus,1,8,Europe,1
+34,86.58,2,8,Pro,1,1,APAC,0
+38,68.25,4,15,Basic,0,6,Europe,0
+34,97.24,1,3,Plus,1,8,Europe,0
+33,86.85,0,27,Plus,1,5,Europe,0
+6,86.52,1,27,Pro,1,5,North America,0
+33,80.19,0,23,Plus,1,9,Europe,0
+47,119.21,0,10,Plus,1,7,Europe,0
+18,63.49,2,1,Plus,0,7,North America,1
+36,23.92,2,21,Pro,1,5,North America,0
+2,103.29,0,12,Basic,1,3,APAC,0
+21,57.93,4,29,Pro,0,6,Europe,1
+26,70.37,2,20,Basic,0,10,North America,0
+58,96.81,3,16,Pro,0,7,Europe,0
+13,32.75,1,29,Basic,1,8,North America,0
+17,40.46,1,24,Basic,1,2,North America,1
+25,32.77,0,13,Basic,1,10,North America,0
+59,50.53,0,0,Basic,0,3,North America,0
+51,77.67,1,2,Basic,0,10,Europe,0
+3,79.53,3,13,Basic,1,5,North America,1
+14,74.08,2,16,Plus,1,10,Europe,0
+49,36.92,3,0,Basic,1,9,North America,0
+4,17.18,1,3,Plus,1,8,Europe,0
+51,69.2,2,21,Pro,1,10,Europe,0
+17,57.62,3,22,Plus,1,7,Europe,0
+55,78.11,0,0,Basic,1,9,Europe,0
+18,83.44,2,15,Basic,1,2,APAC,1
+26,71.04,3,2,Pro,0,1,Europe,1
+40,84.72,1,21,Basic,0,6,Europe,0
+8,73.04,1,25,Basic,1,9,Europe,0
+33,79.66,2,26,Pro,0,8,North America,0
+30,52.5,0,17,Pro,0,6,North America,0
+47,64.05,2,18,Basic,1,6,North America,0
+59,72.33,1,27,Plus,0,7,North America,0
+40,86.05,3,18,Plus,1,9,North America,0
+25,59.34,1,13,Plus,1,9,North America,0
+24,79.47,1,22,Basic,1,2,Europe,0
+25,62.15,1,17,Basic,1,6,North America,0
+49,65.41,1,25,Plus,0,4,APAC,0
+19,86.25,1,15,Basic,1,8,North America,0
+10,24.15,2,26,Plus,0,6,Europe,0
+20,39.48,0,1,Basic,1,10,North America,1
+2,35.39,1,1,Pro,0,5,North America,0
+7,16.66,1,2,Pro,0,7,North America,0
+6,53.08,2,16,Plus,1,2,Europe,0
+46,84.49,0,21,Plus,1,10,North America,0
+43,61.73,0,6,Basic,1,2,APAC,0
+42,72.35,1,4,Plus,1,4,North America,0
+28,91.96,5,25,Basic,0,9,Europe,0
+43,97.21,1,22,Pro,1,10,North America,0
+10,66.48,3,19,Pro,0,5,Europe,0
+54,97.78,4,14,Pro,0,5,North America,1
+30,70.03,2,12,Pro,0,1,North America,1
+56,49.58,1,0,Pro,0,10,North America,0
+9,54.92,0,5,Basic,0,1,North America,1
+30,35.43,3,26,Pro,1,1,North America,0
+42,48.46,4,10,Plus,0,5,APAC,0
+30,60.12,1,21,Basic,0,1,North America,0
+27,85.68,3,21,Plus,1,2,North America,0
+10,105.86,1,9,Basic,0,7,APAC,0
+23,37.59,1,6,Basic,1,8,North America,0
+15,76.64,1,20,Basic,1,3,North America,0
+18,45.11,1,2,Basic,1,8,Europe,0
+41,78.44,2,14,Plus,1,7,APAC,0
+38,65.12,4,26,Pro,0,3,Europe,0
+36,27.72,4,21,Plus,0,8,North America,0
+22,88.42,0,22,Plus,1,6,APAC,0
+57,54.69,2,2,Basic,1,9,North America,0
+6,56.25,3,5,Plus,1,2,APAC,1
+21,44.47,0,8,Basic,0,3,APAC,0
+7,53.61,3,8,Pro,1,4,APAC,0
+20,77.41,1,5,Basic,1,4,North America,1
+57,63.84,0,29,Plus,0,9,North America,0
+22,75.23,5,4,Plus,0,8,Europe,1
+54,75.96,1,21,Plus,1,6,Europe,0
+30,97.05,2,17,Pro,0,6,Europe,0
+42,60.46,4,18,Basic,1,9,APAC,0
+27,35.51,1,6,Pro,1,5,Europe,0
+16,91.48,1,9,Plus,1,3,North America,0
+46,60.71,3,18,Plus,1,2,North America,0
+58,92.52,1,8,Plus,1,4,North America,0
+16,76.43,3,20,Pro,0,7,North America,0
+46,65.11,2,1,Pro,0,5,North America,1
+16,75.67,0,2,Basic,1,5,APAC,0
+43,110.92,2,21,Pro,1,5,Europe,0
+47,113.69,0,18,Plus,0,10,Europe,0
+27,69.53,1,1,Plus,0,10,North America,0
+44,71.52,0,26,Pro,0,2,Europe,0
+17,91.68,4,0,Basic,0,2,APAC,1
+5,49.4,3,28,Plus,0,3,APAC,0
+6,75.33,1,21,Basic,1,9,Europe,0
+27,67.43,3,29,Basic,0,5,APAC,0
+54,74.91,3,28,Pro,1,9,Europe,0
+8,49.67,2,9,Basic,1,7,North America,0
+27,33.03,0,22,Basic,0,6,APAC,0
+42,22.39,1,6,Basic,1,3,North America,0
+12,43.42,3,14,Plus,1,4,North America,0
+43,57.91,1,7,Pro,1,2,North America,0
+19,61.55,2,14,Pro,0,6,Europe,0
+48,110.62,2,26,Basic,0,3,Europe,0
+35,92.33,6,13,Plus,0,3,Europe,1
+33,46.83,5,2,Plus,1,1,North America,0
+11,75.65,2,9,Plus,1,8,North America,1
+28,59.04,1,23,Basic,1,10,APAC,0
+51,61.74,0,15,Basic,1,5,North America,0
+2,72.08,0,16,Plus,1,6,APAC,0
+45,81.62,4,12,Plus,1,10,North America,0
+30,60.54,0,8,Plus,0,6,Europe,0
+43,91.4,2,17,Plus,1,7,Europe,0
+40,42.88,3,18,Pro,1,5,APAC,0
+26,68.14,0,26,Plus,0,6,North America,0
+19,125.15,0,18,Basic,1,6,APAC,0
+38,72.91,0,29,Pro,1,8,Europe,0
+9,99.53,1,24,Pro,0,7,Europe,0
+35,70.01,3,2,Basic,1,6,Europe,0
+6,80.78,4,11,Plus,0,1,North America,1
+39,66.75,0,11,Basic,0,10,North America,0
+38,64.25,1,0,Plus,0,9,North America,0
+5,50.85,3,5,Basic,1,2,North America,1
+45,77.47,1,22,Plus,1,3,Europe,0
+25,49.27,3,10,Basic,0,10,North America,0
+47,82.64,1,4,Plus,0,4,North America,0
+3,91.88,2,8,Pro,0,9,North America,1
+11,76.06,2,8,Basic,0,8,North America,1
+30,61.7,3,5,Pro,1,9,North America,0
+12,77.99,1,3,Pro,1,1,Europe,0
+20,61.21,1,22,Pro,1,5,North America,1
+39,88.58,1,24,Basic,1,6,APAC,0
+9,27.71,4,14,Pro,1,9,North America,0
+40,60.62,4,18,Basic,0,3,North America,1
+7,24.2,3,27,Basic,0,4,APAC,0
+11,35.11,3,25,Pro,1,2,North America,0
+35,98.0,3,0,Plus,1,8,North America,1
+47,87.69,1,28,Plus,1,10,APAC,0
+11,52.17,0,2,Basic,1,2,APAC,0
+18,34.94,1,0,Pro,1,3,Europe,0
+55,15.0,3,12,Plus,1,4,North America,0
+59,56.04,1,22,Plus,1,9,Europe,0
+35,121.25,1,2,Pro,0,5,APAC,0
+27,77.57,4,8,Basic,0,3,APAC,0
+21,55.69,2,7,Basic,0,4,North America,0
+37,78.23,1,11,Plus,0,6,North America,0
+35,33.66,0,29,Pro,1,4,North America,0
+18,61.46,2,9,Basic,1,2,North America,1
+2,70.19,4,6,Basic,1,9,Europe,1
+9,66.11,2,3,Basic,1,5,North America,1
+57,85.4,1,5,Pro,0,3,North America,0
+25,75.58,1,3,Basic,1,8,North America,0
+29,82.7,2,17,Plus,1,8,North America,0
+28,52.86,0,12,Pro,0,2,North America,0
+47,87.75,1,14,Basic,0,1,North America,0
+4,103.84,1,24,Plus,0,1,North America,1
+5,46.66,6,17,Plus,0,8,APAC,0
+17,48.47,4,4,Pro,1,7,North America,0
+29,97.39,0,11,Basic,1,8,Europe,0
+40,63.79,2,9,Basic,1,7,North America,0
+29,98.88,3,24,Basic,0,5,North America,0
+27,58.26,2,9,Plus,1,6,North America,0
+56,100.01,4,4,Plus,1,8,North America,0
+10,70.89,1,22,Basic,0,4,North America,1
+34,73.68,3,12,Basic,1,10,North America,0
+32,102.42,1,2,Pro,1,9,Europe,0
+28,60.04,0,20,Basic,1,9,North America,0
+48,47.3,4,6,Basic,0,10,North America,0
+16,58.13,1,26,Plus,1,4,Europe,0
+57,77.95,2,24,Basic,0,2,North America,1
+20,33.55,2,11,Basic,0,5,North America,0
+33,82.02,2,16,Plus,0,8,North America,0
+31,56.15,2,17,Basic,1,8,North America,0
+51,93.25,4,19,Plus,0,4,North America,0
+26,15.33,0,2,Plus,1,3,APAC,0
+17,50.7,2,9,Plus,0,5,APAC,1
+2,30.9,1,5,Basic,1,9,APAC,0
+22,49.82,1,20,Pro,1,1,North America,0
+49,73.45,2,2,Basic,1,4,North America,0
+1,64.06,1,15,Plus,0,3,North America,1
+53,62.43,3,21,Basic,0,9,North America,0
+33,64.5,3,28,Plus,1,5,North America,0
+9,72.47,3,8,Basic,0,1,North America,1
+18,45.81,0,0,Basic,1,3,North America,0
+33,83.55,1,21,Plus,1,1,North America,0
+19,82.58,1,0,Basic,1,5,North America,0
+7,76.47,4,1,Basic,1,10,Europe,0
+40,80.24,1,29,Plus,1,6,North America,0
+40,74.52,0,25,Pro,0,9,APAC,0
+8,112.77,2,21,Basic,1,8,North America,0
+17,66.08,2,25,Pro,0,9,Europe,0
+15,61.24,0,2,Plus,1,4,North America,0
+39,51.42,2,2,Pro,0,10,North America,0
+44,45.29,3,9,Plus,0,3,North America,0
+43,40.62,0,0,Plus,1,5,North America,1
+56,48.45,2,26,Plus,0,7,Europe,1
+46,66.45,1,1,Plus,0,3,North America,0
+19,75.35,5,16,Pro,1,3,North America,1
+7,69.13,3,25,Basic,0,2,APAC,1
+37,51.16,0,22,Basic,1,1,North America,0
+55,87.8,1,7,Basic,0,6,Europe,0
+58,84.27,2,14,Pro,0,10,Europe,0
+14,64.49,3,16,Basic,0,3,North America,1
+14,53.64,2,23,Plus,1,5,North America,0
+3,80.07,6,12,Pro,1,10,North America,0
+9,72.14,2,8,Pro,0,8,Europe,0
+33,36.14,2,23,Basic,1,1,North America,0
+33,66.5,4,26,Plus,1,6,North America,0
+22,73.76,2,14,Pro,1,2,North America,0
+19,48.21,2,0,Basic,1,3,APAC,0
+49,72.18,1,15,Plus,1,3,Europe,0
+28,35.99,2,26,Basic,1,7,APAC,0
+48,97.4,2,29,Plus,1,2,Europe,0
+57,95.45,2,12,Plus,1,3,Europe,0
+19,62.44,3,4,Basic,0,3,North America,0
+12,76.0,2,17,Basic,0,4,APAC,1
+57,15.0,2,24,Basic,1,7,Europe,0
+38,42.56,0,28,Basic,0,4,North America,0
+18,61.54,5,1,Plus,0,4,Europe,1
+37,44.41,2,8,Basic,0,6,Europe,0
+31,83.72,3,14,Basic,0,7,North America,0
+54,111.94,0,2,Plus,1,1,North America,0
+16,42.11,4,26,Plus,1,9,North America,0
+59,49.58,1,3,Plus,1,10,APAC,0
+56,73.18,0,19,Pro,0,7,North America,0
+11,103.44,0,27,Basic,1,6,APAC,0
+10,41.11,1,20,Pro,1,7,North America,0
+32,73.48,0,22,Basic,1,5,Europe,0
+3,108.07,5,7,Plus,1,4,North America,1
+18,31.66,3,24,Pro,1,4,APAC,0
+26,39.82,1,12,Pro,1,2,North America,0
+58,58.68,2,1,Plus,1,9,North America,0
+59,56.55,2,10,Plus,1,4,North America,0
+9,85.88,2,10,Basic,1,3,North America,1
+53,73.32,2,15,Plus,1,10,North America,0
+6,28.95,3,7,Plus,0,6,Europe,1
+45,79.34,1,13,Pro,1,7,APAC,0
+50,55.29,3,12,Plus,0,3,Europe,1
+53,96.04,3,9,Basic,0,3,Europe,0
+14,54.19,2,20,Plus,1,8,North America,0
+53,53.99,1,9,Basic,1,5,APAC,0
+7,79.9,2,22,Basic,0,2,APAC,1
+31,84.78,3,7,Basic,0,9,North America,1
+28,77.86,3,25,Plus,0,5,APAC,0
+19,30.92,2,10,Basic,1,7,North America,0
+2,79.84,3,1,Basic,0,4,APAC,1
+46,45.25,3,4,Basic,1,6,APAC,0
+20,73.18,1,24,Pro,1,8,Europe,0
+40,36.68,0,26,Plus,1,9,North America,0
+25,77.82,3,6,Basic,1,3,Europe,0
+23,50.25,1,18,Basic,0,7,North America,1
+53,39.78,1,17,Plus,0,10,Europe,0
+6,83.7,2,4,Basic,1,7,North America,0
+44,73.32,2,13,Plus,0,2,Europe,0
+45,54.49,5,20,Basic,0,2,APAC,1
+23,99.93,1,29,Pro,0,3,North America,0
+16,58.31,1,25,Basic,0,2,North America,0
+1,68.71,6,2,Plus,1,8,Europe,1
+56,73.92,2,7,Basic,1,10,North America,0
+56,54.37,5,13,Pro,1,6,North America,0
+15,78.36,2,4,Pro,1,6,North America,0
+2,56.26,2,17,Plus,1,8,North America,0
+8,58.94,2,0,Plus,1,5,Europe,0
+4,97.98,0,3,Basic,1,5,Europe,0
+50,45.11,1,1,Pro,1,6,North America,0
+53,15.0,1,8,Plus,0,4,North America,0
+10,103.44,2,22,Basic,1,1,North America,0
+45,124.09,1,5,Plus,0,6,North America,1
+11,59.08,2,29,Plus,0,9,Europe,0
+22,25.39,0,8,Pro,0,1,North America,0
+36,61.17,1,1,Plus,1,3,Europe,0
+43,61.7,1,10,Plus,1,3,APAC,0
+52,63.82,2,22,Plus,1,9,Europe,0
+3,43.51,0,3,Basic,1,6,Europe,0
+12,80.75,2,2,Basic,0,6,North America,0
+17,79.54,1,25,Basic,1,7,North America,0
+19,35.12,1,17,Plus,0,3,North America,0
+59,83.38,1,10,Basic,1,8,Europe,0
+46,113.16,4,22,Basic,0,1,APAC,0
+19,71.78,2,25,Basic,0,2,North America,0
+58,60.58,0,10,Basic,1,9,North America,0
+30,64.88,2,16,Plus,1,7,North America,0
+30,81.54,3,0,Basic,1,2,Europe,0
+26,29.93,2,9,Basic,1,5,Europe,1
+9,71.62,2,17,Plus,1,1,Europe,0
+56,59.41,0,5,Basic,1,7,APAC,0
+1,108.65,1,29,Basic,0,8,North America,0
+11,64.17,1,29,Basic,0,3,Europe,1
+14,104.69,2,7,Pro,0,4,Europe,0
+17,43.72,1,11,Basic,0,3,North America,0
+8,80.92,2,5,Plus,1,4,APAC,1
+2,75.03,5,15,Pro,1,3,North America,1
+40,48.88,3,3,Plus,1,3,Europe,0
+58,71.9,1,11,Basic,1,5,Europe,0
+8,94.68,1,16,Plus,1,9,APAC,0
+18,60.88,3,18,Plus,1,8,Europe,0
+30,30.78,3,17,Basic,0,3,North America,1
+55,67.61,1,6,Plus,0,10,APAC,0
+41,48.15,3,23,Basic,1,3,Europe,0
+46,60.47,3,20,Basic,1,10,Europe,0
+35,66.21,2,22,Basic,0,4,Europe,0
+25,30.48,2,14,Basic,0,6,North America,1
+12,32.46,0,26,Basic,1,3,Europe,0
+51,78.61,2,11,Plus,1,8,APAC,0
+48,56.5,2,24,Pro,0,4,North America,0
+2,15.0,2,6,Basic,1,9,North America,0
+43,85.27,4,7,Plus,1,1,APAC,0
+5,73.99,2,15,Plus,0,6,Europe,0
+44,52.29,0,16,Basic,1,2,APAC,0
+49,39.03,1,22,Basic,0,9,North America,0
+8,86.39,1,8,Basic,1,5,APAC,0
+26,75.69,2,26,Basic,1,7,North America,0
+8,120.42,1,9,Basic,0,9,Europe,1
+34,77.24,2,16,Basic,1,6,North America,0
+55,76.53,0,27,Plus,1,1,Europe,0
+5,64.33,0,16,Basic,1,3,APAC,0
+24,85.97,1,20,Basic,0,3,Europe,1
+58,81.75,2,27,Basic,1,10,Europe,0
+18,95.54,2,29,Plus,1,10,North America,0
+8,56.53,2,14,Basic,1,5,Europe,1
+29,58.42,0,12,Plus,0,9,Europe,1
+30,57.46,2,5,Basic,1,3,North America,1
+40,85.4,2,16,Basic,1,7,Europe,0
+19,100.96,4,27,Pro,1,4,APAC,0
+57,57.91,2,14,Basic,1,3,Europe,0
+31,58.65,2,10,Basic,0,3,Europe,0
+17,74.91,2,3,Basic,0,5,North America,0
+57,62.59,3,11,Pro,1,4,Europe,0
+55,88.95,0,7,Plus,1,3,North America,0
+30,18.46,2,29,Plus,0,4,North America,0
+2,49.81,0,15,Pro,1,2,North America,0
+36,50.79,4,4,Basic,1,10,North America,0
+33,16.95,3,2,Pro,0,4,North America,0
+9,46.8,4,25,Basic,0,2,Europe,1
+38,47.87,1,27,Plus,1,6,North America,0
+50,63.58,1,22,Basic,1,9,North America,0
+7,92.49,1,3,Basic,0,4,North America,1
+43,62.61,2,2,Pro,1,9,Europe,0
+9,45.32,2,5,Basic,1,7,North America,1
+45,66.75,3,22,Pro,1,8,North America,0
+25,91.08,2,22,Basic,1,3,Europe,1
+1,46.53,1,25,Plus,1,1,North America,0
+58,47.97,2,2,Pro,1,4,APAC,1
+10,80.29,6,4,Basic,0,10,North America,1
+36,63.13,0,27,Pro,1,8,North America,0
+11,82.24,2,27,Plus,0,8,North America,0
+56,67.7,1,21,Plus,1,9,Europe,0
+44,83.44,2,3,Basic,0,4,North America,1
+48,45.23,0,2,Plus,1,4,APAC,0
+26,67.73,1,1,Plus,0,10,North America,1
+28,63.36,0,20,Plus,0,6,Europe,0
+38,41.25,1,25,Basic,0,3,North America,1
+47,33.6,1,18,Basic,1,3,North America,0
+50,83.09,1,7,Pro,1,9,North America,0
+2,60.28,0,22,Basic,0,1,Europe,0
+40,45.51,0,1,Plus,1,1,North America,0
+7,65.88,1,24,Pro,1,8,APAC,0
+17,92.82,4,26,Basic,0,1,Europe,1
+49,17.82,5,21,Basic,1,2,APAC,0
+15,35.07,3,26,Plus,1,10,North America,0
+48,47.7,2,17,Basic,0,5,Europe,0
+28,100.15,1,14,Plus,1,8,Europe,0
+14,74.22,4,9,Plus,0,5,Europe,1
+20,84.88,1,27,Plus,1,1,APAC,0
+32,42.92,0,20,Basic,1,2,Europe,0
+46,43.37,1,5,Plus,1,8,APAC,0
+36,77.85,2,28,Plus,1,1,Europe,0
+56,69.28,2,1,Basic,1,6,North America,0
+52,80.07,1,17,Plus,1,4,Europe,0
+45,63.87,1,5,Pro,0,4,North America,1
+36,74.12,1,19,Plus,0,10,APAC,0
+18,71.48,2,12,Plus,1,7,APAC,1
+25,85.11,3,13,Basic,0,7,North America,0
+8,85.75,2,20,Basic,0,4,North America,1
+23,32.36,1,22,Basic,0,4,North America,1
+55,18.56,2,11,Basic,1,7,North America,0
+26,90.04,1,29,Pro,0,1,North America,0
