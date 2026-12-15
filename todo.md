@@ -94,78 +94,106 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release HP2-R1 — Production Navigation Stability & Live Commercial Billing / Phase HP2-1 — Production SPA Navigation, Chunk-Load Resilience, and Edge Caching (0/7); previous: Phase HP2-0 (completed 6/6) |
-| Planning status | Ready for implementation (0/7) — Phase HP2-1 mapped across Sprint HP2-1.1-A (4 tasks) and Sprint HP2-1.1-B (3 tasks); HP2-0.1-A-T01 prerequisite verified. |
-| Baseline revision / working directory | `3b7ac4a` (`v1.8.0`, Alembic head `032_billing_sandbox_and_walkthrough`, branch `pull_main_into_trail_v3`) |
+| Selected release / phase | Release HP2-R1 — Production Navigation Stability & Live Commercial Billing / Phase HP2-2 — End-to-End Payment Gateway Integration and Subscription Lifecycle (0/9); previous: Phase HP2-1 (completed 7/7), Phase HP2-0 (completed 6/6) |
+| Planning status | Ready for implementation (0/9) — Phase HP2-2 mapped across Sprint HP2-2.1-A (3 tasks), Sprint HP2-2.1-B (3 tasks), and Sprint HP2-2.2-A (3 tasks); HP2-0.1-B-T02 prerequisite (Alembic 032) verified. |
+| Baseline revision / working directory | `1601766` + `HP2-1` (`v1.8.0`, Alembic head `032_billing_sandbox_and_walkthrough`, branch `fetch_upstream_main_trail`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `HP2-1.1-A-T01` |
-| Last update | 2026-12-15 — Completed & archived Phase HP2-0 (6/6) and mapped Phase HP2-1 (7 tasks). |
+| First ready task | `HP2-2.1-A-T01` |
+| Last update | 2026-12-15 — Completed & archived Phase HP2-1 (7/7) and mapped Phase HP2-2 (9 tasks). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
+<!-- phase-hp2-2-plan:start -->
+### Phase HP2-2 — End-to-End Payment Gateway Integration and Subscription Lifecycle (READY — 0/9)
+- Release: `HP2-R1` — Production Navigation Stability & Live Commercial Billing
+- Source: [Hardening Phase 2 Implementation Pathway — Section 8](docs/hardening_phase2_implementation_pathway.md#phase-hp2-2) (`HP2-2.1-A`, `HP2-2.1-B`, `HP2-2.2-A`); issues `HP2-I03`, `HP2-I04`.
+- Branch / baseline: `fetch_upstream_main_trail` from `1601766` + `HP2-1` (Alembic head `032_billing_sandbox_and_walkthrough`).
+- Prerequisite satisfied: `HP2-0.1-B-T02` (Alembic `032_billing_sandbox_and_walkthrough` adding `Subscription.checkout_mode`, `Invoice.receipt_number`, and `User.walkthrough_completed_at`) archived and passing.
+- Exit criteria: Completing a checkout in either Stripe (`BILLING_MODE=stripe`) or Interactive Sandbox Checkout (`/checkout/sandbox/:sessionId` when `STRIPE_SECRET_KEY` is unset) atomically updates `Subscription`, creates a paid `Invoice` (with `receipt_number`) and `Payment`, updates `Tenant.plan` and `get_effective_entitlements()`, supports self-serve downgrade/cancel/resume + printable invoice receipts on `BillingPage.tsx`, and surfaces `PlanLimitBanner` quota prompts across gated modules.
+
+#### Milestone HP2-2.1 — Real Stripe Checkout Convergence + Interactive Sandbox Checkout Gateway
+
+##### Sprint HP2-2.1-A — Stripe Hosted Checkout + Synchronous Return Confirmation
+
+- [ ] **HP2-2.1-A-T01** [P0 | Ready | Depends on: HP2-0.1-B-T02 (Archived)] — **Extract shared `activate_subscription_checkout(...)` helper**
+  - **Purpose:** Provide one idempotent, atomic activation pipeline for both Stripe and Sandbox checkouts (`HP2-I03`).
+  - **Target files:** `backend/services/billing_service.py`, `backend/models.py`.
+  - **Implementation steps:** Extract `activate_subscription_checkout(...)` to atomically update `Subscription` (`plan_tier`, `status="active"`, `checkout_mode`, `current_period_start/end`), create `Invoice` (with `receipt_number`), create `Payment` (`status="succeeded"`), update `Tenant.plan`, and write an `AuditLog` entry.
+  - **Acceptance criteria:** Calling `activate_subscription_checkout(...)` twice for the same session/reference is idempotent and creates no duplicate `Invoice` or `Payment` rows.
+  - **Verification:** `pytest tests/test_hp2_baseline_probes.py tests/test_billing*.py -q`
+
+- [ ] **HP2-2.1-A-T02** [P0 | Blocked | Depends on: HP2-2.1-A-T01] — **Add `POST /api/billing/checkout-session/confirm` for `BILLING_MODE=stripe`**
+  - **Purpose:** Ensure returning from `checkout.stripe.com` upgrades the tenant immediately even if the Stripe webhook arrives late.
+  - **Target files:** `backend/services/billing_service.py`, `backend/routers/billing.py`, `backend/schemas.py`.
+  - **Implementation steps:** Retrieve the Stripe Checkout Session via `STRIPE_SECRET_KEY`, verify `payment_status == "paid"` and `client_reference_id == tenant_id`, and invoke `activate_subscription_checkout(...)` idempotently alongside webhooks.
+  - **Acceptance criteria:** Completing a Stripe Test Checkout session (`sk_test_...`) activates `Pro` or `Enterprise`, creates a paid `Invoice` + `Payment`, and updates `get_effective_entitlements()` immediately.
+  - **Verification:** `pytest tests/test_billing*.py -q`
+
+- [ ] **HP2-2.1-A-T03** [P1 | Blocked | Depends on: HP2-2.1-A-T01] — **Add `POST /api/billing/subscription/cancel` and `POST /api/billing/subscription/resume`**
+  - **Purpose:** Enable full self-serve subscription lifecycle management (`cancel_at_period_end`) in both Stripe and Sandbox modes (`HP2-I04`).
+  - **Target files:** `backend/services/billing_service.py`, `backend/routers/billing.py`, `backend/schemas.py`.
+  - **Implementation steps:** Implement cancel-at-period-end and resume endpoints that synchronize Stripe subscriptions when `BILLING_MODE=stripe` and update `Subscription` cleanly in Sandbox mode.
+  - **Acceptance criteria:** Tenants can cancel and resume active subscriptions cleanly in both modes with proper audit logging and role checks.
+  - **Verification:** `pytest tests/test_billing*.py -q`
+
+##### Sprint HP2-2.1-B — Interactive Sandbox Checkout Gateway (when `STRIPE_SECRET_KEY` is unset)
+
+- [ ] **HP2-2.1-B-T01** [P0 | Blocked | Depends on: HP2-2.1-A-T01] — **Persist pending sandbox `CheckoutSession` and redirect to `/checkout/sandbox/:sessionId`**
+  - **Purpose:** Replace the no-op `success_url` loop in `create_checkout_session()` with a real payment gateway redirect when `STRIPE_SECRET_KEY` is unset (`HP2-I03`).
+  - **Target files:** `backend/services/billing_service.py`.
+  - **Implementation steps:** Persist a signed/pending sandbox `CheckoutSession` state and return `checkout_url = "${FRONTEND_URL}/checkout/sandbox/${session_id}?plan_tier=${plan_tier}"`.
+  - **Acceptance criteria:** Calling `POST /api/billing/checkout-session` without `STRIPE_SECRET_KEY` leaves `plan_tier` unchanged until checkout completion and returns the `/checkout/sandbox/...` URL.
+  - **Verification:** `pytest tests/test_hp2_baseline_probes.py tests/test_billing*.py -q`
+
+- [ ] **HP2-2.1-B-T02** [P0 | Blocked | Depends on: HP2-2.1-B-T01] — **Implement `POST /api/billing/sandbox/complete` payment processor**
+  - **Purpose:** Validate signed sandbox `session_id`, tenant ownership, and card test scenarios (`4242...` success vs `4000...` declined).
+  - **Target files:** `backend/services/billing_service.py`, `backend/routers/billing.py`, `backend/schemas.py`.
+  - **Implementation steps:** Process `4242...` via `activate_subscription_checkout(...)`; for `4000...`, record a declined `Payment` row and return HTTP `402` without upgrading the plan.
+  - **Acceptance criteria:** Card `4242` upgrades the tenant and creates a paid `Invoice` + `Payment`; card `4000` returns `402` and keeps the prior plan.
+  - **Verification:** `pytest tests/test_billing*.py -q`
+
+- [ ] **HP2-2.1-B-T03** [P0 | Blocked | Depends on: HP2-2.1-B-T02] — **Build `SandboxCheckoutPage.tsx` (`/checkout/sandbox/:sessionId`)**
+  - **Purpose:** Provide a hosted-style interactive card checkout UI for evaluators and local/offline environments (`HP2-I03`).
+  - **Target files:** `src/app/pages/checkout/SandboxCheckoutPage.tsx`, `src/app/routes.ts`.
+  - **Implementation steps:** Build a split Order Summary + Card Form page with 1-click test card presets (*Visa 4242 Success* / *Card 4000 Declined*) and Cancel button, wired to `/checkout/sandbox/:sessionId` via `lazyRoute(...)`.
+  - **Acceptance criteria:** Clicking "Upgrade to Pro" without `STRIPE_SECRET_KEY` opens the Interactive Sandbox Checkout page; submitting `4242` redirects to `/dashboard/billing?checkout=success`.
+  - **Verification:** `npx.cmd vitest run` & `cmd.exe /c "npm run typecheck"`
+
+#### Milestone HP2-2.2 — Subscription Management UI, Receipts & Entitlement Visibility
+
+##### Sprint HP2-2.2-A — `BillingPage.tsx` Overhaul, Printable Invoices, and Entitlement Gates
+
+- [ ] **HP2-2.2-A-T01** [P0 | Blocked | Depends on: HP2-2.1-A-T02, HP2-2.1-B-T03] — **Wire `?checkout=success&session_id=...` return handler on `BillingPage.tsx`**
+  - **Purpose:** Confirm Stripe/Sandbox checkouts automatically on redirect back to Billing without requiring a manual reconcile click.
+  - **Target files:** `src/app/pages/dashboard/BillingPage.tsx`.
+  - **Implementation steps:** Detect `?checkout=success&session_id=...` on mount, call `POST /api/billing/checkout-session/confirm`, and refresh plan + invoice tables.
+  - **Acceptance criteria:** Returning from checkout immediately reflects the new plan and newly generated invoice.
+  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/BillingPage.test.tsx`
+
+- [ ] **HP2-2.2-A-T02** [P1 | Blocked | Depends on: HP2-2.1-A-T03, HP2-2.2-A-T01] — **Add Plan Switcher, Billing Mode badge, and Printable Invoice Receipt modal**
+  - **Purpose:** Give tenants full self-serve subscription controls and printable invoice receipts (`HP2-I04`).
+  - **Target files:** `src/app/pages/dashboard/BillingPage.tsx`, `backend/routers/billing.py`.
+  - **Implementation steps:** Add Upgrade / Downgrade to Free / Cancel at Period End / Resume controls, display `Stripe Live` / `Stripe Test` / `Interactive Sandbox` mode badge, and add Printable Invoice Receipt modal backed by `GET /api/billing/invoices/{id}/receipt`.
+  - **Acceptance criteria:** Evaluator can upgrade `Free → Pro`, view the generated `$49.00` invoice receipt, and downgrade/cancel cleanly.
+  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/BillingPage.test.tsx` & `pytest tests/test_billing*.py -q`
+
+- [ ] **HP2-2.2-A-T03** [P1 | Blocked | Depends on: HP2-2.2-A-T02] — **Add reusable `PlanLimitBanner` across quota-gated modules**
+  - **Purpose:** Surface clear plan quota usage and a 1-click "Upgrade Plan" CTA on `DatabasesPage`, `UploadDocumentsPage`, and `VoiceSupportPage` (`HP2-I04`).
+  - **Target files:** `src/app/components/PlanLimitBanner.tsx`, `src/app/pages/dashboard/DatabasesPage.tsx`, `src/app/pages/dashboard/UploadDocumentsPage.tsx`, `src/app/pages/dashboard/VoiceSupportPage.tsx`.
+  - **Implementation steps:** Build `PlanLimitBanner` showing current plan quota consumption and upgrade link when near or at limit, and integrate it into the three gated pages.
+  - **Acceptance criteria:** Near/at-limit tenants see the quota banner and can jump directly to `/dashboard/billing`; `npm run typecheck`, `npm test`, and `npm run build` pass.
+  - **Verification:** `cmd.exe /c "npm run typecheck" && npx.cmd vitest run && cmd.exe /c "npm run build"`
+<!-- phase-hp2-2-plan:end -->
+
 <!-- phase-hp2-1-plan:start -->
-### Phase HP2-1 — Production SPA Navigation, Chunk-Load Resilience, and Edge Caching (READY — 0/7)
+### Phase HP2-1 — Production SPA Navigation, Chunk-Load Resilience, and Edge Caching (COMPLETED & VERIFIED — 7/7)
 - Release: `HP2-R1` — Production Navigation Stability & Live Commercial Billing
 - Source: [Hardening Phase 2 Implementation Pathway — Section 7](docs/hardening_phase2_implementation_pathway.md#phase-hp2-1) (`HP2-1.1-A`, `HP2-1.1-B`); issues `HP2-I01`, `HP2-I02`.
-- Branch / baseline: `pull_main_into_trail_v3` (post-`HP2-0`, `3b7ac4a` + `HP2-0`, Alembic head `032_billing_sandbox_and_walkthrough`).
-- Prerequisite satisfied: `HP2-0.1-A-T01` (Vitest chunk-load failure probe) archived and passing.
-- Exit criteria: Navigating to any `/dashboard/*` or `/platform/*` route recovers automatically from transient chunk-fetch failures (`lazyWithRetry`, 3 jittered retries) and post-deploy chunk hash skew (`vite:preloadError` `sessionStorage`-guarded single reload); `npm run build` emits `dist/_headers` (`no-cache` on `/index.html`, `immutable` on `/assets/*`) and `dist/_redirects` (`/assets/* /404.html 404` before `/* /index.html 200`); post-deploy curl smoke gate added to `.github/workflows/ci-cd.yml`.
-
-#### Milestone HP2-1.1 — Lazy Chunk Retry, `preloadError` Recovery & Cloudflare Pages Cache Rules
-
-##### Sprint HP2-1.1-A — Resilient Lazy Route Loader & `RouteErrorBoundary` Recovery
-
-- [ ] **HP2-1.1-A-T01** [P0 | Ready | Depends on: HP2-0.1-A-T01 (Archived)] — **Implement `lazyWithRetry(importer, { retries: 3, baseDelayMs: 350 })`**
-  - **Purpose:** Eliminate transient *"this page isn't available"* failures (`HP2-I01`) when dynamic JS chunks fail briefly over the network.
-  - **Target files:** `src/app/utils/lazyWithRetry.ts`, `src/app/__tests__/hp2_chunk_probe.test.tsx`.
-  - **Implementation steps:** Create `lazyWithRetry` wrapping dynamic `import()` with 3 exponential-backoff + jitter retries before surfacing an error.
-  - **Acceptance criteria:** Simulated 2-failure dynamic import succeeds transparently on attempt 3 without rendering `RouteErrorBoundary`.
-  - **Verification:** `npx.cmd vitest run src/app/__tests__/hp2_chunk_probe.test.tsx`
-
-- [ ] **HP2-1.1-A-T02** [P0 | Blocked | Depends on: HP2-1.1-A-T01] — **Add global `vite:preloadError` single-reload guard in `src/main.tsx`**
-  - **Purpose:** Recover cleanly when a new Cloudflare Pages deployment rotates chunk hashes while a user has an older `index.html` open.
-  - **Target files:** `src/main.tsx`, `src/app/utils/lazyWithRetry.ts`.
-  - **Implementation steps:** Register `window.addEventListener("vite:preloadError", ...)` in `src/main.tsx` and chunk-error fallback in `lazyWithRetry` using a `sessionStorage`-guarded single `window.location.reload()` (preventing infinite reload loops).
-  - **Acceptance criteria:** Persistent chunk-404 performs at most 1 automatic reload per session key before falling through to the recoverable error UI.
-  - **Verification:** `npx.cmd vitest run src/app/__tests__/hp2_chunk_probe.test.tsx`
-
-- [ ] **HP2-1.1-A-T03** [P0 | Blocked | Depends on: HP2-1.1-A-T01, HP2-1.1-A-T02] — **Wrap all 29 lazy routes in `src/app/routes.ts` & add sidebar route preloading**
-  - **Purpose:** Ensure every `/dashboard/*` and `/platform/*` lazy route uses `lazyWithRetry`, and warm top sidebar chunks on hover/idle.
-  - **Target files:** `src/app/routes.ts`, `src/app/components/DashboardLayout.tsx`.
-  - **Implementation steps:** Replace all bare `import()` calls in `src/app/routes.ts` with `lazyWithRetry(...)`; add hover/idle prefetching for top sidebar links in `DashboardLayout.tsx`.
-  - **Acceptance criteria:** Zero bare `import()` calls remain in `src/app/routes.ts`; `npm run build` and `npm test` pass.
-  - **Verification:** `cmd.exe /c "npm run build" && npx.cmd vitest run`
-
-- [ ] **HP2-1.1-A-T04** [P1 | Blocked | Depends on: HP2-1.1-A-T02] — **Upgrade `RouteErrorBoundary` in `NotFoundPage.tsx` with chunk/network recovery action**
-  - **Purpose:** Give users a clear **"Reload latest version"** button alongside navigation home if a chunk error persists after retry + single reload.
-  - **Target files:** `src/app/pages/NotFoundPage.tsx`, `src/app/__tests__/hp2_chunk_probe.test.tsx`.
-  - **Implementation steps:** Detect chunk/network errors in `RouteErrorBoundary` and render a prominent **"Reload latest version"** button that clears the reload guard and reloads cleanly.
-  - **Acceptance criteria:** Persistent chunk errors display the recoverable UI with **"Reload latest version"** and home link, covered by Vitest unit tests.
-  - **Verification:** `npx.cmd vitest run src/app/__tests__/hp2_chunk_probe.test.tsx`
-
-##### Sprint HP2-1.1-B — Cloudflare Pages `_headers`, `_redirects`, and CD Smoke Check
-
-- [ ] **HP2-1.1-B-T01** [P1 | Blocked | Depends on: HP2-1.1-A] — **Create `public/_headers` for Cloudflare Pages edge cache control**
-  - **Purpose:** Prevent browsers/edge from caching stale `index.html` after deployments while caching hashed `/assets/*` bundles immutably (`HP2-I02`).
-  - **Target files:** `public/_headers`.
-  - **Implementation steps:** Add `Cache-Control: no-cache, no-store, must-revalidate` for `/` and `/index.html`, and `Cache-Control: public, max-age=31536000, immutable` for `/assets/*`.
-  - **Acceptance criteria:** `npm run build` copies `_headers` into `dist/_headers` with exact cache directives.
-  - **Verification:** `cmd.exe /c "npm run build"` and verify `dist/_headers`
-
-- [ ] **HP2-1.1-B-T02** [P1 | Blocked | Depends on: HP2-1.1-A] — **Create `public/_redirects` to prevent `200 text/html` on missing JS chunks**
-  - **Purpose:** Ensure missing `/assets/*` requests return `404` instead of falling through to `/* /index.html 200` (`HP2-I02`).
-  - **Target files:** `public/_redirects`.
-  - **Implementation steps:** Add `/assets/* /404.html 404` before `/* /index.html 200`.
-  - **Acceptance criteria:** `npm run build` copies `_redirects` into `dist/_redirects` with asset 404 rule preceding SPA fallback.
-  - **Verification:** `cmd.exe /c "npm run build"` and verify `dist/_redirects`
-
-- [ ] **HP2-1.1-B-T03** [P1 | Blocked | Depends on: HP2-1.1-B-T01, HP2-1.1-B-T02] — **Add post-deploy Cloudflare Pages curl smoke check in `.github/workflows/ci-cd.yml`**
-  - **Purpose:** Automatically verify `/index.html` `Cache-Control` headers and `/dashboard/insights` HTTP `200` after `deploy-frontend`.
-  - **Target files:** `.github/workflows/ci-cd.yml`.
-  - **Implementation steps:** Add a post-deploy curl verification step in the `deploy-frontend` job checking `/index.html` headers and `/dashboard/insights` status `200`.
-  - **Acceptance criteria:** `.github/workflows/ci-cd.yml` remains valid YAML and includes the post-deploy smoke gate.
-  - **Verification:** Validate workflow YAML syntax and inspect `deploy-frontend` step.
+- Branch / baseline: `fetch_upstream_main_trail` from `1601766` (post-`HP2-0`, Alembic head `032_billing_sandbox_and_walkthrough`).
+- Progress summary: `Milestone HP2-1.1`: `7/7` completed (`Sprint HP2-1.1-A`: `4/4`; `Sprint HP2-1.1-B`: `3/3`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- Implementation decision (Option 1): Cloudflare Pages `_redirects` does not support `404` status codes, so `HP2-1.1-B-T02` uses `functions/assets/[[path]].ts` to return HTTP `404` on missing `/assets/*` (or HTML fallback) while preserving SPA fallback for app routes.
+- Exit criteria (MET): `src/app/__tests__/hp2_chunk_probe.test.tsx` (`7/7`), `npx.cmd vitest run` (`47` files / `368` tests passed), `npm run typecheck` (`0` errors), `npm run build` (`dist/_headers` verified), `.github/workflows/ci-cd.yml` YAML valid.
 <!-- phase-hp2-1-plan:end -->
 
 <!-- phase-hp2-0-plan:start -->
@@ -2383,3 +2411,10 @@ Historical completion claims are retained. The [current verification record](doc
 - [x] **FE-5.1-B-T01 — Author `tests/fixtures/fe_benchmark_v1.json` (40 cases) & `backend/scripts/run_expansion_evals.py --tier ci-offline`** [Completed: 2026-12-09 | Antigravity AI Engineer | `run_expansion_evals.py --tier ci-offline` 40/40 passed, `gate_failures: []`]
 - [x] **FE-5.1-B-T02 — Wire `run_expansion_evals.py` into `.github/workflows/ci-cd.yml` & add 3-tenant concurrency stress tests (`tests/test_fe5_expansion_e2e.py`)** [Completed: 2026-12-09 | Antigravity AI Engineer | `pytest tests/test_fe5_expansion_e2e.py -q` 2/2 passed]
 - [x] **FE-5.1-B-T03 — Execute full repo verification & publish `docs/reports/fe_expansion_signoff.md`** [Completed: 2026-12-09 | Antigravity AI Engineer | `FE-0`–`FE-5` + deployment `119 passed`, `run_core_evals` + `run_expansion_evals` `gate_failures: []`, `npm test` 119/119]
+- [x] **HP2-1.1-A-T01 — Implement `lazyWithRetry(importer, { retries: 3, baseDelayMs: 350 })` (`src/app/utils/lazyWithRetry.ts`)** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-0.1-A-T01 | `hp2_chunk_probe.test.tsx` 7/7 passed]
+- [x] **HP2-1.1-A-T02 — Add global `vite:preloadError` single-reload guard in `src/main.tsx` & `lazyWithRetry.ts`** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-1.1-A-T01 | `hp2_chunk_probe.test.tsx` 7/7 passed]
+- [x] **HP2-1.1-A-T03 — Wrap all 29 lazy routes in `src/app/routes.ts` with `lazyWithRetry` & add hover/focus/idle sidebar prefetching in `DashboardLayout.tsx`** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-1.1-A-T01, HP2-1.1-A-T02 | `hp2_chunk_probe.test.tsx`, `npm run typecheck`, `npx.cmd vitest run` (47/47 files, 368/368 tests), `npm run build` passed]
+- [x] **HP2-1.1-A-T04 — Upgrade `RouteErrorBoundary` in `NotFoundPage.tsx` with chunk-error detection and **"Reload latest version"** action** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-1.1-A-T02 | `hp2_chunk_probe.test.tsx` 7/7 passed]
+- [x] **HP2-1.1-B-T01 — Create `public/_headers` (`no-cache` on `/` and `/index.html`, `immutable` on `/assets/*`)** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-1.1-A | `npm run build` verified `dist/_headers`]
+- [x] **HP2-1.1-B-T02 — Create Cloudflare Pages Function `functions/assets/[[path]].ts` returning HTTP `404` on missing `/assets/*` or HTML fallbacks (Option 1; `_redirects` omits `404` support)** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-1.1-A | `hp2_chunk_probe.test.tsx` 7/7 passed]
+- [x] **HP2-1.1-B-T03 — Add post-deploy Cloudflare Pages curl smoke check in `.github/workflows/ci-cd.yml` (`deploy-frontend`)** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-1.1-B-T01, HP2-1.1-B-T02 | `yaml.safe_load` (`YAML OK`)]

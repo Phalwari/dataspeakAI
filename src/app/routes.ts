@@ -13,6 +13,65 @@ import {
   getMarketingRedirectForAppRoute,
 } from "./config/domains";
 import { canAccessPlatformConsole, getStoredUser } from "./utils/permissions";
+import { lazyWithRetry } from "./utils/lazyWithRetry";
+
+function lazyRoute<T extends Record<string, unknown>, K extends keyof T>(
+  importer: () => Promise<T>,
+  exportName: K
+) {
+  const load = lazyWithRetry(importer);
+  return async () => {
+    const mod = await load();
+    return { Component: mod[exportName] as ComponentType };
+  };
+}
+
+const DASHBOARD_PREFETCH_IMPORTERS: Record<string, () => Promise<unknown>> = {
+  "/dashboard": () => import("./pages/dashboard/DashboardOverview"),
+  "/dashboard/chat": () => import("./pages/dashboard/ChatPage"),
+  "/dashboard/databases": () => import("./pages/dashboard/DatabasesPage"),
+  "/dashboard/knowledge-base": () => import("./pages/dashboard/KnowledgeBasePage"),
+  "/dashboard/knowledge": () => import("./pages/dashboard/KnowledgeBasePage"),
+  "/dashboard/glossary": () => import("./pages/dashboard/GlossaryPage"),
+  "/dashboard/evidence": () => import("./pages/dashboard/EvidenceExplorerPage"),
+  "/dashboard/analyses": () => import("./pages/dashboard/SavedAnalysesPage"),
+  "/dashboard/feedback": () => import("./pages/dashboard/FeedbackWorkspacePage"),
+  "/dashboard/alerts": () => import("./pages/dashboard/AlertsPage"),
+  "/dashboard/monitoring": () => import("./pages/dashboard/MonitoringPage"),
+  "/dashboard/joins": () => import("./pages/dashboard/JoinsPage"),
+  "/dashboard/upload-documents": () => import("./pages/dashboard/UploadDocumentsPage"),
+  "/dashboard/insights": () => import("./pages/dashboard/BusinessInsightsPage"),
+  "/dashboard/csv-analytics": () => import("./pages/dashboard/CsvAnalyticsPage"),
+  "/dashboard/ai-insights": () => import("./pages/dashboard/AIInsightsPage"),
+  "/dashboard/ai-credentials": () => import("./pages/dashboard/AICredentialsPage"),
+  "/dashboard/chatbot": () => import("./pages/dashboard/ChatbotWidgetPage"),
+  "/dashboard/widget": () => import("./pages/dashboard/ChatbotWidgetPage"),
+  "/dashboard/voice-support": () => import("./pages/dashboard/VoiceSupportPage"),
+  "/dashboard/usage": () => import("./pages/dashboard/UsagePage"),
+  "/dashboard/logs": () => import("./pages/dashboard/LogsPage"),
+  "/dashboard/settings": () => import("./pages/dashboard/SettingsPage"),
+  "/dashboard/enterprise-identity": () => import("./pages/dashboard/EnterpriseIdentityPage"),
+  "/dashboard/billing": () => import("./pages/dashboard/BillingPage"),
+};
+
+const prefetchedRoutes = new Set<string>();
+
+/** Warms the JS chunk for a dashboard route once on hover/focus/idle without triggering reloads. */
+export function prefetchDashboardRoute(href: string): void {
+  const clean = href.replace(/\/$/, "");
+  if (prefetchedRoutes.has(clean)) return;
+  const importer = DASHBOARD_PREFETCH_IMPORTERS[clean];
+  if (!importer) return;
+  prefetchedRoutes.add(clean);
+  const load = lazyWithRetry(importer, {
+    retries: 1,
+    baseDelayMs: 250,
+    reloadOnChunkError: false,
+  });
+  void load().catch(() => {
+    prefetchedRoutes.delete(clean);
+  });
+}
 
 function getBrowserLocationLike() {
   return {
@@ -117,122 +176,71 @@ export const router = createBrowserRouter([
     children: [
       {
         index: true,
-        async lazy() {
-          const mod = await import("./pages/dashboard/DashboardOverview");
-          return { Component: mod.DashboardOverview };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/DashboardOverview"), "DashboardOverview"),
       },
       {
         path: "chat",
-        async lazy() {
-          const mod = await import("./pages/dashboard/ChatPage");
-          return { Component: mod.ChatPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/ChatPage"), "ChatPage"),
       },
       {
         path: "databases",
-        async lazy() {
-          const mod = await import("./pages/dashboard/DatabasesPage");
-          return { Component: mod.DatabasesPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/DatabasesPage"), "DatabasesPage"),
       },
       {
         path: "databases/:id/erd",
-        async lazy() {
-          const mod = await import("./pages/dashboard/DatabaseErdPage");
-          return { Component: mod.DatabaseErdPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/DatabaseErdPage"), "DatabaseErdPage"),
       },
       {
         path: "knowledge-base",
-        async lazy() {
-          const mod = await import("./pages/dashboard/KnowledgeBasePage");
-          return { Component: mod.KnowledgeBasePage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/KnowledgeBasePage"), "KnowledgeBasePage"),
       },
       {
         path: "knowledge",
-        async lazy() {
-          const mod = await import("./pages/dashboard/KnowledgeBasePage");
-          return { Component: mod.KnowledgeBasePage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/KnowledgeBasePage"), "KnowledgeBasePage"),
       },
       {
         path: "glossary",
-        async lazy() {
-          const mod = await import("./pages/dashboard/GlossaryPage");
-          return { Component: mod.GlossaryPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/GlossaryPage"), "GlossaryPage"),
       },
       {
         path: "evidence",
-        async lazy() {
-          const mod = await import("./pages/dashboard/EvidenceExplorerPage");
-          return { Component: mod.EvidenceExplorerPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/EvidenceExplorerPage"), "EvidenceExplorerPage"),
       },
       {
         path: "analyses",
-        async lazy() {
-          const mod = await import("./pages/dashboard/SavedAnalysesPage");
-          return { Component: mod.SavedAnalysesPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/SavedAnalysesPage"), "SavedAnalysesPage"),
       },
       {
         path: "feedback",
-        async lazy() {
-          const mod = await import("./pages/dashboard/FeedbackWorkspacePage");
-          return { Component: mod.FeedbackWorkspacePage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/FeedbackWorkspacePage"), "FeedbackWorkspacePage"),
       },
       {
         path: "alerts",
-        async lazy() {
-          const mod = await import("./pages/dashboard/AlertsPage");
-          return { Component: mod.AlertsPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/AlertsPage"), "AlertsPage"),
       },
       {
         path: "monitoring",
-        async lazy() {
-          const mod = await import("./pages/dashboard/MonitoringPage");
-          return { Component: mod.MonitoringPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/MonitoringPage"), "MonitoringPage"),
       },
       {
         path: "joins",
-        async lazy() {
-          const mod = await import("./pages/dashboard/JoinsPage");
-          return { Component: mod.JoinsPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/JoinsPage"), "JoinsPage"),
       },
       {
         path: "upload-documents",
-        async lazy() {
-          const mod = await import("./pages/dashboard/UploadDocumentsPage");
-          return { Component: mod.UploadDocumentsPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/UploadDocumentsPage"), "UploadDocumentsPage"),
       },
       {
         path: "insights",
-        async lazy() {
-          const mod = await import("./pages/dashboard/BusinessInsightsPage");
-          return { Component: mod.BusinessInsightsPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/BusinessInsightsPage"), "BusinessInsightsPage"),
       },
       {
         path: "csv-analytics",
-        async lazy() {
-          const mod = await import("./pages/dashboard/CsvAnalyticsPage");
-          return { Component: mod.CsvAnalyticsPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/CsvAnalyticsPage"), "CsvAnalyticsPage"),
       },
       {
         path: "ai-insights",
-        async lazy() {
-          const mod = await import("./pages/dashboard/AIInsightsPage");
-          return { Component: mod.AIInsightsPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/AIInsightsPage"), "AIInsightsPage"),
       },
       {
         // The API Keys feature was removed; old links land on the Chatbot Widget page.
@@ -241,66 +249,39 @@ export const router = createBrowserRouter([
       },
       {
         path: "ai-credentials",
-        async lazy() {
-          const mod = await import("./pages/dashboard/AICredentialsPage");
-          return { Component: mod.AICredentialsPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/AICredentialsPage"), "AICredentialsPage"),
       },
       {
         path: "chatbot",
-        async lazy() {
-          const mod = await import("./pages/dashboard/ChatbotWidgetPage");
-          return { Component: mod.ChatbotWidgetPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/ChatbotWidgetPage"), "ChatbotWidgetPage"),
       },
       {
         path: "widget",
-        async lazy() {
-          const mod = await import("./pages/dashboard/ChatbotWidgetPage");
-          return { Component: mod.ChatbotWidgetPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/ChatbotWidgetPage"), "ChatbotWidgetPage"),
       },
       {
         path: "voice-support",
-        async lazy() {
-          const mod = await import("./pages/dashboard/VoiceSupportPage");
-          return { Component: mod.VoiceSupportPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/VoiceSupportPage"), "VoiceSupportPage"),
       },
       {
         path: "usage",
-        async lazy() {
-          const mod = await import("./pages/dashboard/UsagePage");
-          return { Component: mod.UsagePage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/UsagePage"), "UsagePage"),
       },
       {
         path: "logs",
-        async lazy() {
-          const mod = await import("./pages/dashboard/LogsPage");
-          return { Component: mod.LogsPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/LogsPage"), "LogsPage"),
       },
       {
         path: "settings",
-        async lazy() {
-          const mod = await import("./pages/dashboard/SettingsPage");
-          return { Component: mod.SettingsPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/SettingsPage"), "SettingsPage"),
       },
       {
         path: "enterprise-identity",
-        async lazy() {
-          const mod = await import("./pages/dashboard/EnterpriseIdentityPage");
-          return { Component: mod.EnterpriseIdentityPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/EnterpriseIdentityPage"), "EnterpriseIdentityPage"),
       },
       {
         path: "billing",
-        async lazy() {
-          const mod = await import("./pages/dashboard/BillingPage");
-          return { Component: mod.BillingPage };
-        },
+        lazy: lazyRoute(() => import("./pages/dashboard/BillingPage"), "BillingPage"),
       },
       {
         path: "*",
@@ -316,45 +297,27 @@ export const router = createBrowserRouter([
     children: [
       {
         index: true,
-        async lazy() {
-          const mod = await import("./pages/platform/PlatformOverviewPage");
-          return { Component: mod.PlatformOverviewPage };
-        },
+        lazy: lazyRoute(() => import("./pages/platform/PlatformOverviewPage"), "PlatformOverviewPage"),
       },
       {
         path: "tenants",
-        async lazy() {
-          const mod = await import("./pages/platform/PlatformTenantsPage");
-          return { Component: mod.PlatformTenantsPage };
-        },
+        lazy: lazyRoute(() => import("./pages/platform/PlatformTenantsPage"), "PlatformTenantsPage"),
       },
       {
         path: "telemetry",
-        async lazy() {
-          const mod = await import("./pages/platform/PlatformTelemetryPage");
-          return { Component: mod.PlatformTelemetryPage };
-        },
+        lazy: lazyRoute(() => import("./pages/platform/PlatformTelemetryPage"), "PlatformTelemetryPage"),
       },
       {
         path: "team",
-        async lazy() {
-          const mod = await import("./pages/platform/PlatformTeamPage");
-          return { Component: mod.PlatformTeamPage };
-        },
+        lazy: lazyRoute(() => import("./pages/platform/PlatformTeamPage"), "PlatformTeamPage"),
       },
       {
         path: "audit",
-        async lazy() {
-          const mod = await import("./pages/platform/PlatformAuditPage");
-          return { Component: mod.PlatformAuditPage };
-        },
+        lazy: lazyRoute(() => import("./pages/platform/PlatformAuditPage"), "PlatformAuditPage"),
       },
       {
         path: "account",
-        async lazy() {
-          const mod = await import("./pages/platform/PlatformAccountPage");
-          return { Component: mod.PlatformAccountPage };
-        },
+        lazy: lazyRoute(() => import("./pages/platform/PlatformAccountPage"), "PlatformAccountPage"),
       },
       {
         path: "*",
