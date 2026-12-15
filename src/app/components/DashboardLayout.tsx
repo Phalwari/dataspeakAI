@@ -37,6 +37,7 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import { formatRoleName } from "../utils/permissions";
 import { navigationGroups, findBreadcrumb } from "./shell/navigation";
+import { prefetchDashboardRoute } from "../routes";
 import { BrandMark } from "./cosmic/BrandMark";
 
 export interface DashboardOutletContext {
@@ -73,6 +74,34 @@ export function DashboardLayout() {
   useEffect(() => {
     document.title = `${activeBreadcrumb.page} | DataSpeakAI`;
   }, [activeBreadcrumb.page]);
+
+  // Idle-prefetch the top sidebar routes so initial clicks don't stall on cold chunk fetches.
+  useEffect(() => {
+    const topRoutes = [
+      "/dashboard/chat",
+      "/dashboard/databases",
+      "/dashboard/insights",
+      "/dashboard/csv-analytics",
+      "/dashboard/billing",
+    ];
+    const runPrefetch = () => {
+      for (const href of topRoutes) {
+        prefetchDashboardRoute(href);
+      }
+    };
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const idleId = win.requestIdleCallback(runPrefetch, { timeout: 2500 });
+      return () => {
+        win.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timer = window.setTimeout(runPrefetch, 1500);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   // Close mobile drawer on navigation
   useEffect(() => {
@@ -233,6 +262,8 @@ export function DashboardLayout() {
                 key={item.href}
                 to={item.href}
                 end={item.href === "/dashboard"}
+                onMouseEnter={() => prefetchDashboardRoute(item.href)}
+                onFocus={() => prefetchDashboardRoute(item.href)}
                 title={collapsed ? item.name : undefined}
                 aria-label={collapsed ? item.name : undefined}
                 className={({ isActive }) =>

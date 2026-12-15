@@ -17,6 +17,11 @@ To maintain seamless multi-developer and AI agent collaboration:
 
 ## [Unreleased]
 
+### Added — Hardening Phase 2 (`HP2-1`): Production SPA Navigation, Chunk-Load Resilience & Edge Caching (2026-12-15)
+- **Resilient lazy route loading & `vite:preloadError` recovery (`HP2-1.1-A`):** Added `src/app/utils/lazyWithRetry.ts` (`lazyWithRetry` with 3 jittered retries, `isChunkLoadError`, `sessionStorage`-guarded single-reload `attemptChunkReloadOnce`, and `installVitePreloadErrorHandler` wired in `src/main.tsx`), wrapped all 29 lazy routes in `src/app/routes.ts` with hover/focus/idle sidebar prefetching in `DashboardLayout.tsx`, and upgraded `RouteErrorBoundary` in `NotFoundPage.tsx` with a **"Reload latest version"** recovery button.
+- **Cloudflare Pages edge caching & missing-asset `404` (`HP2-1.1-B`):** Added `public/_headers` (`no-cache, no-store, must-revalidate` on `/` and `/index.html`; 1-year `immutable` on `/assets/*`), added `functions/assets/[[path]].ts` to return true HTTP `404` on missing `/assets/*` (avoiding Cloudflare Pages `_redirects` lack of `404` support), and added a post-deploy curl smoke check to `.github/workflows/ci-cd.yml` (`deploy-frontend`).
+- **Verification:** `src/app/__tests__/hp2_chunk_probe.test.tsx` (`7/7`), `npx.cmd vitest run` (`47` files / `368` tests), `npm run typecheck`, and `npm run build` all pass.
+
 ### Added — Hardening Phase 2 (`HP2-0`): Baseline Probes, Clean Showcase CSVs & Migration `032` (2026-12-15)
 - **Baseline defect-reproduction probes (`HP2-0.1-A`):** Added `src/app/__tests__/hp2_chunk_probe.test.tsx` (`HP2-I01` lazy chunk failure) and `tests/test_hp2_baseline_probes.py` (`HP2-I03` stub billing checkout, `HP2-I06` `cp1252`/semicolon CSV upload, `HP2-I07` missing backing dataset `404`, and `HP2-I12` cross-stack RBAC role drift).
 - **Non-leaky business showcase CSVs (`HP2-0.1-B-T01`):** Added `retail_subscription_churn.csv`, `clinic_appointment_noshows.csv`, and `saas_expansion_pipeline.csv` under `backend/scripts/ce_demo_data/showcase_csvs/` with data dictionary (`README.md`) and `tests/test_hp2_showcase_csvs.py` (verified `0.8083–0.8300` holdout scores with zero leakage).

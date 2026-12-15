@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Link, isRouteErrorResponse, useLocation, useRouteError } from "react-router";
-import { Loader2 } from "lucide-react";
+import { Loader2, RefreshCw } from "lucide-react";
+import { clearChunkReloadGuard, isChunkLoadError } from "../utils/lazyWithRetry";
 
 /** Where "go back" should lead: the console the user is inside, else home. */
 function homeFor(pathname: string): { href: string; label: string } {
@@ -9,7 +10,19 @@ function homeFor(pathname: string): { href: string; label: string } {
   return { href: "/", label: "Back to home" };
 }
 
-function StatusPanel({ code, title, message }: { code: string; title: string; message: string }) {
+function StatusPanel({
+  code,
+  title,
+  message,
+  showReloadAction = false,
+  onReload,
+}: {
+  code: string;
+  title: string;
+  message: string;
+  showReloadAction?: boolean;
+  onReload?: () => void;
+}) {
   const { pathname } = useLocation();
   const home = homeFor(pathname);
   useEffect(() => {
@@ -21,10 +34,24 @@ function StatusPanel({ code, title, message }: { code: string; title: string; me
         <p className="text-sm font-semibold tracking-widest text-primary">{code}</p>
         <h1 className="mt-2 text-2xl font-bold text-foreground">{title}</h1>
         <p className="mt-3 text-sm text-muted-foreground">{message}</p>
-        <div className="mt-6 flex items-center justify-center gap-3">
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+          {showReloadAction && (
+            <button
+              type="button"
+              onClick={onReload}
+              className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 cursor-pointer"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Reload latest version
+            </button>
+          )}
           <Link
             to={home.href}
-            className="inline-flex items-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
+            className={
+              showReloadAction
+                ? "inline-flex items-center rounded-lg border border-border bg-card px-4 py-2 text-sm font-medium text-foreground hover:bg-muted"
+                : "inline-flex items-center rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90"
+            }
           >
             {home.label}
           </Link>
@@ -51,11 +78,31 @@ export function RouteErrorBoundary() {
   if (isRouteErrorResponse(error) && error.status === 404) {
     return <NotFoundPage />;
   }
+
+  const handleReload = () => {
+    clearChunkReloadGuard();
+    window.location.reload();
+  };
+
+  if (isChunkLoadError(error)) {
+    return (
+      <StatusPanel
+        code="Update available"
+        title="New version available"
+        message="This page could not be loaded—usually because a newer version of the app was deployed or your connection blipped. Reload to fetch the latest bundle."
+        showReloadAction
+        onReload={handleReload}
+      />
+    );
+  }
+
   return (
     <StatusPanel
       code="Error"
       title="Something went wrong"
       message="This page failed to load. Try reloading; if it keeps happening, the app may have been updated in the background."
+      showReloadAction
+      onReload={handleReload}
     />
   );
 }

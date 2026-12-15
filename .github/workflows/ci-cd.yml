@@ -317,3 +317,23 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_PAGES_PROJECT: ${{ secrets.CLOUDFLARE_PAGES_PROJECT }}
         run: npx --yes wrangler@latest pages deploy dist --project-name="$CLOUDFLARE_PAGES_PROJECT" --branch=main
+
+      - name: Post-deploy Cloudflare Pages smoke check
+        if: steps.cf_check.outputs.configured == 'true'
+        env:
+          APP_URL: ${{ secrets.VITE_APP_URL || 'https://app.dataspeak.live' }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            headers="$(curl -fsSI "$APP_URL/index.html" || true)"
+            route_status="$(curl -sS -o /dev/null -w "%{http_code}" "$APP_URL/dashboard/insights" || echo "000")"
+            asset_status="$(curl -sS -o /dev/null -w "%{http_code}" "$APP_URL/assets/nonexistent-hp2-smoke.js" || echo "000")"
+            if echo "$headers" | grep -qiE '^cache-control:.*no-cache' && [ "$route_status" = "200" ] && [ "$asset_status" = "404" ]; then
+              echo "Cloudflare Pages smoke check passed (attempt $attempt): /dashboard/insights=$route_status, missing asset=$asset_status"
+              exit 0
+            fi
+            echo "Attempt $attempt pending (route=$route_status, missing_asset=$asset_status); retrying in 5s..."
+            sleep 5
+          done
+          echo "Cloudflare Pages smoke check failed after 5 attempts." >&2
+          exit 1
