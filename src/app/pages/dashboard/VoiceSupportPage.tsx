@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { PhoneCall, RefreshCw, ShieldCheck, MessageSquare, CheckCircle2, Sparkles, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "../../components/ui/button";
+import { PlanLimitBanner } from "../../components/PlanLimitBanner";
 import { EvidenceInspector, EvidenceInspectorData } from "../../components/EvidenceInspector";
 import {
   SupportEscalation,
@@ -127,6 +128,7 @@ export function VoiceSupportPage() {
 
   return (
     <div className="p-6 space-y-6 bg-background text-foreground">
+      <PlanLimitBanner resource="voice" />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">

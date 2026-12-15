@@ -169,6 +169,12 @@ export const router = createBrowserRouter([
     Component: GuardedEmailVerificationPage,
   },
   {
+    path: "/checkout/sandbox/:sessionId",
+    lazy: lazyRoute(() => import("./pages/checkout/SandboxCheckoutPage"), "SandboxCheckoutPage"),
+    ErrorBoundary: RouteErrorBoundary,
+    HydrateFallback: RouteHydrateFallback,
+  },
+  {
     path: "/dashboard",
     Component: GuardedDashboardLayout,
     ErrorBoundary: RouteErrorBoundary,

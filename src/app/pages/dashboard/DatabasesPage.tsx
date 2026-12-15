@@ -9,6 +9,7 @@ import { Plus, CheckCircle, XCircle, Trash2, Database, Table, Search, Loader2, S
 import { Button } from "../../components/ui/button";
 import { QueryChatPanel } from "../../components/QueryChatPanel";
 import { ShopifyConnectorCard } from "./shopifyConnector";
+import { PlanLimitBanner } from "../../components/PlanLimitBanner";
 
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import { Input } from "../../components/ui/input";
@@ -337,6 +338,7 @@ export function DatabasesPage() {
 
   return (
     <div className="space-y-6">
+      <PlanLimitBanner resource="databases" currentCount={databases.length} />
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold mb-2">Databases</h1>

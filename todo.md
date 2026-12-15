@@ -94,96 +94,24 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release HP2-R1 — Production Navigation Stability & Live Commercial Billing / Phase HP2-2 — End-to-End Payment Gateway Integration and Subscription Lifecycle (0/9); previous: Phase HP2-1 (completed 7/7), Phase HP2-0 (completed 6/6) |
-| Planning status | Ready for implementation (0/9) — Phase HP2-2 mapped across Sprint HP2-2.1-A (3 tasks), Sprint HP2-2.1-B (3 tasks), and Sprint HP2-2.2-A (3 tasks); HP2-0.1-B-T02 prerequisite (Alembic 032) verified. |
-| Baseline revision / working directory | `1601766` + `HP2-1` (`v1.8.0`, Alembic head `032_billing_sandbox_and_walkthrough`, branch `fetch_upstream_main_trail`) |
+| Selected release / phase | Release HP2-R1 — Production Navigation Stability & Live Commercial Billing / Phase HP2-2 — End-to-End Payment Gateway Integration and Subscription Lifecycle (COMPLETED & VERIFIED — 9/9); previous: Phase HP2-1 (completed 7/7), Phase HP2-0 (completed 6/6) |
+| Planning status | Completed & Verified (9/9) — All 9 Phase HP2-2 tasks across Sprint HP2-2.1-A (3/3), Sprint HP2-2.1-B (3/3), and Sprint HP2-2.2-A (3/3) completed and archived; ready to map Phase HP2-3. |
+| Baseline revision / working directory | `69f3704` (`v1.8.0`, Alembic head `032_billing_sandbox_and_walkthrough`, branch `merge_main_into_trail_v4`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `HP2-2.1-A-T01` |
-| Last update | 2026-12-15 — Completed & archived Phase HP2-1 (7/7) and mapped Phase HP2-2 (9 tasks). |
+| First ready task | None (Phase HP2-2 complete; next: map Phase HP2-3) |
+| Last update | 2026-12-15 — Completed & archived Phase HP2-2 (9/9). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
 <!-- phase-hp2-2-plan:start -->
-### Phase HP2-2 — End-to-End Payment Gateway Integration and Subscription Lifecycle (READY — 0/9)
+### Phase HP2-2 — End-to-End Payment Gateway Integration and Subscription Lifecycle (COMPLETED & VERIFIED — 9/9)
 - Release: `HP2-R1` — Production Navigation Stability & Live Commercial Billing
 - Source: [Hardening Phase 2 Implementation Pathway — Section 8](docs/hardening_phase2_implementation_pathway.md#phase-hp2-2) (`HP2-2.1-A`, `HP2-2.1-B`, `HP2-2.2-A`); issues `HP2-I03`, `HP2-I04`.
-- Branch / baseline: `fetch_upstream_main_trail` from `1601766` + `HP2-1` (Alembic head `032_billing_sandbox_and_walkthrough`).
-- Prerequisite satisfied: `HP2-0.1-B-T02` (Alembic `032_billing_sandbox_and_walkthrough` adding `Subscription.checkout_mode`, `Invoice.receipt_number`, and `User.walkthrough_completed_at`) archived and passing.
-- Exit criteria: Completing a checkout in either Stripe (`BILLING_MODE=stripe`) or Interactive Sandbox Checkout (`/checkout/sandbox/:sessionId` when `STRIPE_SECRET_KEY` is unset) atomically updates `Subscription`, creates a paid `Invoice` (with `receipt_number`) and `Payment`, updates `Tenant.plan` and `get_effective_entitlements()`, supports self-serve downgrade/cancel/resume + printable invoice receipts on `BillingPage.tsx`, and surfaces `PlanLimitBanner` quota prompts across gated modules.
-
-#### Milestone HP2-2.1 — Real Stripe Checkout Convergence + Interactive Sandbox Checkout Gateway
-
-##### Sprint HP2-2.1-A — Stripe Hosted Checkout + Synchronous Return Confirmation
-
-- [ ] **HP2-2.1-A-T01** [P0 | Ready | Depends on: HP2-0.1-B-T02 (Archived)] — **Extract shared `activate_subscription_checkout(...)` helper**
-  - **Purpose:** Provide one idempotent, atomic activation pipeline for both Stripe and Sandbox checkouts (`HP2-I03`).
-  - **Target files:** `backend/services/billing_service.py`, `backend/models.py`.
-  - **Implementation steps:** Extract `activate_subscription_checkout(...)` to atomically update `Subscription` (`plan_tier`, `status="active"`, `checkout_mode`, `current_period_start/end`), create `Invoice` (with `receipt_number`), create `Payment` (`status="succeeded"`), update `Tenant.plan`, and write an `AuditLog` entry.
-  - **Acceptance criteria:** Calling `activate_subscription_checkout(...)` twice for the same session/reference is idempotent and creates no duplicate `Invoice` or `Payment` rows.
-  - **Verification:** `pytest tests/test_hp2_baseline_probes.py tests/test_billing*.py -q`
-
-- [ ] **HP2-2.1-A-T02** [P0 | Blocked | Depends on: HP2-2.1-A-T01] — **Add `POST /api/billing/checkout-session/confirm` for `BILLING_MODE=stripe`**
-  - **Purpose:** Ensure returning from `checkout.stripe.com` upgrades the tenant immediately even if the Stripe webhook arrives late.
-  - **Target files:** `backend/services/billing_service.py`, `backend/routers/billing.py`, `backend/schemas.py`.
-  - **Implementation steps:** Retrieve the Stripe Checkout Session via `STRIPE_SECRET_KEY`, verify `payment_status == "paid"` and `client_reference_id == tenant_id`, and invoke `activate_subscription_checkout(...)` idempotently alongside webhooks.
-  - **Acceptance criteria:** Completing a Stripe Test Checkout session (`sk_test_...`) activates `Pro` or `Enterprise`, creates a paid `Invoice` + `Payment`, and updates `get_effective_entitlements()` immediately.
-  - **Verification:** `pytest tests/test_billing*.py -q`
-
-- [ ] **HP2-2.1-A-T03** [P1 | Blocked | Depends on: HP2-2.1-A-T01] — **Add `POST /api/billing/subscription/cancel` and `POST /api/billing/subscription/resume`**
-  - **Purpose:** Enable full self-serve subscription lifecycle management (`cancel_at_period_end`) in both Stripe and Sandbox modes (`HP2-I04`).
-  - **Target files:** `backend/services/billing_service.py`, `backend/routers/billing.py`, `backend/schemas.py`.
-  - **Implementation steps:** Implement cancel-at-period-end and resume endpoints that synchronize Stripe subscriptions when `BILLING_MODE=stripe` and update `Subscription` cleanly in Sandbox mode.
-  - **Acceptance criteria:** Tenants can cancel and resume active subscriptions cleanly in both modes with proper audit logging and role checks.
-  - **Verification:** `pytest tests/test_billing*.py -q`
-
-##### Sprint HP2-2.1-B — Interactive Sandbox Checkout Gateway (when `STRIPE_SECRET_KEY` is unset)
-
-- [ ] **HP2-2.1-B-T01** [P0 | Blocked | Depends on: HP2-2.1-A-T01] — **Persist pending sandbox `CheckoutSession` and redirect to `/checkout/sandbox/:sessionId`**
-  - **Purpose:** Replace the no-op `success_url` loop in `create_checkout_session()` with a real payment gateway redirect when `STRIPE_SECRET_KEY` is unset (`HP2-I03`).
-  - **Target files:** `backend/services/billing_service.py`.
-  - **Implementation steps:** Persist a signed/pending sandbox `CheckoutSession` state and return `checkout_url = "${FRONTEND_URL}/checkout/sandbox/${session_id}?plan_tier=${plan_tier}"`.
-  - **Acceptance criteria:** Calling `POST /api/billing/checkout-session` without `STRIPE_SECRET_KEY` leaves `plan_tier` unchanged until checkout completion and returns the `/checkout/sandbox/...` URL.
-  - **Verification:** `pytest tests/test_hp2_baseline_probes.py tests/test_billing*.py -q`
-
-- [ ] **HP2-2.1-B-T02** [P0 | Blocked | Depends on: HP2-2.1-B-T01] — **Implement `POST /api/billing/sandbox/complete` payment processor**
-  - **Purpose:** Validate signed sandbox `session_id`, tenant ownership, and card test scenarios (`4242...` success vs `4000...` declined).
-  - **Target files:** `backend/services/billing_service.py`, `backend/routers/billing.py`, `backend/schemas.py`.
-  - **Implementation steps:** Process `4242...` via `activate_subscription_checkout(...)`; for `4000...`, record a declined `Payment` row and return HTTP `402` without upgrading the plan.
-  - **Acceptance criteria:** Card `4242` upgrades the tenant and creates a paid `Invoice` + `Payment`; card `4000` returns `402` and keeps the prior plan.
-  - **Verification:** `pytest tests/test_billing*.py -q`
-
-- [ ] **HP2-2.1-B-T03** [P0 | Blocked | Depends on: HP2-2.1-B-T02] — **Build `SandboxCheckoutPage.tsx` (`/checkout/sandbox/:sessionId`)**
-  - **Purpose:** Provide a hosted-style interactive card checkout UI for evaluators and local/offline environments (`HP2-I03`).
-  - **Target files:** `src/app/pages/checkout/SandboxCheckoutPage.tsx`, `src/app/routes.ts`.
-  - **Implementation steps:** Build a split Order Summary + Card Form page with 1-click test card presets (*Visa 4242 Success* / *Card 4000 Declined*) and Cancel button, wired to `/checkout/sandbox/:sessionId` via `lazyRoute(...)`.
-  - **Acceptance criteria:** Clicking "Upgrade to Pro" without `STRIPE_SECRET_KEY` opens the Interactive Sandbox Checkout page; submitting `4242` redirects to `/dashboard/billing?checkout=success`.
-  - **Verification:** `npx.cmd vitest run` & `cmd.exe /c "npm run typecheck"`
-
-#### Milestone HP2-2.2 — Subscription Management UI, Receipts & Entitlement Visibility
-
-##### Sprint HP2-2.2-A — `BillingPage.tsx` Overhaul, Printable Invoices, and Entitlement Gates
-
-- [ ] **HP2-2.2-A-T01** [P0 | Blocked | Depends on: HP2-2.1-A-T02, HP2-2.1-B-T03] — **Wire `?checkout=success&session_id=...` return handler on `BillingPage.tsx`**
-  - **Purpose:** Confirm Stripe/Sandbox checkouts automatically on redirect back to Billing without requiring a manual reconcile click.
-  - **Target files:** `src/app/pages/dashboard/BillingPage.tsx`.
-  - **Implementation steps:** Detect `?checkout=success&session_id=...` on mount, call `POST /api/billing/checkout-session/confirm`, and refresh plan + invoice tables.
-  - **Acceptance criteria:** Returning from checkout immediately reflects the new plan and newly generated invoice.
-  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/BillingPage.test.tsx`
-
-- [ ] **HP2-2.2-A-T02** [P1 | Blocked | Depends on: HP2-2.1-A-T03, HP2-2.2-A-T01] — **Add Plan Switcher, Billing Mode badge, and Printable Invoice Receipt modal**
-  - **Purpose:** Give tenants full self-serve subscription controls and printable invoice receipts (`HP2-I04`).
-  - **Target files:** `src/app/pages/dashboard/BillingPage.tsx`, `backend/routers/billing.py`.
-  - **Implementation steps:** Add Upgrade / Downgrade to Free / Cancel at Period End / Resume controls, display `Stripe Live` / `Stripe Test` / `Interactive Sandbox` mode badge, and add Printable Invoice Receipt modal backed by `GET /api/billing/invoices/{id}/receipt`.
-  - **Acceptance criteria:** Evaluator can upgrade `Free → Pro`, view the generated `$49.00` invoice receipt, and downgrade/cancel cleanly.
-  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/BillingPage.test.tsx` & `pytest tests/test_billing*.py -q`
-
-- [ ] **HP2-2.2-A-T03** [P1 | Blocked | Depends on: HP2-2.2-A-T02] — **Add reusable `PlanLimitBanner` across quota-gated modules**
-  - **Purpose:** Surface clear plan quota usage and a 1-click "Upgrade Plan" CTA on `DatabasesPage`, `UploadDocumentsPage`, and `VoiceSupportPage` (`HP2-I04`).
-  - **Target files:** `src/app/components/PlanLimitBanner.tsx`, `src/app/pages/dashboard/DatabasesPage.tsx`, `src/app/pages/dashboard/UploadDocumentsPage.tsx`, `src/app/pages/dashboard/VoiceSupportPage.tsx`.
-  - **Implementation steps:** Build `PlanLimitBanner` showing current plan quota consumption and upgrade link when near or at limit, and integrate it into the three gated pages.
-  - **Acceptance criteria:** Near/at-limit tenants see the quota banner and can jump directly to `/dashboard/billing`; `npm run typecheck`, `npm test`, and `npm run build` pass.
-  - **Verification:** `cmd.exe /c "npm run typecheck" && npx.cmd vitest run && cmd.exe /c "npm run build"`
+- Branch / baseline: `merge_main_into_trail_v4` from `69f3704` (Alembic head `032_billing_sandbox_and_walkthrough`).
+- Progress summary: `Milestone HP2-2.1`: `6/6` (`Sprint HP2-2.1-A`: `3/3`; `Sprint HP2-2.1-B`: `3/3`); `Milestone HP2-2.2`: `3/3` (`Sprint HP2-2.2-A`: `3/3`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- Implementation decisions: Approach 1 (stateless HMAC-SHA256 `cs_test_<payload>.<sig>` sandbox tokens + DB unique-key idempotency, zero new migrations) and Option A (default `cancel_at_period_end = true` with `Resume`, plus explicit `immediate: true` downgrade to `Free`).
+- Exit criteria (MET): `tests/test_hp2_baseline_probes.py` + `tests/test_billing_subscriptions_budgets.py` + `tests/test_hp2_2_payment_lifecycle.py` (`15/15`), `npm.cmd run typecheck` (`0` errors), `npx.cmd vitest run` (`49` files / `372` tests), and `npm.cmd run build` (`0` errors) all pass.
 <!-- phase-hp2-2-plan:end -->
 
 <!-- phase-hp2-1-plan:start -->
@@ -2418,3 +2346,12 @@ Historical completion claims are retained. The [current verification record](doc
 - [x] **HP2-1.1-B-T01 — Create `public/_headers` (`no-cache` on `/` and `/index.html`, `immutable` on `/assets/*`)** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-1.1-A | `npm run build` verified `dist/_headers`]
 - [x] **HP2-1.1-B-T02 — Create Cloudflare Pages Function `functions/assets/[[path]].ts` returning HTTP `404` on missing `/assets/*` or HTML fallbacks (Option 1; `_redirects` omits `404` support)** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-1.1-A | `hp2_chunk_probe.test.tsx` 7/7 passed]
 - [x] **HP2-1.1-B-T03 — Add post-deploy Cloudflare Pages curl smoke check in `.github/workflows/ci-cd.yml` (`deploy-frontend`)** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-1.1-B-T01, HP2-1.1-B-T02 | `yaml.safe_load` (`YAML OK`)]
+- [x] **HP2-2.1-A-T01 — Extract shared `activate_subscription_checkout(...)` helper (`backend/services/billing_service.py`)** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-0.1-B-T02 | `tests/test_hp2_2_payment_lifecycle.py::test_activate_subscription_checkout_is_idempotent` passed]
+- [x] **HP2-2.1-A-T02 — Add `POST /api/billing/checkout-session/confirm` for `BILLING_MODE=stripe` (`backend/routers/billing.py`, `backend/services/billing_service.py`, `backend/schemas.py`)** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-2.1-A-T01 | `tests/test_hp2_2_payment_lifecycle.py::test_stripe_checkout_confirm_and_cancel_resume_lifecycle` passed]
+- [x] **HP2-2.1-A-T03 — Add `POST /api/billing/subscription/cancel` (`immediate: bool = False`) & `POST /api/billing/subscription/resume` (Option A)** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-2.1-A-T01 | `tests/test_hp2_2_payment_lifecycle.py` 3/3 passed]
+- [x] **HP2-2.1-B-T01 — Mint HMAC-SHA256 `cs_test_...` sandbox session tokens and redirect to `/checkout/sandbox/:sessionId`** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-2.1-A-T01 | `tests/test_hp2_baseline_probes.py` + `tests/test_billing_subscriptions_budgets.py` passed]
+- [x] **HP2-2.1-B-T02 — Implement `POST /api/billing/sandbox/complete` (`4242` approve / `4000` declined `402`)** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-2.1-B-T01 | `tests/test_hp2_2_payment_lifecycle.py::test_sandbox_checkout_approve_decline_and_receipt` passed]
+- [x] **HP2-2.1-B-T03 — Build `SandboxCheckoutPage.tsx` (`/checkout/sandbox/:sessionId`) and register lazy route in `src/app/routes.ts`** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-2.1-B-T02 | `SandboxCheckoutPage.test.tsx` 1/1, `npm.cmd run typecheck` & `npm.cmd run build` passed]
+- [x] **HP2-2.2-A-T01 — Wire `?checkout=success&session_id=...` return handler on `BillingPage.tsx`** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-2.1-A-T02, HP2-2.1-B-T03 | `BillingPage.test.tsx` 5/5 passed]
+- [x] **HP2-2.2-A-T02 — Add Gateway Mode badge, Option A lifecycle controls, and Printable Invoice Receipt modal (`GET /api/billing/invoices/{id}/receipt`)** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-2.1-A-T03, HP2-2.2-A-T01 | `BillingPage.test.tsx` 5/5 & `tests/test_hp2_2_payment_lifecycle.py` 3/3 passed]
+- [x] **HP2-2.2-A-T03 — Add reusable `PlanLimitBanner.tsx` across `DatabasesPage.tsx`, `UploadDocumentsPage.tsx`, and `VoiceSupportPage.tsx`** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-2.2-A-T02 | `PlanLimitBanner.test.tsx` 2/2, `npx.cmd vitest run` (49/49 files, 372/372 tests), `npm.cmd run build` passed]

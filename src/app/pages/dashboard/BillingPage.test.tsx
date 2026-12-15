@@ -193,4 +193,38 @@ describe("BillingPage NR-5.2-B", () => {
     expect(html).toContain("No plans are available");
     expect(html).toContain("Plan options will appear here when the catalog is configured.");
   });
+
+  it("renders gateway mode badge, lifecycle controls, and View Receipt button (HP2-2.2-A)", () => {
+    const html = renderToStaticMarkup(
+      <BillingPage
+        initialPlans={samplePlans}
+        initialOverview={{
+          ...sampleOverview,
+          gateway_mode: "sandbox",
+          subscription: { ...sampleOverview.subscription, cancel_at_period_end: false, status: "active" },
+        }}
+        skipInitialFetch
+      />
+    );
+
+    expect(html).toContain("Gateway: Interactive Sandbox");
+    expect(html).toContain("Schedule Cancel at Period End");
+    expect(html).toContain("Downgrade to Free Now");
+    expect(html).toContain("View Receipt");
+
+    const scheduledHtml = renderToStaticMarkup(
+      <BillingPage
+        initialPlans={samplePlans}
+        initialOverview={{
+          ...sampleOverview,
+          gateway_mode: "stripe_test",
+          subscription: { ...sampleOverview.subscription, cancel_at_period_end: true, status: "active" },
+        }}
+        skipInitialFetch
+      />
+    );
+
+    expect(scheduledHtml).toContain("Gateway: Stripe Test");
+    expect(scheduledHtml).toContain("Resume Subscription");
+  });
 });

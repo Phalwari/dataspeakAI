@@ -147,3 +147,84 @@ def list_billing_invoices(
 ):
     tenant_id = _ensure_tenant(current_user)
     return billing_service.list_tenant_invoices(db, tenant_id)
+
+
+@router.post("/checkout-session/confirm", response_model=schemas.CheckoutSessionConfirmOut)
+def confirm_checkout_session(
+    payload: schemas.CheckoutSessionConfirmRequest,
+    request: Request,
+    current_user: models.User = Depends(require_tenant_admin),
+    db: Session = Depends(get_db),
+):
+    tenant_id = _ensure_tenant(current_user)
+    return billing_service.confirm_checkout_session(
+        db=db,
+        tenant_id=tenant_id,
+        session_id=payload.session_id,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        ip_address=_client_ip(request),
+    )
+
+
+@router.post("/sandbox/complete", response_model=schemas.SandboxCheckoutCompleteOut)
+def complete_sandbox_checkout(
+    payload: schemas.SandboxCheckoutCompleteRequest,
+    request: Request,
+    current_user: models.User = Depends(require_tenant_admin),
+    db: Session = Depends(get_db),
+):
+    tenant_id = _ensure_tenant(current_user)
+    return billing_service.complete_sandbox_checkout(
+        db=db,
+        tenant_id=tenant_id,
+        payload=payload,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        ip_address=_client_ip(request),
+    )
+
+
+@router.post("/subscription/cancel", response_model=schemas.SubscriptionLifecycleOut)
+def cancel_subscription(
+    payload: schemas.SubscriptionCancelRequest,
+    request: Request,
+    current_user: models.User = Depends(require_tenant_admin),
+    db: Session = Depends(get_db),
+):
+    tenant_id = _ensure_tenant(current_user)
+    return billing_service.cancel_tenant_subscription(
+        db=db,
+        tenant_id=tenant_id,
+        immediate=payload.immediate,
+        reason=payload.reason,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        ip_address=_client_ip(request),
+    )
+
+
+@router.post("/subscription/resume", response_model=schemas.SubscriptionLifecycleOut)
+def resume_subscription(
+    request: Request,
+    current_user: models.User = Depends(require_tenant_admin),
+    db: Session = Depends(get_db),
+):
+    tenant_id = _ensure_tenant(current_user)
+    return billing_service.resume_tenant_subscription(
+        db=db,
+        tenant_id=tenant_id,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        ip_address=_client_ip(request),
+    )
+
+
+@router.get("/invoices/{invoice_id}/receipt", response_model=schemas.InvoiceReceiptOut)
+def get_invoice_receipt(
+    invoice_id: int,
+    current_user: models.User = Depends(require_tenant_admin),
+    db: Session = Depends(get_db),
+):
+    tenant_id = _ensure_tenant(current_user)
+    return billing_service.get_invoice_receipt(db, tenant_id, invoice_id)

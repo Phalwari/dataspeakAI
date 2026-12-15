@@ -2792,6 +2792,7 @@ class SubscriptionOut(BaseModel):
     plan_tier: str
     plan_version: int = 1
     status: str
+    checkout_mode: Optional[str] = None
     currency: str = "usd"
     unit_amount_minor: int = 0
     cancel_at_period_end: bool = False
@@ -2819,6 +2820,73 @@ class CheckoutSessionOut(BaseModel):
     unit_amount_minor: int
     currency: str = "usd"
     mode: Literal["test", "live"]
+    gateway_mode: Literal["sandbox", "stripe_test", "stripe_live"] = "sandbox"
+
+
+class CheckoutSessionConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str = Field(..., min_length=1, max_length=512)
+
+
+class CheckoutSessionConfirmOut(BaseModel):
+    status: Literal["activated", "already_active", "pending"]
+    plan_tier: str
+    checkout_mode: str
+    invoice_id: Optional[int] = None
+    receipt_number: Optional[str] = None
+    subscription: SubscriptionOut
+
+
+class SubscriptionCancelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    immediate: bool = False
+    reason: Optional[str] = Field(default=None, max_length=500)
+
+
+class SubscriptionLifecycleOut(BaseModel):
+    plan_tier: str
+    status: str
+    cancel_at_period_end: bool
+    current_period_end: Optional[datetime] = None
+    checkout_mode: Optional[str] = None
+
+
+class SandboxCheckoutCompleteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    session_id: str = Field(..., min_length=1, max_length=512)
+    card_number: str = Field(..., min_length=4, max_length=32)
+    cardholder_name: Optional[str] = Field(default=None, max_length=120)
+    expiry: Optional[str] = Field(default=None, max_length=10)
+    cvc: Optional[str] = Field(default=None, max_length=6)
+
+
+class SandboxCheckoutCompleteOut(BaseModel):
+    status: Literal["succeeded"]
+    plan_tier: str
+    invoice_id: int
+    receipt_number: str
+    redirect_url: str
+
+
+class InvoiceReceiptOut(BaseModel):
+    invoice_id: int
+    receipt_number: str
+    tenant_name: str
+    plan_tier: str
+    plan_display_name: str
+    amount_due_minor: int
+    amount_paid_minor: int
+    currency: str
+    status: str
+    checkout_mode: str
+    payment_method: Optional[str] = None
+    transaction_id: Optional[str] = None
+    billing_period_start: Optional[datetime] = None
+    billing_period_end: Optional[datetime] = None
+    created_at: datetime
 
 
 class PortalSessionRequest(BaseModel):
@@ -2862,6 +2930,7 @@ class TenantBudgetPolicyOut(BaseModel):
 class InvoiceOut(BaseModel):
     id: int
     stripe_invoice_id: Optional[str] = None
+    receipt_number: Optional[str] = None
     amount_due_minor: int = 0
     amount_paid_minor: int = 0
     currency: str = "usd"
@@ -2889,6 +2958,7 @@ class BillingOverviewResponse(BaseModel):
     budget_policy: TenantBudgetPolicyOut
     invoices: List[InvoiceOut]
     billing_mode: Literal["test", "live"]
+    gateway_mode: Literal["sandbox", "stripe_test", "stripe_live"] = "sandbox"
 
 
 # ---------------------------------------------------------------------------
