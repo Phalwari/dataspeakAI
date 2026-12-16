@@ -384,16 +384,16 @@ export function KnowledgeBasePage() {
       {/* Documents Table */}
       <Card>
         <CardHeader>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <CardTitle>Documents</CardTitle>
-            <div className="flex items-center gap-3">
-              <div className="relative">
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+              <div className="relative w-full sm:w-56 md:w-64">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 <Input
                   placeholder="Search documents..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-9 w-64"
+                  className="pl-9 w-full"
                 />
               </div>
               <Button variant="outline" className="gap-2" onClick={() => setIsTestQueryOpen(true)}>
@@ -436,13 +436,15 @@ export function KnowledgeBasePage() {
               ) : (
                 filteredDocuments.map((doc) => (
                 <TableRow key={doc.id}>
-                  {/* w-full + max-w-0: the name column takes the space left over and
-                      truncates, so the table fits its card instead of scrolling sideways. */}
-                  <TableCell className="font-medium w-full max-w-0">
+                  {/* Keep a readable minimum width and stack visibility badges below the
+                      filename so narrow viewports never collapse names to 1-2 characters. */}
+                  <TableCell className="font-medium min-w-[180px] max-w-[320px]">
                     <div className="min-w-0">
                       <div className="flex min-w-0 items-center gap-2">
                         <FileText className="w-4 h-4 text-muted-foreground shrink-0" />
                         <span className="min-w-0 truncate" title={doc.name}>{doc.name}</span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5">
                         {publishedDocIds.includes(doc.id) ? (
                           <Badge variant="outline" className="shrink-0 text-[10px] py-0 px-1.5 bg-primary/10 text-primary border-primary/30">
                             Widget Published
