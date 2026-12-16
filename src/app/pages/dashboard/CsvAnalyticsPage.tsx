@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import { motion } from 'motion/react';
 import {
   FileSpreadsheet, Sparkles, Brain, BarChart2, Upload as UploadIcon, Trash2, Loader2, Search,
-  AlertTriangle, ArrowLeft, RefreshCw, Gauge, LineChart, Lightbulb, Clock, Rows3, Database, ChevronRight
+  AlertTriangle, ArrowLeft, RefreshCw, Gauge, LineChart, Lightbulb, Clock, Rows3, Database, ChevronRight,
+  MessageSquare, Send, SlidersHorizontal
 } from 'lucide-react';
 import { API_BASE_URL } from '../../config/api';
 import { toast } from 'sonner';
@@ -74,6 +75,8 @@ const OUTPUTS = [
 ];
 
 type LoadError = { status: number | null; message: string; dataset: { id: any; name: string } };
+type StreamProgress = { stage?: string; step: number; total: number; message: string };
+type ChatMessage = { role: 'user' | 'assistant'; content: string };
 
 export function CsvAnalyticsPage() {
   const token = localStorage.getItem('token') || localStorage.getItem('access_token') || '';
@@ -91,11 +94,19 @@ export function CsvAnalyticsPage() {
 
   // Workflow & Upload states
   const [loading, setLoading] = useState(false);
+  const [streaming, setStreaming] = useState(false);
+  const [streamProgress, setStreamProgress] = useState<StreamProgress | null>(null);
+  const [streamError, setStreamError] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0);
   const [loadError, setLoadError] = useState<LoadError | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [isDragging, setIsDragging] = useState(false);
+  const [selectedTarget, setSelectedTarget] = useState<string>('');
+  const [selectedProblemType, setSelectedProblemType] = useState<string>('auto');
+  const [chatInput, setChatInput] = useState('');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatLoading, setChatLoading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -126,16 +137,39 @@ export function CsvAnalyticsPage() {
 
   // Elapsed-time counter while an analysis runs.
   useEffect(() => {
-    if (!loading) return undefined;
+    if (!loading && !streaming) return undefined;
     setElapsed(0);
     const started = Date.now();
     const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
     return () => window.clearInterval(timer);
-  }, [loading]);
+  }, [loading, streaming]);
 
-  const handleSelectDataset = async (ds: any, forceRefresh = false) => {
+  // Keep target/problem-type selectors synced with loaded analysis
+  useEffect(() => {
+    const t = mlData?.selected_target || mlData?.problem_info?.target_column || '';
+    const p = mlData?.selected_problem_type || mlData?.problem_info?.problem_type || 'auto';
+    if (t) setSelectedTarget(t);
+    if (p) setSelectedProblemType(p);
+  }, [mlData]);
+
+  const handleSelectDataset = async (
+    ds: any,
+    optionsOrForce: boolean | { forceRefresh?: boolean; targetColumn?: string; problemType?: string; skipQuickStats?: boolean } = false
+  ) => {
+    const opts = typeof optionsOrForce === 'boolean'
+      ? { forceRefresh: optionsOrForce }
+      : optionsOrForce;
+    const forceRefresh = Boolean(opts.forceRefresh);
+    const targetColumn = opts.targetColumn;
+    const problemType = opts.problemType;
+    const skipQuickStats = Boolean(opts.skipQuickStats);
+
+    if (ds?.storage_available === false) {
+      return;
+    }
+
     // If same dataset is already loaded in context and no forced refresh, display instantly
-    if (!forceRefresh && selectedDatasetId === ds.id && mlData) {
+    if (!forceRefresh && !targetColumn && selectedDatasetId === ds.id && mlData) {
       return;
     }
 
@@ -144,92 +178,236 @@ export function CsvAnalyticsPage() {
     abortRef.current = controller;
 
     setLoadError(null);
+    setStreamError(null);
     if (selectedDatasetId !== ds.id) {
       // Never show the previous dataset's analysis under a new name.
       setMlData(null);
       setRawData([]);
+      setChatMessages([]);
+      setSelectedTarget('');
+      setSelectedProblemType('auto');
     }
     setSelectedDatasetId(ds.id);
     setFilename(ds.name);
-    setLoading(true);
+
+    let quickStatsLoaded = Boolean(skipQuickStats && mlData);
+    if (!quickStatsLoaded) {
+      setLoading(true);
+      try {
+        const [rowsRes, quickRes] = await Promise.all([
+          fetch(`${API_URL}/files/${ds.id}/data?limit=500`, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: controller.signal,
+          }).catch(() => null),
+          fetch(`${API_URL}/file-insights/quick-stats/${ds.id}`, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: controller.signal,
+          }),
+        ]);
+
+        if (quickRes.ok) {
+          const quickJson = await quickRes.json();
+          setMlData(quickJson);
+          quickStatsLoaded = true;
+          if (rowsRes && rowsRes.ok) {
+            const rows = await rowsRes.json();
+            setRawData(Array.isArray(rows) ? rows : []);
+          } else {
+            setRawData(quickJson?.df_stats?.sample_rows || []);
+          }
+          setLoading(false);
+        } else {
+          setMlData(null);
+          setLoadError({
+            status: quickRes.status,
+            message: datasetLoadErrorMessage(quickRes.status),
+            dataset: { id: ds.id, name: ds.name },
+          });
+          setLoading(false);
+          return;
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+        console.error('Error fetching quick-stats:', err);
+        setMlData(null);
+        setLoadError({
+          status: null,
+          message: datasetLoadErrorMessage(null),
+          dataset: { id: ds.id, name: ds.name },
+        });
+        setLoading(false);
+        return;
+      }
+    }
+
+    // Phase B: stream AutoML + AI insights via SSE
+    setStreaming(true);
+    setStreamProgress({ stage: 'profiling', step: 1, total: 6, message: 'Starting AutoML & AI insights...' });
 
     try {
-      // Run both requests in parallel for speed
-      const mlUrl = forceRefresh
-        ? `${API_URL}/file-insights/ml-analysis/${ds.id}?refresh=true`
-        : `${API_URL}/file-insights/ml-analysis/${ds.id}`;
+      const params = new URLSearchParams();
+      if (forceRefresh) params.set('refresh', 'true');
+      if (targetColumn && targetColumn !== 'auto') params.set('target_column', targetColumn);
+      if (problemType && problemType !== 'auto') params.set('problem_type', problemType);
+      const qs = params.toString();
+      const streamUrl = `${API_URL}/file-insights/stream-ml/${ds.id}${qs ? `?${qs}` : ''}`;
 
-      const [rowsRes, mlRes] = await Promise.all([
-        fetch(`${API_URL}/files/${ds.id}/data?limit=500`, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: controller.signal,
-        }).catch(() => null),
-        fetch(mlUrl, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: controller.signal,
-        })
-      ]);
+      const streamRes = await fetch(streamUrl, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      });
 
-      // ML data is required — rows are optional (used for filter interactivity)
-      if (mlRes.ok) {
-        const ml = await mlRes.json();
-        setMlData(ml);
-
-        // Load raw rows if available (enables live filter recomputation)
-        if (rowsRes && rowsRes.ok) {
-          const rows = await rowsRes.json();
-          setRawData(Array.isArray(rows) ? rows : []);
+      if (!streamRes.ok) {
+        const msg = datasetLoadErrorMessage(streamRes.status);
+        if (quickStatsLoaded) {
+          setStreamError(msg);
+          toast.warning('Quick stats loaded, but AutoML streaming could not complete.');
         } else {
-          // Fallback: use sample_rows from the pipeline profile
-          setRawData(ml?.df_stats?.sample_rows || []);
+          setLoadError({ status: streamRes.status, message: msg, dataset: { id: ds.id, name: ds.name } });
+        }
+        return;
+      }
+
+      const contentType = streamRes.headers.get('content-type') || '';
+      if (contentType.includes('text/event-stream') && streamRes.body && typeof streamRes.body.getReader === 'function') {
+        const reader = streamRes.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() || '';
+
+          for (const frame of frames) {
+            const dataLine = frame
+              .split('\n')
+              .find((l) => l.startsWith('data:'));
+            if (!dataLine) continue;
+            const rawJson = dataLine.slice(5).trim();
+            if (!rawJson) continue;
+            try {
+              const ev = JSON.parse(rawJson);
+              if (ev.type === 'progress') {
+                setStreamProgress({
+                  stage: ev.stage,
+                  step: Number(ev.step) || 1,
+                  total: Number(ev.total) || 6,
+                  message: ev.message || 'Running AutoML...',
+                });
+              } else if (ev.type === 'result' && ev.data) {
+                setMlData(ev.data);
+                setStreamProgress(null);
+              } else if (ev.type === 'error') {
+                const errMsg = ev.message || 'AutoML analysis failed.';
+                setStreamError(errMsg);
+                toast.error(errMsg);
+              }
+            } catch {
+              // ignore malformed keepalive/partial SSE frames
+            }
+          }
         }
       } else {
-        setMlData(null);
-        setLoadError({ status: mlRes.status, message: datasetLoadErrorMessage(mlRes.status), dataset: { id: ds.id, name: ds.name } });
+        const json = await streamRes.json();
+        const payload = json?.data || json;
+        if (payload && typeof payload === 'object') {
+          setMlData(payload);
+        }
       }
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
-      console.error('Error fetching dataset rows / ML insights:', err);
-      setMlData(null);
-      setLoadError({ status: null, message: datasetLoadErrorMessage(null), dataset: { id: ds.id, name: ds.name } });
+      console.error('Error streaming ML insights:', err);
+      if (quickStatsLoaded) {
+        setStreamError('Live AutoML stream disconnected. Quick stats remain available.');
+      } else {
+        setLoadError({
+          status: null,
+          message: datasetLoadErrorMessage(null),
+          dataset: { id: ds.id, name: ds.name },
+        });
+      }
     } finally {
-      if (abortRef.current === controller) setLoading(false);
+      if (abortRef.current === controller) {
+        setLoading(false);
+        setStreaming(false);
+        setStreamProgress(null);
+      }
     }
   };
 
   const backToDatasets = () => {
     abortRef.current?.abort();
     setLoading(false);
+    setStreaming(false);
+    setStreamProgress(null);
+    setStreamError(null);
     setLoadError(null);
+    setChatMessages([]);
     resetAnalytics();
   };
 
-  // Drop anywhere on the page: a counter keeps the overlay steady while the pointer
-  // crosses child elements, and only drags that carry files are taken.
+  const handleAskCsv = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const q = chatInput.trim();
+    if (!q || !selectedDatasetId || chatLoading) return;
+
+    const history = chatMessages.map((m) => ({ role: m.role, content: m.content }));
+    setChatMessages((prev) => [...prev, { role: 'user', content: q }]);
+    setChatInput('');
+    setChatLoading(true);
+    try {
+      const res = await fetch(`${API_URL}/file-insights/chat/${selectedDatasetId}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ message: q, chat_history: history }),
+      });
+      if (!res.ok) {
+        throw new Error('Failed to get answer');
+      }
+      const data = await res.json();
+      setChatMessages((prev) => [
+        ...prev,
+        { role: 'assistant', content: data.response || 'No answer returned.' },
+      ]);
+    } catch {
+      toast.error('Could not answer that question right now.');
+    } finally {
+      setChatLoading(false);
+    }
+  };
+
+  // Drop anywhere on the page (both landing and active dashboard): a counter keeps
+  // the overlay steady while the pointer crosses child elements.
   const dragDepth = useRef(0);
   const carriesFiles = (e: React.DragEvent) => Array.from(e.dataTransfer?.types || []).includes('Files');
 
   const handleDragEnter = (e: React.DragEvent) => {
-    if (!showingLanding || !carriesFiles(e)) return;
+    if (!carriesFiles(e)) return;
     e.preventDefault();
     dragDepth.current += 1;
     setIsDragging(true);
   };
 
   const handleDragOver = (e: React.DragEvent) => {
-    if (!showingLanding || !carriesFiles(e)) return;
+    if (!carriesFiles(e)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
   };
 
   const handleDragLeave = (e: React.DragEvent) => {
-    if (!showingLanding || !carriesFiles(e)) return;
+    if (!carriesFiles(e)) return;
     dragDepth.current = Math.max(0, dragDepth.current - 1);
     if (dragDepth.current === 0) setIsDragging(false);
   };
 
   const handleDrop = (e: React.DragEvent) => {
-    if (!showingLanding || !carriesFiles(e)) return;
+    if (!carriesFiles(e)) return;
     e.preventDefault();
     dragDepth.current = 0;
     setIsDragging(false);
@@ -418,20 +596,198 @@ export function CsvAnalyticsPage() {
       </motion.div>
     );
   } else if (selectedDatasetId && mlData) {
+    const targetOptions: string[] = Array.isArray(mlData?.available_targets) && mlData.available_targets.length > 0
+      ? mlData.available_targets.map((t: any) => t.column)
+      : (Array.isArray(mlData?.df_stats?.columns) ? mlData.df_stats.columns : []);
+    const leakageWarnings: string[] = Array.isArray(mlData?.automl_results?.leakage_warnings)
+      ? mlData.automl_results.leakage_warnings
+      : [];
+
     content = (
-      <DataSpeakDashboard
-        templateName={filename || "Analytics Dashboard"}
-        usingSampleData={false}
-        mlData={mlData}
-        data={rawData}
-        onRefresh={() => {
-          // Force fresh analysis bypassing cache
-          if (selectedDatasetId && filename) {
-            handleSelectDataset({ id: selectedDatasetId, name: filename }, true);
-          }
-        }}
-        onBack={backToDatasets}
-      />
+      <div className="mx-auto w-full max-w-[1440px] space-y-4">
+        <div className="csv-card flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-full"
+              onClick={openPicker}
+              disabled={uploading}
+            >
+              {uploading ? <Loader2 className="size-3.5 animate-spin" /> : <UploadIcon className="size-3.5" />}
+              {uploading ? `Uploading… ${uploadProgress}%` : 'Upload CSV / Excel'}
+            </Button>
+
+            {targetOptions.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
+                  <SlidersHorizontal className="size-3.5" /> Target:
+                </span>
+                <select
+                  aria-label="Target column"
+                  value={selectedTarget}
+                  onChange={(e) => setSelectedTarget(e.target.value)}
+                  className="h-8 rounded-full border border-border bg-background px-3 text-xs font-medium text-foreground"
+                >
+                  <option value="">Auto-detect</option>
+                  {targetOptions.map((col) => (
+                    <option key={col} value={col}>{col}</option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Problem type"
+                  value={selectedProblemType}
+                  onChange={(e) => setSelectedProblemType(e.target.value)}
+                  className="h-8 rounded-full border border-border bg-background px-3 text-xs font-medium text-foreground"
+                >
+                  <option value="auto">Auto task</option>
+                  <option value="regression">Regression</option>
+                  <option value="classification">Classification</option>
+                </select>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="h-8 rounded-full"
+                  disabled={streaming}
+                  onClick={() =>
+                    handleSelectDataset(
+                      { id: selectedDatasetId, name: filename },
+                      {
+                        forceRefresh: true,
+                        targetColumn: selectedTarget || undefined,
+                        problemType: selectedProblemType,
+                        skipQuickStats: true,
+                      }
+                    )
+                  }
+                >
+                  <RefreshCw className={`size-3.5 ${streaming ? 'animate-spin' : ''}`} />
+                  Re-train Model
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {streaming && streamProgress && (
+            <div className="flex items-center gap-3 text-xs text-muted-foreground" role="status" aria-live="polite">
+              <Loader2 className="size-3.5 animate-spin text-primary" />
+              <span className="font-medium text-foreground">{streamProgress.message}</span>
+              <span className="tabular-nums">Step {streamProgress.step}/{streamProgress.total}</span>
+            </div>
+          )}
+        </div>
+
+        {streaming && streamProgress && (
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full transition-[width] duration-300"
+              style={{
+                width: `${Math.min(100, Math.max(10, Math.round((streamProgress.step / Math.max(1, streamProgress.total)) * 100)))}%`,
+                background: 'linear-gradient(90deg, #4F46E5, #7C3AED, #0D9488)',
+              }}
+            />
+          </div>
+        )}
+
+        {streamError && (
+          <div className="csv-card flex items-center justify-between gap-3 border-amber-500/40 bg-amber-500/5 px-4 py-2.5 text-xs text-amber-700 dark:text-amber-300">
+            <span>{streamError}</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                handleSelectDataset(
+                  { id: selectedDatasetId, name: filename },
+                  { forceRefresh: true, skipQuickStats: true }
+                )
+              }
+            >
+              Retry AutoML
+            </Button>
+          </div>
+        )}
+
+        {leakageWarnings.length > 0 && (
+          <div className="csv-card flex items-start gap-2.5 border-amber-500/40 bg-amber-500/5 px-4 py-2.5 text-xs text-amber-700 dark:text-amber-300">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+            <div>
+              <p className="font-semibold">Target-leakage guard applied</p>
+              <p>{leakageWarnings.join(' ')}</p>
+            </div>
+          </div>
+        )}
+
+        <div className="csv-card p-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MessageSquare className="size-4 text-primary" />
+              <h3 className="text-sm font-semibold text-foreground">Ask this CSV</h3>
+              <span className="text-xs text-muted-foreground">Ask natural-language questions about {filename}</span>
+            </div>
+            {chatMessages.length > 0 && (
+              <Button type="button" variant="ghost" size="sm" onClick={() => setChatMessages([])}>
+                Clear
+              </Button>
+            )}
+          </div>
+          <form onSubmit={handleAskCsv} className="mt-3 flex gap-2">
+            <Input
+              value={chatInput}
+              onChange={(e) => setChatInput(e.target.value)}
+              placeholder="Ask a question about this CSV (e.g. What drives churn?)"
+              aria-label="Ask this CSV"
+              disabled={chatLoading}
+              className="h-9 flex-1 bg-background"
+            />
+            <Button type="submit" size="sm" className="h-9 rounded-full px-4" disabled={chatLoading || !chatInput.trim()}>
+              {chatLoading ? <Loader2 className="size-3.5 animate-spin" /> : <Send className="size-3.5" />}
+              Ask
+            </Button>
+          </form>
+          {chatMessages.length > 0 && (
+            <div className="mt-3 space-y-2 border-t border-border/60 pt-3">
+              {chatMessages.map((msg, idx) => (
+                <div
+                  key={idx}
+                  className={`rounded-xl px-3 py-2 text-xs leading-relaxed ${
+                    msg.role === 'user'
+                      ? 'bg-primary/10 font-medium text-foreground'
+                      : 'bg-muted/60 text-foreground'
+                  }`}
+                >
+                  <span className="mr-1.5 font-semibold uppercase tracking-wide text-muted-foreground">
+                    {msg.role === 'user' ? 'You:' : 'AI:'}
+                  </span>
+                  {msg.content}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <DataSpeakDashboard
+          templateName={filename || "Analytics Dashboard"}
+          usingSampleData={false}
+          mlData={mlData}
+          data={rawData}
+          onRefresh={() => {
+            if (selectedDatasetId && filename) {
+              handleSelectDataset(
+                { id: selectedDatasetId, name: filename },
+                {
+                  forceRefresh: true,
+                  targetColumn: selectedTarget || undefined,
+                  problemType: selectedProblemType,
+                  skipQuickStats: true,
+                }
+              );
+            }
+          }}
+          onBack={backToDatasets}
+        />
+      </div>
     );
   } else {
     content = (
@@ -542,21 +898,27 @@ export function CsvAnalyticsPage() {
                 const cols = Array.isArray(ds.columns) && ds.columns.length ? String(ds.columns.length) : '—';
                 const size = formatDatasetSize(ds.file_size);
                 const date = formatDatasetDate(ds.created_at);
+                const isMissingFile = ds.storage_available === false;
                 return (
                   <li key={ds.id}>
                     <div
                       role="button"
-                      tabIndex={0}
-                      aria-label={`Open dataset ${ds.name}`}
-                      onClick={() => handleSelectDataset(ds)}
+                      tabIndex={isMissingFile ? -1 : 0}
+                      aria-disabled={isMissingFile || undefined}
+                      aria-label={isMissingFile ? `Missing dataset file ${ds.name}` : `Open dataset ${ds.name}`}
+                      onClick={() => { if (!isMissingFile) handleSelectDataset(ds); }}
                       onKeyDown={(e) => {
-                        if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+                        if (!isMissingFile && (e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
                           e.preventDefault();
                           handleSelectDataset(ds);
                         }
                       }}
                       style={{ '--accent': datasetAccent(ds.name) } as React.CSSProperties}
-                      className="csv-card csv-accent-top csv-hoverable group flex h-full cursor-pointer flex-col p-5 hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      className={`csv-card csv-accent-top group flex h-full flex-col p-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                        isMissingFile
+                          ? 'cursor-not-allowed opacity-75'
+                          : 'csv-hoverable cursor-pointer hover:-translate-y-0.5'
+                      }`}
                     >
                       <div className="flex items-start gap-3">
                         <span className="csv-file-logo size-11" aria-hidden="true">
@@ -569,7 +931,14 @@ export function CsvAnalyticsPage() {
                         </span>
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-[15px] font-semibold text-foreground" title={ds.name}>{ds.name}</p>
-                          <span className="csv-icon mt-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide">{fileTypeOf(ds)}</span>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <span className="csv-icon rounded-md px-1.5 py-0.5 text-[10px] font-bold tracking-wide">{fileTypeOf(ds)}</span>
+                            {isMissingFile && (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                <AlertTriangle className="size-3" /> File missing
+                              </span>
+                            )}
+                          </div>
                         </div>
                         <button
                           type="button"
@@ -593,9 +962,21 @@ export function CsvAnalyticsPage() {
                         <span className="inline-flex items-center gap-1.5 text-muted-foreground">
                           <Clock className="size-3.5" /> {date || 'Date unknown'}
                         </span>
-                        <span className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--accent)' }}>
-                          Open dashboard <ChevronRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
-                        </span>
+                        {isMissingFile ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 rounded-full text-xs text-red-600 hover:text-red-700 dark:text-red-400"
+                            onClick={(e) => handleDeleteDataset(e, ds.id)}
+                          >
+                            Remove
+                          </Button>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--accent)' }}>
+                            Open dashboard <ChevronRight className="size-3.5 transition-transform group-hover:translate-x-0.5" />
+                          </span>
+                        )}
                       </div>
                     </div>
                   </li>
@@ -629,7 +1010,18 @@ export function CsvAnalyticsPage() {
 
       {content}
 
-      {isDragging && showingLanding && (
+      {showingLanding ? null : (
+        <input
+          type="file"
+          ref={fileInputRef}
+          onChange={handleFileChange}
+          className="hidden"
+          accept=".csv,.xlsx,.xls"
+          data-testid="csv-file-input"
+        />
+      )}
+
+      {isDragging && (
         <div className="csv-drop-overlay" role="presentation">
           <div className="csv-drop-target pointer-events-none">
             <span className="mx-auto mb-4 inline-flex size-14 items-center justify-center csv-tile-icon rounded-2xl">

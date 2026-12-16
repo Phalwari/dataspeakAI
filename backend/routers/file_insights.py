@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from datetime import datetime, timedelta
 import asyncio
 import json
+import math
 import os
 import jwt
 from typing import List, Dict, Any, Optional
@@ -18,9 +19,19 @@ import models
 import auth
 from database import get_db
 from dependencies import get_current_user
-from services.automl_service import run_full_pipeline, detect_problem_type
+from services.automl_service import (
+    _deterministic_chart_plan,
+    _deterministic_domain_strategy,
+    _list_available_targets,
+    compute_chart_data,
+    compute_kpis,
+    deep_profile,
+    detect_problem_type,
+    run_full_pipeline,
+)
 from services.redis_service import cache_get, cache_set, make_cache_key
 from services.storage import storage_service
+from services.tabular_reader import TabularReadError, read_tabular_file
 
 router = APIRouter(prefix="/api/file-insights", tags=["File Insights"])
 
@@ -50,11 +61,47 @@ def _get_dataset_with_tenant(db: Session, file_id: str, tenant_id: int) -> model
     return dataset
 
 
+def _sanitize_json_payload(obj: Any) -> Any:
+    """Recursively convert NaN/Inf floats to None and normalize non-JSON objects."""
+    if isinstance(obj, float):
+        return None if (math.isnan(obj) or math.isinf(obj)) else obj
+    if isinstance(obj, dict):
+        return {str(k): _sanitize_json_payload(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json_payload(v) for v in obj]
+    return obj
+
+
+def _ml_cache_key(
+    tenant_id: int,
+    dataset_id: int,
+    target_column: Optional[str] = None,
+    problem_type: Optional[str] = None,
+) -> tuple[str, bool]:
+    is_default = not (target_column and target_column.strip()) and (
+        not problem_type or problem_type.strip().lower() == "auto"
+    )
+    if is_default:
+        return make_cache_key("ml", str(tenant_id), str(dataset_id)), True
+    return (
+        make_cache_key(
+            "ml",
+            str(tenant_id),
+            str(dataset_id),
+            (target_column or "auto").strip(),
+            (problem_type or "auto").strip().lower(),
+        ),
+        False,
+    )
+
+
 @router.get("/ml-analysis/{file_id}")
 async def get_ml_analysis(
     file_id: str,
     template_type: Optional[str] = None,
     refresh: bool = False,
+    target_column: Optional[str] = Query(None),
+    problem_type: Optional[str] = Query(None),
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -62,16 +109,18 @@ async def get_ml_analysis(
     dataset = _get_dataset_with_tenant(db, file_id, current_user.tenant_id)
 
     # Check L1 Cache
-    redis_key = make_cache_key("ml", str(current_user.tenant_id), str(dataset.id))
+    redis_key, is_default_target = _ml_cache_key(
+        current_user.tenant_id, dataset.id, target_column, problem_type
+    )
     if not refresh:
         redis_cached = cache_get(redis_key)
         if redis_cached:
             if not template_type or redis_cached.get("template_type") == template_type:
                 return {**redis_cached, "cached": True, "cache_source": "redis"}
 
-    # Check L2 Cache (DB) - 24 hours expiry
+    # Check L2 Cache (DB) - 24 hours expiry (only for default target/problem_type)
     use_cache = False
-    if not refresh and dataset.ml_insights_cache and dataset.ml_insights_cached_at:
+    if is_default_target and not refresh and dataset.ml_insights_cache and dataset.ml_insights_cached_at:
         age = datetime.utcnow() - dataset.ml_insights_cached_at
         if age < timedelta(hours=24):
             use_cache = True
@@ -85,7 +134,12 @@ async def get_ml_analysis(
     local_path = _materialize_dataset_or_404(dataset, "Underlying dataset file not found on disk.")
 
     pipeline_results = await asyncio.to_thread(
-        run_full_pipeline, local_path, dataset.file_type, template_type
+        run_full_pipeline,
+        local_path,
+        dataset.file_type,
+        template_type,
+        target_column,
+        problem_type,
     )
 
     if not pipeline_results.get("success"):
@@ -100,9 +154,10 @@ async def get_ml_analysis(
         clean_json_obj = json.loads(clean_json_str)
 
         cache_set(redis_key, clean_json_obj, ttl_seconds=86400)
-        dataset.ml_insights_cache = clean_json_obj
-        dataset.ml_insights_cached_at = datetime.utcnow()
-        db.commit()
+        if is_default_target:
+            dataset.ml_insights_cache = clean_json_obj
+            dataset.ml_insights_cached_at = datetime.utcnow()
+            db.commit()
         return clean_json_obj
     except Exception as e:
         db.rollback()
@@ -140,10 +195,10 @@ async def get_quick_stats(
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Compute and return quick statistical profile, key KPIs, charts, and recommendations."""
+    """Compute and return pure-pandas quick statistical profile, key KPIs, charts, and recommendations (< 2s)."""
     dataset = _get_dataset_with_tenant(db, file_id, current_user.tenant_id)
 
-    redis_key = f"quick:{current_user.tenant_id}:{dataset.id}:{template_type}"
+    redis_key = f"quick:v2:{current_user.tenant_id}:{dataset.id}:{template_type}"
     redis_cached = cache_get(redis_key)
     if redis_cached:
         return {**redis_cached, "cached": True, "cache_source": "redis"}
@@ -151,18 +206,10 @@ async def get_quick_stats(
     local_path = _materialize_dataset_or_404(dataset, "Dataset file not found on disk.")
 
     try:
-        import pandas as pd
-        file_path = local_path
-        file_type = dataset.file_type.lower()
-        if file_type in ["csv"]:
-            df = pd.read_csv(file_path)
-        elif file_type in ["xlsx", "xls", "excel"]:
-            df = pd.read_excel(file_path)
-        else:
-            raise HTTPException(status_code=400, detail=f"Unsupported file type: {file_type}")
-
-        if df.empty:
-            raise HTTPException(status_code=400, detail="Uploaded dataset file is empty.")
+        try:
+            df = read_tabular_file(local_path, dataset.file_type)
+        except TabularReadError as parse_err:
+            raise HTTPException(status_code=400, detail=str(parse_err))
 
         total_rows_full = int(len(df))
         is_sampled = False
@@ -173,96 +220,40 @@ async def get_quick_stats(
             is_sampled = True
             sample_size = 10000
 
-        df_stats = {
-            "total_rows": total_rows_full,
-            "total_columns": int(len(df.columns)),
-            "columns": list(df.columns),
-            "memory_mb": round(float(df.memory_usage().sum()) / 1e6, 2),
-            "is_sampled": False,
-        }
-
-        try:
-            problem_info = await asyncio.to_thread(detect_problem_type, df)
-        except Exception as _pt_err:
-            print(f"[quick-stats] detect_problem_type fallback ({_pt_err})")
-            problem_info = {
-                "problem_type": "regression",
-                "target_column": None,
-                "feature_columns": [],
-                "business_question": "General exploration of data"
-            }
-
-        domain_res = _detect_domain(df, problem_info, template_type=None, chart_df=chart_df)
-        charts = domain_res.get("charts", [])
+        profile = await asyncio.to_thread(deep_profile, df)
+        strategy = _deterministic_domain_strategy(profile)
+        chart_specs = _deterministic_chart_plan(profile, strategy)
+        charts = await asyncio.to_thread(compute_chart_data, chart_df, chart_specs, profile)
         for c in charts:
             if isinstance(c, dict):
                 c["is_sampled"] = is_sampled
                 c["sample_size"] = sample_size
                 c["total_rows"] = total_rows_full
 
-        key_metrics = domain_res.get("key_metrics", [])
+        key_metrics = await asyncio.to_thread(compute_kpis, df, strategy, profile)
         for k in key_metrics:
             if isinstance(k, dict):
                 k["is_sampled"] = False
 
-        detected_domain = domain_res.get("detected_domain", "general")
+        available_targets = _list_available_targets(df)
+        default_target = available_targets[0] if available_targets else None
+        problem_info = {
+            "problem_type": default_target["problem_type"] if default_target else "clustering",
+            "target_column": default_target["column"] if default_target else None,
+            "feature_columns": [c for c in df.columns if not default_target or c != default_target["column"]][:15],
+            "business_question": strategy.get("primary_question", "General exploration of data"),
+        }
 
-        # Business summary via Multi-LLM caller
-        from services.multi_llm import get_intent_llm
-        import re
-
-        describe_str = df.describe(include='all').to_string()
-        if len(describe_str) > 3000:
-            describe_str = describe_str[:3000] + "\n...[truncated]"
-
-        prompt = f"""You are a top-tier business intelligence and data analyst.
-Analyze these dataset statistics for the domain: {template_type or detected_domain}.
-
-Dataset Statistics:
-- Columns: {list(df.columns)}
-- Statistics Summary:
-{describe_str}
-
-Provide analysis in this EXACT JSON format:
-{{
-  "executive_summary": "2-3 sentence business summary of what the data indicates",
-  "key_findings": [
-    "Key finding 1 with realistic business numbers/percentages from the data",
-    "Key finding 2 with realistic business numbers/percentages from the data",
-    "Key finding 3 with realistic business numbers/percentages from the data"
-  ],
-  "business_recommendations": [
-    {{
-      "title": "Actionable recommendation title",
-      "description": "Detailed strategic business action",
-      "impact": "HIGH",
-      "action": "Specific implementation step"
-    }}
-  ]
-}}"""
-
-        try:
-            llm = get_intent_llm()
-            response = llm.invoke(prompt)
-            content = response.content.strip()
-            content = re.sub(r"```json|```", "", content).strip()
-            ml_insights = json.loads(content)
-        except Exception as _llm_e:
-            ml_insights = {
-                "executive_summary": f"Dataset contains {len(df)} records across {len(df.columns)} dimensions with high analytical utility.",
-                "key_findings": [
-                    f"Analyzed {len(df)} rows across {len(df.columns)} feature columns.",
-                    f"Primary detected domain profile: {detected_domain.replace('_', ' ').title()}."
-                ],
-                "business_recommendations": [
-                    {
-                        "title": "Leverage High-Coverage Dimensions",
-                        "description": "Establish continuous automated segment tracking across high cardinality features.",
-                        "impact": "HIGH",
-                        "action": "Configure scheduled ingestion and threshold alerting."
-                    }
-                ]
-            }
+        df_stats = {
+            "total_rows": total_rows_full,
+            "total_columns": int(len(df.columns)),
+            "columns": list(df.columns),
+            "column_stats": profile.get("columns", {}),
+            "correlations": profile.get("correlations", []),
+            "sample_rows": profile.get("sample_rows", []),
+            "memory_mb": round(float(df.memory_usage().sum()) / 1e6, 2),
+            "is_sampled": False,
+        }
 
         def build_recommendations(df_cols):
             cols_lower = [str(c).lower() for c in df_cols]
@@ -282,14 +273,42 @@ Provide analysis in this EXACT JSON format:
             recs.sort(key=lambda x: x["match_score"], reverse=True)
             return recs[:3]
 
+        recs = build_recommendations(list(df.columns))
+        detected_domain = template_type or (recs[0]["template"] if recs and recs[0]["match_score"] > 0 else "general")
+
+        numeric_count = sum(1 for c in profile.get("columns", {}).values() if c.get("type") == "numeric")
+        cat_count = sum(1 for c in profile.get("columns", {}).values() if c.get("type") == "categorical")
+        ml_insights = {
+            "executive_summary": (
+                f"Loaded {total_rows_full:,} records across {len(df.columns)} columns "
+                f"({numeric_count} numeric, {cat_count} categorical). AutoML and AI insights are streaming now."
+            ),
+            "key_findings": [
+                f"Dataset contains {total_rows_full:,} rows and {len(df.columns)} columns.",
+                f"Detected {numeric_count} numeric metrics and {cat_count} categorical dimensions.",
+            ],
+            "insights_full": [
+                {
+                    "text": f"Instant statistical profile ready across {total_rows_full:,} rows; AutoML training is running in the background.",
+                    "severity": "low",
+                    "icon_type": "info",
+                }
+            ],
+            "business_recommendations": [],
+        }
+
         result = {
             "success": True,
+            "quick_stats": True,
             "df_stats": df_stats,
+            "profile": profile,
+            "strategy": {**strategy, "domain": detected_domain},
             "problem_info": problem_info,
+            "available_targets": available_targets,
             "detected_domain": detected_domain,
             "requested_template": template_type,
             "preprocessing_report": {
-                "steps": ["Loaded dataset", "AI detected problem type", "Column-first domain detection", "Computed KPIs & charts"],
+                "steps": ["Loaded dataset", "Computed exact KPIs & column profile", "Built deterministic charts"],
                 "report": {}
             },
             "automl_results": None,
@@ -300,11 +319,12 @@ Provide analysis in this EXACT JSON format:
                 "predicted": [],
                 "actual": []
             },
-            "recommended_templates": build_recommendations(list(df.columns))
+            "recommended_templates": recs
         }
 
-        cache_set(redis_key, result, ttl_seconds=86400)
-        return result
+        clean_result = _sanitize_json_payload(json.loads(json.dumps(result, default=str, allow_nan=True)))
+        cache_set(redis_key, clean_result, ttl_seconds=86400)
+        return clean_result
 
     except HTTPException:
         raise
@@ -312,12 +332,15 @@ Provide analysis in this EXACT JSON format:
         raise HTTPException(status_code=500, detail=f"Failed to generate quick stats: {str(e)}")
 
 
+@router.get("/stream-ml/{file_id}")
 @router.get("/ml-analysis/{file_id}/stream")
 async def stream_ml_analysis(
     file_id: str,
     request: Request,
     token: Optional[str] = Query(None),
     refresh: bool = False,
+    target_column: Optional[str] = Query(None),
+    problem_type: Optional[str] = Query(None),
     db: Session = Depends(get_db)
 ):
     """Stream ML analysis progress via Server-Sent Events."""
@@ -360,42 +383,71 @@ async def stream_ml_analysis(
 
     async def event_generator():
         try:
-            redis_key = make_cache_key("ml", str(user.tenant_id), str(dataset.id))
+            redis_key, is_default_target = _ml_cache_key(
+                user.tenant_id, dataset.id, target_column, problem_type
+            )
             if not refresh:
                 redis_cached = cache_get(redis_key)
                 if redis_cached:
                     yield f"data: {json.dumps({'type': 'result', 'data': redis_cached, 'cached': True})}\n\n"
                     return
 
-            if not refresh and dataset.ml_insights_cache and dataset.ml_insights_cached_at:
+            if is_default_target and not refresh and dataset.ml_insights_cache and dataset.ml_insights_cached_at:
                 age = datetime.utcnow() - dataset.ml_insights_cached_at
                 if age < timedelta(hours=24):
                     cache_set(redis_key, dataset.ml_insights_cache, ttl_seconds=86400)
                     yield f"data: {json.dumps({'type': 'result', 'data': dataset.ml_insights_cache, 'cached': True})}\n\n"
                     return
 
-            yield f"data: {json.dumps({'type': 'progress', 'message': 'Reading dataset structure...', 'step': 1, 'total': 6})}\n\n"
-            await asyncio.sleep(0.05)
-
-            yield f"data: {json.dumps({'type': 'progress', 'message': 'Detecting target & problem taxonomy...', 'step': 2, 'total': 6})}\n\n"
-            await asyncio.sleep(0.05)
-
-            yield f"data: {json.dumps({'type': 'progress', 'message': 'Training machine learning models & evaluating feature importance...', 'step': 3, 'total': 6})}\n\n"
-
             local_path = storage_service.materialize_dataset_file(dataset.file_path)
             if not local_path or not os.path.exists(local_path):
                 yield f"data: {json.dumps({'type': 'error', 'message': 'Underlying dataset file not found on disk.'})}\n\n"
                 return
 
-            result = await asyncio.to_thread(run_full_pipeline, local_path, dataset.file_type)
+            queue: asyncio.Queue = asyncio.Queue()
+            loop = asyncio.get_running_loop()
+
+            def _progress_cb(stage: str, step: int, total: int, message: str) -> None:
+                loop.call_soon_threadsafe(
+                    queue.put_nowait,
+                    {
+                        "type": "progress",
+                        "stage": stage,
+                        "step": step,
+                        "total": total,
+                        "message": message,
+                    },
+                )
+
+            pipeline_task = asyncio.create_task(
+                asyncio.to_thread(
+                    run_full_pipeline,
+                    local_path,
+                    dataset.file_type,
+                    None,
+                    target_column,
+                    problem_type,
+                    _progress_cb,
+                )
+            )
+
+            while not pipeline_task.done() or not queue.empty():
+                try:
+                    event = await asyncio.wait_for(queue.get(), timeout=1.0)
+                    yield f"data: {json.dumps(event)}\n\n"
+                except asyncio.TimeoutError:
+                    if not pipeline_task.done():
+                        yield ": keepalive\n\n"
+
+            result = await pipeline_task
 
             if result.get("success"):
-                clean_json_str = json.dumps(result, default=str)
-                clean_json_obj = json.loads(clean_json_str)
+                clean_json_obj = _sanitize_json_payload(json.loads(json.dumps(result, default=str, allow_nan=True)))
                 cache_set(redis_key, clean_json_obj, ttl_seconds=86400)
-                dataset.ml_insights_cache = clean_json_obj
-                dataset.ml_insights_cached_at = datetime.utcnow()
-                db.commit()
+                if is_default_target:
+                    dataset.ml_insights_cache = clean_json_obj
+                    dataset.ml_insights_cached_at = datetime.utcnow()
+                    db.commit()
                 yield f"data: {json.dumps({'type': 'result', 'data': clean_json_obj, 'cached': False})}\n\n"
             else:
                 yield f"data: {json.dumps({'type': 'error', 'message': result.get('error', 'ML Ingestion pipeline failed.')})}\n\n"
@@ -403,7 +455,11 @@ async def stream_ml_analysis(
             print(f"[ML Stream Error] {e}")
             yield f"data: {json.dumps({'type': 'error', 'message': str(e)})}\n\n"
 
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 class DatasetChatRequest(BaseModel):
@@ -421,13 +477,9 @@ async def chat_with_dataset(
     """Chat with conversational AI about a specific dataset."""
     dataset = _get_dataset_with_tenant(db, file_id, current_user.tenant_id)
 
-    import pandas as pd
     try:
         local_path = _materialize_dataset_or_404(dataset, "Dataset file not found on disk.")
-        if dataset.file_type.lower() in ["csv"]:
-            df = pd.read_csv(local_path)
-        else:
-            df = pd.read_excel(local_path)
+        df = read_tabular_file(local_path, dataset.file_type)
 
         df_subset = df.head(100) if len(df) > 100 else df
         df_stats_str = (

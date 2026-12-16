@@ -102,8 +102,8 @@ def test_hp2_i03_billing_stub_mode_checkout_is_noop(isolated_app, isolated_db, m
     )
 
 
-def test_hp2_i06_csv_cp1252_semicolon_upload_fails(isolated_app, isolated_db):
-    """HP2-0.1-A-T03 (part 1): Bare pd.read_csv fails on cp1252 / semicolon-delimited CSVs."""
+def test_hp2_i06_csv_cp1252_semicolon_upload_succeeds(isolated_app, isolated_db):
+    """HP2-0.1-A-T03 / HP2-3.1-B-T01: Resilient CSV parser handles cp1252 / semicolon-delimited CSVs."""
     _tenant, _user, headers = _seed_tenant_admin(isolated_db, "csv-cp1252")
 
     raw_bytes = (
@@ -117,13 +117,15 @@ def test_hp2_i06_csv_cp1252_semicolon_upload_fails(isolated_app, isolated_db):
         files={"file": ("legacy_export.csv", raw_bytes, "text/csv")},
         headers=headers,
     )
-    assert res.status_code == 400
-    assert "Failed to parse file" in res.json()["detail"]
+    assert res.status_code == 200, res.text
+    payload = res.json()
+    assert payload["columns"] == ["customer", "city", "revenue"]
+    assert payload["row_count"] == 2
 
 
-def test_hp2_i07_csv_missing_backing_file_returns_404(isolated_app, isolated_db):
-    """HP2-0.1-A-T03 (part 2): Orphaned Dataset rows are listed without storage_available
-    and fail with 404 when opened for ML analysis.
+def test_hp2_i07_csv_missing_backing_file_flagged_and_returns_404(isolated_app, isolated_db):
+    """HP2-0.1-A-T03 / HP2-3.1-B-T02: Orphaned Dataset rows are flagged storage_available=False
+    in /api/files/datasets while direct ML analysis still returns 404.
     """
     tenant, user, headers = _seed_tenant_admin(isolated_db, "csv-orphan")
 
@@ -146,7 +148,7 @@ def test_hp2_i07_csv_missing_backing_file_returns_404(isolated_app, isolated_db)
     assert list_res.status_code == 200
     listed = [item for item in list_res.json() if item["id"] == orphan.id]
     assert len(listed) == 1
-    assert "storage_available" not in listed[0]
+    assert listed[0]["storage_available"] is False
 
     ml_res = isolated_app.get(
         f"/api/file-insights/ml-analysis/{orphan.id}", headers=headers
