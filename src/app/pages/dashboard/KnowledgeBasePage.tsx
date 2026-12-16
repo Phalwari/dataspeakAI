@@ -438,8 +438,8 @@ export function KnowledgeBasePage() {
                 <TableRow key={doc.id}>
                   {/* Keep a readable minimum width and stack visibility badges below the
                       filename so narrow viewports never collapse names to 1-2 characters. */}
-                  <TableCell className="font-medium min-w-[180px] max-w-[320px]">
-                    <div className="min-w-0">
+                  <TableCell className="font-medium min-w-[180px]">
+                    <div className="min-w-0 max-w-[320px]">
                       <div className="flex min-w-0 items-center gap-2">
                         <FileText className="w-4 h-4 text-muted-foreground shrink-0" />
                         <span className="min-w-0 truncate" title={doc.name}>{doc.name}</span>

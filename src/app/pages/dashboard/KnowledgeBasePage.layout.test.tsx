@@ -100,5 +100,7 @@ describe("KnowledgeBasePage responsive layout", () => {
 
     const nameCell = fileNameSpan.closest("td");
     expect(nameCell?.className).toContain("min-w-[180px]");
+    const innerWrapper = filenameRow?.parentElement;
+    expect(innerWrapper?.className).toContain("max-w-[320px]");
   });
 });
