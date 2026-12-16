@@ -252,6 +252,37 @@ def test_analytics_overview_endpoint(test_environment):
         app.dependency_overrides.clear()
 
 
+def test_analytics_overview_excludes_soft_deleted_documents(test_environment):
+    """Verify GET /api/overview counts only active (non-soft-deleted) documents."""
+    env = test_environment
+    db = env["db"]
+    user = env["user1_admin"]
+
+    deleted_doc = models.Document(
+        name="Soft_Deleted_Report.pdf",
+        file_type="pdf",
+        size=1024,
+        status="Completed",
+        embeddings_count=5,
+        is_deleted=True,
+        tenant_id=user.tenant_id,
+    )
+    db.add(deleted_doc)
+    db.commit()
+
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_current_user] = lambda: user
+    client = TestClient(app)
+
+    try:
+        response = client.get("/api/overview")
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["uploaded_documents"] == 1
+    finally:
+        app.dependency_overrides.clear()
+
+
 def test_query_logs_endpoint_pagination_and_filtering(test_environment):
     """Verify GET /api/logs with search, status filter, and pagination."""
     env = test_environment

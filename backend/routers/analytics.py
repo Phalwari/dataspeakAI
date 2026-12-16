@@ -1601,7 +1601,10 @@ def get_analytics_overview(
     # 1. KPI Counts
     total_queries = _scoped_query_logs().count()
     connected_databases = len(visible_dbs)
-    uploaded_documents = db.query(models.Document).filter(models.Document.tenant_id == tenant_id).count()
+    uploaded_documents = db.query(models.Document).filter(
+        models.Document.tenant_id == tenant_id,
+        models.Document.is_deleted == False,
+    ).count()
 
     today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     today_start_naive = today_start.replace(tzinfo=None)
