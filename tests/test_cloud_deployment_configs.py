@@ -404,3 +404,17 @@ def test_dockerfile_precreates_volume_mount_dirs_before_chown():
 def test_lightsail_setup_chowns_backup_dir_for_deploy_user():
     setup_sh = (REPO_ROOT / "deploy" / "lightsail_setup.sh").read_text(encoding="utf-8")
     assert "chown" in setup_sh and "/var/backups/dataspeak" in setup_sh
+
+
+def test_docker_compose_prod_forwards_stripe_billing_env_vars():
+    compose_path = REPO_ROOT / "docker-compose.prod.yml"
+    compose = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    api_env = _parse_env(compose["services"]["api"].get("environment"))
+
+    for var in (
+        "STRIPE_SECRET_KEY",
+        "STRIPE_WEBHOOK_SECRET",
+        "STRIPE_PRICE_PRO",
+        "STRIPE_PRICE_ENTERPRISE",
+    ):
+        assert var in api_env, f"docker-compose.prod.yml services.api.environment must forward {var}"
