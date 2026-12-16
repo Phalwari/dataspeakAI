@@ -95,11 +95,11 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | Release HP2-R2 — High-Speed Interactive CSV Analytics & Cohesive Guided UX / Phase HP2-4 — Cohesive UI Design System, Progressive Navigation, and Guided System Walkthrough (MAPPED — 0/8); previous: Phase HP2-3 (completed 9/9), Phase HP2-2 (completed 9/9), Phase HP2-1 (completed 7/7), Phase HP2-0 (completed 6/6) |
-| Planning status | Ready for implementation — All 8 Phase HP2-4 tasks across Milestone HP2-4.1 (Sprint HP2-4.1-A: 3 tasks, Sprint HP2-4.1-B: 2 tasks) and Milestone HP2-4.2 (Sprint HP2-4.2-A: 3 tasks) mapped from pathway Section 10 with prerequisites verified against archived HP2-0..HP2-3 tasks. |
+| Planning status | Ready for implementation — All 8 Phase HP2-4 tasks across Milestone HP2-4.1 (Sprint HP2-4.1-A: 3 tasks, Sprint HP2-4.1-B: 2 tasks) and Milestone HP2-4.2 (Sprint HP2-4.2-A: 3 tasks) mapped from pathway Section 10 with all prerequisites (HP2-1.1-A, HP2-2.2-A, HP2-3.2-A, migration 032) verified in archive. |
 | Baseline revision / working directory | `e686254` (`v1.8.2` + prod QA polish fixes, Alembic head `032_billing_sandbox_and_walkthrough`, branch `trail_main_branch_refresh_v2`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `HP2-4.1-A-T01` (P1 — Standardized `PageShell` & `PageHeader` adopted across all 23 dashboard pages) |
+| First ready task | `HP2-4.1-A-T01` (P1 — Standardized `PageShell` and `PageHeader` components across all 23 dashboard pages) |
 | Last update | 2026-12-16 — Completed Phase HP2-3 (9/9) and mapped Phase HP2-4 (8 tasks) into Selected phase work area. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
@@ -108,50 +108,51 @@ Insert the selected phase's actual milestone, sprint, and task blocks here, befo
 ### Phase HP2-4 — Cohesive UI Design System, Progressive Navigation, and Guided System Walkthrough (`HP2-R2`)
 - **Release:** `HP2-R2` — High-Speed Interactive CSV Analytics & Cohesive Guided UX
 - **Source:** [Hardening Phase 2 Implementation Pathway — Section 10](docs/hardening_phase2_implementation_pathway.md#phase-hp2-4) (`HP2-4.1-A`, `HP2-4.1-B`, `HP2-4.2-A`); issues `HP2-I09`, `HP2-I10`.
-- **Prerequisites (Verified Completed in Archive):** `HP2-1.1-A` (chunk resilience), `HP2-2.2-A` (Billing UX & `PlanLimitBanner`), and `HP2-3.2-A` (CSV target picker & inline Q&A) — all completed and archived; `User.walkthrough_completed_at` already exists from migration `032_billing_sandbox_and_walkthrough` (`HP2-0.1-B-T02`).
+- **Prerequisites (Verified Completed in Archive):** `HP2-1.1-A` (chunk-load resilience), `HP2-2.2-A` (billing UI & `PlanLimitBanner`), `HP2-3.2-A` (streaming CSV analytics & target picker), and Alembic migration `032_billing_sandbox_and_walkthrough` (`User.walkthrough_completed_at`).
 - **Migrations:** None required (Alembic head remains `032_billing_sandbox_and_walkthrough`).
+- **Intentional Learning Note (`l-a62d382f`):** `HP2-4.1-B` extends Waliurehman's `l-a62d382f` by keeping all 22/23 routes 100% accessible while adding a Focused (Core 8) / All Features (22) workspace mode toggle to address the FYP jury UI critique; record a `trail note --replaces` when implementing `HP2-4.1-B`.
 
 #### Milestone `HP2-4.1` — Unified `PageShell` design system & progressive sidebar navigation
 
 ##### Sprint `HP2-4.1-A` — Standardized `PageShell`, `PageHeader`, and unified component tokens (`HP2-I09`)
-- [ ] **`HP2-4.1-A-T01` (P1 | Ready):** Create standardized `PageShell` and `PageHeader` components (`src/app/components/shell/PageShell.tsx`) with consistent title, subtitle, breadcrumb slot, primary action slot, spacing scale, and card surface tokens, and adopt them across all 23 dashboard pages (replacing ad-hoc `.premium-page-header` / page header mismatches while preserving `.csv-hero`/`.csv-canvas`).
+- [ ] **`HP2-4.1-A-T01` (P1 | Ready):** Create standardized `PageShell` and `PageHeader` components (`src/app/components/shell/PageShell.tsx`) with consistent title, subtitle, breadcrumb slot, primary action slot, spacing scale, and card surface tokens, and adopt them across all 23 dashboard pages (replacing ad-hoc header mismatches while preserving `.csv-hero`/`.csv-canvas` per `l-eb464548`).
   - **Depends on:** `HP2-1.1-A` (archived/verified).
   - **Targets:** `src/app/components/shell/PageShell.tsx`, `src/styles/theme.css`, `src/app/pages/dashboard/*.tsx`.
-  - **Acceptance & Verification:** Visual and DOM audit across Overview, Databases, Insights, CSV Analytics, Chat, Chatbot Widget, Voice Support, and Billing confirms uniform headers, typography, card radii, and button hierarchy; `npm.cmd run typecheck` + `npx.cmd vitest run` + `npm.cmd run build` pass.
+  - **Acceptance & Verification:** Visual and component audit across Overview, Databases, Insights, CSV Analytics, Chat, Chatbot Widget, Voice Support, and Billing confirms uniform headers, typography, card radii, and button hierarchy; `npm.cmd run typecheck && npx.cmd vitest run && npm.cmd run build` pass.
 - [ ] **`HP2-4.1-A-T02` (P1 | Ready):** Audit and replace inconsistent MUI v7 / mixed form inputs and tables on dashboard pages with the unified Radix + Tailwind v4 component primitives in `src/app/components/ui/`.
   - **Depends on:** `HP2-1.1-A` (archived/verified).
-  - **Targets:** `src/app/pages/dashboard/*.tsx`, `src/app/components/ui/`.
-  - **Acceptance & Verification:** Zero ad-hoc MUI form/table overrides remain in tenant dashboard pages; `npm.cmd run typecheck` + `npx.cmd vitest run` + `npm.cmd run build` pass.
-- [ ] **`HP2-4.1-A-T03` (P1 | Ready):** Smooth the Auth → Dashboard theme transition so user theme preference (`light` / `dark`) applies consistently with clean contrast tokens and zero jarring visual style shifts.
+  - **Targets:** `src/app/components/ui/`, `src/app/pages/dashboard/*.tsx`.
+  - **Acceptance & Verification:** Zero ad-hoc mixed MUI/Tailwind form controls on dashboard pages; consistent focus rings, borders, and dark-mode contrast; Vitest + build pass.
+- [ ] **`HP2-4.1-A-T03` (P1 | Ready):** Smooth the Auth → Dashboard theme transition so user theme preference (`light` / `dark`) applies consistently with clean contrast tokens.
   - **Depends on:** `HP2-1.1-A` (archived/verified).
-  - **Targets:** `src/styles/theme.css`, `src/app/components/DashboardLayout.tsx`, auth pages.
-  - **Acceptance & Verification:** Switching from Login/Signup into Dashboard preserves readable contrast in both light and dark modes; Vitest + `npm.cmd run build` pass.
+  - **Targets:** `src/styles/theme.css`, `src/app/components/DashboardLayout.tsx`, `src/app/pages/LoginPage.tsx`.
+  - **Acceptance & Verification:** Navigating from Landing/Login into Dashboard preserves readable contrast and theme preference with zero jarring visual shifts; Vitest + build pass.
 
 ##### Sprint `HP2-4.1-B` — Progressive sidebar disclosure & contextual sub-navigation (`HP2-I09`)
-- [ ] **`HP2-4.1-B-T01` (P1 | Blocked by `HP2-4.1-A`):** Add collapsible sidebar groups and a **"Focused (Core 8)" / "All Features (22)"** workspace mode switch (persisted in `localStorage`, defaulting to Focused for new/demo sessions while keeping `Cmd+K` and all 23 routes 100% accessible). Note: intentionally extends learning `l-a62d382f` (save `trail note --replaces` + explain in commit message).
+- [ ] **`HP2-4.1-B-T01` (P1 | Blocked by `HP2-4.1-A`):** Add collapsible sidebar groups and a **"Focused (Core 8)" / "All Features (22)"** workspace mode switch in `src/app/components/shell/navigation.ts` and `DashboardLayout.tsx` (persisted in `localStorage`, defaulting to Focused for new/demo sessions while keeping `Cmd+K` and all 23 routes 100% accessible).
   - **Depends on:** `HP2-4.1-A-T01`, `HP2-4.1-A-T02`, `HP2-4.1-A-T03`.
   - **Targets:** `src/app/components/shell/navigation.ts`, `src/app/components/DashboardLayout.tsx`.
-  - **Acceptance & Verification:** Default sidebar shows 8 core workflow items without scrolling; toggling "All Features" reveals all 22 items, and every existing route still resolves directly; Vitest navigation tests pass.
+  - **Acceptance & Verification:** Default sidebar shows 8 core workflow items without scrolling; toggling "All Features" reveals all 22 items, and every existing route still resolves directly; Vitest test verifies both modes + `Cmd+K` access.
 - [ ] **`HP2-4.1-B-T02` (P1 | Blocked by `HP2-4.1-A`):** Add contextual top pill sub-navigation inside closely related sibling pages (*Analytics Hub*: DB Insights · CSV Analytics · AI Insights · Saved Analyses; *Data Governance*: Databases · Glossary · Governed Joins · Monitoring).
   - **Depends on:** `HP2-4.1-A-T01`.
-  - **Targets:** `src/app/components/shell/PageShell.tsx`, sibling dashboard pages.
-  - **Acceptance & Verification:** Switching between sibling pages via contextual pills preserves direct URLs and active state; Vitest + `npm.cmd run build` pass.
+  - **Targets:** `src/app/components/shell/PageShell.tsx`, `src/app/pages/dashboard/*.tsx`.
+  - **Acceptance & Verification:** Users can switch smoothly between sibling Analytics Hub and Data Governance pages via top pill sub-nav without losing any existing URL; Vitest + build pass.
 
 #### Milestone `HP2-4.2` — Interactive Guided System Walkthrough
 
 ##### Sprint `HP2-4.2-A` — 5-Step Guided Walkthrough Tour & Onboarding Checklist (`HP2-I10`)
-- [ ] **`HP2-4.2-A-T01` (P1 | Blocked by `HP2-4.1-B`):** Build `WalkthroughTour` (spotlight + step popover + *"Next / Skip / Replay"* controls) covering the 5-step end-to-end SaaS lifecycle: **1. Plan & Quotas** (`/dashboard/billing`) → **2. Connect DB or Upload CSV/PDF** (`/dashboard/databases`, `/dashboard/csv-analytics`) → **3. Explore Insights V2** (`/dashboard/insights`) → **4. Grounded AI Chat & Evidence** (`/dashboard/chat`, `/dashboard/evidence`) → **5. Deploy Widget & Voice** (`/dashboard/chatbot`, `/dashboard/voice-support`).
-  - **Depends on:** `HP2-2.2-A` (archived), `HP2-3.2-A` (archived), `HP2-4.1-B-T01`, `HP2-4.1-B-T02`.
+- [ ] **`HP2-4.2-A-T01` (P1 | Blocked by `HP2-4.1-B`):** Build `WalkthroughTour` (`src/app/components/walkthrough/WalkthroughTour.tsx`) with spotlight + step popover + *"Next / Skip / Replay"* controls covering the 5-step end-to-end SaaS lifecycle: **1. Plan & Quotas** (`/dashboard/billing`) → **2. Connect DB or Upload CSV/PDF** (`/dashboard/databases`, `/dashboard/csv-analytics`) → **3. Explore Insights V2** (`/dashboard/insights`) → **4. Grounded AI Chat & Evidence** (`/dashboard/chat`, `/dashboard/evidence`) → **5. Deploy Widget & Voice** (`/dashboard/chatbot`, `/dashboard/voice-support`).
+  - **Depends on:** `HP2-2.2-A` (archived), `HP2-3.2-A` (archived), `HP2-4.1-B-T01`.
   - **Targets:** `src/app/components/walkthrough/WalkthroughTour.tsx`, `src/app/components/DashboardLayout.tsx`.
-  - **Acceptance & Verification:** Clicking **"Start System Walkthrough"** guides a presenter or new user cleanly through all 5 stages with live interactive actions; Vitest tour tests pass.
-- [ ] **`HP2-4.2-A-T02` (P1 | Blocked by `HP2-4.2-A-T01`):** Add an `OnboardingChecklist` card on `DashboardOverview.tsx` (auto-tracking real completion: has active plan, has DB/CSV/Doc, has run query, has widget key) plus a **"Start System Walkthrough"** button in the top header.
+  - **Acceptance & Verification:** Interactive 5-step tour navigates cleanly across all 5 stages with Next/Skip/Replay controls; Vitest component tests pass.
+- [ ] **`HP2-4.2-A-T02` (P1 | Blocked by `HP2-4.2-A-T01`):** Add an `OnboardingChecklist` card on `src/app/pages/dashboard/DashboardOverview.tsx` (auto-tracking real completion: has active plan, has DB/CSV/Doc, has run query, has widget key) plus a **"Start System Walkthrough"** button in the top header.
   - **Depends on:** `HP2-4.2-A-T01`.
   - **Targets:** `src/app/components/walkthrough/OnboardingChecklist.tsx`, `src/app/pages/dashboard/DashboardOverview.tsx`, `src/app/components/DashboardLayout.tsx`.
-  - **Acceptance & Verification:** Checklist reflects real workspace state and launches/replays the 5-step tour; Vitest overview tests pass.
-- [ ] **`HP2-4.2-A-T03` (P1 | Ready):** Persist `walkthrough_completed_at` via `PATCH /api/users/me/walkthrough` (using `User.walkthrough_completed_at` from migration `032`) with `localStorage` fallback.
+  - **Acceptance & Verification:** Checklist reflects real workspace state and clicking **"Start System Walkthrough"** launches the 5-step tour; Vitest tests pass.
+- [ ] **`HP2-4.2-A-T03` (P1 | Ready):** Persist `User.walkthrough_completed_at` via `PATCH /api/users/me/walkthrough` (using column from migration `032`) with `localStorage` fallback.
   - **Depends on:** `HP2-0.1-B-T02` (archived/verified).
   - **Targets:** `backend/routers/users.py`, `backend/schemas.py`, `src/app/components/walkthrough/WalkthroughTour.tsx`.
-  - **Acceptance & Verification:** Completing/skipping the tour persists `walkthrough_completed_at` in DB and returns it on `GET /api/auth/me`; pytest + Vitest + `npm.cmd run build` pass.
+  - **Acceptance & Verification:** Completing or skipping the tour persists `walkthrough_completed_at` in DB (with `localStorage` fallback) and replay clears/updates cleanly; pytest + Vitest pass.
 <!-- phase-hp2-4-plan:end -->
 
 <!-- phase-hp2-3-plan:start -->
