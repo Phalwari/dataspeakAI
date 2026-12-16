@@ -1,0 +1,282 @@
+name: PR Browser Verify
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: pr-browser-verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: PR Browser Verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        working-directory: ./backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install frontend dependencies and Playwright Chromium
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Migrate and seed fresh SQLite demo database
+        working-directory: ./backend
+        env:
+          ENVIRONMENT: development
+          DATABASE_URL: sqlite:///./app.db
+          SECRET_KEY: ci-verify-secret
+          WIDGET_HMAC_SECRET: ci-verify-widget-secret
+          ENABLE_DEV_STARTUP_DDL: 'true'
+        run: |
+          alembic upgrade head
+          python scripts/seed_enterprise_tenants.py --mode local --profile ci --no-vision
+
+      - name: Start FastAPI backend and wait for health
+        run: |
+          mkdir -p pr-verify-artifacts
+          (
+            cd backend
+            ENVIRONMENT=development \
+            DATABASE_URL=sqlite:///./app.db \
+            SECRET_KEY=ci-verify-secret \
+            WIDGET_HMAC_SECRET=ci-verify-widget-secret \
+            ENABLE_DEV_STARTUP_DDL=true \
+            AZURE_OPENAI_ENDPOINT="${{ secrets.AZURE_OPENAI_ENDPOINT }}" \
+            AZURE_OPENAI_API_KEY="${{ secrets.AZURE_OPENAI_API_KEY }}" \
+            AZURE_OPENAI_DEPLOYMENT="${{ secrets.AZURE_OPENAI_DEPLOYMENT }}" \
+            AZURE_OPENAI_API_VERSION="${{ secrets.AZURE_OPENAI_API_VERSION || '2024-10-21' }}" \
+            GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
+            nohup uvicorn main:app --host 127.0.0.1 --port 8000 > ../pr-verify-artifacts/backend.log 2>&1 &
+          )
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:8000/health/live > /dev/null; then
+              echo "Backend is live"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Backend failed to become healthy"
+          cat pr-verify-artifacts/backend.log || true
+          exit 1
+
+      - name: Build frontend and widget, then start Vite preview
+        env:
+          VITE_API_BASE_URL: http://127.0.0.1:8000
+        run: |
+          npm run build
+          npm run build:widget
+          nohup npx vite preview --host 127.0.0.1 --port 4173 > pr-verify-artifacts/frontend.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:4173 > /dev/null; then
+              echo "Frontend preview is live"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Frontend preview failed to start"
+          cat pr-verify-artifacts/frontend.log || true
+          exit 1
+
+      - name: Determine repo trust and LLM availability
+        id: ctx
+        env:
+          AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
+          AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+          AZURE_OPENAI_DEPLOYMENT: ${{ secrets.AZURE_OPENAI_DEPLOYMENT }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "${{ github.event.pull_request.head.repo.full_name }}" = "${{ github.repository }}" ]; then
+            IS_SAME_REPO="true"
+          else
+            IS_SAME_REPO="false"
+          fi
+          echo "is_same_repo=$IS_SAME_REPO" >> "$GITHUB_OUTPUT"
+          HAS_AZURE="false"
+          if [ -n "$AZURE_OPENAI_ENDPOINT" ] && [ -n "$AZURE_OPENAI_API_KEY" ] && [ -n "$AZURE_OPENAI_DEPLOYMENT" ]; then
+            HAS_AZURE="true"
+          fi
+          if [ "$IS_SAME_REPO" = "true" ] && { [ "$HAS_AZURE" = "true" ] || [ -n "$GEMINI_API_KEY" ]; }; then
+            echo "run_llm=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_llm=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Layer 1 non-LLM Playwright smoke suite
+        id: layer1_non_llm
+        continue-on-error: true
+        env:
+          VERIFY_BASE_URL: http://127.0.0.1:4173
+        run: npm run test:e2e:smoke
+
+      - name: Run Layer 1 LLM chat smoke test
+        id: layer1_llm
+        if: steps.ctx.outputs.run_llm == 'true'
+        continue-on-error: true
+        env:
+          VERIFY_BASE_URL: http://127.0.0.1:4173
+          AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
+          AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+          AZURE_OPENAI_DEPLOYMENT: ${{ secrets.AZURE_OPENAI_DEPLOYMENT }}
+          AZURE_OPENAI_API_VERSION: ${{ secrets.AZURE_OPENAI_API_VERSION || '2024-10-21' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: npm run test:e2e:llm
+
+      - name: Run Layer 2 PR-checklist AI browser agent
+        id: layer2_agent
+        if: steps.ctx.outputs.run_llm == 'true'
+        continue-on-error: true
+        env:
+          VERIFY_BASE_URL: http://127.0.0.1:4173
+          AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
+          AZURE_OPENAI_API_KEY: ${{ secrets.AZURE_OPENAI_API_KEY }}
+          AZURE_OPENAI_DEPLOYMENT: ${{ secrets.AZURE_OPENAI_DEPLOYMENT }}
+          AZURE_OPENAI_API_VERSION: ${{ secrets.AZURE_OPENAI_API_VERSION || '2024-10-21' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          OUTPUT_DIR: pr-verify-artifacts
+        run: npm run verify:pr-agent
+
+      - name: Upload verification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-browser-verify-artifacts
+          path: |
+            pr-verify-artifacts/
+            playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Post or update sticky PR verification comment
+        if: always() && github.event_name == 'pull_request' && steps.ctx.outputs.is_same_repo == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const { pathToFileURL } = require('url');
+
+            const formatterUrl = pathToFileURL(path.resolve('scripts/pr-browser-agent/formatComment.mjs')).href;
+            const { COMMENT_MARKER, formatVerificationComment } = await import(formatterUrl);
+
+            const nonLlmOutcome = '${{ steps.layer1_non_llm.outcome }}';
+            const llmOutcome = '${{ steps.layer1_llm.outcome }}';
+            const runLlm = '${{ steps.ctx.outputs.run_llm }}' === 'true';
+
+            const layer1NonLlm = {
+              status: nonLlmOutcome === 'success' ? 'pass' : 'fail',
+              details: nonLlmOutcome === 'success' ? 'auth-and-shell & widget-preview passed' : 'One or more non-LLM smoke specs failed (see artifacts)',
+            };
+
+            const layer1Llm = runLlm
+              ? {
+                  status: llmOutcome === 'success' ? 'pass' : 'fail',
+                  details: llmOutcome === 'success' ? 'chat-llm passed' : 'Live LLM chat smoke spec failed (see artifacts)',
+                }
+              : {
+                  status: 'skipped',
+                  details: 'AZURE_OPENAI_* / GEMINI_API_KEY not configured or fork PR',
+                };
+
+            let layer2 = {
+              overall_status: 'skipped',
+              reason: runLlm ? 'Agent report not generated' : 'AZURE_OPENAI_* / GEMINI_API_KEY not configured or fork PR',
+              steps: [],
+            };
+
+            const reportPath = path.resolve('pr-verify-artifacts/agent-report.json');
+            if (fs.existsSync(reportPath)) {
+              try {
+                layer2 = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
+              } catch (e) {
+                layer2 = { overall_status: 'fail', reason: `Failed to parse agent-report.json: ${e.message}`, steps: [] };
+              }
+            }
+
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const body = formatVerificationComment({
+              layer1NonLlm,
+              layer1Llm,
+              layer2,
+              runUrl,
+              isFork: '${{ steps.ctx.outputs.is_same_repo }}' !== 'true',
+              skippedLlmReason: runLlm ? '' : 'No LLM secrets (AZURE_OPENAI_* or GEMINI_API_KEY) configured; LLM-backed checks were skipped.',
+            });
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              per_page: 100,
+            });
+
+            const existing = comments.find((c) => typeof c.body === 'string' && c.body.includes(COMMENT_MARKER));
+            if (existing) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: existing.id,
+                body,
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }
+
+      - name: Enforce verification gate
+        if: always()
+        run: |
+          if [ "${{ steps.layer1_non_llm.outcome }}" != "success" ]; then
+            echo "Layer 1 non-LLM smoke suite failed."
+            exit 1
+          fi
+          if [ "${{ steps.ctx.outputs.run_llm }}" = "true" ]; then
+            if [ "${{ steps.layer1_llm.outcome }}" != "success" ]; then
+              echo "Layer 1 LLM chat smoke test failed."
+              exit 1
+            fi
+            if [ "${{ steps.layer2_agent.outcome }}" != "success" ]; then
+              echo "Layer 2 PR verification agent failed."
+              exit 1
+            fi
+          fi
