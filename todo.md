@@ -94,15 +94,69 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release HP2-R1 — Production Navigation Stability & Live Commercial Billing / Phase HP2-2 — End-to-End Payment Gateway Integration and Subscription Lifecycle (COMPLETED & VERIFIED — 9/9); previous: Phase HP2-1 (completed 7/7), Phase HP2-0 (completed 6/6) |
-| Planning status | Completed & Verified (9/9) — All 9 Phase HP2-2 tasks across Sprint HP2-2.1-A (3/3), Sprint HP2-2.1-B (3/3), and Sprint HP2-2.2-A (3/3) completed and archived; ready to map Phase HP2-3. |
-| Baseline revision / working directory | `69f3704` (`v1.8.0`, Alembic head `032_billing_sandbox_and_walkthrough`, branch `merge_main_into_trail_v4`) |
+| Selected release / phase | Release HP2-R2 — High-Speed Interactive CSV Analytics & Cohesive Guided UX / Phase HP2-3 — Instant & Streaming CSV Analytics, Target Selection, and Resilient Ingestion (MAPPED — 0/9); previous: Phase HP2-2 (completed 9/9), Phase HP2-1 (completed 7/7), Phase HP2-0 (completed 6/6) |
+| Planning status | Ready for implementation — All 9 Phase HP2-3 tasks across Milestone HP2-3.1 (Sprint HP2-3.1-A: 3 tasks, Sprint HP2-3.1-B: 3 tasks) and Milestone HP2-3.2 (Sprint HP2-3.2-A: 3 tasks) mapped from pathway Section 9 with prerequisites verified against archived HP2-0 tasks. |
+| Baseline revision / working directory | `2269855` (`v1.8.2` + prod QA polish fixes, Alembic head `032_billing_sandbox_and_walkthrough`, branch `update_trail_main_branch_v2`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | None (Phase HP2-2 complete; next: map Phase HP2-3) |
-| Last update | 2026-12-15 — Completed & archived Phase HP2-2 (9/9). |
+| First ready task | `HP2-3.1-A-T01` (P0 — Instant `< 2s` quick-stats & data preview on dataset selection) |
+| Last update | 2026-12-16 — Mapped Phase HP2-3 (9 tasks) into Selected phase work area. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
+
+<!-- phase-hp2-3-plan:start -->
+### Phase HP2-3 — Instant & Streaming CSV Analytics, Target Selection, and Resilient Ingestion (`HP2-R2`)
+- **Release:** `HP2-R2` — High-Speed Interactive CSV Analytics & Cohesive Guided UX
+- **Source:** [Hardening Phase 2 Implementation Pathway — Section 9](docs/hardening_phase2_implementation_pathway.md#phase-hp2-3) (`HP2-3.1-A`, `HP2-3.1-B`, `HP2-3.2-A`); issues `HP2-I05`, `HP2-I06`, `HP2-I07`, `HP2-I08`.
+- **Prerequisites (Verified Completed in Archive):** `HP2-0.1-A-T03` (encoding/delimiter & orphan-storage probes) and `HP2-0.1-B-T01` (3 non-leaky showcase CSVs) — both completed and archived under `Phase HP2-0` (`6/6`).
+- **Migrations:** None required (Alembic head remains `032_billing_sandbox_and_walkthrough`).
+
+#### Milestone `HP2-3.1` — Streaming two-phase pipeline & resilient tabular upload
+
+##### Sprint `HP2-3.1-A` — `< 2s` quick-stats + wired SSE AutoML streaming + pipeline speedup (`HP2-I05`)
+- [ ] **`HP2-3.1-A-T01` (P0 | Ready):** Refactor `handleSelectDataset` in `src/app/pages/dashboard/CsvAnalyticsPage.tsx` to load `/api/file-insights/quick-stats/{id}` + `/api/files/{id}/data` immediately (`< 2s`), rendering KPI summary, column types, and data preview while AutoML runs in the background.
+  - **Depends on:** `HP2-0.1-A-T03` (archived/verified).
+  - **Targets:** `src/app/pages/dashboard/CsvAnalyticsPage.tsx`.
+  - **Acceptance & Verification:** Selecting any dataset renders quick-stats KPIs, column types, and data preview in `< 2s` without a 3-minute blocking spinner; Vitest component tests + `npm.cmd run build` pass.
+- [ ] **`HP2-3.1-A-T02` (P0 | Ready):** Wire `src/app/pages/dashboard/CsvAnalyticsPage.tsx` to consume `/api/file-insights/stream-ml/{id}` SSE events (real stage progress: `profiling` → `strategy` → `charts` → `automl` → `insights` → `complete`) instead of blocking on synchronous `GET /api/file-insights/ml-analysis/{id}`.
+  - **Depends on:** `HP2-3.1-A-T01`.
+  - **Targets:** `src/app/pages/dashboard/CsvAnalyticsPage.tsx`, `backend/routers/file_insights.py`.
+  - **Acceptance & Verification:** Live stage progress bar updates per SSE frame; zero 502/504 proxy timeouts on cold AutoML runs; SSE consumer tests + pytest SSE route tests pass.
+- [ ] **`HP2-3.1-A-T03` (P0 | Ready):** Consolidate redundant sequential LLM calls in `backend/services/automl_service.py` (`ai_domain_strategy` + `ai_chart_planner` + `ai_generate_insights`) into parallel/single-pass structured calls with strict `15s` per-call timeout and deterministic fallback.
+  - **Depends on:** `HP2-0.1-A-T03` (archived/verified).
+  - **Targets:** `backend/services/automl_service.py`, `backend/routers/file_insights.py`.
+  - **Acceptance & Verification:** Cold AutoML + insights pipeline finishes in `< 25s` P95 with deterministic fallback on LLM timeout; pytest unit tests verifying parallel/timeout fallback pass.
+
+##### Sprint `HP2-3.1-B` — Resilient CSV parser, persistent dropzone, and storage reconciliation (`HP2-I06`, `HP2-I07`)
+- [ ] **`HP2-3.1-B-T01` (P1 | Ready):** Upgrade `upload_dataset()` in `backend/routers/files.py` with encoding fallback chain (`utf-8-sig`, `utf-8`, `cp1252`, `latin-1`), `csv.Sniffer` delimiter detection (`,`, `;`, `\t`, `|`), and actionable `400` error details.
+  - **Depends on:** `HP2-0.1-A-T03` (archived/verified).
+  - **Targets:** `backend/routers/files.py`.
+  - **Acceptance & Verification:** Semicolon-delimited `cp1252` and UTF-8 BOM CSV uploads succeed; malformed files return clear `400` guidance; `tests/test_hp2_baseline_probes.py` encoding/delimiter probes pass.
+- [ ] **`HP2-3.1-B-T02` (P1 | Ready):** Flag/reconcile missing backing storage objects in `GET /api/files/datasets` (`storage_available: bool`) and hide or offer 1-click cleanup for orphaned dataset records so users never click into a dead `404` analysis screen.
+  - **Depends on:** `HP2-0.1-A-T03` (archived/verified).
+  - **Targets:** `backend/routers/files.py`, `src/app/pages/dashboard/CsvAnalyticsPage.tsx`.
+  - **Acceptance & Verification:** Orphaned DB rows with missing files are surfaced as unavailable with cleanup action rather than triggering unhandled `404` screens; pytest + Vitest tests pass.
+- [ ] **`HP2-3.1-B-T03` (P1 | Ready):** Keep a compact **"Upload CSV / Excel"** dropzone & button accessible in the `CsvAnalyticsPage` header even when a dataset is already open (removing the `!showingLanding` drag-drop block).
+  - **Depends on:** `HP2-0.1-A-T03` (archived/verified).
+  - **Targets:** `src/app/pages/dashboard/CsvAnalyticsPage.tsx`.
+  - **Acceptance & Verification:** Users can drag-drop or click to upload a new CSV/Excel file while viewing an active dataset; Vitest test confirms dropzone/button remains mounted when a dataset is open.
+
+#### Milestone `HP2-3.2` — User-controlled target selection & inline CSV Q&A
+
+##### Sprint `HP2-3.2-A` — Target column & task-type picker + leakage guard + inline CSV chat (`HP2-I07`, `HP2-I08`)
+- [ ] **`HP2-3.2-A-T01` (P1 | Blocked by `HP2-3.1-A`):** Add optional `target_column` and `problem_type` (`auto` / `regression` / `classification`) parameters to `detect_problem_type()`, `run_full_pipeline()`, and `/api/file-insights/stream-ml/{file_id}`.
+  - **Depends on:** `HP2-3.1-A-T02`, `HP2-3.1-A-T03`, `HP2-0.1-B-T01` (archived/verified).
+  - **Targets:** `backend/services/automl_service.py`, `backend/routers/file_insights.py`.
+  - **Acceptance & Verification:** Passing explicit `target_column` and `problem_type` overrides auto-detection and trains cleanly without corrupting default cache keys; pytest tests pass.
+- [ ] **`HP2-3.2-A-T02` (P1 | Blocked by `HP2-3.2-A-T01`):** Add automated target-leakage pre-check (flagging deterministic/derived columns with `> 0.98` correlation to target and excluding ID/timestamp columns) + UI Target Selector dropdown with **"Re-train Model"** button in `CsvAnalyticsPage.tsx`.
+  - **Depends on:** `HP2-3.2-A-T01`.
+  - **Targets:** `backend/services/automl_service.py`, `src/app/pages/dashboard/CsvAnalyticsPage.tsx`.
+  - **Acceptance & Verification:** Selecting a different target column re-trains via SSE and updates metrics/feature importance; showcase datasets score realistically (`0.76–0.88`) with zero leakage warnings; pytest + Vitest tests pass.
+- [ ] **`HP2-3.2-A-T03` (P1 | Blocked by `HP2-3.1-A`):** Wire an inline **"Ask this CSV"** question bar on `src/app/pages/dashboard/CsvAnalyticsPage.tsx` calling `POST /api/file-insights/chat/{file_id}`.
+  - **Depends on:** `HP2-3.1-A-T01`.
+  - **Targets:** `src/app/pages/dashboard/CsvAnalyticsPage.tsx`.
+  - **Acceptance & Verification:** Users can ask natural-language questions about the open CSV and view grounded answers inline without leaving CSV Analytics; Vitest test + `npm.cmd run build` pass.
+<!-- phase-hp2-3-plan:end -->
 
 <!-- phase-hp2-2-plan:start -->
 ### Phase HP2-2 — End-to-End Payment Gateway Integration and Subscription Lifecycle (COMPLETED & VERIFIED — 9/9)
