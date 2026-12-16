@@ -353,6 +353,17 @@ interface ConversationItem {
   is_shared?: boolean;
 }
 
+export function stripSuggestionMarkdown(text: string): string {
+  return text
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/(^|[^*\w])\*([^*\s](?:[^*]*[^*\s])?)\*(?!\*)/g, "$1$2")
+    .replace(/(^|[^\w])_([^_\s](?:[^_]*[^_\s])?)_(?=$|[^\w])/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function ChatPage() {
   const outletCtx = useOutletContext<DashboardOutletContext | undefined>();
   const currentUser = outletCtx?.currentUser ?? getStoredUser();
@@ -453,10 +464,10 @@ export function ChatPage() {
 
   const getMessageSuggestions = (msg: ChatMessage): string[] => {
     if (msg.metadata_json?.suggestions && msg.metadata_json.suggestions.length > 0) {
-      return msg.metadata_json.suggestions;
+      return msg.metadata_json.suggestions.map(stripSuggestionMarkdown).filter(Boolean);
     }
     if (msg.metadata_json?.suggested_questions && msg.metadata_json.suggested_questions.length > 0) {
-      return msg.metadata_json.suggested_questions;
+      return msg.metadata_json.suggested_questions.map(stripSuggestionMarkdown).filter(Boolean);
     }
     if (msg.content) {
       const match = msg.content.match(/(?:\*{0,2}(?:suggested\s+follow[- ]?ups?|suggested\s+questions?|follow[- ]?up\s+questions?):?\*{0,2})\s*\n([\s\S]+)$/i);
@@ -472,7 +483,7 @@ export function ChatPage() {
             continue;
           }
           let cleaned = trimmed.replace(/^(?:\d+[\.\)]|\-|\*|•)\s*/, "").trim();
-          cleaned = cleaned.replace(/^\*{1,2}(.*?)\*{1,2}$/, "$1").trim();
+          cleaned = stripSuggestionMarkdown(cleaned);
           cleaned = cleaned.replace(/^["'](.*?)["']$/, "$1").trim();
           if (cleaned && cleaned.length > 5 && !cleaned.toLowerCase().startsWith("suggested")) {
             res.push(cleaned);

@@ -298,15 +298,15 @@ export function LandingPage() {
 
           <div id="content" tabIndex={-1} style={{ outline: 'none' }}>
             <div className="lx-hero-copy">
-              <span className="lx-eyebrow lx-eyebrow-cyan lx-rise">// INTELLIGENCE, IN YOUR ELEMENT</span>
+              <span className="lx-eyebrow lx-eyebrow-cyan">// INTELLIGENCE, IN YOUR ELEMENT</span>
               <h1 className="lx-glitch">
-                <span className="lx-rise" style={{ animationDelay: '.15s' }}>Your</span>{' '}
-                <span className="lx-rise" style={{ animationDelay: '.3s' }}>data.</span>
+                <span>Your</span>{' '}
+                <span>data.</span>
                 <br />
-                <span className="lx-rise lx-glow-word" style={{ animationDelay: '.5s' }}>Beyond</span>{' '}
-                <span className="lx-rise lx-glow-word" style={{ animationDelay: '.65s' }}>limits.</span>
+                <span className="lx-glow-word">Beyond</span>{' '}
+                <span className="lx-glow-word">limits.</span>
               </h1>
-              <p className="lx-hero-lead lx-rise" style={{ animationDelay: '.85s' }}>
+              <p className="lx-hero-lead lx-rise" style={{ animationDelay: '.15s' }}>
                 Ask bigger questions. See the whole picture. One AI workspace that pulls your databases and documents into orbit — and answers in plain words.
               </p>
               <div className="lx-hero-actions">
