@@ -141,6 +141,10 @@ services:
       VOICE_PRIMARY_ENGINE: ${VOICE_PRIMARY_ENGINE:-auto}
       TWILIO_VOICE_ENABLED: ${TWILIO_VOICE_ENABLED:-true}
       TWILIO_AUTH_TOKEN: ${TWILIO_AUTH_TOKEN:-}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_PRICE_PRO: ${STRIPE_PRICE_PRO:-price_pro_monthly_v1}
+      STRIPE_PRICE_ENTERPRISE: ${STRIPE_PRICE_ENTERPRISE:-price_enterprise_monthly_v1}
     volumes:
       - hf_cache:/home/appuser/.cache/huggingface
       - storage_cache:/app/storage_cache
