@@ -126,7 +126,17 @@ describe('llmClient', () => {
       url: 'https://myres.openai.azure.com/openai/deployments/gpt-4.1-mini/chat/completions?api-version=2024-10-21',
       sendModelInBody: false,
     });
-    expect(buildAzureChatUrl('https://myproj.services.ai.azure.com', 'gpt-4.1-mini', '2024-10-21')).toEqual({
+    expect(buildAzureChatUrl('https://dataspeak-ai-prod.services.ai.azure.com', 'gpt-4.1-mini-2', '2024-10-21')).toEqual({
+      url: 'https://dataspeak-ai-prod.services.ai.azure.com/openai/deployments/gpt-4.1-mini-2/chat/completions?api-version=2024-10-21',
+      sendModelInBody: false,
+    });
+    expect(
+      buildAzureChatUrl('https://dataspeak-ai-prod.services.ai.azure.com/api/projects/dataspeak-proj', 'gpt-4.1-mini-2', '2024-10-21'),
+    ).toEqual({
+      url: 'https://dataspeak-ai-prod.services.ai.azure.com/openai/deployments/gpt-4.1-mini-2/chat/completions?api-version=2024-10-21',
+      sendModelInBody: false,
+    });
+    expect(buildAzureChatUrl('https://myproj.services.ai.azure.com/models', 'gpt-4.1-mini', '2024-10-21')).toEqual({
       url: 'https://myproj.services.ai.azure.com/models/chat/completions?api-version=2024-10-21',
       sendModelInBody: true,
     });

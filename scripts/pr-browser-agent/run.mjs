@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
-import { buildAzureChatUrl, resolveLlmProvider } from './llmClient.mjs';
+import { buildAzureChatUrl, buildAzureFallbackModelsUrl, resolveLlmProvider } from './llmClient.mjs';
 import { deriveFallbackRoutesFromDiff, parseVerificationChecklist } from './parseChecklist.mjs';
 
 const BASE_URL = (process.env.VERIFY_BASE_URL || 'http://127.0.0.1:4173').replace(/\/$/, '');
@@ -319,14 +319,22 @@ async function callAzureOpenAi(llmConfig, messages) {
     payload.model = llmConfig.deployment;
   }
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'api-key': llmConfig.apiKey,
-    },
-    body: JSON.stringify(payload),
-  });
+  const post = (targetUrl, bodyPayload) =>
+    fetch(targetUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'api-key': llmConfig.apiKey,
+      },
+      body: JSON.stringify(bodyPayload),
+    });
+
+  let res = await post(url, payload);
+  const lowerEndpoint = llmConfig.endpoint.toLowerCase();
+  if (res.status === 404 && lowerEndpoint.includes('.services.ai.azure.com') && !lowerEndpoint.includes('/chat/completions')) {
+    const fallbackUrl = buildAzureFallbackModelsUrl(llmConfig.endpoint);
+    res = await post(fallbackUrl, { ...payload, model: llmConfig.deployment });
+  }
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');

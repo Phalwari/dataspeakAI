@@ -18,31 +18,28 @@ test('sends a live chat prompt and receives a non-empty AI response', async ({ p
   const promptInput = page.getByPlaceholder('Ask about your documents or databases...');
   await expect(promptInput).toBeVisible({ timeout: 15_000 });
 
+  const mainRegion = page.locator('main, [role="main"]').first();
+  const beforeLen = (await mainRegion.innerText()).length;
+
   const promptText = 'What data sources or tables are available?';
+  const responsePromise = page.waitForResponse(
+    (res) => res.url().includes('/api/chat') && res.request().method() === 'POST',
+    { timeout: 45_000 },
+  );
   await promptInput.fill(promptText);
   await promptInput.press('Enter');
 
-  // Wait for the chat response API call or rendered assistant message.
-  const chatResponse = await page
-    .waitForResponse((res) => res.url().includes('/api/chat') && res.request().method() === 'POST', {
-      timeout: 45_000,
-    })
-    .catch(() => null);
+  const chatResponse = await responsePromise;
+  expect(chatResponse.status(), `Expected 2xx chat API response, got ${chatResponse.status()}`).toBeGreaterThanOrEqual(200);
+  expect(chatResponse.status(), `Expected 2xx chat API response, got ${chatResponse.status()}`).toBeLessThan(300);
 
-  if (chatResponse) {
-    expect(chatResponse.status(), `Expected non-5xx chat API response, got ${chatResponse.status()}`).toBeLessThan(500);
-  }
-
-  // Ensure the page renders meaningful text beyond the prompt itself.
+  // Ensure a real assistant reply renders beyond the initial UI shell and user prompt.
   await expect
     .poll(
-      async () => {
-        const text = await page.locator('main, [role="main"]').first().innerText();
-        return text.length;
-      },
+      async () => (await mainRegion.innerText()).length,
       { timeout: 45_000, message: 'Timed out waiting for assistant response in chat UI' },
     )
-    .toBeGreaterThan(promptText.length + 20);
+    .toBeGreaterThan(beforeLen + promptText.length + 25);
 
   expect(pageErrors, `Uncaught page errors: ${pageErrors.join('\n')}`).toEqual([]);
   expect(serverErrors, `Server 5xx errors: ${serverErrors.join('\n')}`).toEqual([]);

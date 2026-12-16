@@ -70,6 +70,15 @@ jobs:
       - name: Start FastAPI backend and wait for health
         run: |
           mkdir -p pr-verify-artifacts
+          AZ_EP="${{ secrets.AZURE_OPENAI_ENDPOINT }}"
+          AZ_DEP="${{ secrets.AZURE_OPENAI_DEPLOYMENT }}"
+          AZ_VER="${{ secrets.AZURE_OPENAI_API_VERSION || '2024-10-21' }}"
+          BACKEND_AZURE_ENDPOINT="$AZ_EP"
+          if [[ "$AZ_EP" == *".services.ai.azure.com"* ]] && [[ "$AZ_EP" != *"/chat/completions"* ]] && [[ "$AZ_EP" != *"/models" ]]; then
+            AZ_BASE="${AZ_EP%%/api/projects/*}"
+            AZ_BASE="${AZ_BASE%/}"
+            BACKEND_AZURE_ENDPOINT="${AZ_BASE}/openai/deployments/${AZ_DEP}/chat/completions?api-version=${AZ_VER}"
+          fi
           (
             cd backend
             ENVIRONMENT=development \
@@ -77,10 +86,11 @@ jobs:
             SECRET_KEY=ci-verify-secret \
             WIDGET_HMAC_SECRET=ci-verify-widget-secret \
             ENABLE_DEV_STARTUP_DDL=true \
-            AZURE_OPENAI_ENDPOINT="${{ secrets.AZURE_OPENAI_ENDPOINT }}" \
+            CORS_ORIGINS="http://127.0.0.1:4173,http://localhost:4173" \
+            AZURE_OPENAI_ENDPOINT="$BACKEND_AZURE_ENDPOINT" \
             AZURE_OPENAI_API_KEY="${{ secrets.AZURE_OPENAI_API_KEY }}" \
-            AZURE_OPENAI_DEPLOYMENT="${{ secrets.AZURE_OPENAI_DEPLOYMENT }}" \
-            AZURE_OPENAI_API_VERSION="${{ secrets.AZURE_OPENAI_API_VERSION || '2024-10-21' }}" \
+            AZURE_OPENAI_DEPLOYMENT="$AZ_DEP" \
+            AZURE_OPENAI_API_VERSION="$AZ_VER" \
             GEMINI_API_KEY="${{ secrets.GEMINI_API_KEY }}" \
             nohup uvicorn main:app --host 127.0.0.1 --port 8000 > ../pr-verify-artifacts/backend.log 2>&1 &
           )
