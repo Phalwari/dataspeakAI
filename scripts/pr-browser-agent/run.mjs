@@ -6,7 +6,7 @@ import { buildAzureChatUrl, buildAzureFallbackModelsUrl, resolveLlmProvider } fr
 import { deriveFallbackRoutesFromDiff, parseVerificationChecklist } from './parseChecklist.mjs';
 
 const BASE_URL = (process.env.VERIFY_BASE_URL || 'http://127.0.0.1:4173').replace(/\/$/, '');
-const MAX_TOOL_CALLS = Number(process.env.MAX_TOOL_CALLS || 25);
+const MAX_TOOL_CALLS = Number(process.env.MAX_TOOL_CALLS || 35);
 const AGENT_TIMEOUT_MS = Number(process.env.AGENT_TIMEOUT_MS || 300_000);
 const OUTPUT_DIR = path.resolve(process.env.OUTPUT_DIR || 'pr-verify-artifacts');
 const SCREENSHOT_DIR = path.join(OUTPUT_DIR, 'screenshots');
@@ -343,7 +343,7 @@ async function callAzureOpenAi(llmConfig, messages) {
   return res.json();
 }
 
-async function executeBrowserTool(page, name, args, state) {
+async function executeBrowserTool(page, name, args, state, checklist) {
   try {
     if (name === 'navigate') {
       const target = String(args.url || '/');
@@ -382,7 +382,17 @@ async function executeBrowserTool(page, name, args, state) {
       return { ok: true, path: shotPath };
     }
     if (name === 'finish_verification') {
-      state.finalSteps = Array.isArray(args.steps) ? args.steps : [];
+      const submitted = Array.isArray(args.steps) ? args.steps : [];
+      const submittedIds = new Set(submitted.map((s) => Number(s?.id)));
+      const expectedIds = checklist.map((c) => c.id);
+      const missingIds = expectedIds.filter((id) => !submittedIds.has(id));
+      if (missingIds.length > 0) {
+        return {
+          ok: false,
+          error: `Cannot finish yet — missing verdicts for step IDs: ${missingIds.join(', ')}. Verify all remaining steps first, then call finish_verification with verdicts for EVERY step ID (${expectedIds.join(', ')}).`,
+        };
+      }
+      state.finalSteps = submitted;
       return { ok: true };
     }
     return { ok: false, error: `Unknown tool: ${name}` };
@@ -402,7 +412,7 @@ async function runChecklistAgent(page, checklist, collectors, llmConfig) {
     '1. Always start by navigating and taking a snapshot so you see real selectors.',
     '2. Mark a step "blocked" ONLY if it requires an external live service unavailable in CI (e.g. live Twilio phone call, Stripe checkout, external OAuth).',
     '3. Never fabricate UI state; base every verdict on observed snapshots, text, and screenshots.',
-    '4. When finished (or before hitting the tool budget), call finish_verification with a verdict for every step ID.',
+    '4. Do NOT call finish_verification until you have verified EVERY step in the checklist and include a verdict for ALL step IDs.',
     '',
     'Verification Checklist:',
     ...checklist.map((s) => `${s.id}. ${s.text}`),
@@ -436,7 +446,7 @@ async function runChecklistAgent(page, checklist, collectors, llmConfig) {
         } catch {
           args = {};
         }
-        const result = await executeBrowserTool(page, name, args, state);
+        const result = await executeBrowserTool(page, name, args, state, checklist);
         messages.push({
           role: 'tool',
           tool_call_id: tc.id,
@@ -469,7 +479,7 @@ async function runChecklistAgent(page, checklist, collectors, llmConfig) {
       for (const part of fnCalls) {
         toolCallsUsed += 1;
         const { name, args = {} } = part.functionCall;
-        const result = await executeBrowserTool(page, name, args, state);
+        const result = await executeBrowserTool(page, name, args, state, checklist);
         responseParts.push({
           functionResponse: {
             name,
