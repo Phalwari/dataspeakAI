@@ -16,6 +16,11 @@ import {
 } from "lucide-react";
 import { API_BASE_URL } from "../../config/api";
 import { PageHeader, PageShell } from "../../components/shell/PageShell";
+import {
+  CANONICAL_TENANT_ROLES,
+  formatRoleName,
+  getRoleDescription,
+} from "../../utils/permissions";
 
 export type EnterpriseIdentityTab = "oidc" | "scim" | "audit";
 
@@ -89,7 +94,7 @@ export interface EnterpriseIdentityPageProps {
   skipInitialFetch?: boolean;
 }
 
-const VALID_ROLES = ["Viewer", "Analyst", "Business Owner", "Developer", "Admin"] as const;
+const VALID_ROLES = CANONICAL_TENANT_ROLES;
 
 function getAuthToken(): string | null {
   try {
@@ -982,14 +987,18 @@ export function EnterpriseIdentityPage({
                   <select
                     value={defaultRole}
                     onChange={(e) => setDefaultRole(e.target.value)}
+                    title={getRoleDescription(defaultRole)}
                     className="w-full px-3 py-2 text-sm rounded-md border bg-background"
                   >
                     {VALID_ROLES.map((role) => (
                       <option key={role} value={role}>
-                        {role}
+                        {formatRoleName(role)}
                       </option>
                     ))}
                   </select>
+                  <p className="mt-1 text-xs text-muted-foreground" data-testid="sso-role-description">
+                    {getRoleDescription(defaultRole)}
+                  </p>
                 </div>
               </div>
 

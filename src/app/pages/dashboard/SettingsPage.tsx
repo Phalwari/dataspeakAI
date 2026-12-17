@@ -40,11 +40,15 @@ import { Switch } from "../../components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../components/ui/tabs";
 import { Avatar, AvatarFallback, AvatarImage } from "../../components/ui/avatar";
 import { cn } from "../../components/ui/utils";
-import { formatRoleName } from "../../utils/permissions";
+import {
+  CANONICAL_TENANT_ROLES,
+  formatRoleName,
+  getRoleDescription,
+} from "../../utils/permissions";
 import { passwordStrength } from "../../utils/passwordStrength";
 
 // Roles an Admin can assign; keep in sync with TENANT_ASSIGNABLE_ROLES in backend/schemas.py.
-export const TENANT_INVITE_ROLES = ["Viewer", "Analyst", "Business Owner", "Developer", "Admin"] as const;
+export const TENANT_INVITE_ROLES = CANONICAL_TENANT_ROLES;
 
 /** Remove is hidden on your own row and on the last remaining Admin. */
 export function canRemoveMember(
@@ -1027,7 +1031,9 @@ export function SettingsPage() {
                       </p>
                       <p className="truncate text-sm text-muted-foreground">{member.email}</p>
                     </div>
-                    <span className="settings-chip">{formatRoleName(member.role)}</span>
+                    <span className="settings-chip" title={getRoleDescription(member.role)}>
+                      {formatRoleName(member.role)}
+                    </span>
                     {canManageWorkspace && canRemoveMember(member, members, currentUser) && (
                       <Button variant="ghost" size="sm" onClick={() => setMemberToRemove(member)} className="text-destructive hover:text-destructive">
                         Remove
@@ -1054,10 +1060,16 @@ export function SettingsPage() {
                     </div>
                     <div className="w-full space-y-2 sm:w-44">
                       <Label htmlFor="inviteRole">Role</Label>
-                      <select id="inviteRole" value={inviteRole} onChange={(e) => setInviteRole(e.target.value)} className="settings-select">
+                      <select
+                        id="inviteRole"
+                        value={inviteRole}
+                        onChange={(e) => setInviteRole(e.target.value)}
+                        title={getRoleDescription(inviteRole)}
+                        className="settings-select"
+                      >
                         {TENANT_INVITE_ROLES.map((role) => (
                           <option key={role} value={role}>
-                            {role}
+                            {formatRoleName(role)}
                           </option>
                         ))}
                       </select>
@@ -1067,6 +1079,10 @@ export function SettingsPage() {
                       {isInviting ? "Creating..." : "Create invite link"}
                     </Button>
                   </div>
+                  <p className="text-xs text-muted-foreground" data-testid="invite-role-description">
+                    <span className="font-medium text-foreground">{formatRoleName(inviteRole)}:</span>{" "}
+                    {getRoleDescription(inviteRole)}
+                  </p>
 
                   <fieldset className="space-y-2">
                     <legend className="text-sm font-medium text-foreground">Databases they can use</legend>

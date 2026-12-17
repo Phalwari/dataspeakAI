@@ -76,13 +76,19 @@ describe("Permissions and Access Boundary Utilities", () => {
   });
 
   describe("formatRoleName", () => {
-    it("formats role names nicely", () => {
+    it("formats canonical platform/tenant roles and legacy aliases cleanly", () => {
+      expect(formatRoleName("superadmin")).toBe("Platform Superadmin");
+      expect(formatRoleName("support")).toBe("Platform Support");
       expect(formatRoleName("admin")).toBe("Tenant Admin");
       expect(formatRoleName("Admin")).toBe("Tenant Admin");
+      expect(formatRoleName("owner")).toBe("Tenant Admin");
       expect(formatRoleName("developer")).toBe("Developer");
-      expect(formatRoleName("business_analyst")).toBe("Business Analyst");
+      expect(formatRoleName("Business Owner")).toBe("Business Owner");
+      expect(formatRoleName("analyst")).toBe("Analyst");
+      expect(formatRoleName("member")).toBe("Analyst");
+      expect(formatRoleName("business_analyst")).toBe("Analyst");
       expect(formatRoleName("viewer")).toBe("Viewer");
-      expect(formatRoleName(undefined)).toBe("Member");
+      expect(formatRoleName(undefined)).toBe("Viewer");
     });
   });
 });

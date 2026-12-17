@@ -90,10 +90,13 @@ class UserCreate(UserBase):
     invite_token: Optional[str] = None
 
 
-# Tenant roles an Admin can assign (invite / role change). Keep in sync with
-# TENANT_INVITE_ROLES in src/app/pages/dashboard/SettingsPage.tsx and the
-# capability matrix in auth.ROLE_CAPABILITIES.
-TENANT_ASSIGNABLE_ROLES = ("Admin", "Developer", "Business Owner", "Analyst", "Viewer")
+from auth import CANONICAL_PLATFORM_ROLES, CANONICAL_TENANT_ROLES
+
+# Canonical platform & tenant assignable roles. Keep in sync with
+# CANONICAL_PLATFORM_ROLES / CANONICAL_TENANT_ROLES in backend/auth.py
+# and src/app/utils/permissions.ts.
+PLATFORM_ASSIGNABLE_ROLES = CANONICAL_PLATFORM_ROLES
+TENANT_ASSIGNABLE_ROLES = CANONICAL_TENANT_ROLES
 
 class InviteCreate(BaseModel):
     email: EmailStr
@@ -2376,7 +2379,7 @@ class AlertFeedbackResponse(BaseModel):
 # Enterprise Identity, SCIM 2.0 Provisioning & Audit History (NR-5.2-A)
 # ---------------------------------------------------------------------------
 
-ALLOWED_SSO_ROLES = {"Admin", "Developer", "Business Owner", "Analyst", "Viewer"}
+ALLOWED_SSO_ROLES = set(CANONICAL_TENANT_ROLES)
 
 
 def _validate_sso_role(role: str) -> str:

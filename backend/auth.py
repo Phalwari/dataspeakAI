@@ -60,7 +60,76 @@ CAP_KEY_MANAGEMENT = "key:management"    # Create/revoke/delete API keys and wid
 CAP_CONV_SHARE = "conv:share"            # Grant/revoke chat conversation read access
 CAP_RAG_READ = "rag:read"                # Read-only Knowledge Base search & RAG chat
 
-# Role Capabilities Mapping
+# Canonical 2 Platform Actors + 5 Tenant Actors (HP2-5.1-A-T01 / T02)
+CANONICAL_PLATFORM_ROLES = ("superadmin", "support")
+CANONICAL_TENANT_ROLES = ("Admin", "Developer", "Business Owner", "Analyst", "Viewer")
+
+PLATFORM_ROLE_DISPLAY_LABELS = {
+    "superadmin": "Platform Superadmin",
+    "support": "Platform Support",
+}
+
+TENANT_ROLE_DISPLAY_LABELS = {
+    "Admin": "Tenant Admin",
+    "Developer": "Developer",
+    "Business Owner": "Business Owner",
+    "Analyst": "Analyst",
+    "Viewer": "Viewer",
+}
+
+LEGACY_ROLE_ALIASES = {
+    "admin": "Admin",
+    "owner": "Admin",
+    "tenant admin": "Admin",
+    "tenant_admin": "Admin",
+    "developer": "Developer",
+    "business owner": "Business Owner",
+    "business_owner": "Business Owner",
+    "analyst": "Analyst",
+    "member": "Analyst",
+    "business_analyst": "Analyst",
+    "business analyst": "Analyst",
+    "viewer": "Viewer",
+    "team member": "Viewer",
+    "team_member": "Viewer",
+}
+
+
+def normalize_tenant_role(role: Optional[str]) -> Optional[str]:
+    """Map canonical or legacy tenant role strings to the 5 canonical tenant roles."""
+    if role is None:
+        return None
+    cleaned = str(role).strip().lower()
+    if not cleaned:
+        return None
+    return LEGACY_ROLE_ALIASES.get(cleaned)
+
+
+def format_role_display_name(
+    role: Optional[str],
+    platform_role: Optional[str] = None,
+) -> str:
+    """Return the canonical UML/UI actor label for a platform or tenant role."""
+    if platform_role:
+        plat = str(platform_role).strip().lower()
+        if plat in PLATFORM_ROLE_DISPLAY_LABELS:
+            return PLATFORM_ROLE_DISPLAY_LABELS[plat]
+    if role:
+        cleaned = str(role).strip().lower()
+        if cleaned in PLATFORM_ROLE_DISPLAY_LABELS:
+            return PLATFORM_ROLE_DISPLAY_LABELS[cleaned]
+        if cleaned in ("platform superadmin", "platform_superadmin"):
+            return PLATFORM_ROLE_DISPLAY_LABELS["superadmin"]
+        if cleaned in ("platform support", "platform_support"):
+            return PLATFORM_ROLE_DISPLAY_LABELS["support"]
+        canonical = normalize_tenant_role(role)
+        if canonical and canonical in TENANT_ROLE_DISPLAY_LABELS:
+            return TENANT_ROLE_DISPLAY_LABELS[canonical]
+        return str(role).strip().capitalize()
+    return "Viewer"
+
+
+# Role Capabilities Mapping (strictly keyed by the 5 canonical tenant actors)
 ROLE_CAPABILITIES = {
     "Admin": {
         CAP_ADMIN_WRITES,
@@ -82,10 +151,6 @@ ROLE_CAPABILITIES = {
         CAP_RAG_READ,
     },
     "Analyst": {
-        CAP_QUERY_EXECUTE,
-        CAP_RAG_READ,
-    },
-    "Member": {
         CAP_QUERY_EXECUTE,
         CAP_RAG_READ,
     },
@@ -142,13 +207,16 @@ def _get_user_role(user) -> str:
 def can_manage_tenant(user) -> bool:
     """
     Check if user has tenant-level administrative write authority.
-    Granted to: Platform Superadmin, Tenant Admin, or Tenant Owner.
+    Granted to: Platform Superadmin, Tenant Admin (or legacy Owner).
     """
     if not is_user_active(user):
         return False
     if getattr(user, "is_platform_admin", False):
         return True
-    return _get_user_role(user) in ("admin", "superadmin", "owner")
+    raw = _get_user_role(user)
+    if raw == "superadmin":
+        return True
+    return normalize_tenant_role(raw) == "Admin"
 
 def can_manage_sources(user) -> bool:
     """
@@ -159,18 +227,23 @@ def can_manage_sources(user) -> bool:
         return False
     if getattr(user, "is_platform_admin", False):
         return True
-    return _get_user_role(user) in ("admin", "developer", "owner")
+    return normalize_tenant_role(_get_user_role(user)) in ("Admin", "Developer")
 
 def can_execute_queries(user) -> bool:
     """
     Check if user can execute queries, inspect schema, and run KPI recipes.
-    Granted to: Platform Superadmin, Tenant Admin, Developer, Business Owner, Analyst, Member.
+    Granted to: Platform Superadmin, Tenant Admin, Developer, Business Owner, Analyst (incl. legacy Member/business_analyst).
     """
     if not is_user_active(user):
         return False
     if getattr(user, "is_platform_admin", False):
         return True
-    return _get_user_role(user) in ("admin", "developer", "business owner", "business_owner", "owner", "analyst", "member")
+    return normalize_tenant_role(_get_user_role(user)) in (
+        "Admin",
+        "Developer",
+        "Business Owner",
+        "Analyst",
+    )
 
 
 def can_read_rag(user) -> bool:
@@ -189,7 +262,7 @@ def can_manage_keys(user) -> bool:
         return False
     if getattr(user, "is_platform_admin", False):
         return True
-    return _get_user_role(user) in ("admin", "developer", "owner")
+    return normalize_tenant_role(_get_user_role(user)) in ("Admin", "Developer")
 
 def can_share_conversations(user) -> bool:
     """
@@ -200,7 +273,11 @@ def can_share_conversations(user) -> bool:
         return False
     if getattr(user, "is_platform_admin", False):
         return True
-    return _get_user_role(user) in ("admin", "developer", "business owner", "business_owner", "owner")
+    return normalize_tenant_role(_get_user_role(user)) in (
+        "Admin",
+        "Developer",
+        "Business Owner",
+    )
 
 def has_capability(user, capability: str) -> bool:
     """
@@ -210,18 +287,10 @@ def has_capability(user, capability: str) -> bool:
         return False
     if getattr(user, "is_platform_admin", False):
         return True
-    role = _get_user_role(user)
-    role_caps_map = {
-        "admin": ROLE_CAPABILITIES.get("Admin", set()),
-        "owner": ROLE_CAPABILITIES.get("Admin", set()),
-        "developer": ROLE_CAPABILITIES.get("Developer", set()),
-        "business owner": ROLE_CAPABILITIES.get("Business Owner", set()),
-        "business_owner": ROLE_CAPABILITIES.get("Business Owner", set()),
-        "analyst": ROLE_CAPABILITIES.get("Analyst", set()),
-        "member": ROLE_CAPABILITIES.get("Member", set()),
-        "viewer": ROLE_CAPABILITIES.get("Viewer", set()),
-    }
-    return capability in role_caps_map.get(role, set())
+    canonical = normalize_tenant_role(_get_user_role(user))
+    if not canonical:
+        return False
+    return capability in ROLE_CAPABILITIES.get(canonical, set())
 
 
 def _is_db_admin_user(current_user: Any) -> bool:
@@ -229,7 +298,10 @@ def _is_db_admin_user(current_user: Any) -> bool:
         return False
     if bool(getattr(current_user, "is_platform_admin", False)):
         return True
-    return _get_user_role(current_user) in {"admin", "superadmin"}
+    raw = _get_user_role(current_user)
+    if raw == "superadmin":
+        return True
+    return normalize_tenant_role(raw) == "Admin"
 
 
 def get_accessible_databases(

@@ -248,12 +248,12 @@ def test_seed_superadmin_idempotency_and_rbac(db_session, monkeypatch):
 
     assert db_session.query(models.Tenant).filter_by(name="DataSpeak Enterprise").first() is None
 
-    # Verify 4 standard roles exist
+    # Verify all 5 canonical tenant roles exist (HP2-5.1-A-T01)
     roles = db_session.query(models.Role).all()
     role_names = {r.name for r in roles}
-    assert {"Admin", "Developer", "Business Owner", "Viewer"}.issubset(role_names)
+    assert {"Admin", "Developer", "Business Owner", "Analyst", "Viewer"}.issubset(role_names)
 
     # Second run (Idempotency check - must not raise duplicate key errors)
     second_admin = seed_superadmin()
     assert second_admin is not None
-    assert db_session.query(models.Role).count() == 4
+    assert db_session.query(models.Role).count() == 5
