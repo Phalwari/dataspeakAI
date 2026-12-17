@@ -151,7 +151,8 @@ def test_hp2_redefense_e2e_walkthrough(isolated_app, isolated_db, monkeypatch):
     assert qs_res.status_code == 200, qs_res.text
     assert elapsed < 2.0
     assert qs_res.json()["quick_stats"] is True
-    assert "churned" in qs_res.json()["available_targets"]
+    available_cols = {item["column"] for item in qs_res.json()["available_targets"]}
+    assert "churned" in available_cols
 
     with isolated_app.stream(
         "GET",
