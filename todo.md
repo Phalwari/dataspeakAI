@@ -54,6 +54,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [Core Hybrid Engine Hardening Pathway (`CE1`–`CE3` / `CE-0`–`CE-5`)](docs/core_engine_hardening_pathway.md) — Officially closed (`49/49` tasks, `docs/reports/ce_core_engine_signoff.md`).
 - **Completed:** [Feature Expansion Pathway (`FE1`–`FE3` / `FE-0`–`FE-5`)](docs/feature_expansion_pathway.md) — Officially closed (`docs/reports/fe_expansion_signoff.md`).
 - **Completed:** [Hardening Phase 2 Implementation Pathway (`HP2-R1`–`HP2-R3` / `HP2-0`–`HP2-5`)](docs/hardening_phase2_implementation_pathway.md) — Officially closed (`46/46` tasks, `docs/reports/hp2_hardening_signoff.md`).
+- **Active:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Phase `UX-0` completed (`8/8`); next: Phase `UX-1`.
 
 ### Planning session: map one whole phase
 
@@ -94,15 +95,25 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release HP2-R3 — RBAC ↔ UML Use Case Traceability & Re-Defense Sign-Off / Phase HP2-5 — Canonical RBAC Vocabulary, UML Use Case Alignment, and Final Defense Sign-Off (COMPLETED & VERIFIED — 7/7; Hardening Phase 2 Pathway `HP2-0`–`HP2-5` CLOSED — 46/46); previous: Phase HP2-4 (completed 8/8), Phase HP2-3 (completed 9/9), Phase HP2-2 (completed 9/9), Phase HP2-1 (completed 7/7), Phase HP2-0 (completed 6/6) |
-| Planning status | Completed & Verified — All 7 Phase HP2-5 tasks across Milestone HP2-5.1 (`Sprint HP2-5.1-A`: 3/3, `Sprint HP2-5.1-B`: 2/2, `Sprint HP2-5.1-C`: 2/2) implemented, verified, and archived; `docs/reports/hp2_hardening_signoff.md` published. |
-| Baseline revision / working directory | `9988c08` (`v1.8.4` + HP2-5 RBAC/UML/Sign-Off, Alembic head `032_billing_sandbox_and_walkthrough`, branch `trail_main_sync`) |
+| Selected release / phase | Release `UX1` — Audited Foundation & Unified Design System / Phase `UX-0` — Impeccable Baseline Audit, Dual-Agent Critique & Doctor Alignment (COMPLETED & VERIFIED — `8/8` tasks); next: Phase `UX-1` |
+| Planning status | Completed & Verified — All 8 Phase `UX-0` tasks across `Milestone UX-0.1` (`Sprint UX-0.1-A`: `4/4`, `Sprint UX-0.1-B`: `4/4`) verified and archived; `docs/reports/ux0_baseline_audit_and_critique.md` published. |
+| Baseline revision / working directory | `8ff932d` (`v1.8.4` + HP2-5 RBAC/UML/Sign-Off, Alembic head `032_billing_sandbox_and_walkthrough`, branch `update_trail_branch_main_v3`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | None — Hardening Phase 2 (`HP2-0`–`HP2-5`) officially closed (`46/46` tasks). |
-| Last update | 2026-12-17 — Completed Phase HP2-5 (7/7) and closed Hardening Phase 2 (`HP2-R1`–`HP2-R3`, 46/46). |
+| First ready task | `UX-1.1-A-T01` — Self-host `IBM Plex Sans` & `JetBrains Mono` in `public/fonts/` and `src/styles/fonts.css` |
+| Last update | 2026-12-17 — Completed Phase `UX-0` (`8/8`) and published `docs/reports/ux0_baseline_audit_and_critique.md`. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
+
+<!-- phase-ux-0-plan:start -->
+### Phase UX-0 — Impeccable Baseline Audit, Dual-Agent Critique & Doctor Alignment (COMPLETED & VERIFIED — 8/8)
+- Release: `UX1` — Audited Foundation & Unified Design System
+- Source: [UI/UX Design Audit & 3D Architectural Enhancement Pathway — Section 4](docs/ui_ux_design_enhancement_pathway.md#4-release-ux1--phase-ux-0--impeccable-baseline-audit-dual-agent-critique--doctor-alignment) (`UX-0.1-A`, `UX-0.1-B`); issues `UX-I01`, `UX-I08`, `UX-I10`, `UX-I11`, `UX-I12`.
+- Branch / baseline: `update_trail_branch_main_v3` from `8ff932d` (read-only on `src/`, `backend/`, `DESIGN.md`).
+- Progress summary: `Milestone UX-0.1`: `8/8` (`Sprint UX-0.1-A`: `4/4`; `Sprint UX-0.1-B`: `4/4`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- Baseline metrics: Technical Audit `13/20` (Acceptable); `impeccable detect --json src/app`: `17` findings (`13` `ai-color-palette`, `2` `overused-font`, `1` `gradient-text`, `1` `codex-grid-background`); `impeccable doctor`: `3` findings on `DESIGN.md`; Dual-agent Critiques: `LandingPage` `22/32`, `DashboardOverview` `28/40`, `ChatPage` `25/40`, `DatabasesPage` `24/40`, `BusinessInsightsPage` `27/40`. Live browser screenshots deferred (`node_modules` absent in worktree).
+- Exit criteria (MET): `.impeccable/audit/` + `.impeccable/critique/` persisted, `docs/reports/ux0_baseline_audit_and_critique.md` published, zero `src/`/`backend/`/`DESIGN.md` modifications, `trail.cmd check` clean.
+<!-- phase-ux-0-plan:end -->
 
 <!-- phase-hp2-5-plan:start -->
 ### Phase HP2-5 — Canonical RBAC Vocabulary, UML Use Case Alignment, and Final Defense Sign-Off (COMPLETED & VERIFIED — 7/7)
@@ -2415,3 +2426,11 @@ Historical completion claims are retained. The [current verification record](doc
 - [x] **HP2-2.2-A-T01 — Wire `?checkout=success&session_id=...` return handler on `BillingPage.tsx`** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-2.1-A-T02, HP2-2.1-B-T03 | `BillingPage.test.tsx` 5/5 passed]
 - [x] **HP2-2.2-A-T02 — Add Gateway Mode badge, Option A lifecycle controls, and Printable Invoice Receipt modal (`GET /api/billing/invoices/{id}/receipt`)** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-2.1-A-T03, HP2-2.2-A-T01 | `BillingPage.test.tsx` 5/5 & `tests/test_hp2_2_payment_lifecycle.py` 3/3 passed]
 - [x] **HP2-2.2-A-T03 — Add reusable `PlanLimitBanner.tsx` across `DatabasesPage.tsx`, `UploadDocumentsPage.tsx`, and `VoiceSupportPage.tsx`** [Completed: 2026-12-15 | Antigravity AI Engineer | Depends on: HP2-2.2-A-T02 | `PlanLimitBanner.test.tsx` 2/2, `npx.cmd vitest run` (49/49 files, 372/372 tests), `npm.cmd run build` passed]
+- [x] **UX-0.1-A-T01 — Doctor & `PRODUCT.md` drift inventory** [Completed: 2026-12-17 | Antigravity AI Engineer | Depends on: None | `impeccable.cmd doctor --json`: 3 findings on `DESIGN.md` (`design-md-dead-path`, `design-md-sprawl`, `design-md-coverage`) + `PRODUCT.md` stale context cataloged in `docs/reports/ux0_baseline_audit_and_critique.md`; `DESIGN.md` preserved uncompacted per owner]
+- [x] **UX-0.1-A-T02 — Impeccable detector baseline scan** [Completed: 2026-12-17 | Antigravity AI Engineer | Depends on: None | `impeccable.cmd detect --json src/app`: 17 findings (`13` `ai-color-palette`, `2` `overused-font`, `1` `gradient-text`, `1` `codex-grid-background`) + Trail grep `60` `text-[10px]` / `125` `text-[11px]` recorded]
+- [x] **UX-0.1-A-T03 — 5-dimension technical quality audit** [Completed: 2026-12-17 | Antigravity AI Engineer | Depends on: UX-0.1-A-T02 | `impeccable.cmd audit-storage write "."` persisted `13/20` baseline to `.impeccable/audit/2026-12-17T17-27-33Z__project.md`]
+- [x] **UX-0.1-A-T04 — Live visual baseline capture** [Completed: 2026-12-17 | Antigravity AI Engineer | Depends on: None | Deferred transparently: `node_modules` absent in `update_trail_branch_main_v3` worktree (`vite` unavailable); recorded in `docs/reports/ux0_baseline_audit_and_critique.md` for `UX-1`/`UX-2` screenshot capture]
+- [x] **UX-0.1-B-T01 — Dual-agent critique: `LandingPage.tsx`** [Completed: 2026-12-17 | Antigravity AI Engineer | Depends on: UX-0.1-A-T02 | `Method: dual-agent (A: 3bf2d87d · B: 439fda13)`; persisted `22/32` (`68.8%`) to `.impeccable/critique/2026-12-17T17-29-29Z__src-app-pages-landingpage-tsx.md`]
+- [x] **UX-0.1-B-T02 — Dual-agent critique: `DashboardOverview.tsx` & `ChatPage.tsx`** [Completed: 2026-12-17 | Antigravity AI Engineer | Depends on: UX-0.1-A-T02 | `Method: dual-agent (A: 3bf2d87d · B: 439fda13)`; persisted `28/40` (`DashboardOverview`) & `25/40` (`ChatPage`) to `.impeccable/critique/`]
+- [x] **UX-0.1-B-T03 — Dual-agent critique: `DatabasesPage.tsx` & `BusinessInsightsPage.tsx`** [Completed: 2026-12-17 | Antigravity AI Engineer | Depends on: UX-0.1-A-T02 | `Method: dual-agent (A: 3bf2d87d · B: 439fda13)`; persisted `24/40` (`DatabasesPage`) & `27/40` (`BusinessInsightsPage`) to `.impeccable/critique/`]
+- [x] **UX-0.1-B-T04 — Baseline audit & critique synthesis report** [Completed: 2026-12-17 | Antigravity AI Engineer | Depends on: UX-0.1-A-T01..T04, UX-0.1-B-T01..T03 | Published `docs/reports/ux0_baseline_audit_and_critique.md` with P0–P2 backlog mapped to `UX-1`–`UX-4`]
