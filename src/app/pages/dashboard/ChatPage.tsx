@@ -610,6 +610,18 @@ export function ChatPage() {
     fetchMessages();
   }, [activeConvId]);
 
+  useEffect(() => {
+    if (!evidenceDrawerData && reportMessageId === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (reportMessageId !== null) setReportMessageId(null);
+        else if (evidenceDrawerData) setEvidenceDrawerData(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [evidenceDrawerData, reportMessageId]);
+
   // Handle New Conversation
   const handleNewChat = () => {
     if (abortControllerRef.current) {
@@ -1120,22 +1132,7 @@ export function ChatPage() {
               return (
                 <div
                   key={conv.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    if (!isEditing) {
-                      handleSelectConversation(conv.id);
-                      setIsChatHistoryOpen(false);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if ((e.key === "Enter" || e.key === " ") && !isEditing && e.target === e.currentTarget) {
-                      e.preventDefault();
-                      handleSelectConversation(conv.id);
-                      setIsChatHistoryOpen(false);
-                    }
-                  }}
-                  className={`group relative flex flex-col gap-1 p-3 rounded-xl cursor-pointer transition-all border text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  className={`group relative flex flex-col gap-1 p-3 rounded-xl transition-all border text-left ${
                     isActive
                       ? "bg-accent border-primary/40 shadow-xs"
                       : "border-transparent hover:bg-muted/60 dark:hover:bg-white/[0.04] hover:border-border/70"
@@ -1157,12 +1154,16 @@ export function ChatPage() {
                           autoFocus
                         />
                         <button
+                          type="button"
+                          aria-label="Save rename"
                           onClick={(e) => handleSaveRename(e, conv.id)}
                           className="p-1 hover:bg-primary/15 text-primary rounded-md"
                         >
                           <Check className="w-3.5 h-3.5" />
                         </button>
                         <button
+                          type="button"
+                          aria-label="Cancel rename"
                           onClick={() => setEditingConvId(null)}
                           className="p-1 hover:bg-muted text-muted-foreground rounded-md"
                         >
@@ -1171,7 +1172,14 @@ export function ChatPage() {
                       </div>
                     ) : (
                       <>
-                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleSelectConversation(conv.id);
+                            setIsChatHistoryOpen(false);
+                          }}
+                          className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
                           <MessageSquare
                             className={`w-3.5 h-3.5 flex-shrink-0 ${
                               isActive
@@ -1184,7 +1192,7 @@ export function ChatPage() {
                           >
                             {conv.title}
                           </span>
-                        </div>
+                        </button>
                         {canModifyConversation(conv) ? (
                           <div className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 flex items-center gap-0.5 transition-opacity">
                             <button
@@ -2001,7 +2009,15 @@ export function ChatPage() {
       </Dialog>
       {/* Evidence Explorer Slide-Over Drawer (NR-4.1-B) */}
       {evidenceDrawerData && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-xs">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Evidence Explorer"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setEvidenceDrawerData(null);
+          }}
+          className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-xs"
+        >
           <div className="w-full max-w-lg bg-background border-l border-border h-full flex flex-col shadow-2xl p-5">
             <div className="flex items-center justify-between pb-3 mb-3 border-b border-border">
               <h3 className="text-base font-semibold text-foreground">Evidence Explorer</h3>

@@ -272,8 +272,15 @@ export function PlatformTenantsPage() {
                 {filteredTenants.map((tenant) => (
                   <TableRow
                     key={tenant.id}
-                    className="cursor-pointer hover:bg-muted/50"
+                    tabIndex={0}
+                    className="cursor-pointer hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     onClick={() => openTenant(tenant.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        openTenant(tenant.id);
+                      }
+                    }}
                   >
                     <TableCell>
                       <div className="font-medium text-foreground">{tenant.company}</div>
@@ -283,19 +290,19 @@ export function PlatformTenantsPage() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-sm font-medium text-foreground">{tenant.plan}</span>
                         {tenant.subscription_status && (
-                          <Badge variant="outline" className="text-[11px] capitalize">
+                          <Badge variant="outline" className="text-xs capitalize">
                             {tenant.subscription_status}
                           </Badge>
                         )}
                       </div>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="tabular-nums">
                       <div className="text-sm font-medium text-foreground">{tenant.usage}%</div>
                       <div className="text-xs text-muted-foreground">
                         {formatNumber(tenant.queries)} queries · {formatUsd(tenant.period_cost_usd)}
                       </div>
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
+                    <TableCell className="text-xs text-muted-foreground tabular-nums">
                       {formatNumber(tenant.databases)} DB · {formatNumber(tenant.widgets_count ?? 0)} widgets ·{" "}
                       {formatNumber(tenant.connectors_count ?? 0)} connectors
                       {tenant.voice_enabled ? " · Voice" : ""}
@@ -303,7 +310,7 @@ export function PlatformTenantsPage() {
                     <TableCell>
                       <TenantStatusBadge status={tenant.status} />
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{tenant.joined}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground tabular-nums">{tenant.joined}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

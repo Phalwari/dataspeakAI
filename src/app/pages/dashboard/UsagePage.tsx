@@ -284,10 +284,10 @@ export function UsagePage({
     data?.active_reservations ?? ledger?.summary?.active_reservations ?? 0;
 
   const outcomeBadgeClass = (outcome: string) => {
-    if (outcome === "completed") return "bg-emerald-100 text-emerald-800";
-    if (outcome === "cancelled") return "bg-slate-100 text-slate-700";
-    if (outcome === "retry") return "bg-amber-100 text-amber-800";
-    return "bg-rose-100 text-rose-800";
+    if (outcome === "completed") return "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300";
+    if (outcome === "cancelled") return "bg-muted text-muted-foreground";
+    if (outcome === "retry") return "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300";
+    return "bg-rose-100 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300";
   };
 
   return (
@@ -355,9 +355,9 @@ export function UsagePage({
           </div>
         </div>
       ) : error && !data ? (
-        <div className="p-8 text-center bg-red-50 rounded-xl border border-red-200 space-y-4">
-          <AlertCircle className="w-8 h-8 text-red-500 mx-auto" />
-          <div className="text-red-700 font-semibold">{error}</div>
+        <div className="p-8 text-center bg-red-50 dark:bg-destructive/10 rounded-xl border border-red-200 dark:border-destructive/30 space-y-4">
+          <AlertCircle className="w-8 h-8 text-red-500 dark:text-red-400 mx-auto" />
+          <div className="text-red-700 dark:text-red-300 font-semibold">{error}</div>
           <Button onClick={fetchUsage} variant="outline" size="sm">
             Try Again
           </Button>
@@ -368,10 +368,10 @@ export function UsagePage({
           {data?.has_estimated_legacy_data && (
             <div
               role="status"
-              className="p-4 rounded-xl border border-amber-200 bg-amber-50/90 flex items-start gap-3"
+              className="p-4 rounded-xl border border-amber-200 bg-amber-50/90 dark:border-amber-500/40 dark:bg-amber-500/10 flex items-start gap-3"
             >
-              <Info className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-              <div className="text-xs text-amber-900 space-y-1">
+              <Info className="w-5 h-5 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
+              <div className="text-xs text-amber-900 dark:text-amber-200 space-y-1">
                 <p className="font-semibold">
                   Includes Estimated / Legacy Usage Data (Prior to Reconciled Ledger Cutover)
                 </p>
@@ -693,7 +693,7 @@ export function UsagePage({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <CardTitle className="text-base font-semibold">Reconciled Usage Ledger</CardTitle>
-                  <p className="text-xs text-gray-500 mt-0.5">
+                  <p className="text-xs text-muted-foreground mt-0.5">
                     Per-attempt provider metering, billable units, operational cost, and outcome
                     auditability.
                   </p>
@@ -730,16 +730,16 @@ export function UsagePage({
             </CardHeader>
             <CardContent>
               {ledgerLoading ? (
-                <div className="py-6 text-sm text-gray-500">Loading usage ledger...</div>
+                <div className="py-6 text-sm text-muted-foreground">Loading usage ledger...</div>
               ) : !ledger || ledger.items.length === 0 ? (
-                <div className="py-6 text-sm text-gray-500">
+                <div className="py-6 text-sm text-muted-foreground">
                   No reconciled usage ledger entries recorded for {ledgerPeriod}.
                 </div>
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full text-sm">
                     <thead>
-                      <tr className="border-b text-left text-xs text-gray-500">
+                      <tr className="border-b text-left text-xs text-muted-foreground">
                         <th className="py-2 pr-4">Request ID</th>
                         <th className="py-2 pr-4">Feature</th>
                         <th className="py-2 pr-4">Provider / Model</th>
@@ -757,7 +757,7 @@ export function UsagePage({
                           <td className="py-2.5 pr-4 font-mono text-xs">
                             {entry.request_id}
                             {entry.attempt_number > 1 && (
-                              <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                              <span className="ml-1.5 text-xs px-1.5 py-0.5 rounded bg-muted text-muted-foreground tabular-nums">
                                 #{entry.attempt_number}
                               </span>
                             )}
@@ -769,32 +769,32 @@ export function UsagePage({
                           </td>
                           <td className="py-2.5 pr-4">
                             <span
-                              className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${
+                              className={`text-xs px-2 py-0.5 rounded-full font-medium ${
                                 entry.is_estimated
-                                  ? "bg-amber-100 text-amber-800"
-                                  : "bg-emerald-100 text-emerald-800"
+                                  ? "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+                                  : "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
                               }`}
                             >
                               {entry.is_estimated ? "Estimated" : "Measured"}
                             </span>
                           </td>
-                          <td className="py-2.5 pr-4 text-xs font-mono">
+                          <td className="py-2.5 pr-4 text-xs font-mono tabular-nums">
                             {(entry.provider_total_tokens ?? 0).toLocaleString()}
                           </td>
-                          <td className="py-2.5 pr-4 text-xs font-mono">{entry.billable_units}</td>
-                          <td className="py-2.5 pr-4 text-xs font-mono">
+                          <td className="py-2.5 pr-4 text-xs font-mono tabular-nums">{entry.billable_units}</td>
+                          <td className="py-2.5 pr-4 text-xs font-mono tabular-nums">
                             ${(entry.operational_cost_usd ?? 0).toFixed(4)}
                           </td>
                           <td className="py-2.5 pr-4">
                             <span
-                              className={`text-[11px] px-2 py-0.5 rounded-full font-medium ${outcomeBadgeClass(
+                              className={`text-xs px-2 py-0.5 rounded-full font-medium ${outcomeBadgeClass(
                                 entry.outcome
                               )}`}
                             >
                               {entry.outcome}
                             </span>
                           </td>
-                          <td className="py-2.5 text-xs text-gray-500 whitespace-nowrap">
+                          <td className="py-2.5 text-xs text-muted-foreground whitespace-nowrap tabular-nums">
                             {new Date(entry.created_at).toLocaleString()}
                           </td>
                         </tr>
@@ -805,7 +805,7 @@ export function UsagePage({
               )}
 
               {ledger && ledger.total > ledgerLimit && (
-                <div className="pt-4 mt-4 border-t flex items-center justify-between text-xs text-gray-500">
+                <div className="pt-4 mt-4 border-t flex items-center justify-between text-xs text-muted-foreground tabular-nums">
                   <span>
                     Showing {ledgerOffset + 1}–
                     {Math.min(ledgerOffset + ledgerLimit, ledger.total)} of {ledger.total}

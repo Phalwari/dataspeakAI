@@ -755,7 +755,7 @@ export function EnterpriseIdentityPage({
                 type="button"
                 onClick={handleGenerateRecoveryCode}
                 disabled={generatingRecovery}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-md border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-md border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200 dark:hover:bg-amber-500/20 disabled:opacity-50"
               >
                 <ShieldAlert className="w-4 h-4" />
                 {generatingRecovery
@@ -1098,8 +1098,8 @@ export function EnterpriseIdentityPage({
                       <span
                         className={`text-xs px-2 py-0.5 rounded-full font-medium ${
                           provider.is_enabled
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-slate-100 text-slate-700"
+                            ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300"
+                            : "bg-muted text-muted-foreground"
                         }`}
                       >
                         {provider.is_enabled ? "Enabled" : "Disabled"}
@@ -1134,7 +1134,7 @@ export function EnterpriseIdentityPage({
                       </div>
                       <div>
                         <span className="font-medium text-foreground">Group mapping:</span>{" "}
-                        <code className="text-[11px]">
+                        <code className="text-xs break-all">
                           {JSON.stringify(provider.group_role_mapping || {})}
                         </code>
                       </div>
@@ -1202,21 +1202,21 @@ export function EnterpriseIdentityPage({
 
           {/* One-Time Generated SCIM Token Notice */}
           {oneTimeScimToken && (
-            <div className="p-4 rounded-lg border border-emerald-300 bg-emerald-50 space-y-2">
+            <div className="p-4 rounded-lg border border-emerald-300 bg-emerald-50 dark:border-emerald-500/40 dark:bg-emerald-500/10 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold text-emerald-900">
+                <span className="text-sm font-semibold text-emerald-900 dark:text-emerald-200">
                   Copy your new SCIM bearer token now — it will only be shown once
                 </span>
                 <button
                   type="button"
                   onClick={() => setOneTimeScimToken(null)}
-                  className="text-xs font-medium text-emerald-800 hover:underline"
+                  className="text-xs font-medium text-emerald-800 dark:text-emerald-300 hover:underline"
                 >
                   Dismiss
                 </button>
               </div>
-              <div className="flex items-center justify-between gap-2 p-2.5 rounded border border-emerald-200 bg-white">
-                <code className="text-xs font-mono break-all text-slate-900">
+              <div className="flex items-center justify-between gap-2 p-2.5 rounded border border-emerald-200 dark:border-emerald-500/30 bg-card">
+                <code className="text-xs font-mono break-all text-foreground">
                   {oneTimeScimToken}
                 </code>
                 <button
@@ -1349,7 +1349,7 @@ export function EnterpriseIdentityPage({
                             type="button"
                             disabled={revokingUserId === member.id}
                             onClick={() => handleRevokeUserSessions(member.id)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-amber-300 text-amber-900 bg-amber-50 hover:bg-amber-100 disabled:opacity-50"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-amber-300 text-amber-900 bg-amber-50 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200 dark:hover:bg-amber-500/20 disabled:opacity-50"
                           >
                             <UserX className="w-3.5 h-3.5" />
                             {revokingUserId === member.id ? "Revoking..." : "Revoke Sessions"}

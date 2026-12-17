@@ -880,6 +880,7 @@ export function BusinessInsightsPage() {
                           <button
                             type="button"
                             title="Retest connection"
+                            aria-label={`Retest ${conn.db_name || conn.name}`}
                             disabled={isRetesting}
                             onClick={(e) => handleRetestConnection(e, conn.id)}
                             style={{
@@ -902,6 +903,7 @@ export function BusinessInsightsPage() {
                           <button
                             type="button"
                             title="Remove connection"
+                            aria-label={`Remove ${conn.db_name || conn.name}`}
                             onClick={(e) => handleDeleteConnection(e, conn.id, conn.db_name || conn.name)}
                             style={{
                               background: 'transparent',
@@ -1350,45 +1352,43 @@ export function BusinessInsightsPage() {
                 return (
                   <div
                     key={idx}
-                    role="button"
-                    tabIndex={0}
                     className={`kpi-interactive-card ${isExpanded ? 'expanded' : ''}`}
-                    onClick={() => setExpandedKpi(isExpanded ? null : idx)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        setExpandedKpi(isExpanded ? null : idx);
-                      }
-                    }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
-                      <span style={{ fontSize: '11px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                        {kpi.label}
-                      </span>
-                      <div style={{ width: '28px', height: '28px', borderRadius: '8px', background: `${accentColor}18`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        <Activity size={14} color={accentColor} />
-                      </div>
-                    </div>
-
-                    <div style={{ fontSize: '28px', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text-primary)', marginBottom: '6px' }}>
-                      {unavailable ? '—' : (
-                        <span title={String(kpi.value)}>
-                          {String(kpi.value).length > 12 && typeof kpi.raw_value === 'number'
-                            ? formatCompact(kpi.raw_value, kpi.format, 2)
-                            : kpi.value}
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() => setExpandedKpi(isExpanded ? null : idx)}
+                      className="w-full text-left bg-transparent border-0 p-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-md"
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '10px' }}>
+                        <span style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                          {kpi.label}
                         </span>
-                      )}
-                    </div>
+                        <div style={{ width: '28px', height: '28px', borderRadius: '8px', background: `${accentColor}18`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                          <Activity size={14} color={accentColor} />
+                        </div>
+                      </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11.5px' }}>
-                      <span style={{ color: unavailable ? '#b45309' : isUp ? '#10b981' : isDown ? '#ef4444' : 'var(--text-secondary)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                        {unavailable ? <AlertCircle size={13} /> : isUp ? <TrendingUp size={13} /> : isDown ? <TrendingDown size={13} /> : <Minus size={13} />}
-                        {unavailable ? unavailableReason : kpi.trend_text || (kpi.trend_pct != null ? `${Math.abs(kpi.trend_pct)}% vs baseline` : rangeLabel)}
-                      </span>
-                      <span style={{ color: 'var(--text-secondary)', fontSize: '11px', fontWeight: 500 }}>
-                        {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-                      </span>
-                    </div>
+                      <div className="tabular-nums" style={{ fontSize: '28px', fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text-primary)', marginBottom: '6px' }}>
+                        {unavailable ? '—' : (
+                          <span title={String(kpi.value)}>
+                            {String(kpi.value).length > 12 && typeof kpi.raw_value === 'number'
+                              ? formatCompact(kpi.raw_value, kpi.format, 2)
+                              : kpi.value}
+                          </span>
+                        )}
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px' }}>
+                        <span style={{ color: unavailable ? '#b45309' : isUp ? '#10b981' : isDown ? '#ef4444' : 'var(--text-secondary)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                          {unavailable ? <AlertCircle size={13} /> : isUp ? <TrendingUp size={13} /> : isDown ? <TrendingDown size={13} /> : <Minus size={13} />}
+                          {unavailable ? unavailableReason : kpi.trend_text || (kpi.trend_pct != null ? `${Math.abs(kpi.trend_pct)}% vs baseline` : rangeLabel)}
+                        </span>
+                        <span style={{ color: 'var(--text-secondary)', fontSize: '12px', fontWeight: 500 }}>
+                          {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                        </span>
+                      </div>
+                    </button>
 
                     {/* Expandable Mini Sparkline & Drilldown Trigger */}
                     <AnimatePresence>
@@ -1398,9 +1398,8 @@ export function BusinessInsightsPage() {
                           animate={{ opacity: 1, height: 'auto' }}
                           exit={{ opacity: 0, height: 0 }}
                           style={{ marginTop: '14px', paddingTop: '12px', borderTop: '1px solid var(--border)' }}
-                          onClick={(e) => e.stopPropagation()}
                         >
-                          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '8px', display: 'flex', justifyContent: 'space-between' }}>
+                          <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '8px', display: 'flex', justifyContent: 'space-between' }}>
                             <span>Recent trend:</span>
                             <span style={{ color: 'var(--primary)', fontWeight: 600 }}>{kpi.table || 'Relational'} Table</span>
                           </div>
@@ -1422,14 +1421,15 @@ export function BusinessInsightsPage() {
                               </ResponsiveContainer>
                             </div>
                           ) : (
-                            <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)', marginBottom: '10px' }}>
+                            <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '10px' }}>
                               No trend is available for this metric{kpi.date_column ? '' : ' (its table has no date column)'}.
                             </div>
                           )}
 
                           <button
+                            type="button"
                             className="btn-outline"
-                            style={{ width: '100%', justifyContent: 'center', fontSize: '11.5px', padding: '6px' }}
+                            style={{ width: '100%', justifyContent: 'center', fontSize: '12px', padding: '6px' }}
                             onClick={() => openTableRecords(kpi.label, kpi.table)}
                           >
                             <Search size={12} /> Inspect {kpi.table || 'Table'} Records
@@ -1965,6 +1965,9 @@ export function BusinessInsightsPage() {
             />
 
             <motion.aside
+              role="dialog"
+              aria-modal="true"
+              aria-label={drilldown.title}
               className="drilldown-drawer"
               initial={{ x: '100%' }}
               animate={{ x: 0 }}
@@ -1974,23 +1977,25 @@ export function BusinessInsightsPage() {
               {/* Drawer Header */}
               <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
                 <div>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: 700, color: 'var(--primary)', textTransform: 'uppercase', marginBottom: '4px' }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--primary)', textTransform: 'uppercase', marginBottom: '4px' }}>
                     <Search size={12} /> Drill-Down Record Inspector
                   </div>
                   <h2 style={{ fontSize: '18px', fontWeight: 800, margin: 0, color: 'var(--text-primary)' }}>
                     {drilldown.title}
                   </h2>
                   <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
-                    <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '4px', background: 'var(--hover-bg, rgba(255,255,255,0.06))', border: '1px solid var(--border)' }}>
+                    <span style={{ fontSize: '12px', padding: '2px 8px', borderRadius: '4px', background: 'var(--hover-bg, rgba(255,255,255,0.06))', border: '1px solid var(--border)' }}>
                       Table: <strong>{drilldown.table}</strong>
                     </span>
-                    <span style={{ fontSize: '11px', padding: '2px 8px', borderRadius: '4px', background: 'rgba(108,71,255,0.1)', color: 'var(--primary)' }}>
+                    <span style={{ fontSize: '12px', padding: '2px 8px', borderRadius: '4px', background: 'rgba(11,114,133,0.12)', color: 'var(--primary)' }}>
                       Filter: <strong>{drilldown.filterValue}</strong>
                     </span>
                   </div>
                 </div>
 
                 <button
+                  type="button"
+                  aria-label="Close drill-down inspector"
                   onClick={() => setDrilldown(null)}
                   style={{ background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer', padding: '6px', borderRadius: '8px' }}
                 >

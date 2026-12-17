@@ -288,9 +288,9 @@ export function QueryChatPanel({
                       {/* SQL Code Block */}
                       {msg.generated_sql && (
                         <div className="p-4 bg-[#070A1A] text-[#EEF1FF] text-xs font-mono relative group">
-                          <div className="flex items-center justify-between mb-2 text-[#A3AAC8] font-sans text-[11px] border-b border-[#1C2245] pb-1.5">
+                          <div className="flex items-center justify-between mb-2 text-[#A3AAC8] font-sans text-xs border-b border-[#1C2245] pb-1.5">
                             <span className="flex items-center gap-1.5 font-medium">
-                              <Code className="w-3.5 h-3.5 text-[#3DF5FF]" />
+                              <Code className="w-3.5 h-3.5 text-sky-400" />
                               Generated SQL ({selectedDb?.db_type || "SQL"})
                             </span>
                             <button
@@ -300,17 +300,17 @@ export function QueryChatPanel({
                               {copiedSqlId === msg.id ? (
                                 <>
                                   <Check className="w-3 h-3 text-[#4BE3A0]" />
-                                  <span className="text-[10px] text-[#4BE3A0]">Copied</span>
+                                  <span className="text-xs text-[#4BE3A0]">Copied</span>
                                 </>
                               ) : (
                                 <>
                                   <Copy className="w-3 h-3" />
-                                  <span className="text-[10px]">Copy SQL</span>
+                                  <span className="text-xs">Copy SQL</span>
                                 </>
                               )}
                             </button>
                           </div>
-                          <pre className="overflow-x-auto leading-relaxed text-[#3DF5FF]">
+                          <pre className="overflow-x-auto leading-relaxed text-sky-400">
                             {msg.generated_sql}
                           </pre>
                         </div>
