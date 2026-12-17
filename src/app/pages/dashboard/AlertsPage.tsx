@@ -2,6 +2,9 @@ import React, { useEffect, useState } from "react";
 import { API_BASE_URL } from "../../config/api";
 import { toast } from "sonner";
 import { Bell, Plus, Play, Pause, VolumeX, CheckCircle2, AlertTriangle, ThumbsDown, Activity } from "lucide-react";
+import { PageHeader, PageShell } from "../../components/shell/PageShell";
+import { Input } from "../../components/ui/input";
+import { Button } from "../../components/ui/button";
 
 interface AlertRule {
   id: number;
@@ -175,30 +178,24 @@ export function AlertsPage() {
   };
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Bell className="w-6 h-6 text-indigo-500" />
-            KPI Alerts & Anomaly Investigation
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Define deterministic threshold and seasonal anomaly rules over approved metrics.
-          </p>
-        </div>
-      </div>
+    <PageShell className="max-w-6xl">
+      <PageHeader
+        title="KPI Alerts & Anomaly Investigation"
+        subtitle="Define deterministic threshold and seasonal anomaly rules over approved metrics."
+        icon={<Bell className="w-5 h-5" />}
+      />
 
-      <form onSubmit={handleCreateRule} className="grid grid-cols-1 md:grid-cols-6 gap-3 p-4 rounded-xl border bg-card">
-        <input
+      <form onSubmit={handleCreateRule} className="grid grid-cols-1 md:grid-cols-6 gap-3 p-4 rounded-xl border border-border bg-card">
+        <Input
           aria-label="Alert rule name"
-          className="md:col-span-2 px-3 py-2 rounded-lg border bg-background text-sm"
+          className="md:col-span-2 h-10"
           placeholder="Alert rule name (e.g. Revenue Drop)"
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
         <select
           aria-label="Alert rule type"
-          className="px-3 py-2 rounded-lg border bg-background text-sm"
+          className="ds-select px-3 py-2 rounded-lg border text-sm h-10"
           value={ruleType}
           onChange={(e) => setRuleType(e.target.value as "threshold" | "anomaly")}
         >
@@ -209,7 +206,7 @@ export function AlertsPage() {
           <>
             <select
               aria-label="Threshold comparison operator"
-              className="px-3 py-2 rounded-lg border bg-background text-sm"
+              className="ds-select px-3 py-2 rounded-lg border text-sm h-10"
               value={comparisonOp}
               onChange={(e) => setComparisonOp(e.target.value)}
             >
@@ -218,11 +215,11 @@ export function AlertsPage() {
               <option value="gte">&gt;= At least</option>
               <option value="lte">&lt;= At most</option>
             </select>
-            <input
+            <Input
               type="number"
               step="any"
               aria-label="Threshold value"
-              className="px-3 py-2 rounded-lg border bg-background text-sm"
+              className="h-10"
               value={thresholdValue}
               onChange={(e) => setThresholdValue(e.target.value)}
               placeholder="Threshold"
@@ -231,7 +228,7 @@ export function AlertsPage() {
         ) : (
           <select
             aria-label="Anomaly detection cadence"
-            className="md:col-span-2 px-3 py-2 rounded-lg border bg-background text-sm"
+            className="ds-select md:col-span-2 px-3 py-2 rounded-lg border text-sm h-10"
             value={cadence}
             onChange={(e) => setCadence(e.target.value)}
           >
@@ -240,12 +237,9 @@ export function AlertsPage() {
             <option value="weekly">Weekly</option>
           </select>
         )}
-        <button
-          type="submit"
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-indigo-600 text-white text-sm font-medium hover:bg-indigo-700"
-        >
+        <Button type="submit" className="h-10 gap-1.5">
           <Plus className="w-4 h-4" /> Create Rule
-        </button>
+        </Button>
       </form>
 
       {loading ? (
@@ -379,15 +373,17 @@ export function AlertsPage() {
             </label>
             <div className="flex justify-end gap-2">
               <button
+                type="button"
                 onClick={() => setEvalRule(null)}
-                className="px-3 py-1.5 text-sm border rounded-lg"
+                className="px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-muted"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleEvaluateRule}
                 disabled={evaluating}
-                className="px-3 py-1.5 text-sm bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+                className="px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-lg hover:opacity-90 disabled:opacity-50"
               >
                 {evaluating ? "Evaluating..." : "Run Evaluation"}
               </button>
@@ -395,6 +391,6 @@ export function AlertsPage() {
           </div>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

@@ -5,6 +5,7 @@ import { API_BASE_URL } from "../../config/api";
 import type { DashboardOutletContext } from "../../components/DashboardLayout";
 import { canManageSources, getStoredUser } from "../../utils/permissions";
 import { KnowledgeGapsPanel } from "./components/KnowledgeGapsPanel";
+import { PageHeader, PageShell } from "../../components/shell/PageShell";
 import {
   MessageSquareWarning,
   CheckCircle2,
@@ -331,33 +332,30 @@ export function FeedbackWorkspacePage() {
   };
 
   return (
-    <div className="p-6 max-w-7xl mx-auto space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <MessageSquareWarning className="w-6 h-6 text-indigo-600" />
-            Feedback & Evaluation Workspace
-          </h1>
-          <p className="text-sm text-slate-500 mt-1">
-            Triage analyst feedback, curate redacted regression datasets, and govern prompt/model promotions.
-          </p>
-        </div>
-        <div className="flex gap-2 bg-slate-100 dark:bg-slate-800 p-1 rounded-lg">
-          {(["queue", "gaps", "datasets", "governance"] as const).map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab)}
-              className={`px-3 py-1.5 rounded-md text-sm font-medium capitalize transition ${
-                activeTab === tab
-                  ? "bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-300 shadow-sm"
-                  : "text-slate-600 dark:text-slate-300"
-              }`}
-            >
-              {tab === "queue" ? "Reviewer Queue" : tab === "gaps" ? "Knowledge Gaps" : tab === "datasets" ? "Eval Datasets" : "Candidate & Governance"}
-            </button>
-          ))}
-        </div>
-      </div>
+    <PageShell className="max-w-7xl">
+      <PageHeader
+        title="Feedback & Evaluation Workspace"
+        subtitle="Triage analyst feedback, curate redacted regression datasets, and govern prompt/model promotions."
+        icon={<MessageSquareWarning className="w-5 h-5" />}
+        actions={
+          <div className="flex flex-wrap gap-1.5 bg-muted/60 border border-border p-1 rounded-xl">
+            {(["queue", "gaps", "datasets", "governance"] as const).map((tab) => (
+              <button
+                key={tab}
+                type="button"
+                onClick={() => setActiveTab(tab)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium capitalize transition ${
+                  activeTab === tab
+                    ? "bg-card text-foreground border border-border/80 shadow-xs"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {tab === "queue" ? "Reviewer Queue" : tab === "gaps" ? "Knowledge Gaps" : tab === "datasets" ? "Eval Datasets" : "Candidate & Governance"}
+              </button>
+            ))}
+          </div>
+        }
+      />
 
       {activeTab === "gaps" && <KnowledgeGapsPanel canManage={canManageSources(currentUser)} />}
 
@@ -368,7 +366,7 @@ export function FeedbackWorkspacePage() {
               aria-label="Filter feedback by status"
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-3 py-2 border rounded-lg text-sm bg-white dark:bg-slate-900"
+              className="ds-select px-3 py-2 border rounded-lg text-sm"
             >
               <option value="">All Statuses</option>
               <option value="new">New</option>
@@ -687,6 +685,6 @@ export function FeedbackWorkspacePage() {
           </div>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

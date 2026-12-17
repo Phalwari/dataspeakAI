@@ -8,6 +8,8 @@ import {
 } from "../../components/EvidenceInspector";
 import { toast } from "sonner";
 import { SafeMarkdown } from "../../components/SafeMarkdown";
+import { Button } from "../../components/ui/button";
+import { PageHeader, PageShell } from "../../components/shell/PageShell";
 
 /** Plain-text preview of a Markdown answer for the list (no `**`, `- `, `#` or table pipes). */
 export function stripMarkdownPreview(text: string): string {
@@ -113,27 +115,19 @@ export function EvidenceExplorerPage() {
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-5rem)] gap-4 p-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-            <ShieldCheck className="w-6 h-6 text-primary" />
-            Evidence Explorer
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Audit claim-level grounding, source passages, and SQL lineage across all conversations.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={fetchList}
-          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg border border-border bg-card hover:bg-muted text-sm font-medium"
-        >
-          <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-          Refresh
-        </button>
-      </div>
+    <PageShell fullBleed className="gap-4 h-[calc(100vh-7rem)]">
+      <PageHeader
+        title="Evidence Explorer"
+        subtitle="Audit claim-level grounding, source passages, and SQL lineage across all conversations."
+        icon={<ShieldCheck className="w-5 h-5" />}
+        tourTarget="evidence-header"
+        actions={
+          <Button type="button" variant="outline" size="sm" onClick={fetchList} className="gap-2">
+            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+        }
+      />
 
       {/* Filters */}
       <form onSubmit={handleSearchSubmit} className="flex flex-wrap items-center gap-3">
@@ -289,6 +283,6 @@ export function EvidenceExplorerPage() {
           )}
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }

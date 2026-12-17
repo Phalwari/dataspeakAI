@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { API_BASE_URL } from "../../config/api";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
+import { DATA_GOVERNANCE_TABS, PageHeader, PageShell, PageSubNav } from "../../components/shell/PageShell";
 
 interface GlossaryTerm {
   id: number;
@@ -145,22 +146,19 @@ export function GlossaryPage() {
   };
 
   return (
-    <div className="p-6 max-w-6xl mx-auto space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <BookMarked className="w-6 h-6 text-indigo-400" />
-            Business Glossary & Approved Metrics
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Define official business terms and metric formulas. Approved terms are automatically used by AI SQL & RAG.
-          </p>
-        </div>
-        <Button onClick={() => setShowModal(true)} className="gap-2">
-          <Plus className="w-4 h-4" />
-          Add Term
-        </Button>
-      </div>
+    <PageShell className="max-w-6xl">
+      <PageHeader
+        title="Business Glossary & Approved Metrics"
+        subtitle="Define official business terms and metric formulas. Approved terms are automatically used by AI SQL & RAG."
+        icon={<BookMarked className="w-5 h-5" />}
+        subNav={<PageSubNav items={DATA_GOVERNANCE_TABS} label="Data Governance navigation" />}
+        actions={
+          <Button onClick={() => setShowModal(true)} className="gap-2">
+            <Plus className="w-4 h-4" />
+            Add Term
+          </Button>
+        }
+      />
 
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
@@ -312,6 +310,6 @@ export function GlossaryPage() {
           </form>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

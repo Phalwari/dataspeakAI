@@ -33,6 +33,7 @@ import {
 } from "../../components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../../components/ui/table";
+import { PageHeader, PageShell } from "../../components/shell/PageShell";
 import { ConfirmActionDialog } from "../../components/ConfirmActionDialog";
 import { ProviderLogo, providerLabel, type ByokProvider } from "../../components/ProviderLogo";
 import {
@@ -195,32 +196,25 @@ export function AICredentialsPage() {
   const scopeKeysUnused = !ownMode && keys.length > 0;
 
   return (
-    <div className="premium-page space-y-6 max-w-7xl mx-auto">
-      <div className="premium-page-hero relative overflow-hidden rounded-2xl border border-border bg-card p-6 shadow-sm">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 to-blue-600 text-white shadow-md shadow-indigo-500/20">
-              <KeyRound className="h-6 w-6" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-2xl font-bold tracking-tight text-foreground">AI Credentials</h1>
-                <Badge variant="secondary" className="border border-border font-medium">BYOK</Badge>
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                  <Lock className="h-3 w-3" /> Encrypted at rest
-                </span>
-              </div>
-              <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-                DataSpeakAI's system keys power your AI by default. Add your own provider keys if you want your
-                organization, or just your own requests, to run on your keys and quota instead.
-              </p>
-            </div>
+    <PageShell className="premium-page max-w-7xl">
+      <PageHeader
+        title="AI Credentials"
+        subtitle="DataSpeakAI's system keys power your AI by default. Add your own provider keys if you want your organization, or just your own requests, to run on your keys and quota instead."
+        icon={<KeyRound className="h-5 w-5" />}
+        badge={
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="secondary" className="border border-border font-medium">BYOK</Badge>
+            <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+              <Lock className="h-3 w-3" /> Encrypted at rest
+            </span>
           </div>
+        }
+        actions={
           <Button onClick={() => setDialogOpen(true)} disabled={loading || (scope === "org" && !canManageOrg)} className="shrink-0">
             <Plus className="mr-1.5 h-4 w-4" /> Add key
           </Button>
-        </div>
-      </div>
+        }
+      />
 
       {config && (
         <Card className="border-border bg-card shadow-xs" data-testid="key-source-card">
@@ -686,6 +680,6 @@ export function AICredentialsPage() {
           if (row) await runRowAction(row, () => api.deleteKey(row.id), "Key deleted");
         }}
       />
-    </div>
+    </PageShell>
   );
 }

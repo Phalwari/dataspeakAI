@@ -216,6 +216,7 @@ app.add_middleware(
 )
 
 app.include_router(users.router)
+app.include_router(users.users_router)
 app.include_router(tenants.router)
 app.include_router(databases.router)
 app.include_router(api_keys.router)

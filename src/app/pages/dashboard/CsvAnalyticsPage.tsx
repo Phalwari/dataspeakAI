@@ -13,6 +13,7 @@ import { ConfirmActionDialog } from '../../components/ConfirmActionDialog';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Skeleton } from '../../components/ui/skeleton';
+import { ANALYTICS_HUB_TABS, PageShell, PageSubNav } from '../../components/shell/PageShell';
 import { CHART_SERIES_LIGHT, datasetAccent, datasetLoadErrorMessage } from './csvAnalytics';
 
 const API_URL = `${API_BASE_URL}/api`;
@@ -791,8 +792,11 @@ export function CsvAnalyticsPage() {
     );
   } else {
     content = (
-      <motion.div variants={pageVariants} initial="initial" animate="animate" className="mx-auto w-full max-w-[1440px] space-y-7">
-        <header className="csv-hero">
+      <motion.div variants={pageVariants} initial="initial" animate="animate" className="mx-auto w-full max-w-[1440px] space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <PageSubNav items={ANALYTICS_HUB_TABS} label="Analytics Hub navigation" />
+        </div>
+        <header className="csv-hero" data-tour-target="csv-analytics-hero">
           <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
             <div className="min-w-0 max-w-2xl">
               <span className="csv-glass inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-foreground">
@@ -1008,7 +1012,7 @@ export function CsvAnalyticsPage() {
         }
       ` }} />
 
-      {content}
+      <PageShell>{content}</PageShell>
 
       {showingLanding ? null : (
         <input

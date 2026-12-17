@@ -23,6 +23,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
+export type NavMode = "focused" | "all";
+
 export interface NavItem {
   name: string;
   href: string;
@@ -33,6 +35,24 @@ export interface NavSection {
   title: string;
   items: NavItem[];
 }
+
+/**
+ * Core 8 workflow destinations shown in the default "Focused" sidebar mode,
+ * mapping 1-to-1 to the 5-step Guided System Walkthrough.
+ * All 22 items remain 100% accessible via "All Features (22)", Cmd+K, sub-nav pills, and direct URLs.
+ */
+export const CORE_NAV_HREFS = [
+  "/dashboard",
+  "/dashboard/chat",
+  "/dashboard/databases",
+  "/dashboard/knowledge-base",
+  "/dashboard/insights",
+  "/dashboard/csv-analytics",
+  "/dashboard/chatbot",
+  "/dashboard/billing",
+] as const;
+
+const CORE_NAV_SET = new Set<string>(CORE_NAV_HREFS);
 
 /** The dashboard sidebar: every workspace page, grouped as before the redesign. */
 export const navigationGroups: NavSection[] = [
@@ -89,6 +109,29 @@ export const navigationGroups: NavSection[] = [
     ],
   },
 ];
+
+/**
+ * Returns sidebar groups filtered by workspace mode ("focused" = Core 8, "all" = all 22 items).
+ * When in "focused" mode, also retains the active route item if the user navigated to a non-core route
+ * so sidebar selection context is never lost.
+ */
+export function getVisibleNavigationGroups(
+  mode: NavMode,
+  activePathname?: string,
+): NavSection[] {
+  if (mode === "all") {
+    return navigationGroups;
+  }
+  const cleanPath = (activePathname || "").replace(/\/$/, "");
+  return navigationGroups
+    .map((group) => ({
+      title: group.title,
+      items: group.items.filter(
+        (item) => CORE_NAV_SET.has(item.href) || (cleanPath !== "" && item.href === cleanPath),
+      ),
+    }))
+    .filter((group) => group.items.length > 0);
+}
 
 /** Breadcrumb for a dashboard path: the sidebar group and page name. */
 export function findBreadcrumb(pathname: string): { section: string; page: string } {

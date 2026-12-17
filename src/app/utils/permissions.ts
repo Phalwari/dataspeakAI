@@ -15,6 +15,7 @@ export interface PermissionUser {
   tenant_id?: number | null;
   is_platform_admin?: boolean;
   platform_role?: PlatformRole | null;
+  walkthrough_completed_at?: string | null;
 }
 
 export interface PermissionConversation {

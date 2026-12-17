@@ -144,6 +144,10 @@ class UserChangePassword(BaseModel):
 PlatformRole = Literal["superadmin", "support"]
 
 
+class WalkthroughStateUpdate(BaseModel):
+    completed: bool = True
+
+
 class UserResponse(UserBase):
     id: int
     role: str
@@ -154,6 +158,7 @@ class UserResponse(UserBase):
     is_verified: bool
     tenant_id: Optional[int] = None
     scim_external_id: Optional[str] = None
+    walkthrough_completed_at: Optional[datetime] = None
 
     @model_validator(mode="after")
     def _derive_legacy_platform_role(self) -> "UserResponse":

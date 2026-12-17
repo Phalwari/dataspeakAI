@@ -17,6 +17,8 @@ import {
   X,
 } from "lucide-react";
 import { API_BASE_URL } from "../../config/api";
+import { Button } from "../../components/ui/button";
+import { PageHeader, PageShell } from "../../components/shell/PageShell";
 
 export type PlanTier = "free" | "pro" | "enterprise";
 export type HardLimitAction = "reject" | "downgrade_model" | "alert_only";
@@ -553,37 +555,36 @@ export function BillingPage({
   })();
 
   return (
-    <div className="premium-page premium-billing-page p-6 space-y-6 max-w-6xl mx-auto">
-      <div className="premium-page-header flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-            <CreditCard className="w-6 h-6 text-primary" />
-            Billing &amp; Budgets
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Manage subscription plans, Stripe billing portal, measured spend budgets, and invoices.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {overview && (
+    <PageShell className="premium-page premium-billing-page max-w-6xl">
+      <PageHeader
+        title="Billing & Budgets"
+        subtitle="Manage subscription plans, Stripe billing portal, measured spend budgets, and invoices."
+        icon={<CreditCard className="w-5 h-5" />}
+        tourTarget="billing-header"
+        badge={
+          overview ? (
             <span
               data-testid="billing-gateway-badge"
-              className="text-xs px-2.5 py-1 rounded-full border bg-muted font-medium"
+              className="text-xs px-2.5 py-1 rounded-full border border-border bg-muted font-medium"
             >
               Gateway: {gatewayModeLabel}
             </span>
-          )}
-          <button
+          ) : undefined
+        }
+        actions={
+          <Button
             type="button"
+            variant="outline"
+            size="sm"
             onClick={fetchBillingData}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-md border bg-background hover:bg-muted disabled:opacity-50"
+            className="gap-1.5"
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
             Refresh
-          </button>
-        </div>
-      </div>
+          </Button>
+        }
+      />
 
       {/* Return URL webhook clarification */}
       {checkoutReturnNotice && (
@@ -1208,6 +1209,6 @@ export function BillingPage({
           </div>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

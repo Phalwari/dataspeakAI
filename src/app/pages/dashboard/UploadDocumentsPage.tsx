@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Button } from "../../components/ui/button";
 import { PlanLimitBanner } from "../../components/PlanLimitBanner";
+import { PageHeader, PageShell } from "../../components/shell/PageShell";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
@@ -244,25 +245,24 @@ export function UploadDocumentsPage() {
   const hasFilesToUpload = files.some(f => f.status === 'pending' || f.status === 'failed');
 
   return (
-    <div className="space-y-6">
+    <PageShell>
       <PlanLimitBanner resource="documents" />
-      <div className="flex items-center justify-between">
-        <div>
-          <div className="flex items-center gap-2 mb-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => navigate("/dashboard/knowledge-base")}
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </Button>
-            <h1 className="text-3xl font-bold">Upload Documents</h1>
-          </div>
-          <p className="text-gray-600 ml-12">
-            Add documents to your knowledge base for AI-powered search
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        title="Upload Documents"
+        subtitle="Add documents to your knowledge base for AI-powered search"
+        icon={<Upload className="w-5 h-5" />}
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-2"
+            onClick={() => navigate("/dashboard/knowledge-base")}
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back to Knowledge Base
+          </Button>
+        }
+      />
 
       <div className="grid md:grid-cols-3 gap-6">
         {/* Upload Area */}
@@ -455,10 +455,10 @@ export function UploadDocumentsPage() {
             <CardContent className="space-y-6">
               <div className="space-y-2">
                 <Label>Embedding Model</Label>
-                <div className="p-2.5 bg-gray-50 border border-gray-200 rounded-md text-sm text-gray-700 font-medium">
+                <div className="p-2.5 bg-muted border border-border rounded-md text-sm text-foreground font-medium">
                   Sentence Transformers (all-MiniLM-L6-v2)
                 </div>
-                <p className="text-xs text-gray-600">
+                <p className="text-xs text-muted-foreground">
                   Model used to generate embeddings
                 </p>
               </div>
@@ -563,6 +563,6 @@ export function UploadDocumentsPage() {
           )}
         </div>
       </div>
-    </div>
+    </PageShell>
   );
 }

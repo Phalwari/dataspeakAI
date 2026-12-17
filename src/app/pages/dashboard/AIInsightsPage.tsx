@@ -33,6 +33,7 @@ import {
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import { Badge } from "../../components/ui/badge";
+import { ANALYTICS_HUB_TABS, PageHeader, PageShell, PageSubNav } from "../../components/shell/PageShell";
 import { StatCard } from "../../components/cosmic";
 import { KPI_ART } from "../../utils/sourceLogos";
 import {
@@ -619,63 +620,52 @@ export function AIInsightsPage() {
   const showInitialSkeletons = loading && !hasLoadedOnce;
 
   return (
-    <div className="premium-page premium-ai-insights-page space-y-6 max-w-7xl mx-auto pb-12 min-w-0">
-      {/* Top Header & Global Actions */}
-      <div className="premium-page-header flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400 rounded-xl shrink-0">
-              <Sparkles className="w-6 h-6" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground">
-                AI Insights Decision Hub
-              </h1>
-              <p className="text-sm text-muted-foreground mt-0.5">
-                Cross-source business intelligence, visual evidence, and one-click operational playbooks
-              </p>
-            </div>
-          </div>
-        </div>
+    <PageShell className="premium-page premium-ai-insights-page max-w-7xl pb-12 min-w-0">
+      <PageHeader
+        title="AI Insights Decision Hub"
+        subtitle="Cross-source business intelligence, visual evidence, and one-click operational playbooks"
+        icon={<Sparkles className="w-5 h-5" />}
+        subNav={<PageSubNav items={ANALYTICS_HUB_TABS} label="Analytics Hub navigation" />}
+        actions={
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Select value={selectedDb} onValueChange={setSelectedDb}>
+              <SelectTrigger
+                aria-label="Filter by database"
+                className="w-full sm:w-56 h-9 font-medium text-xs bg-card"
+              >
+                <SelectValue placeholder="Scope: All Databases" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All Databases (Global)</SelectItem>
+                {databasesList.map((db) => (
+                  <SelectItem key={db.id} value={db.id.toString()}>
+                    {db.name} ({db.db_type})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Select value={selectedDb} onValueChange={setSelectedDb}>
-            <SelectTrigger
-              aria-label="Filter by database"
-              className="w-full sm:w-56 h-9 font-medium text-xs bg-card"
+            <Button
+              onClick={handleRefreshClick}
+              disabled={refreshing || loading}
+              size="sm"
+              className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
             >
-              <SelectValue placeholder="Scope: All Databases" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Databases (Global)</SelectItem>
-              {databasesList.map((db) => (
-                <SelectItem key={db.id} value={db.id.toString()}>
-                  {db.name} ({db.db_type})
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Button
-            onClick={handleRefreshClick}
-            disabled={refreshing || loading}
-            size="sm"
-            className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs"
-          >
-            {refreshing ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Analyzing Sources...
-              </>
-            ) : (
-              <>
-                <RefreshCw className="w-4 h-4" />
-                Refresh AI Insights
-              </>
-            )}
-          </Button>
-        </div>
-      </div>
+              {refreshing ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Analyzing Sources...
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="w-4 h-4" />
+                  Refresh AI Insights
+                </>
+              )}
+            </Button>
+          </div>
+        }
+      />
 
       {/* Live SSE Stage Progress Banner */}
       {streamProgress && (
@@ -1393,6 +1383,6 @@ export function AIInsightsPage() {
         executing={executingRec}
         onConfirm={handleExecuteRecommendation}
       />
-    </div>
+    </PageShell>
   );
 }

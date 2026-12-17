@@ -13,6 +13,10 @@ import {
   RefreshCw,
   XCircle,
 } from "lucide-react";
+import { ANALYTICS_HUB_TABS, PageHeader, PageShell, PageSubNav } from "../../components/shell/PageShell";
+import { Button } from "../../components/ui/button";
+import { Input } from "../../components/ui/input";
+import { Textarea } from "../../components/ui/textarea";
 
 interface SavedAnalysis {
   id: number;
@@ -402,35 +406,30 @@ export function SavedAnalysesPage() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-slate-900 flex items-center gap-2">
-            <BookmarkCheck className="h-6 w-6 text-indigo-600" />
-            Saved Analyses & Scheduled Reports
-          </h1>
-          <p className="text-sm text-slate-600 mt-1">
-            Versioned analyses, reproducible snapshots, and timezone-aware report schedules.
-          </p>
-        </div>
-        <button
-          onClick={() => setShowCreate(true)}
-          className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
-        >
-          <Plus className="h-4 w-4" />
-          New Saved Analysis
-        </button>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Saved Analyses & Scheduled Reports"
+        subtitle="Versioned analyses, reproducible snapshots, and timezone-aware report schedules."
+        icon={<BookmarkCheck className="h-5 w-5" />}
+        subNav={<PageSubNav items={ANALYTICS_HUB_TABS} label="Analytics Hub navigation" />}
+        actions={
+          <Button onClick={() => setShowCreate(true)} size="sm" className="gap-2">
+            <Plus className="h-4 w-4" />
+            New Saved Analysis
+          </Button>
+        }
+      />
 
-      <div className="flex gap-2 border-b border-slate-200 pb-2">
+      <div className="flex gap-2 border-b border-border pb-2">
         {(["mine", "shared", "archived"] as const).map((tab) => (
           <button
             key={tab}
+            type="button"
             onClick={() => setScope(tab)}
-            className={`rounded-md px-3 py-1.5 text-sm font-medium capitalize ${
+            className={`rounded-md px-3 py-1.5 text-sm font-medium capitalize transition-colors ${
               scope === tab
-                ? "bg-indigo-50 text-indigo-700"
-                : "text-slate-600 hover:bg-slate-100"
+                ? "bg-primary/10 text-primary border border-primary/20"
+                : "text-muted-foreground hover:bg-muted hover:text-foreground"
             }`}
           >
             {tab === "mine" ? "My Analyses" : tab}
@@ -439,9 +438,9 @@ export function SavedAnalysesPage() {
       </div>
 
       {loading ? (
-        <div className="text-sm text-slate-500 py-8">Loading saved analyses...</div>
+        <div className="text-sm text-muted-foreground py-8">Loading saved analyses...</div>
       ) : items.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+        <div className="rounded-xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
           No saved analyses in this view yet.
         </div>
       ) : (
@@ -449,61 +448,66 @@ export function SavedAnalysesPage() {
           {items.map((item) => (
             <div
               key={item.id}
-              className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3"
+              className="rounded-xl border border-border bg-card text-card-foreground p-4 shadow-xs space-y-3"
             >
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h3 className="font-semibold text-slate-900">{item.title}</h3>
+                  <h3 className="font-semibold text-foreground">{item.title}</h3>
                   {item.description && (
-                    <p className="text-xs text-slate-600 mt-0.5">{item.description}</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">{item.description}</p>
                   )}
                 </div>
-                <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-700">
+                <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
                   v{item.version} · {item.visibility}
                 </span>
               </div>
 
-              <div className="text-xs text-slate-500">
-                Type: <span className="font-medium text-slate-700">{item.analysis_type}</span>
+              <div className="text-xs text-muted-foreground">
+                Type: <span className="font-medium text-foreground">{item.analysis_type}</span>
                 {item.source_id ? ` · Source #${item.source_id}` : ""}
               </div>
 
-              <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-100">
+              <div className="flex flex-wrap gap-2 pt-2 border-t border-hairline">
                 <button
+                  type="button"
                   onClick={() => handleRerun(item)}
-                  className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+                  className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary hover:bg-primary/20"
                 >
                   <RefreshCw className="h-3.5 w-3.5" /> Rerun
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     setSelectedAnalysis(item);
                     loadRuns(item.id);
                   }}
-                  className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200"
+                  className="inline-flex items-center gap-1 rounded-md bg-muted px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/80"
                 >
                   <Clock className="h-3.5 w-3.5" /> Runs
                 </button>
                 <button
+                  type="button"
                   onClick={() => openScheduleDrawer(item)}
-                  className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200"
+                  className="inline-flex items-center gap-1 rounded-md bg-muted px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/80"
                 >
                   <CalendarClock className="h-3.5 w-3.5" /> Schedule
                 </button>
                 <button
+                  type="button"
                   onClick={() => {
                     setEditTarget(item);
                     setEditTitle(item.title);
                     setEditDescription(item.description || "");
                     setEditVisibility((item.visibility as "private" | "shared") || "private");
                   }}
-                  className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200"
+                  className="inline-flex items-center gap-1 rounded-md bg-muted px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/80"
                 >
                   Edit
                 </button>
                 <button
+                  type="button"
                   onClick={() => handleArchive(item)}
-                  className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200"
+                  className="inline-flex items-center gap-1 rounded-md bg-muted px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/80"
                 >
                   <Archive className="h-3.5 w-3.5" /> {item.is_archived ? "Restore" : "Archive"}
                 </button>
@@ -514,44 +518,47 @@ export function SavedAnalysesPage() {
       )}
 
       {selectedAnalysis && (
-        <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3">
+        <div className="rounded-xl border border-border bg-card text-card-foreground p-4 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="font-semibold text-slate-900">
+            <h2 className="font-semibold text-foreground">
               Run History — {selectedAnalysis.title}
             </h2>
             <button
+              type="button"
               onClick={() => setSelectedAnalysis(null)}
-              className="text-xs text-slate-500 hover:text-slate-800"
+              className="text-xs text-muted-foreground hover:text-foreground"
             >
               Close
             </button>
           </div>
           {runs.length === 0 ? (
-            <p className="text-xs text-slate-500">No runs recorded yet.</p>
+            <p className="text-xs text-muted-foreground">No runs recorded yet.</p>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <div className="divide-y divide-border">
               {runs.map((run) => (
                 <div key={run.id} className="flex items-center justify-between py-2 text-xs">
                   <div>
-                    <span className="font-medium text-slate-800">Run #{run.id}</span> ·{" "}
+                    <span className="font-medium text-foreground tabular-nums">Run #{run.id}</span> ·{" "}
                     <span className="uppercase font-semibold">{run.status}</span>
                     {run.failure_reason && (
-                      <span className="text-red-600 ml-2">{run.failure_reason}</span>
+                      <span className="text-destructive ml-2">{run.failure_reason}</span>
                     )}
                   </div>
                   <div className="flex gap-2">
                     {run.snapshot_json && (
                       <button
+                        type="button"
                         onClick={() => setSnapshotModal(run.snapshot_json || null)}
-                        className="inline-flex items-center gap-1 text-indigo-600 hover:underline"
+                        className="inline-flex items-center gap-1 text-primary hover:underline"
                       >
                         <Eye className="h-3.5 w-3.5" /> Snapshot
                       </button>
                     )}
                     {(run.status === "pending" || run.status === "running") && (
                       <button
+                        type="button"
                         onClick={() => handleCancelRun(run.id)}
-                        className="inline-flex items-center gap-1 text-red-600 hover:underline"
+                        className="inline-flex items-center gap-1 text-destructive hover:underline"
                       >
                         <XCircle className="h-3.5 w-3.5" /> Cancel
                       </button>
@@ -565,33 +572,32 @@ export function SavedAnalysesPage() {
       )}
 
       {showCreate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={handleCreate}
-            className="w-full max-w-md rounded-xl bg-white p-6 space-y-4 shadow-xl"
+            className="w-full max-w-md rounded-xl border border-border bg-card text-card-foreground p-6 space-y-4 shadow-xl"
           >
-            <h2 className="text-lg font-semibold text-slate-900">New Saved Analysis</h2>
-            <input
+            <h2 className="text-lg font-semibold text-foreground">New Saved Analysis</h2>
+            <Input
               required
               aria-label="Analysis title"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Analysis title"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="h-10"
             />
-            <textarea
+            <Textarea
               aria-label="Analysis description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Description (optional)"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
             <div className="grid grid-cols-2 gap-3">
               <select
                 aria-label="Analysis type"
                 value={analysisType}
                 onChange={(e) => setAnalysisType(e.target.value as any)}
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="ds-select rounded-lg border px-3 py-2 text-sm h-10"
               >
                 <option value="query_template">Query Template</option>
                 <option value="metric_recipe">Metric Recipe</option>
@@ -599,91 +605,78 @@ export function SavedAnalysesPage() {
                 <option value="rag_query">RAG Query</option>
                 <option value="report_snapshot">Report Snapshot</option>
               </select>
-              <input
+              <Input
                 type="number"
                 aria-label="Source ID"
                 value={sourceId}
                 onChange={(e) => setSourceId(e.target.value)}
                 placeholder="Source ID (optional)"
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="h-10"
               />
             </div>
             <select
               aria-label="Analysis visibility"
               value={visibility}
               onChange={(e) => setVisibility(e.target.value as any)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="ds-select w-full rounded-lg border px-3 py-2 text-sm h-10"
             >
               <option value="private">Private (default)</option>
               <option value="shared">Shared</option>
             </select>
             <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setShowCreate(false)}
-                className="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100"
-              >
+              <Button type="button" variant="outline" onClick={() => setShowCreate(false)}>
                 Cancel
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
-              >
-                Create
-              </button>
+              </Button>
+              <Button type="submit">Create</Button>
             </div>
           </form>
         </div>
       )}
 
       {scheduleTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={saveSchedule}
-            className="w-full max-w-md rounded-xl bg-white p-6 space-y-4 shadow-xl"
+            className="w-full max-w-md rounded-xl border border-border bg-card text-card-foreground p-6 space-y-4 shadow-xl"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-semibold text-slate-900">
+              <h2 className="text-lg font-semibold text-foreground">
                 Schedule: {scheduleTarget.title}
               </h2>
               {schedule && (
-                <button
-                  type="button"
-                  onClick={togglePauseSchedule}
-                  className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700"
-                >
+                <Button type="button" variant="outline" size="sm" onClick={togglePauseSchedule} className="gap-1">
                   {schedule.is_paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
                   {schedule.is_paused ? "Resume" : "Pause"}
-                </button>
+                </Button>
               )}
             </div>
-            <input
+            <Input
               aria-label="IANA Timezone"
               value={tz}
               onChange={(e) => setTz(e.target.value)}
               placeholder="IANA Timezone (e.g. America/New_York)"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="h-10"
             />
             <select
               aria-label="Schedule recurrence"
               value={recurrence}
               onChange={(e) => setRecurrence(e.target.value as any)}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="ds-select w-full rounded-lg border px-3 py-2 text-sm h-10"
             >
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
               <option value="monthly">Monthly</option>
             </select>
-            <input
+            <Input
               aria-label="Recipient emails"
               value={recipientsText}
               onChange={(e) => setRecipientsText(e.target.value)}
               placeholder="Verified tenant emails (comma-separated)"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="h-10"
             />
             {nextRunsPreview.length > 0 && (
-              <div className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600 space-y-1">
-                <div className="font-medium text-slate-800">Next Scheduled Runs ({tz || "UTC"}):</div>
+              <div className="rounded-lg bg-muted p-3 text-xs text-muted-foreground space-y-1">
+                <div className="font-medium text-foreground">Next Scheduled Runs ({tz || "UTC"}):</div>
                 {nextRunsPreview.map((r) => {
                   try {
                     return <div key={r}>{new Date(r).toLocaleString(undefined, { timeZone: tz || "UTC" })}</div>;
@@ -694,87 +687,65 @@ export function SavedAnalysesPage() {
               </div>
             )}
             <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setScheduleTarget(null)}
-                className="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100"
-              >
+              <Button type="button" variant="outline" onClick={() => setScheduleTarget(null)}>
                 Close
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
-              >
-                Save Schedule
-              </button>
+              </Button>
+              <Button type="submit">Save Schedule</Button>
             </div>
           </form>
         </div>
       )}
 
       {editTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
           <form
             onSubmit={handleUpdate}
-            className="w-full max-w-md rounded-xl bg-white p-6 space-y-4 shadow-xl"
+            className="w-full max-w-md rounded-xl border border-border bg-card text-card-foreground p-6 space-y-4 shadow-xl"
           >
-            <h2 className="text-lg font-semibold text-slate-900">Edit Saved Analysis (v{editTarget.version})</h2>
-            <input
+            <h2 className="text-lg font-semibold text-foreground">Edit Saved Analysis (v{editTarget.version})</h2>
+            <Input
               required
               value={editTitle}
               onChange={(e) => setEditTitle(e.target.value)}
               placeholder="Analysis title"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="h-10"
             />
-            <textarea
+            <Textarea
               value={editDescription}
               onChange={(e) => setEditDescription(e.target.value)}
               placeholder="Description"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
             <select
               value={editVisibility}
               onChange={(e) => setEditVisibility(e.target.value as "private" | "shared")}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="ds-select w-full rounded-lg border px-3 py-2 text-sm h-10"
             >
               <option value="private">Private</option>
               <option value="shared">Shared</option>
             </select>
             <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setEditTarget(null)}
-                className="rounded-lg px-4 py-2 text-sm text-slate-600 hover:bg-slate-100"
-              >
+              <Button type="button" variant="outline" onClick={() => setEditTarget(null)}>
                 Cancel
-              </button>
-              <button
-                type="submit"
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700"
-              >
-                Save Changes
-              </button>
+              </Button>
+              <Button type="submit">Save Changes</Button>
             </div>
           </form>
         </div>
       )}
 
       {snapshotModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl bg-white p-6 space-y-4 shadow-xl">
-            <h2 className="text-lg font-semibold text-slate-900">Report Snapshot</h2>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-border bg-card text-card-foreground p-6 space-y-4 shadow-xl">
+            <h2 className="text-lg font-semibold text-foreground">Report Snapshot</h2>
             <SnapshotView snapshot={snapshotModal} />
             <div className="flex justify-end">
-              <button
-                onClick={() => setSnapshotModal(null)}
-                className="rounded-lg bg-slate-100 px-4 py-2 text-sm text-slate-700"
-              >
+              <Button type="button" variant="outline" onClick={() => setSnapshotModal(null)}>
                 Close
-              </button>
+              </Button>
             </div>
           </div>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

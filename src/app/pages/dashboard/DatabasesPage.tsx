@@ -10,6 +10,7 @@ import { Button } from "../../components/ui/button";
 import { QueryChatPanel } from "../../components/QueryChatPanel";
 import { ShopifyConnectorCard } from "./shopifyConnector";
 import { PlanLimitBanner } from "../../components/PlanLimitBanner";
+import { DATA_GOVERNANCE_TABS, PageHeader, PageShell, PageSubNav } from "../../components/shell/PageShell";
 
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import { Input } from "../../components/ui/input";
@@ -337,36 +338,38 @@ export function DatabasesPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <PageShell>
       <PlanLimitBanner resource="databases" currentCount={databases.length} />
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold mb-2">Databases</h1>
-          <p className="text-muted-foreground">
-            Manage your database connections and configurations
-          </p>
-        </div>
+      <PageHeader
+        title="Databases"
+        subtitle="Manage your database connections and configurations"
+        icon={<Database className="w-5 h-5" />}
+        subNav={<PageSubNav items={DATA_GOVERNANCE_TABS} label="Data Governance navigation" />}
+        tourTarget="databases-header"
+        actions={
+          <div className="flex flex-wrap items-center gap-2.5">
+            {userCanExecuteQueries && (
+              <Button
+                variant="outline"
+                className="gap-2 border-primary/30 text-primary bg-primary/10 hover:bg-primary/20"
+                onClick={() => openAiQuery()}
+              >
+                <Sparkles className="w-4 h-4 text-primary" />
+                AI Query Assistant
+              </Button>
+            )}
+            {userCanManageSources && (
+              <Button className="gap-2" onClick={() => setIsDialogOpen(true)}>
+                <Plus className="w-4 h-4" />
+                Add Database
+              </Button>
+            )}
+          </div>
+        }
+      />
 
-        <div className="flex items-center gap-3">
-          {userCanExecuteQueries && (
-            <Button
-              variant="outline"
-              className="gap-2 border-primary/30 text-primary bg-primary/10 hover:bg-primary/20"
-              onClick={() => openAiQuery()}
-            >
-              <Sparkles className="w-4 h-4 text-primary" />
-              AI Query Assistant
-            </Button>
-          )}
-
-          {userCanManageSources && (
-            <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-              <DialogTrigger asChild>
-                <Button className="gap-2">
-                  <Plus className="w-4 h-4" />
-                  Add Database
-                </Button>
-              </DialogTrigger>
+      {userCanManageSources && (
+        <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
           <DialogContent className="sm:max-w-[550px]">
             <DialogHeader>
               <DialogTitle>Add New Database</DialogTitle>
@@ -503,9 +506,7 @@ export function DatabasesPage() {
             </DialogFooter>
           </DialogContent>
         </Dialog>
-          )}
-      </div>
-    </div>
+      )}
 
 
       <ShopifyConnectorCard
@@ -811,6 +812,6 @@ export function DatabasesPage() {
         loading={isDeletingDb}
         onConfirm={handleDeleteDatabase}
       />
-    </div>
+    </PageShell>
   );
 }
