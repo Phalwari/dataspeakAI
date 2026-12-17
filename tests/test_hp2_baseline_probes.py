@@ -9,8 +9,16 @@ from pathlib import Path
 import re
 
 import models
-from auth import ROLE_CAPABILITIES, create_access_token, get_password_hash
-from schemas import TENANT_ASSIGNABLE_ROLES
+from auth import (
+    CANONICAL_PLATFORM_ROLES,
+    CANONICAL_TENANT_ROLES,
+    ROLE_CAPABILITIES,
+    create_access_token,
+    format_role_display_name,
+    get_password_hash,
+    normalize_tenant_role,
+)
+from schemas import PLATFORM_ASSIGNABLE_ROLES, TENANT_ASSIGNABLE_ROLES
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -157,31 +165,56 @@ def test_hp2_i07_csv_missing_backing_file_flagged_and_returns_404(isolated_app, 
     assert "Underlying dataset file not found on disk." in ml_res.json()["detail"]
 
 
-def test_hp2_i12_roles_cross_stack_drift_baseline():
-    """HP2-0.1-A-T04: Enumerates baseline role vocabulary drift across backend auth/schemas
-    and frontend permissions.ts prior to HP2-5.1-A.
+def test_hp2_i12_roles_cross_stack_parity():
+    """HP2-0.1-A-T04 / HP2-5.1-A-T01 & T02: Enforces 1-to-1 RBAC vocabulary parity
+    across backend auth/schemas, seed_admin.py, and frontend permissions.ts.
     """
     permissions_ts = (REPO_ROOT / "src" / "app" / "utils" / "permissions.ts").read_text(
         encoding="utf-8"
     )
-
-    backend_capability_roles = set(ROLE_CAPABILITIES.keys())
-    backend_assignable_roles = set(TENANT_ASSIGNABLE_ROLES)
-
-    # Backend drift: ROLE_CAPABILITIES has 'Member', while TENANT_ASSIGNABLE_ROLES omits it.
-    assert "Member" in backend_capability_roles
-    assert "Member" not in backend_assignable_roles
-
-    # Frontend drift: formatRoleName handles 'business_analyst' / 'business analyst'
-    # but lacks cases for 'business owner', 'analyst', and 'member'.
-    fmt_match = re.search(
-        r"export function formatRoleName.*?^\}",
-        permissions_ts,
-        flags=re.DOTALL | re.MULTILINE,
+    seed_admin_py = (REPO_ROOT / "backend" / "scripts" / "seed_admin.py").read_text(
+        encoding="utf-8"
     )
-    assert fmt_match is not None
-    fmt_body = fmt_match.group(0)
-    assert 'case "business_analyst":' in fmt_body
-    assert 'case "business owner":' not in fmt_body
-    assert 'case "analyst":' not in fmt_body
-    assert 'case "member":' not in fmt_body
+
+    expected_tenant_roles = {"Admin", "Developer", "Business Owner", "Analyst", "Viewer"}
+    expected_platform_roles = {"superadmin", "support"}
+
+    # Backend parity: ROLE_CAPABILITIES, CANONICAL_TENANT_ROLES, and TENANT_ASSIGNABLE_ROLES agree 1-to-1.
+    assert set(ROLE_CAPABILITIES.keys()) == expected_tenant_roles
+    assert set(CANONICAL_TENANT_ROLES) == expected_tenant_roles
+    assert set(TENANT_ASSIGNABLE_ROLES) == expected_tenant_roles
+    assert "Member" not in ROLE_CAPABILITIES
+    assert set(CANONICAL_PLATFORM_ROLES) == expected_platform_roles
+    assert set(PLATFORM_ASSIGNABLE_ROLES) == expected_platform_roles
+
+    # Legacy aliases normalize cleanly without breaking existing DB rows or JWTs.
+    assert normalize_tenant_role("owner") == "Admin"
+    assert normalize_tenant_role("member") == "Analyst"
+    assert normalize_tenant_role("business_analyst") == "Analyst"
+    assert normalize_tenant_role("Team Member") == "Viewer"
+    assert format_role_display_name("Admin") == "Tenant Admin"
+    assert format_role_display_name("owner") == "Tenant Admin"
+    assert format_role_display_name("business_analyst") == "Analyst"
+    assert format_role_display_name(None, platform_role="superadmin") == "Platform Superadmin"
+    assert format_role_display_name(None, platform_role="support") == "Platform Support"
+
+    # Seed parity: seed_admin.py seeds all 5 canonical tenant roles.
+    for role in expected_tenant_roles:
+        assert f'("{role}",' in seed_admin_py
+
+    # Frontend parity: permissions.ts defines canonical lists, metadata, and legacy alias normalization.
+    for marker in (
+        "CANONICAL_PLATFORM_ROLES",
+        "CANONICAL_TENANT_ROLES",
+        "ROLE_METADATA",
+        "normalizeTenantRole",
+        "getRoleDescription",
+        '"Platform Superadmin"',
+        '"Platform Support"',
+        '"Tenant Admin"',
+        '"Business Owner"',
+        'business_analyst: "Analyst"',
+        'member: "Analyst"',
+        'owner: "Admin"',
+    ):
+        assert marker in permissions_ts, f"Missing canonical RBAC marker in permissions.ts: {marker}"

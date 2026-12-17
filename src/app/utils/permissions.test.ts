@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
+  CANONICAL_PLATFORM_ROLES,
+  CANONICAL_TENANT_ROLES,
+  ROLE_METADATA,
   canAccessPlatformConsole,
   canExecuteQueries,
   canManageKeys,
   canManageSources,
+  formatRoleName,
   getPlatformRole,
+  getRoleDescription,
   getStoredUser,
   isPlatformSuperadmin,
+  normalizeTenantRole,
   setStoredUser,
 } from "./permissions";
 
@@ -121,5 +127,34 @@ describe("Platform console role helpers", () => {
     expect(getPlatformRole(null)).toBeNull();
     expect(canAccessPlatformConsole(undefined)).toBe(false);
     expect(isPlatformSuperadmin(undefined)).toBe(false);
+  });
+
+  it("lists canonical 2 platform and 5 tenant roles with descriptions and alias normalization", () => {
+    expect([...CANONICAL_PLATFORM_ROLES]).toEqual(["support", "superadmin"]);
+    expect([...CANONICAL_TENANT_ROLES]).toEqual([
+      "Viewer",
+      "Analyst",
+      "Business Owner",
+      "Developer",
+      "Admin",
+    ]);
+
+    expect(normalizeTenantRole("owner")).toBe("Admin");
+    expect(normalizeTenantRole("member")).toBe("Analyst");
+    expect(normalizeTenantRole("business_analyst")).toBe("Analyst");
+    expect(normalizeTenantRole("Team Member")).toBe("Viewer");
+
+    expect(formatRoleName("superadmin")).toBe("Platform Superadmin");
+    expect(formatRoleName("support")).toBe("Platform Support");
+    expect(formatRoleName("owner")).toBe("Tenant Admin");
+    expect(formatRoleName("business_analyst")).toBe("Analyst");
+    expect(formatRoleName("member")).toBe("Analyst");
+
+    for (const key of [...CANONICAL_PLATFORM_ROLES, ...CANONICAL_TENANT_ROLES]) {
+      expect(ROLE_METADATA[key].summary.length).toBeGreaterThan(20);
+      expect(getRoleDescription(key)).toBe(ROLE_METADATA[key].summary);
+    }
+    expect(getRoleDescription("business_analyst")).toBe(ROLE_METADATA.Analyst.summary);
+    expect(getRoleDescription("owner")).toBe(ROLE_METADATA.Admin.summary);
   });
 });

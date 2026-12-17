@@ -15,7 +15,12 @@ import {
 import { toast } from "sonner";
 import { API_BASE_URL } from "../../config/api";
 import { usePlatformContext } from "../../components/PlatformLayout";
-import { isPlatformSuperadmin } from "../../utils/permissions";
+import {
+  CANONICAL_PLATFORM_ROLES,
+  formatRoleName,
+  getRoleDescription,
+  isPlatformSuperadmin,
+} from "../../utils/permissions";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
@@ -373,9 +378,10 @@ export function PlatformTeamPage() {
                         <Badge
                           variant={member.platform_role === "superadmin" ? "default" : "secondary"}
                           className="gap-1"
+                          title={getRoleDescription(member.platform_role)}
                         >
                           <Shield className="h-3 w-3" />
-                          {member.platform_role === "superadmin" ? "Superadmin" : "Support"}
+                          {formatRoleName(member.platform_role)}
                         </Badge>
                       </TableCell>
                       <TableCell>
@@ -491,11 +497,18 @@ export function PlatformTeamPage() {
                 id="add-member-role"
                 value={addRole}
                 onChange={(e) => setAddRole(e.target.value as "superadmin" | "support")}
+                title={getRoleDescription(addRole)}
                 className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <option value="support">Support (read-only + rebuild index)</option>
-                <option value="superadmin">Superadmin (full platform control)</option>
+                {CANONICAL_PLATFORM_ROLES.map((role) => (
+                  <option key={role} value={role}>
+                    {formatRoleName(role)}
+                  </option>
+                ))}
               </select>
+              <p className="text-xs text-muted-foreground" data-testid="platform-add-role-description">
+                {getRoleDescription(addRole)}
+              </p>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="add-member-reason">Reason</Label>
@@ -583,11 +596,18 @@ export function PlatformTeamPage() {
                     nextRole: e.target.value as "superadmin" | "support",
                   })
                 }
+                title={getRoleDescription(mutation.nextRole)}
                 className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <option value="support">Support</option>
-                <option value="superadmin">Superadmin</option>
+                {CANONICAL_PLATFORM_ROLES.map((role) => (
+                  <option key={role} value={role}>
+                    {formatRoleName(role)}
+                  </option>
+                ))}
               </select>
+              <p className="text-xs text-muted-foreground" data-testid="platform-change-role-description">
+                {getRoleDescription(mutation.nextRole)}
+              </p>
             </div>
           )}
 

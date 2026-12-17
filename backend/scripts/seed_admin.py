@@ -144,7 +144,7 @@ def seed_superadmin():
                 db.commit()
                 print(f"[SEED] Removed unused legacy tenant '{DEFAULT_ORG_NAME}' (ID: {legacy_tenant_id}).")
 
-        # 3. Ensure standard customer RBAC Roles & Permissions exist (Stage 4A)
+        # 3. Ensure all 5 canonical Tenant RBAC Roles & Permissions exist (HP2-5.1-A-T01)
         standard_roles = [
             ("Admin", "Full enterprise administrative control across all resources and configurations.", [
                 ("manage", "all"), ("read", "all"), ("write", "all"), ("delete", "all")
@@ -156,6 +156,10 @@ def seed_superadmin():
             ("Business Owner", "Business dashboards, executive analytics, and AI insights management.", [
                 ("read", "analytics"), ("read", "insights"), ("read", "dashboards"), ("write", "dashboards"),
                 ("execute", "queries"), ("read", "reports")
+            ]),
+            ("Analyst", "SQL/CSV analytics, insight exploration, and read-only knowledge base access.", [
+                ("read", "analytics"), ("read", "insights"), ("read", "dashboards"),
+                ("execute", "queries"), ("read", "documents")
             ]),
             ("Viewer", "Read-only access to published dashboards and performance insights.", [
                 ("read", "dashboards"), ("read", "insights"), ("read", "analytics")

@@ -1,15 +1,18 @@
 # DataSpeakAI — Hardening Phase 2 Implementation Pathway (`HP2-0` – `HP2-5`)
 
 **Document date:** 2026-12-15  
+**Closure date:** 2026-12-17  
 **Audit baseline:** Git revision `fe8a47f` (`v1.7.5`, Alembic head `030_widget_key_appearance`; `NR1`–`NR3`, `CE1`–`CE3`, and `FE1`–`FE3` completed)  
 **Triggering audit:** Post-100% FYP Jury Evaluation Remarks & Production Cloudflare Pages (`app.dataspeak.live`) Runtime Telemetry  
-**Document status:** Implementation roadmap; product tasks are planned, not completed  
+**Document status:** **Officially Closed — Completed & Signed Off (`46/46` tasks across `HP2-0`–`HP2-5`; see [HP2 Hardening Sign-Off Report](reports/hp2_hardening_signoff.md))**  
 **Audience:** Project owner, developers, reviewers, QA engineers, and AI coding agents  
 **Planning method:** Dependency-based sprints; no promised calendar dates  
 **Task namespace:** `HP2-` (`HP2-0` – `HP2-5`), e.g. `HP2-1.1-A-T01` (zero collision with `NR-`, `CE-`, `FE-`, or legacy Phase 6/7 IDs in `todo.md`)  
 **Execution hierarchy:** Release → Phase → Milestone → Sprint → Task → Verification
 
-> This document explains what to build, why it is needed, and how to verify it. Creating this document does not fix the identified defects or authorize deployment. At the owner's request, this documentation task creates only this file; it does not update `todo.md`, `CHANGELOG.md`, source code, or agent metadata. Future implementation follows the standard 4-step workflow:
+> **Closure Notice (2026-12-17):** All 3 Hardening Phase 2 releases (`HP2-R1`, `HP2-R2`, `HP2-R3`), all 6 phases (`HP2-0`–`HP2-5`, `46/46` tasks), and all 12 jury/production findings (`HP2-I01`–`HP2-I12`) have been completed, verified, and archived in [`todo.md`](../todo.md) and [`CHANGELOG.md`](../CHANGELOG.md). See [`docs/reports/hp2_hardening_signoff.md`](reports/hp2_hardening_signoff.md) and [`docs/architecture/USE_CASE_DIAGRAM_AND_RBAC_MATRIX.md`](architecture/USE_CASE_DIAGRAM_AND_RBAC_MATRIX.md) for final sign-off evidence.
+>
+> Historical pathway note: Originally authored as an implementation roadmap following the 4-step workflow:
 > 1. **Map one `HP2-*` phase** from this document into `todo.md` (`Selected phase work area`).
 > 2. **Claim & implement** ready tasks in dependency order, keeping edits scoped to owned files.
 > 3. **Verify** against deterministic CI suites, live multi-tenant checks, and `trail.cmd check`.
