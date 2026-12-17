@@ -195,19 +195,19 @@ export function ActiveContextBar({
   }
   return (
     <div
-      className="max-w-4xl mx-auto mb-2 flex flex-wrap items-center gap-1.5 text-[11px]"
+      className="max-w-4xl mx-auto mb-2 flex flex-wrap items-center gap-1.5 text-xs"
       data-testid="active-context-bar"
     >
-      <span className="text-gray-500 font-medium mr-1">Active context:</span>
+      <span className="text-muted-foreground font-medium mr-1">Active context:</span>
       {activeContext.database_name && (
-        <span className="inline-flex items-center gap-1 bg-blue-50 text-blue-800 border border-blue-200 rounded-full px-2.5 py-0.5">
+        <span className="inline-flex items-center gap-1 bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/25 rounded-full px-2.5 py-0.5">
           <span>DB: {activeContext.database_name}</span>
           {!isSharedReadOnly && (
             <button
               type="button"
               aria-label="Remove database context"
               onClick={() => onRemoveChip("database")}
-              className="hover:text-blue-950 cursor-pointer"
+              className="hover:text-foreground cursor-pointer"
             >
               <X className="w-3 h-3" />
             </button>
@@ -250,14 +250,14 @@ export function ActiveContextBar({
         </span>
       ))}
       {activeContext.date_range?.label && (
-        <span className="inline-flex items-center gap-1 bg-purple-50 text-purple-800 border border-purple-200 rounded-full px-2.5 py-0.5">
+        <span className="inline-flex items-center gap-1 bg-purple-500/10 text-purple-700 dark:text-purple-300 border border-purple-500/25 rounded-full px-2.5 py-0.5">
           <span>Period: {activeContext.date_range.label}</span>
           {!isSharedReadOnly && (
             <button
               type="button"
               aria-label="Remove period context"
               onClick={() => onRemoveChip("date_range")}
-              className="hover:text-purple-950 cursor-pointer"
+              className="hover:text-foreground cursor-pointer"
             >
               <X className="w-3 h-3" />
             </button>
@@ -265,14 +265,14 @@ export function ActiveContextBar({
         </span>
       )}
       {activeContext.comparison?.label && (
-        <span className="inline-flex items-center gap-1 bg-amber-50 text-amber-800 border border-amber-200 rounded-full px-2.5 py-0.5">
+        <span className="inline-flex items-center gap-1 bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25 rounded-full px-2.5 py-0.5">
           <span>vs {activeContext.comparison.label}</span>
           {!isSharedReadOnly && (
             <button
               type="button"
               aria-label="Remove comparison context"
               onClick={() => onRemoveChip("comparison")}
-              className="hover:text-amber-950 cursor-pointer"
+              className="hover:text-foreground cursor-pointer"
             >
               <X className="w-3 h-3" />
             </button>
@@ -283,7 +283,7 @@ export function ActiveContextBar({
         <button
           type="button"
           onClick={onReset}
-          className="ml-auto text-[11px] text-gray-500 hover:text-gray-800 underline cursor-pointer"
+          className="ml-auto text-xs text-muted-foreground hover:text-foreground underline cursor-pointer"
         >
           Reset context
         </button>
@@ -1110,7 +1110,7 @@ export function ChatPage() {
                 <MessageSquare className="w-5 h-5" />
               </div>
               <p className="font-medium text-foreground">No conversations yet</p>
-              <p className="mt-1 text-[11px] text-muted-foreground">Start a new chat to explore your data.</p>
+              <p className="mt-1 text-xs text-muted-foreground">Start a new chat to explore your data.</p>
             </div>
           ) : (
             filteredConversations.map((conv) => {
@@ -1211,7 +1211,7 @@ export function ChatPage() {
                             </button>
                           </div>
                         ) : (
-                          <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 text-[10px] text-amber-600 dark:text-amber-400 font-medium transition-opacity">
+                          <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400 font-medium transition-opacity">
                             <Lock className="w-2.5 h-2.5" />
                             <span>Read-only</span>
                           </div>
@@ -1221,12 +1221,12 @@ export function ChatPage() {
                   </div>
 
                   {conv.last_message && !isEditing && (
-                    <p className="text-[11px] text-muted-foreground truncate pl-5">
+                    <p className="text-xs text-muted-foreground truncate pl-5">
                       {conv.last_message.replace(/[#*`_>~]/g, "").replace(/\s+/g, " ").trim()}
                     </p>
                   )}
 
-                  <div className="flex items-center gap-2 pl-5 pt-0.5 text-[10px] text-muted-foreground/85 tabular-nums">
+                  <div className="flex items-center gap-2 pl-5 pt-0.5 text-xs text-muted-foreground/85 tabular-nums">
                     <Clock className="w-2.5 h-2.5" />
                     <span>{new Date(conv.updated_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}</span>
                     <span>•</span>
@@ -1321,7 +1321,7 @@ export function ChatPage() {
                   onClick={() => setSourcePreference("documents")}
                   className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
                     sourcePreference === "documents"
-                      ? "bg-white dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 shadow-xs ring-1 ring-emerald-500/25"
+                      ? "bg-card dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-200 shadow-xs ring-1 ring-emerald-500/25"
                       : "text-muted-foreground hover:text-foreground hover:bg-muted/70 dark:hover:bg-white/[0.05]"
                   }`}
                 >
@@ -1341,7 +1341,7 @@ export function ChatPage() {
                     !userCanExecuteQueries
                       ? "opacity-45 cursor-not-allowed text-muted-foreground"
                       : sourcePreference === "database"
-                      ? "bg-white dark:bg-violet-500/22 text-violet-700 dark:text-violet-200 shadow-xs ring-1 ring-violet-500/25"
+                      ? "bg-card dark:bg-violet-500/22 text-violet-700 dark:text-violet-200 shadow-xs ring-1 ring-violet-500/25"
                       : "text-muted-foreground hover:text-foreground hover:bg-muted/70 dark:hover:bg-white/[0.05]"
                   }`}
                 >
@@ -1532,7 +1532,7 @@ export function ChatPage() {
                                 <span
                                   key={s.step}
                                   title={s.summary || `${s.tool} (${s.status})`}
-                                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium border ${pillStyle}`}
+                                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium border ${pillStyle}`}
                                 >
                                   {st === "running" && (
                                     <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
@@ -1540,7 +1540,7 @@ export function ChatPage() {
                                   <span className="font-mono">#{s.step}</span>
                                   <span>{s.tool}</span>
                                   {s.duration_ms !== undefined && s.duration_ms !== null && (
-                                    <span className="opacity-75 font-mono">
+                                    <span className="opacity-75 font-mono tabular-nums">
                                       {Math.round(s.duration_ms)}ms
                                     </span>
                                   )}
@@ -1573,7 +1573,7 @@ export function ChatPage() {
                               <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
                               <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse [animation-delay:150ms]" />
                               <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse [animation-delay:300ms]" />
-                              <span className="text-[11px] ml-1 text-muted-foreground">Thinking & streaming...</span>
+                              <span className="text-xs ml-1 text-muted-foreground">Thinking & streaming...</span>
                             </span>
                           ) : null}
                         </div>
@@ -1581,7 +1581,7 @@ export function ChatPage() {
 
                       {/* Hallucination / Low Grounding Disclaimer */}
                       {msg.metadata_json?.grounding?.disclaimer && (
-                        <div className="mt-2.5 p-2.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-[11px] flex items-start gap-2">
+                        <div className="mt-2.5 p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-300 text-xs flex items-start gap-2">
                           <span className="font-semibold text-xs leading-none mt-0.5">⚠️</span>
                           <span className="leading-relaxed">{msg.metadata_json.grounding.disclaimer}</span>
                         </div>
@@ -1605,14 +1605,14 @@ export function ChatPage() {
                           </button>
                         </div>
 
-                        <pre className="p-2.5 rounded-lg bg-gray-900 text-gray-100 font-mono text-[11px] overflow-x-auto">
+                        <pre className="p-2.5 rounded-lg bg-gray-900 text-gray-100 font-mono text-xs overflow-x-auto">
                           {sqlData.generated_sql}
                         </pre>
 
                         {/* Interactive Data Table Preview */}
                         {sqlData.rows.length > 0 && (
                           <div className="overflow-x-auto max-h-56 border border-border rounded-lg">
-                            <table className="w-full text-left text-[11px] border-collapse">
+                            <table className="w-full text-left text-xs border-collapse tabular-nums">
                               <thead className="bg-muted/60 border-b border-border text-foreground font-semibold sticky top-0">
                                 <tr>
                                   {sqlData.columns.map((col, cIdx) => (
@@ -1654,20 +1654,20 @@ export function ChatPage() {
                             {msg.metadata_json?.grounding && (
                               <Badge
                                 variant="outline"
-                                className={`text-[9px] px-1.5 py-0 h-4 font-medium ${
+                                className={`text-xs px-2 py-0.5 font-medium ${
                                   msg.metadata_json.grounding.status === "supported"
-                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25"
                                     : msg.metadata_json.grounding.status === "partially_supported"
-                                    ? "bg-amber-50 text-amber-700 border-amber-200"
+                                    ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/25"
                                     : msg.metadata_json.grounding.status === "unverified"
-                                    ? "bg-yellow-50 text-yellow-800 border-yellow-300"
+                                    ? "bg-yellow-500/10 text-yellow-800 dark:text-yellow-300 border-yellow-500/30"
                                     : msg.metadata_json.grounding.status === "no_claims"
-                                    ? "bg-gray-100 text-muted-foreground border-border"
+                                    ? "bg-muted text-muted-foreground border-border"
                                     : msg.metadata_json.grounding.status === "unsupported"
-                                    ? "bg-red-50 text-red-700 border-red-200"
+                                    ? "bg-rose-500/10 text-rose-700 dark:text-rose-300 border-rose-500/25"
                                     : (msg.metadata_json.grounding.confidence ?? 0) >= 0.65
-                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                    : "bg-yellow-50 text-yellow-800 border-yellow-300"
+                                    ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25"
+                                    : "bg-yellow-500/10 text-yellow-800 dark:text-yellow-300 border-yellow-500/30"
                                 }`}
                                 title={msg.metadata_json.grounding.unverified_reason || msg.metadata_json.grounding.disclaimer || undefined}
                               >
@@ -1699,58 +1699,60 @@ export function ChatPage() {
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-border">
                             {sources.map((src, sIdx) => (
                               <div
-                                role="button"
-                                tabIndex={0}
                                 key={sIdx}
-                                onClick={() => setSelectedCitation(src)}
-                                onKeyDown={(e) => {
-                                  if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) {
-                                    e.preventDefault();
-                                    setSelectedCitation(src);
-                                  }
-                                }}
-                                className="w-full p-2.5 rounded-xl border border-border/80 hover:border-primary/50 bg-muted/40 dark:bg-white/[0.03] hover:bg-accent/50 cursor-pointer transition-all space-y-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="w-full p-2.5 rounded-xl border border-border/80 hover:border-primary/50 bg-muted/40 dark:bg-white/[0.03] hover:bg-accent/50 transition-all space-y-1.5 text-left"
                               >
-                                <div className="flex items-center justify-between text-[11px] font-semibold text-foreground">
-                                  <span className="truncate max-w-[140px]">{src.document_name}</span>
-                                  <div className="flex items-center gap-1">
-                                    {src.page_number && (
-                                      <Badge variant="secondary" className="text-[9px] px-1.5 py-0 h-4">
-                                        p. {src.page_number}
-                                      </Badge>
-                                    )}
-                                    {src.retrieval_similarity !== undefined && (
-                                      <Badge variant="outline" className="text-[9px] px-1 py-0 h-3.5 bg-blue-50/50 text-blue-700 border-blue-200" title="Retrieval similarity">
-                                        sim: {Math.round(src.retrieval_similarity * 100)}%
-                                      </Badge>
-                                    )}
-                                    {(src.claim_support_score !== undefined || src.score !== undefined) && (
-                                      <Badge
-                                        variant="outline"
-                                        className={`text-[9px] px-1.5 py-0 h-4 ${
-                                          src.grounding_status === "unverified"
-                                            ? "bg-yellow-50 text-yellow-800 border-yellow-300"
-                                            : (src.claim_support_score ?? src.score ?? 0) >= 0.65
-                                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                            : "bg-gray-100 text-muted-foreground border-border"
-                                        }`}
-                                      >
-                                        {src.grounding_status === "unverified"
-                                          ? "Unverified"
-                                          : `support: ${Math.round((src.claim_support_score ?? src.score ?? 0) * 100)}%`}
-                                      </Badge>
-                                    )}
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedCitation(src)}
+                                  className="w-full text-left space-y-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg"
+                                >
+                                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-foreground">
+                                    <span className="truncate max-w-[140px]">{src.document_name}</span>
+                                    <div className="flex items-center gap-1 shrink-0 tabular-nums">
+                                      {src.page_number && (
+                                        <Badge variant="secondary" className="text-xs px-1.5 py-0">
+                                          p. {src.page_number}
+                                        </Badge>
+                                      )}
+                                      {src.retrieval_similarity !== undefined && (
+                                        <Badge variant="outline" className="text-xs px-1.5 py-0 bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/25" title="Retrieval similarity">
+                                          sim: {Math.round(src.retrieval_similarity * 100)}%
+                                        </Badge>
+                                      )}
+                                      {(src.claim_support_score !== undefined || src.score !== undefined) && (
+                                        <Badge
+                                          variant="outline"
+                                          className={`text-xs px-1.5 py-0 ${
+                                            src.grounding_status === "unverified"
+                                              ? "bg-yellow-500/10 text-yellow-800 dark:text-yellow-300 border-yellow-500/30"
+                                              : (src.claim_support_score ?? src.score ?? 0) >= 0.65
+                                              ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25"
+                                              : "bg-muted text-muted-foreground border-border"
+                                          }`}
+                                        >
+                                          {src.grounding_status === "unverified"
+                                            ? "Unverified"
+                                            : `support: ${Math.round((src.claim_support_score ?? src.score ?? 0) * 100)}%`}
+                                        </Badge>
+                                      )}
+                                    </div>
                                   </div>
-                                </div>
-                                <p className="text-[10px] text-muted-foreground line-clamp-2 leading-relaxed">
-                                  "{src.snippet}"
-                                </p>
-                                <div className="flex items-center justify-between text-[9px] text-blue-600 font-medium pt-1">
-                                  <span>Inspect chunk</span>
+                                  <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+                                    "{src.snippet}"
+                                  </p>
+                                </button>
+                                <div className="flex items-center justify-between text-xs text-primary font-medium pt-1">
                                   <button
                                     type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
+                                    onClick={() => setSelectedCitation(src)}
+                                    className="hover:underline cursor-pointer"
+                                  >
+                                    Inspect chunk
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
                                       setEvidenceDrawerData({
                                         message_id: msg.id,
                                         answer: msg.content,
@@ -1762,11 +1764,11 @@ export function ChatPage() {
                                         engine_trace: msg.metadata_json?.engine_trace || null,
                                       });
                                     }}
-                                    className="underline hover:text-blue-800 mr-2"
+                                    className="inline-flex items-center gap-1 underline hover:text-primary/80 cursor-pointer"
                                   >
                                     Inspect Evidence
+                                    <ExternalLink className="w-3 h-3" />
                                   </button>
-                                  <ExternalLink className="w-2.5 h-2.5" />
                                 </div>
                               </div>
                             ))}
@@ -1781,14 +1783,14 @@ export function ChatPage() {
                       Array.isArray(msg.metadata_json?.clarification_options) &&
                       msg.metadata_json.clarification_options.length > 0 && (
                         <div className="pt-1 flex flex-wrap items-center gap-1.5" data-testid="clarification-options">
-                          <span className="text-[11px] font-medium text-amber-700 mr-1">Choose an option:</span>
+                          <span className="text-xs font-medium text-amber-700 dark:text-amber-300 mr-1">Choose an option:</span>
                           {msg.metadata_json.clarification_options.map((opt, oIdx) => (
                             <button
                               key={oIdx}
                               type="button"
                               disabled={isLoading || isSharedReadOnly}
                               onClick={() => handleSendMessage(opt)}
-                              className="text-[11px] bg-amber-50 text-amber-900 border border-amber-300 rounded-full px-3 py-1 hover:bg-amber-100 transition-colors cursor-pointer"
+                              className="text-xs bg-amber-500/10 text-amber-800 dark:text-amber-200 border border-amber-500/30 rounded-full px-3 py-1 hover:bg-amber-500/20 transition-colors cursor-pointer"
                             >
                               {opt}
                             </button>
@@ -1799,7 +1801,7 @@ export function ChatPage() {
                     {/* Suggested Follow-up Questions Chips */}
                     {!isUser && suggestions.length > 0 && (
                       <div className="pt-1.5 flex flex-wrap items-center gap-2">
-                        <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground font-semibold mr-0.5">
+                        <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-semibold mr-0.5">
                           <Sparkles className="w-3.5 h-3.5 text-violet-500 dark:text-violet-400" />
                           <span>Suggested:</span>
                         </div>
@@ -1877,7 +1879,7 @@ export function ChatPage() {
                   onClick={() => setDeepAnalysis((prev) => !prev)}
                   disabled={isLoading}
                   title="Force multi-step hybrid ReAct analysis across SQL and Knowledge Base sources"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     deepAnalysis
                       ? "bg-accent text-accent-foreground border-primary/40 shadow-xs"
                       : "bg-muted/50 text-muted-foreground border-border hover:text-foreground hover:bg-muted"
@@ -1887,7 +1889,7 @@ export function ChatPage() {
                   <span>Deep Analysis</span>
                 </button>
                 {deepAnalysis && (
-                  <span className="text-[11px] text-muted-foreground">
+                  <span className="text-xs text-muted-foreground">
                     Multi-step cross-source reasoning enabled
                   </span>
                 )}
@@ -1933,7 +1935,7 @@ export function ChatPage() {
             </div>
           )}
           <div className="text-center mt-2.5">
-            <span className="inline-flex items-center gap-1.5 text-[11px] text-muted-foreground/85">
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground/85">
               <Sparkles className="w-3 h-3 text-violet-500/80" />
               Grounded AI responses powered by your tenant&apos;s connected databases &amp; knowledge base.
             </span>
@@ -1956,7 +1958,7 @@ export function ChatPage() {
 
           {selectedCitation && (
             <div className="space-y-3 pt-2 text-xs">
-              <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-muted/40 border border-border text-[11px]">
+              <div className="grid grid-cols-2 gap-2 p-2.5 rounded-lg bg-muted/40 border border-border text-xs">
                 <div>
                   <span className="text-muted-foreground">Document:</span>
                   <p className="font-semibold text-foreground">{selectedCitation.document_name}</p>
@@ -1979,7 +1981,7 @@ export function ChatPage() {
 
               <div>
                 <span className="text-muted-foreground block mb-1 font-medium">Extracted Text Content:</span>
-                <div className="p-3 bg-gray-900 text-gray-100 rounded-lg max-h-60 overflow-y-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap">
+                <div className="p-3 bg-gray-900 text-gray-100 rounded-lg max-h-60 overflow-y-auto font-mono text-xs leading-relaxed whitespace-pre-wrap">
                   {selectedCitation.snippet}
                 </div>
               </div>

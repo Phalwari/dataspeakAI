@@ -203,24 +203,24 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
           <div className="rounded-lg bg-muted/50 p-2.5">
-            <div className="text-[11px] text-muted-foreground">Confidence</div>
-            <div className="text-base font-semibold text-foreground">
+            <div className="text-xs text-muted-foreground">Confidence</div>
+            <div className="text-base font-semibold tabular-nums text-foreground">
               {confidence !== null && confidence !== undefined
                 ? `${Math.round(confidence * 100)}%`
                 : "—"}
             </div>
           </div>
           <div className="rounded-lg bg-muted/50 p-2.5">
-            <div className="text-[11px] text-muted-foreground">Claim Coverage</div>
-            <div className="text-base font-semibold text-foreground">
+            <div className="text-xs text-muted-foreground">Claim Coverage</div>
+            <div className="text-base font-semibold tabular-nums text-foreground">
               {coverage !== null && coverage !== undefined
                 ? `${Math.round(coverage * 100)}%`
                 : "—"}
             </div>
           </div>
           <div className="rounded-lg bg-muted/50 p-2.5">
-            <div className="text-[11px] text-muted-foreground">Sources</div>
-            <div className="text-base font-semibold text-foreground">{sources.length}</div>
+            <div className="text-xs text-muted-foreground">Sources</div>
+            <div className="text-base font-semibold tabular-nums text-foreground">{sources.length}</div>
           </div>
         </div>
 
@@ -307,7 +307,7 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
                         {c.claim || c.text || "Claim"}
                       </p>
                       <span
-                        className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] border ${cBadge.className}`}
+                        className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border ${cBadge.className}`}
                       >
                         <CIcon className="w-3 h-3" />
                         {cBadge.label}
@@ -318,7 +318,7 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
                         <div className="flex items-center justify-between">
                           <span>{c.document_name || c.source || "Matched passage"}</span>
                           {score !== undefined && (
-                            <span className="font-mono text-[11px]">
+                            <span className="font-mono text-xs tabular-nums">
                               sim: {(score * 100).toFixed(0)}%
                             </span>
                           )}
@@ -418,7 +418,7 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
               <div className="flex items-center gap-2">
                 <GitBranch className="w-4 h-4 text-primary" />
                 <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border ${
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium border ${
                     data.engine_trace?.fast_path === false
                       ? "bg-primary/15 text-primary border-primary/30"
                       : "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
@@ -454,7 +454,7 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {data.engine_trace?.route_type && (
                 <div className="rounded-lg bg-muted/50 p-2">
-                  <div className="text-[10px] text-muted-foreground">Route</div>
+                  <div className="text-xs text-muted-foreground">Route</div>
                   <div className="text-xs font-semibold text-foreground uppercase">
                     {data.engine_trace.route_type}
                   </div>
@@ -462,40 +462,40 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
               )}
               {data.engine_trace?.router_ms !== undefined && data.engine_trace.router_ms > 0 && (
                 <div className="rounded-lg bg-muted/50 p-2">
-                  <div className="text-[10px] text-muted-foreground">Router</div>
-                  <div className="text-xs font-mono font-semibold text-foreground">
+                  <div className="text-xs text-muted-foreground">Router</div>
+                  <div className="text-xs font-mono font-semibold tabular-nums text-foreground">
                     {Math.round(data.engine_trace.router_ms)} ms
                   </div>
                 </div>
               )}
               {data.engine_trace?.retrieval_ms !== undefined && data.engine_trace.retrieval_ms > 0 && (
                 <div className="rounded-lg bg-muted/50 p-2">
-                  <div className="text-[10px] text-muted-foreground">Retrieval</div>
-                  <div className="text-xs font-mono font-semibold text-foreground">
+                  <div className="text-xs text-muted-foreground">Retrieval</div>
+                  <div className="text-xs font-mono font-semibold tabular-nums text-foreground">
                     {Math.round(data.engine_trace.retrieval_ms)} ms
                   </div>
                 </div>
               )}
               {data.engine_trace?.sql_ms !== undefined && data.engine_trace.sql_ms > 0 && (
                 <div className="rounded-lg bg-muted/50 p-2">
-                  <div className="text-[10px] text-muted-foreground">SQL</div>
-                  <div className="text-xs font-mono font-semibold text-foreground">
+                  <div className="text-xs text-muted-foreground">SQL</div>
+                  <div className="text-xs font-mono font-semibold tabular-nums text-foreground">
                     {Math.round(data.engine_trace.sql_ms)} ms
                   </div>
                 </div>
               )}
               {data.engine_trace?.mongo_ms !== undefined && data.engine_trace.mongo_ms > 0 && (
                 <div className="rounded-lg bg-muted/50 p-2">
-                  <div className="text-[10px] text-muted-foreground">MongoDB</div>
-                  <div className="text-xs font-mono font-semibold text-foreground">
+                  <div className="text-xs text-muted-foreground">MongoDB</div>
+                  <div className="text-xs font-mono font-semibold tabular-nums text-foreground">
                     {Math.round(data.engine_trace.mongo_ms)} ms
                   </div>
                 </div>
               )}
               {data.engine_trace?.grounding_ms !== undefined && data.engine_trace.grounding_ms > 0 && (
                 <div className="rounded-lg bg-muted/50 p-2">
-                  <div className="text-[10px] text-muted-foreground">Grounding</div>
-                  <div className="text-xs font-mono font-semibold text-foreground">
+                  <div className="text-xs text-muted-foreground">Grounding</div>
+                  <div className="text-xs font-mono font-semibold tabular-nums text-foreground">
                     {Math.round(data.engine_trace.grounding_ms)} ms
                   </div>
                 </div>
@@ -503,8 +503,8 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
               {data.engine_trace?.token_usage?.total_tokens !== undefined &&
                 data.engine_trace.token_usage.total_tokens > 0 && (
                   <div className="rounded-lg bg-muted/50 p-2">
-                    <div className="text-[10px] text-muted-foreground">Tokens</div>
-                    <div className="text-xs font-mono font-semibold text-foreground">
+                    <div className="text-xs text-muted-foreground">Tokens</div>
+                    <div className="text-xs font-mono font-semibold tabular-nums text-foreground">
                       {data.engine_trace.token_usage.total_tokens}
                     </div>
                   </div>
@@ -548,7 +548,7 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
                   >
                     <div className="flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-accent text-foreground font-mono text-[11px] font-semibold">
+                        <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-accent text-foreground font-mono text-xs font-semibold tabular-nums">
                           #{s.step}
                         </span>
                         <span className="font-medium text-foreground text-xs truncate">
@@ -557,12 +557,12 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
                         {s.duration_ms !== undefined && s.duration_ms !== null && (
-                          <span className="text-[11px] font-mono text-muted-foreground">
+                          <span className="text-xs font-mono tabular-nums text-muted-foreground">
                             {Math.round(s.duration_ms)} ms
                           </span>
                         )}
                         <span
-                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium border ${statusClass}`}
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${statusClass}`}
                         >
                           {s.status}
                         </span>
@@ -574,19 +574,19 @@ export const EvidenceInspector: React.FC<{ data: EvidenceInspectorData }> = ({ d
                     )}
 
                     {hasArgs && (
-                      <div className="rounded-lg bg-muted/40 border border-border/60 p-2 text-[11px] font-mono text-muted-foreground overflow-x-auto">
+                      <div className="rounded-lg bg-muted/40 border border-border/60 p-2 text-xs font-mono text-muted-foreground overflow-x-auto">
                         {JSON.stringify(s.args)}
                       </div>
                     )}
 
                     {s.sql_query && (
-                      <pre className="text-[11px] font-mono bg-muted/60 rounded-lg p-2.5 overflow-x-auto text-foreground border border-border/60">
+                      <pre className="text-xs font-mono bg-muted/60 rounded-lg p-2.5 overflow-x-auto text-foreground border border-border/60">
                         {s.sql_query}
                       </pre>
                     )}
 
                     {(s.doc_hits !== undefined || (s.row_count !== undefined && s.row_count !== null)) && (
-                      <div className="flex items-center gap-3 pt-1 text-[11px] text-muted-foreground">
+                      <div className="flex items-center gap-3 pt-1 text-xs text-muted-foreground tabular-nums">
                         {s.doc_hits !== undefined && (
                           <span>
                             Doc hits: <strong className="text-foreground">{s.doc_hits}</strong>

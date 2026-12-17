@@ -423,7 +423,7 @@ export function DatabaseErdPage() {
             disabled={isRefreshing}
             title="Force re-sync schema from live database"
             aria-label="Refresh database schema"
-            className="px-2.5 h-8 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium flex items-center gap-1.5 shadow-sm transition-colors disabled:opacity-50"
+            className="px-2.5 h-8 rounded-lg bg-primary hover:bg-primary/90 text-primary-foreground text-xs font-medium flex items-center gap-1.5 shadow-sm transition-colors disabled:opacity-50"
           >
             <RefreshCw className={`w-3 h-3 ${isRefreshing ? "animate-spin" : ""}`} />
             <span className="hidden sm:inline">Refresh</span>
@@ -436,7 +436,7 @@ export function DatabaseErdPage() {
         <div className="shrink-0 flex flex-col gap-1 px-4 py-1.5 bg-slate-100/60 dark:bg-slate-900/40 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-400">
           <div className="flex items-center justify-between flex-wrap gap-2">
             <div className="flex items-center gap-3">
-              <span className="flex items-center gap-1 font-mono text-[11px]">
+              <span className="flex items-center gap-1 font-mono text-xs tabular-nums">
                 <Clock className="w-3 h-3 text-slate-400" />
                 <span>
                   Source: <strong className="font-semibold">{erdData.source}</strong>
@@ -449,7 +449,7 @@ export function DatabaseErdPage() {
               </span>
 
               {erdData.schema && (
-                <span className="text-[11px] text-slate-500">
+                <span className="text-xs text-slate-500">
                   Schema: <strong className="font-semibold">{erdData.schema}</strong>
                 </span>
               )}

@@ -815,12 +815,12 @@ export function BillingPage({
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-base font-semibold">{plan.display_name}</span>
                         {isCurrent && (
-                          <span className="text-[11px] px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">
+                          <span className="text-xs px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">
                             Current Plan
                           </span>
                         )}
                       </div>
-                      <div className="text-2xl font-bold">
+                      <div className="text-2xl font-bold tabular-nums">
                         {formatMinorCurrency(plan.unit_amount_minor, plan.currency)}
                         <span className="text-xs font-normal text-muted-foreground"> / month</span>
                       </div>
@@ -893,7 +893,7 @@ export function BillingPage({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-muted-foreground">Measured Operational Spend</span>
-                  <span className="font-semibold">
+                  <span className="font-semibold tabular-nums">
                     {formatMinorCurrency(measuredSpendMinor, currency)} /{" "}
                     {formatMinorCurrency(budgetMinor, currency)} (
                     {utilizationPct.toFixed(1)}%)
@@ -914,25 +914,25 @@ export function BillingPage({
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="p-3 rounded-md border border-emerald-200 bg-emerald-50/70">
-                  <div className="text-xs font-semibold text-emerald-900">
+                <div className="p-3 rounded-md border border-emerald-500/25 bg-emerald-500/10">
+                  <div className="text-xs font-semibold text-emerald-900 dark:text-emerald-200">
                     Measured (Provider) Tokens
                   </div>
-                  <div className="text-lg font-bold text-emerald-950">
+                  <div className="text-lg font-bold tabular-nums text-emerald-950 dark:text-emerald-100">
                     {(overview?.measured_tokens ?? 0).toLocaleString()}
                   </div>
-                  <div className="text-[11px] text-emerald-800">
+                  <div className="text-xs text-emerald-800 dark:text-emerald-300">
                     Counted toward budget spend
                   </div>
                 </div>
-                <div className="p-3 rounded-md border border-amber-200 bg-amber-50/70">
-                  <div className="text-xs font-semibold text-amber-900">
+                <div className="p-3 rounded-md border border-amber-500/25 bg-amber-500/10">
+                  <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
                     Estimated / Legacy Tokens
                   </div>
-                  <div className="text-lg font-bold text-amber-950">
+                  <div className="text-lg font-bold tabular-nums text-amber-950 dark:text-amber-100">
                     {(overview?.estimated_legacy_tokens ?? 0).toLocaleString()}
                   </div>
-                  <div className="text-[11px] text-amber-800">
+                  <div className="text-xs text-amber-800 dark:text-amber-300">
                     Excluded from billed spend
                   </div>
                 </div>

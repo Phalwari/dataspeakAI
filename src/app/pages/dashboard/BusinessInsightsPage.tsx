@@ -510,7 +510,7 @@ export function BusinessInsightsPage() {
       const dataUrl = await toPng(dashboardElem, {
         pixelRatio: 2,
         cacheBust: true,
-        backgroundColor: darkMode ? '#090C12' : '#F9FAFB',
+        backgroundColor: darkMode ? '#0A0D12' : '#F8F9FB',
         // Capture the dashboard at its own size, without the page's margins or animation transform.
         width: dashboardElem.offsetWidth,
         height: dashboardElem.scrollHeight,
@@ -817,21 +817,11 @@ export function BusinessInsightsPage() {
                     return (
                       <div
                         key={conn.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => handleSelectConnection(conn.id)}
-                        onKeyDown={(e) => {
-                          if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
-                            e.preventDefault();
-                            handleSelectConnection(conn.id);
-                          }
-                        }}
                         style={{
                           background: isSelected ? 'var(--accent)' : 'var(--card-elevated, var(--card))',
                           border: `1.5px solid ${isSelected ? 'var(--primary)' : 'var(--border)'}`,
                           borderRadius: '14px',
                           padding: '16px 18px',
-                          cursor: 'pointer',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
@@ -839,7 +829,23 @@ export function BusinessInsightsPage() {
                           transition: 'all 0.2s cubic-bezier(0.16, 1, 0.3, 1)'
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '14px', minWidth: 0, flex: 1 }}>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectConnection(conn.id)}
+                          aria-pressed={isSelected}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '14px',
+                            minWidth: 0,
+                            flex: 1,
+                            background: 'transparent',
+                            border: 'none',
+                            padding: 0,
+                            textAlign: 'left',
+                            cursor: 'pointer',
+                          }}
+                        >
                           <div style={{ width: '42px', height: '42px', borderRadius: '10px', background: `${dbColor}18`, border: `1px solid ${dbColor}33`, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                             <Database size={20} color={dbColor} />
                           </div>
@@ -848,12 +854,12 @@ export function BusinessInsightsPage() {
                               <p style={{ margin: 0, fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)' }}>
                                 {conn.db_name || conn.name}
                               </p>
-                              <span style={{ fontSize: '10px', fontWeight: 700, padding: '2px 7px', borderRadius: '6px', textTransform: 'uppercase', color: dbColor, background: `${dbColor}15`, border: `1px solid ${dbColor}40` }}>
+                              <span style={{ fontSize: '12px', fontWeight: 700, padding: '2px 7px', borderRadius: '6px', textTransform: 'uppercase', color: dbColor, background: `${dbColor}15`, border: `1px solid ${dbColor}40` }}>
                                 {conn.db_type}
                               </span>
                               {conn.status && (
                                 <span style={{
-                                  fontSize: '10px',
+                                  fontSize: '12px',
                                   fontWeight: 600,
                                   padding: '1px 6px',
                                   borderRadius: '5px',
@@ -864,11 +870,11 @@ export function BusinessInsightsPage() {
                                 </span>
                               )}
                             </div>
-                            <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)', display: 'block', marginTop: '3px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            <span style={{ fontSize: '12px', color: 'var(--text-secondary)', display: 'block', marginTop: '3px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                               {cleanLocation}
                             </span>
                           </div>
-                        </div>
+                        </button>
 
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginLeft: '12px', flexShrink: 0 }}>
                           <button
@@ -1067,7 +1073,7 @@ export function BusinessInsightsPage() {
           animate={{ opacity: 1 }}
           transition={{ duration: 0.3 }}
           style={{
-            background: darkMode ? '#090C12' : '#F9FAFB',
+            background: darkMode ? '#0A0D12' : '#F8F9FB',
             color: darkMode ? '#F1F5F9' : '#09090B',
             padding: '28px',
             borderRadius: '16px',
@@ -1085,18 +1091,18 @@ export function BusinessInsightsPage() {
               </button>
 
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div style={{ width: '42px', height: '42px', borderRadius: '12px', background: 'linear-gradient(135deg, #6C63FF, #00C2CB)', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 4px 18px rgba(108,99,255,0.4)', flexShrink: 0 }}>
-                  <Database size={22} color="#FFFFFF" />
+                <div style={{ width: '42px', height: '42px', borderRadius: '12px', background: 'var(--primary)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <Database size={22} color="var(--primary-foreground)" />
                 </div>
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                     <h1 style={{ fontSize: '24px', fontWeight: 800, margin: 0, color: darkMode ? '#FFFFFF' : '#0F172A', letterSpacing: '-0.02em' }}>
                       {activeConnName}
                     </h1>
-                    <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 9px', borderRadius: '6px', background: 'rgba(108,71,255,0.18)', border: '1px solid rgba(108,71,255,0.35)', color: '#A855F7', textTransform: 'uppercase' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 700, padding: '3px 9px', borderRadius: '6px', background: 'rgba(11,114,133,0.14)', border: '1px solid rgba(11,114,133,0.3)', color: 'var(--primary)', textTransform: 'uppercase' }}>
                       {pipelineData.db_type || 'SQL'}
                     </span>
-                    <span style={{ fontSize: '11px', fontWeight: 700, padding: '3px 9px', borderRadius: '6px', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.3)', color: '#10B981' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 700, padding: '3px 9px', borderRadius: '6px', background: 'rgba(16,185,129,0.15)', border: '1px solid rgba(16,185,129,0.3)', color: '#10B981' }}>
                       ● Live Analysis
                     </span>
                     {pipelineData.status === 'partial' && (
@@ -1302,8 +1308,8 @@ export function BusinessInsightsPage() {
               boxShadow: darkMode ? '0 8px 32px rgba(0,0,0,0.5)' : '0 4px 16px rgba(0,0,0,0.06)'
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                <Sparkles size={16} color="#6C63FF" />
-                <span style={{ fontSize: '12.5px', fontWeight: 700, color: '#6C63FF', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                <Sparkles size={16} color="var(--primary)" />
+                <span style={{ fontSize: '12.5px', fontWeight: 700, color: 'var(--primary)', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
                   {aiExecutive.source === 'deterministic_fallback'
                     ? `Auto-generated summary (AI unavailable${llmErrorLabel(aiExecutive.llm_error) ? `: ${llmErrorLabel(aiExecutive.llm_error)}` : ''})`
                     : aiExecutive.source === 'llm'
@@ -1822,7 +1828,7 @@ export function BusinessInsightsPage() {
                 gap: '16px'
               }}>
                 {insights.map((n: any, i: number) => {
-                  const REC_COLORS = ['#6C63FF', '#00C2CB', '#10B981', '#F59E0B', '#EC4899'];
+                  const REC_COLORS = ['#0B7285', '#00C2CB', '#10B981', '#F59E0B', '#38BDF8'];
                   const accent = REC_COLORS[i % REC_COLORS.length];
                   const isHigh = (n.impact || '').toLowerCase() === 'high';
                   const isMed = (n.impact || '').toLowerCase() === 'medium';

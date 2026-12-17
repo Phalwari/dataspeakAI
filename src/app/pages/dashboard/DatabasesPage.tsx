@@ -571,13 +571,13 @@ export function DatabasesPage() {
                     {db.stats && (
                       <div className="bg-muted/60 px-3 py-2 rounded-md border border-border flex items-center gap-3 shrink-0 col-span-2 md:col-span-1">
                         <div className="shrink-0">
-                          <p className="text-[10px] uppercase tracking-wider text-primary font-bold">Tables</p>
-                          <p className="text-sm font-semibold text-foreground">{db.stats.table_count}</p>
+                          <p className="text-xs uppercase tracking-wider text-primary font-bold">Tables</p>
+                          <p className="text-sm font-semibold tabular-nums text-foreground">{db.stats.table_count}</p>
                         </div>
                         <div className="h-8 w-[1px] bg-border shrink-0"></div>
                         <div className="shrink-0">
-                          <p className="text-[10px] uppercase tracking-wider text-primary font-bold">Rows</p>
-                          <p className="text-sm font-semibold text-foreground">
+                          <p className="text-xs uppercase tracking-wider text-primary font-bold">Rows</p>
+                          <p className="text-sm font-semibold tabular-nums text-foreground">
                             {db.stats.tables?.reduce((acc: number, t: any) => acc + (t.rows || 0), 0).toLocaleString()}
                           </p>
                         </div>
@@ -593,7 +593,7 @@ export function DatabasesPage() {
                         variant="default"
                         size="sm"
                         onClick={() => openAiQuery(db)}
-                        className="gap-1.5 bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-sm hover:from-blue-700 hover:to-indigo-700"
+                        className="gap-1.5 bg-primary hover:bg-primary/90 text-primary-foreground shadow-sm"
                       >
                         <Sparkles className="w-3.5 h-3.5" />
                         Query AI
@@ -649,7 +649,7 @@ export function DatabasesPage() {
                 <DialogDescription className="flex items-center gap-4">
                   <span>Browse tables and preview data in your {liveDb?.db_type} database.</span>
                   {liveDb?.stats && (
-                    <div className="flex items-center gap-3 bg-primary/10 px-2 py-0.5 rounded border border-primary/30 text-[10px] font-bold text-primary uppercase">
+                    <div className="flex items-center gap-3 bg-primary/10 px-2 py-0.5 rounded border border-primary/30 text-xs font-bold tabular-nums text-primary uppercase">
                       <span>{liveDb.stats.table_count} Total Tables</span>
                     </div>
                   )}
@@ -716,7 +716,7 @@ export function DatabasesPage() {
                         Preview: {selectedTable}
                       </span>
                       {tableStats && (
-                        <div className="flex items-center gap-2 text-[10px] font-bold text-muted-foreground uppercase bg-muted px-2 py-0.5 rounded">
+                        <div className="flex items-center gap-2 text-xs font-bold tabular-nums text-muted-foreground uppercase bg-muted px-2 py-0.5 rounded">
                           <span>{tableStats.rows.toLocaleString()} Rows</span>
                           <span>{tableStats.columns} Columns</span>
                         </div>

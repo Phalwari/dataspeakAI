@@ -275,7 +275,7 @@ export function ActionExecuteModal({
                 <div className="text-xs font-medium text-muted-foreground">
                   SQL Template Preview
                 </div>
-                <pre className="max-h-32 overflow-auto rounded-md border border-border bg-muted/40 p-2.5 text-[11px] font-mono text-foreground">
+                <pre className="max-h-32 overflow-auto rounded-md border border-border bg-muted/40 p-2.5 text-xs font-mono text-foreground">
                   {String(payload.definition_json.sql)}
                 </pre>
               </div>

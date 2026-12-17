@@ -663,7 +663,7 @@ export function DashboardOverview() {
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">
                   {bucketLabel}{" "}
-                  <span className="font-medium text-foreground/80">
+                  <span className="font-medium tabular-nums text-foreground/80">
                     ({rangeTotalRequests.toLocaleString()} total)
                   </span>
                 </p>
@@ -717,7 +717,7 @@ export function DashboardOverview() {
                     value={customStartDate}
                     max={customEndDate}
                     onChange={(e) => setCustomStartDate(e.target.value)}
-                    className="overview-chart-control h-10 rounded-xl border px-3 text-sm font-medium shadow-xs outline-none"
+                    className="overview-chart-control h-10 rounded-xl border px-3 text-sm font-medium shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                   <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                     to
@@ -728,7 +728,7 @@ export function DashboardOverview() {
                     value={customEndDate}
                     min={customStartDate}
                     onChange={(e) => setCustomEndDate(e.target.value)}
-                    className="overview-chart-control h-10 rounded-xl border px-3 text-sm font-medium shadow-xs outline-none"
+                    className="overview-chart-control h-10 rounded-xl border px-3 text-sm font-medium shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                 </div>
               )}
@@ -955,7 +955,7 @@ export function DashboardOverview() {
                   <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-4 text-center">
                     {activeSource ? (
                       <>
-                        <span className="max-w-[8.5rem] truncate text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                        <span className="max-w-[8.5rem] truncate text-xs font-semibold uppercase tracking-widest text-muted-foreground">
                           {activeSource.name}
                         </span>
                         <strong className="mt-1 text-xl font-bold tracking-tight tabular-nums text-foreground">
@@ -974,7 +974,7 @@ export function DashboardOverview() {
                         <strong className="text-2xl font-bold tracking-tight tabular-nums text-foreground">
                           {sourceTotal.toLocaleString()}
                         </strong>
-                        <span className="mt-0.5 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">
+                        <span className="mt-0.5 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
                           {sourceTotal === 1 ? "Source" : "Sources"}
                         </span>
                       </>
@@ -992,7 +992,7 @@ export function DashboardOverview() {
                       <button
                         type="button"
                         key={source.key}
-                        className={`source-legend-item flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left ${
+                        className={`source-legend-item flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                           isActive ? "is-active" : ""
                         }`}
                         aria-label={`${source.name}: ${source.value} sources, ${percentage}% of all sources`}
@@ -1010,7 +1010,7 @@ export function DashboardOverview() {
                       >
                         <span className="flex min-w-0 items-center gap-3">
                           <span
-                            className="flex h-7 min-w-9 shrink-0 items-center justify-center rounded-lg border px-1.5 text-[11px] font-bold tracking-wide shadow-2xs"
+                            className="flex h-7 min-w-9 shrink-0 items-center justify-center rounded-lg border px-1.5 text-xs font-bold tracking-wide shadow-2xs"
                             style={{
                               color: source.color,
                               background: `linear-gradient(135deg, ${source.gradientFrom}26, ${source.gradientTo}18)`,
@@ -1027,7 +1027,7 @@ export function DashboardOverview() {
                             }`}
                           >
                             {source.name}
-                            <span className="ml-1.5 font-normal text-muted-foreground">
+                            <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">
                               ({source.value.toLocaleString()})
                             </span>
                           </span>
@@ -1136,7 +1136,7 @@ export function DashboardOverview() {
                 You haven&apos;t run any natural language queries yet. Head over to Chat to ask
                 questions against your connected databases.
               </p>
-              <Button asChild size="sm" className="gap-2 bg-violet-600 hover:bg-violet-700 text-white">
+              <Button asChild size="sm" className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground">
                 <Link to="/dashboard/chat">
                   <MessageSquare className="w-4 h-4" /> Start First Chat
                 </Link>

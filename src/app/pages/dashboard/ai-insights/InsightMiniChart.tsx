@@ -53,7 +53,7 @@ export function InsightMiniChart({ chart }: InsightMiniChartProps) {
             {chart.title}
           </div>
           {chart.unit && (
-            <div className="text-[11px] text-muted-foreground/80">
+            <div className="text-xs text-muted-foreground/80">
               Unit: {chart.unit}
             </div>
           )}
@@ -94,7 +94,7 @@ export function InsightMiniChart({ chart }: InsightMiniChartProps) {
           {chart.title}
         </span>
         {chart.unit && (
-          <span className="text-[11px] text-muted-foreground shrink-0">
+          <span className="text-xs text-muted-foreground shrink-0">
             {chart.unit}
           </span>
         )}
