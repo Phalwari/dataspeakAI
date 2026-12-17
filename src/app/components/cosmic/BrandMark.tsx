@@ -6,10 +6,10 @@ export function BrandOrb({ className }: { className?: string }) {
     <span
       aria-hidden="true"
       className={cn(
-        "inline-block size-[22px] shrink-0 rounded-full shadow-[0_0_14px_rgb(61_245_255/70%)]",
+        "inline-block size-[22px] shrink-0 rounded-full shadow-[0_0_12px_rgb(56_189_248/45%)]",
         className,
       )}
-      style={{ background: "radial-gradient(circle at 35% 30%, #E6FEFF, #3DF5FF 30%, #1B3BFF 72%)" }}
+      style={{ background: "radial-gradient(circle at 35% 30%, #E0F2FE, #38BDF8 32%, #0B7285 78%)" }}
     />
   );
 }

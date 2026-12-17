@@ -372,8 +372,8 @@ export function LogsPage() {
                 </TableHeader>
                 <TableBody>
                   {logs.map((log) => (
-                    <TableRow key={log.id} className="hover:bg-gray-50/80 transition-colors">
-                      <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                    <TableRow key={log.id} className="hover:bg-muted/50 transition-colors">
+                      <TableCell className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">
                         {log.timestamp || "—"}
                       </TableCell>
                       <TableCell>
@@ -382,12 +382,12 @@ export function LogsPage() {
                             {log.userQuestion || "Direct Query"}
                           </p>
                           {log.generatedQuery && (
-                            <code className="text-xs bg-gray-50 border border-border px-2 py-1 rounded text-gray-700 block font-mono overflow-x-auto max-w-xl">
+                            <code className="text-xs bg-muted border border-border px-2 py-1 rounded text-foreground block font-mono overflow-x-auto max-w-xl">
                               {log.generatedQuery}
                             </code>
                           )}
                           {log.error && (
-                            <p className="text-xs text-red-600 font-mono bg-red-50 p-1.5 rounded border border-red-100">
+                            <p className="text-xs text-red-600 dark:text-red-300 font-mono bg-red-50 dark:bg-destructive/10 p-1.5 rounded border border-red-100 dark:border-destructive/30">
                               Error: {log.error}
                             </p>
                           )}
@@ -401,19 +401,19 @@ export function LogsPage() {
                       </TableCell>
                       <TableCell>
                         {log.status === "success" ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-50 text-green-700 border border-green-200">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-green-50 text-green-700 border border-green-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30">
                             <CheckCircle className="w-3 h-3" /> Success
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-50 text-red-700 border border-red-200">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-50 text-red-700 border border-red-200 dark:bg-destructive/15 dark:text-red-300 dark:border-destructive/30">
                             <XCircle className="w-3 h-3" /> Failed
                           </span>
                         )}
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground font-mono">
+                      <TableCell className="text-xs text-muted-foreground font-mono tabular-nums">
                         {log.executionTime}
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground font-mono">
+                      <TableCell className="text-xs text-muted-foreground font-mono tabular-nums">
                         {log.rows ?? "—"}
                       </TableCell>
                     </TableRow>
@@ -423,8 +423,8 @@ export function LogsPage() {
             </div>
           ) : (
             <div className="py-16 text-center text-muted-foreground">
-              <FileCode2 className="w-10 h-10 text-gray-300 mx-auto mb-2" />
-              <p className="font-medium text-base text-gray-800">No Query Logs Found</p>
+              <FileCode2 className="w-10 h-10 text-muted-foreground/50 mx-auto mb-2" />
+              <p className="font-medium text-base text-foreground">No Query Logs Found</p>
               <p className="text-xs text-muted-foreground mt-1 max-w-md mx-auto">
                 {activeSearch || statusFilter !== "all" || selectedDb !== "all"
                   ? "No logs matched your active filter criteria. Try clearing search filters."

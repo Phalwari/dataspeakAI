@@ -290,7 +290,7 @@ export function AlertsPage() {
                       title="Mute"
                       className="p-1.5 rounded-lg border hover:bg-muted"
                     >
-                      <VolumeX className="w-4 h-4 text-slate-500" />
+                      <VolumeX className="w-4 h-4 text-muted-foreground" />
                     </button>
                   </div>
                 </div>
@@ -315,10 +315,10 @@ export function AlertsPage() {
                   <p className="text-xs text-muted-foreground">{ev.summary}</p>
                   {ev.contributors_json && ev.contributors_json.length > 0 && (
                     <div className="rounded-lg bg-muted/40 p-2 space-y-1">
-                      <div className="text-[11px] font-medium text-muted-foreground">Top Contributing Segments</div>
+                      <div className="text-xs font-medium text-muted-foreground">Top Contributing Segments</div>
                       <div className="flex flex-wrap gap-1.5">
                         {ev.contributors_json.map((c, idx) => (
-                          <span key={idx} className="text-[11px] px-2 py-0.5 rounded border bg-background">
+                          <span key={idx} className="text-xs px-2 py-0.5 rounded border bg-background tabular-nums">
                             {c.segment}: {c.current_value ?? "—"} vs {c.baseline_value ?? "—"} ({c.delta >= 0 ? "+" : ""}{c.delta}{c.pct_change !== undefined ? `, ${c.pct_change}%` : ""})
                           </span>
                         ))}

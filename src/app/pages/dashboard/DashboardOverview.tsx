@@ -564,9 +564,10 @@ export function DashboardOverview() {
             onClick={handleRefresh}
             variant="outline"
             size="sm"
+            disabled={loading || usageLoading}
             className="gap-2 rounded-xl"
           >
-            <RefreshCw className="w-3.5 h-3.5" /> Refresh
+            <RefreshCw className={`w-3.5 h-3.5 ${loading || usageLoading ? "animate-spin" : ""}`} /> Refresh
           </Button>
         }
       />

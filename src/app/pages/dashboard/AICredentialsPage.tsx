@@ -398,7 +398,7 @@ export function AICredentialsPage() {
                               <div className="flex items-center gap-2">
                                 <span className="max-w-[200px] truncate text-sm font-medium text-foreground">{row.label}</span>
                                 {row.is_default && (
-                                  <span className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary">
+                                  <span className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary">
                                     <Star className="h-2.5 w-2.5" /> Default
                                   </span>
                                 )}
@@ -414,7 +414,7 @@ export function AICredentialsPage() {
                         </TableCell>
                         <TableCell>
                           <StatusPill status={row.status} />
-                          {row.last_error && <p className="mt-1 max-w-[220px] text-[11px] text-muted-foreground">{row.last_error}</p>}
+                          {row.last_error && <p className="mt-1 max-w-[220px] text-xs text-muted-foreground break-words">{row.last_error}</p>}
                         </TableCell>
                         <TableCell>
                           <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-foreground">#{row.priority}</span>
@@ -583,9 +583,9 @@ export function AICredentialsPage() {
                               </div>
                             </TableCell>
                             <TableCell className="text-xs text-muted-foreground">{KEY_SOURCE_LABELS[b.key_source] ?? b.key_source}</TableCell>
-                            <TableCell className="text-right text-sm text-foreground">{b.requests.toLocaleString()}</TableCell>
-                            <TableCell className="text-right text-sm text-foreground">{b.tokens.toLocaleString()}</TableCell>
-                            <TableCell className="pr-6 text-right text-sm text-foreground">{b.errors}</TableCell>
+                            <TableCell className="text-right text-sm text-foreground tabular-nums">{b.requests.toLocaleString()}</TableCell>
+                            <TableCell className="text-right text-sm text-foreground tabular-nums">{b.tokens.toLocaleString()}</TableCell>
+                            <TableCell className="pr-6 text-right text-sm text-foreground tabular-nums">{b.errors}</TableCell>
                           </TableRow>
                         ))
                       )}

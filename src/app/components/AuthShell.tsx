@@ -115,8 +115,8 @@ function BrandPanel({ variant }: { variant: "login" | "signup" }) {
 
 function FormCard({ title, subtitle, children, footer }: Omit<AuthShellProps, "variant">) {
   return (
-    <div className="w-full max-w-[420px] space-y-5">
-      <div className="space-y-5 rounded-[14px] border border-border bg-card p-7 text-card-foreground shadow-[0_24px_64px_rgba(0,0,0,0.45)] sm:p-9">
+    <div className="w-full min-w-0 max-w-[420px] space-y-5">
+      <div className="space-y-5 rounded-[14px] border border-border bg-card p-5 text-card-foreground shadow-[0_24px_64px_rgba(0,0,0,0.45)] sm:p-9">
         <div className="space-y-1.5">
           <h1 className="m-0 text-[28px] font-bold tracking-tight">{title}</h1>
           {subtitle && <div className="text-sm text-subtle-foreground">{subtitle}</div>}
@@ -157,7 +157,7 @@ export function AuthShell({ title, subtitle, children, footer, variant = "login"
     <div className="dark auth-root flex flex-wrap bg-[#0A0D12] text-foreground">
       {backdrop}
       <BrandPanel variant={variant} />
-      <main className="relative flex flex-1 basis-[520px] flex-col items-center justify-center gap-8 border-border bg-[#0D1117]/70 px-4 py-9 sm:px-14 lg:border-l">
+      <main className="relative flex w-full min-w-0 flex-1 flex-col items-center justify-center gap-8 border-border bg-[#0D1117]/70 px-4 py-9 sm:px-14 lg:basis-[520px] lg:border-l">
         <Link to="/" aria-label="DataSpeakAI home" className="self-start rounded-md text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden">
           <BrandMark className="text-xl" />
         </Link>

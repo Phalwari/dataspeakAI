@@ -87,6 +87,8 @@ export function DatabasesPage() {
   
   const [testStatus, setTestStatus] = useState<"idle" | "testing" | "success" | "error">("idle");
   const [testMessage, setTestMessage] = useState("");
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Explorer state
   const [isExplorerOpen, setIsExplorerOpen] = useState(false);
@@ -122,8 +124,12 @@ export function DatabasesPage() {
 
   const fetchDatabases = async () => {
     const token = localStorage.getItem("token");
-    if (!token) return;
+    if (!token) {
+      setIsLoading(false);
+      return;
+    }
 
+    setFetchError(null);
     try {
       const response = await fetch(`${API_BASE_URL}/api/databases`, {
         headers: { "Authorization": `Bearer ${token}` }
@@ -131,7 +137,6 @@ export function DatabasesPage() {
       if (response.ok) {
         const data = await response.json();
         setDatabases(data);
-        setIsLoading(false);
 
         // Fetch stats for each database individually without blocking the main list
         data.forEach(async (db: any) => {
@@ -149,9 +154,13 @@ export function DatabasesPage() {
             console.error(`Failed to fetch stats for DB ${db.id}`, e);
           }
         });
+      } else {
+        setFetchError("Unable to load database connections. Please try again.");
       }
     } catch (error) {
       console.error("Failed to fetch databases:", error);
+      setFetchError("Unable to load database connections. Please try again.");
+    } finally {
       setIsLoading(false);
     }
   };
@@ -196,11 +205,17 @@ export function DatabasesPage() {
   };
 
   const handleAddDatabase = async () => {
+    if (isSubmitting) return;
+    if (!name.trim()) {
+      toast.error("Please enter a connection name");
+      return;
+    }
     const token = localStorage.getItem("token");
     if (!token) return;
 
+    setIsSubmitting(true);
     try {
-      const payload: any = { name, db_type: dbType, host, username, password, database };
+      const payload: any = { name: name.trim(), db_type: dbType, host, username, password, database };
       if (useConnectionString || connectionString) {
         payload.connection_string = connectionString;
       }
@@ -234,6 +249,8 @@ export function DatabasesPage() {
     } catch (error) {
       console.error("Failed to add database:", error);
       toast.error("Failed to add database connection");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -392,14 +409,14 @@ export function DatabasesPage() {
                       <button
                         type="button"
                         onClick={() => setUseConnectionString(false)}
-                        className={`text-xs px-2 py-0.5 rounded transition-colors ${!useConnectionString ? "bg-blue-100 text-blue-700 font-semibold" : "bg-gray-100 text-muted-foreground hover:bg-gray-200"}`}
+                        className={`text-xs px-2 py-0.5 rounded transition-colors ${!useConnectionString ? "bg-primary/15 text-primary font-semibold" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}
                       >
                         Host & Port
                       </button>
                       <button
                         type="button"
                         onClick={() => setUseConnectionString(true)}
-                        className={`text-xs px-2 py-0.5 rounded transition-colors ${useConnectionString ? "bg-blue-100 text-blue-700 font-semibold" : "bg-gray-100 text-muted-foreground hover:bg-gray-200"}`}
+                        className={`text-xs px-2 py-0.5 rounded transition-colors ${useConnectionString ? "bg-primary/15 text-primary font-semibold" : "bg-muted text-muted-foreground hover:bg-muted/80"}`}
                       >
                         Connection URI
                       </button>
@@ -487,7 +504,7 @@ export function DatabasesPage() {
 
 
               {testMessage && (
-                <div className={`p-3 rounded text-sm ${testStatus === 'success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
+                <div className={`p-3 rounded text-sm ${testStatus === 'success' ? 'bg-green-100 text-green-700 dark:bg-emerald-500/15 dark:text-emerald-300' : 'bg-red-100 text-red-700 dark:bg-destructive/15 dark:text-red-300'}`}>
                   {testMessage}
                 </div>
               )}
@@ -497,11 +514,11 @@ export function DatabasesPage() {
               <Button variant="outline" onClick={() => setIsDialogOpen(false)}>
                 Cancel
               </Button>
-              <Button variant="secondary" onClick={handleTestConnection} disabled={testStatus === "testing"}>
+              <Button variant="secondary" onClick={handleTestConnection} disabled={testStatus === "testing" || isSubmitting}>
                 {testStatus === "testing" ? "Testing..." : "Test Connection"}
               </Button>
-              <Button onClick={handleAddDatabase}>
-                Add Database
+              <Button onClick={handleAddDatabase} disabled={isSubmitting}>
+                {isSubmitting ? "Adding..." : "Add Database"}
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -526,7 +543,32 @@ export function DatabasesPage() {
 
       {/* Database List */}
       <div className="grid gap-6">
-        {databases.length === 0 && !isLoading && (
+        {isLoading && databases.length === 0 && (
+          <div className="grid gap-4 animate-pulse" aria-label="Loading databases">
+            {[1, 2].map((i) => (
+              <Card key={i}>
+                <CardContent className="p-6 space-y-4">
+                  <div className="h-5 w-48 rounded bg-muted" />
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                    <div className="h-10 rounded bg-muted" />
+                    <div className="h-10 rounded bg-muted" />
+                    <div className="h-10 rounded bg-muted" />
+                    <div className="h-10 rounded bg-muted" />
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        )}
+        {fetchError && !isLoading && databases.length === 0 && (
+          <div className="text-center p-8 border border-destructive/30 rounded-lg bg-destructive/10 space-y-3">
+            <p className="text-sm font-medium text-destructive">{fetchError}</p>
+            <Button variant="outline" size="sm" onClick={fetchDatabases}>
+              Retry
+            </Button>
+          </div>
+        )}
+        {databases.length === 0 && !isLoading && !fetchError && (
           <div className="text-center p-8 border border-dashed rounded-lg bg-muted/40">
             <p className="text-muted-foreground">
               {userCanManageSources
@@ -538,17 +580,17 @@ export function DatabasesPage() {
         {databases.map((db) => (
           <Card key={db.id}>
             <CardContent className="p-6">
-              <div className="flex items-start justify-between">
-                <div className="flex-1">
-                  <div className="flex items-center gap-3 mb-3">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-3 mb-3">
                     <h3 className="text-lg font-semibold">{db.name}</h3>
                     {db.status === "connected" || db.status === "success" ? (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-green-100 text-green-700">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-green-100 text-green-700 dark:bg-emerald-500/15 dark:text-emerald-300">
                         <CheckCircle className="w-3.5 h-3.5" />
                         Connected
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-red-100 text-red-700">
+                      <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-red-100 text-red-700 dark:bg-destructive/15 dark:text-red-300">
                         <XCircle className="w-3.5 h-3.5" />
                         Connection Error
                       </span>
@@ -586,7 +628,7 @@ export function DatabasesPage() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0 ml-4">
+                <div className="flex flex-wrap items-center gap-2 shrink-0 sm:ml-4">
                   {userCanExecuteQueries && (
                     <>
                       <Button
@@ -701,7 +743,7 @@ export function DatabasesPage() {
             {/* Content - Data Table */}
             <div className="flex-1 flex flex-col overflow-hidden">
               {explorerError && (
-                <div className="mb-4 p-4 bg-red-50 text-red-700 rounded-lg text-sm flex items-center gap-2">
+                <div className="mb-4 p-4 bg-red-50 text-red-700 dark:bg-destructive/10 dark:text-red-300 rounded-lg text-sm flex items-center gap-2">
                   <XCircle className="w-4 h-4" />
                   {explorerError}
                 </div>
@@ -751,7 +793,7 @@ export function DatabasesPage() {
                                   {val === null || val === undefined ? (
                                     <span className="text-muted-foreground italic">null</span>
                                   ) : typeof val === "object" ? (
-                                    <span className="font-mono text-xs text-indigo-700 bg-indigo-50 px-1 py-0.5 rounded">
+                                    <span className="font-mono text-xs text-primary bg-primary/10 px-1 py-0.5 rounded">
                                       {JSON.stringify(val)}
                                     </span>
                                   ) : (
