@@ -18,6 +18,7 @@ import schemas
 from database import get_db
 from dependencies import get_current_user
 from services.storage import storage_service
+from services.tabular_reader import TabularReadError, read_tabular_file
 
 router = APIRouter(prefix="/api/files", tags=["CSV Files"])
 
@@ -77,12 +78,11 @@ async def upload_dataset(
             else f"{max(1, file_size_bytes // 1024)} KB"
         )
 
-        # Read dataset with pandas
+        # Read dataset with resilient encoding and delimiter detection
         try:
-            if file_type == "csv":
-                df = pd.read_csv(tmp_path)
-            else:
-                df = pd.read_excel(tmp_path)
+            df = read_tabular_file(tmp_path, file_type)
+        except TabularReadError as e:
+            raise HTTPException(status_code=400, detail=f"Failed to parse file: {str(e)}")
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"Failed to parse file: {str(e)}")
 
@@ -142,6 +142,14 @@ def list_datasets(
         .all()
     )
 
+    def _has_storage(storage_key: Optional[str]) -> bool:
+        if not storage_key:
+            return False
+        exists_fn = getattr(storage_service, "dataset_file_exists", None)
+        if callable(exists_fn):
+            return bool(exists_fn(storage_key))
+        return storage_service.materialize_dataset_file(storage_key) is not None
+
     return [
         {
             "id": d.id,
@@ -151,6 +159,7 @@ def list_datasets(
             "row_count": d.row_count,
             "columns": d.columns,
             "indexing_status": d.indexing_status,
+            "storage_available": _has_storage(d.file_path),
             "created_at": d.created_at.isoformat() if d.created_at else None,
         }
         for d in datasets
@@ -176,10 +185,7 @@ def get_dataset_rows(
     local_path = _materialize_dataset_or_404(dataset, "Dataset not found.")
 
     try:
-        if dataset.file_type == "csv":
-            df = pd.read_csv(local_path, nrows=limit)
-        else:
-            df = pd.read_excel(local_path, nrows=limit)
+        df = read_tabular_file(local_path, dataset.file_type, nrows=limit)
         
         records = df.to_dict(orient="records")
         clean_records = []
@@ -329,13 +335,7 @@ def analyze_for_template(
     local_path = _materialize_dataset_or_404(dataset, "Dataset not found")
 
     try:
-        if dataset.file_type == "csv":
-            try:
-                df = pd.read_csv(local_path, encoding='utf-8', encoding_errors='replace')
-            except Exception:
-                df = pd.read_csv(local_path, encoding='latin-1')
-        else:
-            df = pd.read_excel(local_path)
+        df = read_tabular_file(local_path, dataset.file_type)
 
         columns_list = [str(col).strip() for col in df.columns.tolist()]
         column_info = []

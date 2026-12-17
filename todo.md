@@ -94,68 +94,75 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release HP2-R2 — High-Speed Interactive CSV Analytics & Cohesive Guided UX / Phase HP2-3 — Instant & Streaming CSV Analytics, Target Selection, and Resilient Ingestion (MAPPED — 0/9); previous: Phase HP2-2 (completed 9/9), Phase HP2-1 (completed 7/7), Phase HP2-0 (completed 6/6) |
-| Planning status | Ready for implementation — All 9 Phase HP2-3 tasks across Milestone HP2-3.1 (Sprint HP2-3.1-A: 3 tasks, Sprint HP2-3.1-B: 3 tasks) and Milestone HP2-3.2 (Sprint HP2-3.2-A: 3 tasks) mapped from pathway Section 9 with prerequisites verified against archived HP2-0 tasks. |
-| Baseline revision / working directory | `2269855` (`v1.8.2` + prod QA polish fixes, Alembic head `032_billing_sandbox_and_walkthrough`, branch `update_trail_main_branch_v2`) |
+| Selected release / phase | Release HP2-R2 — High-Speed Interactive CSV Analytics & Cohesive Guided UX / Phase HP2-4 — Cohesive UI Design System, Progressive Navigation, and Guided System Walkthrough (MAPPED — 0/8); previous: Phase HP2-3 (completed 9/9), Phase HP2-2 (completed 9/9), Phase HP2-1 (completed 7/7), Phase HP2-0 (completed 6/6) |
+| Planning status | Ready for implementation — All 8 Phase HP2-4 tasks across Milestone HP2-4.1 (Sprint HP2-4.1-A: 3 tasks, Sprint HP2-4.1-B: 2 tasks) and Milestone HP2-4.2 (Sprint HP2-4.2-A: 3 tasks) mapped from pathway Section 10 with all prerequisites (HP2-1.1-A, HP2-2.2-A, HP2-3.2-A, migration 032) verified in archive. |
+| Baseline revision / working directory | `e686254` (`v1.8.2` + prod QA polish fixes, Alembic head `032_billing_sandbox_and_walkthrough`, branch `trail_main_branch_refresh_v2`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `HP2-3.1-A-T01` (P0 — Instant `< 2s` quick-stats & data preview on dataset selection) |
-| Last update | 2026-12-16 — Mapped Phase HP2-3 (9 tasks) into Selected phase work area. |
+| First ready task | `HP2-4.1-A-T01` (P1 — Standardized `PageShell` and `PageHeader` components across all 23 dashboard pages) |
+| Last update | 2026-12-16 — Completed Phase HP2-3 (9/9) and mapped Phase HP2-4 (8 tasks) into Selected phase work area. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
-<!-- phase-hp2-3-plan:start -->
-### Phase HP2-3 — Instant & Streaming CSV Analytics, Target Selection, and Resilient Ingestion (`HP2-R2`)
+<!-- phase-hp2-4-plan:start -->
+### Phase HP2-4 — Cohesive UI Design System, Progressive Navigation, and Guided System Walkthrough (`HP2-R2`)
 - **Release:** `HP2-R2` — High-Speed Interactive CSV Analytics & Cohesive Guided UX
-- **Source:** [Hardening Phase 2 Implementation Pathway — Section 9](docs/hardening_phase2_implementation_pathway.md#phase-hp2-3) (`HP2-3.1-A`, `HP2-3.1-B`, `HP2-3.2-A`); issues `HP2-I05`, `HP2-I06`, `HP2-I07`, `HP2-I08`.
-- **Prerequisites (Verified Completed in Archive):** `HP2-0.1-A-T03` (encoding/delimiter & orphan-storage probes) and `HP2-0.1-B-T01` (3 non-leaky showcase CSVs) — both completed and archived under `Phase HP2-0` (`6/6`).
+- **Source:** [Hardening Phase 2 Implementation Pathway — Section 10](docs/hardening_phase2_implementation_pathway.md#phase-hp2-4) (`HP2-4.1-A`, `HP2-4.1-B`, `HP2-4.2-A`); issues `HP2-I09`, `HP2-I10`.
+- **Prerequisites (Verified Completed in Archive):** `HP2-1.1-A` (chunk-load resilience), `HP2-2.2-A` (billing UI & `PlanLimitBanner`), `HP2-3.2-A` (streaming CSV analytics & target picker), and Alembic migration `032_billing_sandbox_and_walkthrough` (`User.walkthrough_completed_at`).
 - **Migrations:** None required (Alembic head remains `032_billing_sandbox_and_walkthrough`).
+- **Intentional Learning Note (`l-a62d382f`):** `HP2-4.1-B` extends Waliurehman's `l-a62d382f` by keeping all 22/23 routes 100% accessible while adding a Focused (Core 8) / All Features (22) workspace mode toggle to address the FYP jury UI critique; record a `trail note --replaces` when implementing `HP2-4.1-B`.
 
-#### Milestone `HP2-3.1` — Streaming two-phase pipeline & resilient tabular upload
+#### Milestone `HP2-4.1` — Unified `PageShell` design system & progressive sidebar navigation
 
-##### Sprint `HP2-3.1-A` — `< 2s` quick-stats + wired SSE AutoML streaming + pipeline speedup (`HP2-I05`)
-- [ ] **`HP2-3.1-A-T01` (P0 | Ready):** Refactor `handleSelectDataset` in `src/app/pages/dashboard/CsvAnalyticsPage.tsx` to load `/api/file-insights/quick-stats/{id}` + `/api/files/{id}/data` immediately (`< 2s`), rendering KPI summary, column types, and data preview while AutoML runs in the background.
-  - **Depends on:** `HP2-0.1-A-T03` (archived/verified).
-  - **Targets:** `src/app/pages/dashboard/CsvAnalyticsPage.tsx`.
-  - **Acceptance & Verification:** Selecting any dataset renders quick-stats KPIs, column types, and data preview in `< 2s` without a 3-minute blocking spinner; Vitest component tests + `npm.cmd run build` pass.
-- [ ] **`HP2-3.1-A-T02` (P0 | Ready):** Wire `src/app/pages/dashboard/CsvAnalyticsPage.tsx` to consume `/api/file-insights/stream-ml/{id}` SSE events (real stage progress: `profiling` → `strategy` → `charts` → `automl` → `insights` → `complete`) instead of blocking on synchronous `GET /api/file-insights/ml-analysis/{id}`.
-  - **Depends on:** `HP2-3.1-A-T01`.
-  - **Targets:** `src/app/pages/dashboard/CsvAnalyticsPage.tsx`, `backend/routers/file_insights.py`.
-  - **Acceptance & Verification:** Live stage progress bar updates per SSE frame; zero 502/504 proxy timeouts on cold AutoML runs; SSE consumer tests + pytest SSE route tests pass.
-- [ ] **`HP2-3.1-A-T03` (P0 | Ready):** Consolidate redundant sequential LLM calls in `backend/services/automl_service.py` (`ai_domain_strategy` + `ai_chart_planner` + `ai_generate_insights`) into parallel/single-pass structured calls with strict `15s` per-call timeout and deterministic fallback.
-  - **Depends on:** `HP2-0.1-A-T03` (archived/verified).
-  - **Targets:** `backend/services/automl_service.py`, `backend/routers/file_insights.py`.
-  - **Acceptance & Verification:** Cold AutoML + insights pipeline finishes in `< 25s` P95 with deterministic fallback on LLM timeout; pytest unit tests verifying parallel/timeout fallback pass.
+##### Sprint `HP2-4.1-A` — Standardized `PageShell`, `PageHeader`, and unified component tokens (`HP2-I09`)
+- [ ] **`HP2-4.1-A-T01` (P1 | Ready):** Create standardized `PageShell` and `PageHeader` components (`src/app/components/shell/PageShell.tsx`) with consistent title, subtitle, breadcrumb slot, primary action slot, spacing scale, and card surface tokens, and adopt them across all 23 dashboard pages (replacing ad-hoc header mismatches while preserving `.csv-hero`/`.csv-canvas` per `l-eb464548`).
+  - **Depends on:** `HP2-1.1-A` (archived/verified).
+  - **Targets:** `src/app/components/shell/PageShell.tsx`, `src/styles/theme.css`, `src/app/pages/dashboard/*.tsx`.
+  - **Acceptance & Verification:** Visual and component audit across Overview, Databases, Insights, CSV Analytics, Chat, Chatbot Widget, Voice Support, and Billing confirms uniform headers, typography, card radii, and button hierarchy; `npm.cmd run typecheck && npx.cmd vitest run && npm.cmd run build` pass.
+- [ ] **`HP2-4.1-A-T02` (P1 | Ready):** Audit and replace inconsistent MUI v7 / mixed form inputs and tables on dashboard pages with the unified Radix + Tailwind v4 component primitives in `src/app/components/ui/`.
+  - **Depends on:** `HP2-1.1-A` (archived/verified).
+  - **Targets:** `src/app/components/ui/`, `src/app/pages/dashboard/*.tsx`.
+  - **Acceptance & Verification:** Zero ad-hoc mixed MUI/Tailwind form controls on dashboard pages; consistent focus rings, borders, and dark-mode contrast; Vitest + build pass.
+- [ ] **`HP2-4.1-A-T03` (P1 | Ready):** Smooth the Auth → Dashboard theme transition so user theme preference (`light` / `dark`) applies consistently with clean contrast tokens.
+  - **Depends on:** `HP2-1.1-A` (archived/verified).
+  - **Targets:** `src/styles/theme.css`, `src/app/components/DashboardLayout.tsx`, `src/app/pages/LoginPage.tsx`.
+  - **Acceptance & Verification:** Navigating from Landing/Login into Dashboard preserves readable contrast and theme preference with zero jarring visual shifts; Vitest + build pass.
 
-##### Sprint `HP2-3.1-B` — Resilient CSV parser, persistent dropzone, and storage reconciliation (`HP2-I06`, `HP2-I07`)
-- [ ] **`HP2-3.1-B-T01` (P1 | Ready):** Upgrade `upload_dataset()` in `backend/routers/files.py` with encoding fallback chain (`utf-8-sig`, `utf-8`, `cp1252`, `latin-1`), `csv.Sniffer` delimiter detection (`,`, `;`, `\t`, `|`), and actionable `400` error details.
-  - **Depends on:** `HP2-0.1-A-T03` (archived/verified).
-  - **Targets:** `backend/routers/files.py`.
-  - **Acceptance & Verification:** Semicolon-delimited `cp1252` and UTF-8 BOM CSV uploads succeed; malformed files return clear `400` guidance; `tests/test_hp2_baseline_probes.py` encoding/delimiter probes pass.
-- [ ] **`HP2-3.1-B-T02` (P1 | Ready):** Flag/reconcile missing backing storage objects in `GET /api/files/datasets` (`storage_available: bool`) and hide or offer 1-click cleanup for orphaned dataset records so users never click into a dead `404` analysis screen.
-  - **Depends on:** `HP2-0.1-A-T03` (archived/verified).
-  - **Targets:** `backend/routers/files.py`, `src/app/pages/dashboard/CsvAnalyticsPage.tsx`.
-  - **Acceptance & Verification:** Orphaned DB rows with missing files are surfaced as unavailable with cleanup action rather than triggering unhandled `404` screens; pytest + Vitest tests pass.
-- [ ] **`HP2-3.1-B-T03` (P1 | Ready):** Keep a compact **"Upload CSV / Excel"** dropzone & button accessible in the `CsvAnalyticsPage` header even when a dataset is already open (removing the `!showingLanding` drag-drop block).
-  - **Depends on:** `HP2-0.1-A-T03` (archived/verified).
-  - **Targets:** `src/app/pages/dashboard/CsvAnalyticsPage.tsx`.
-  - **Acceptance & Verification:** Users can drag-drop or click to upload a new CSV/Excel file while viewing an active dataset; Vitest test confirms dropzone/button remains mounted when a dataset is open.
+##### Sprint `HP2-4.1-B` — Progressive sidebar disclosure & contextual sub-navigation (`HP2-I09`)
+- [ ] **`HP2-4.1-B-T01` (P1 | Blocked by `HP2-4.1-A`):** Add collapsible sidebar groups and a **"Focused (Core 8)" / "All Features (22)"** workspace mode switch in `src/app/components/shell/navigation.ts` and `DashboardLayout.tsx` (persisted in `localStorage`, defaulting to Focused for new/demo sessions while keeping `Cmd+K` and all 23 routes 100% accessible).
+  - **Depends on:** `HP2-4.1-A-T01`, `HP2-4.1-A-T02`, `HP2-4.1-A-T03`.
+  - **Targets:** `src/app/components/shell/navigation.ts`, `src/app/components/DashboardLayout.tsx`.
+  - **Acceptance & Verification:** Default sidebar shows 8 core workflow items without scrolling; toggling "All Features" reveals all 22 items, and every existing route still resolves directly; Vitest test verifies both modes + `Cmd+K` access.
+- [ ] **`HP2-4.1-B-T02` (P1 | Blocked by `HP2-4.1-A`):** Add contextual top pill sub-navigation inside closely related sibling pages (*Analytics Hub*: DB Insights · CSV Analytics · AI Insights · Saved Analyses; *Data Governance*: Databases · Glossary · Governed Joins · Monitoring).
+  - **Depends on:** `HP2-4.1-A-T01`.
+  - **Targets:** `src/app/components/shell/PageShell.tsx`, `src/app/pages/dashboard/*.tsx`.
+  - **Acceptance & Verification:** Users can switch smoothly between sibling Analytics Hub and Data Governance pages via top pill sub-nav without losing any existing URL; Vitest + build pass.
 
-#### Milestone `HP2-3.2` — User-controlled target selection & inline CSV Q&A
+#### Milestone `HP2-4.2` — Interactive Guided System Walkthrough
 
-##### Sprint `HP2-3.2-A` — Target column & task-type picker + leakage guard + inline CSV chat (`HP2-I07`, `HP2-I08`)
-- [ ] **`HP2-3.2-A-T01` (P1 | Blocked by `HP2-3.1-A`):** Add optional `target_column` and `problem_type` (`auto` / `regression` / `classification`) parameters to `detect_problem_type()`, `run_full_pipeline()`, and `/api/file-insights/stream-ml/{file_id}`.
-  - **Depends on:** `HP2-3.1-A-T02`, `HP2-3.1-A-T03`, `HP2-0.1-B-T01` (archived/verified).
-  - **Targets:** `backend/services/automl_service.py`, `backend/routers/file_insights.py`.
-  - **Acceptance & Verification:** Passing explicit `target_column` and `problem_type` overrides auto-detection and trains cleanly without corrupting default cache keys; pytest tests pass.
-- [ ] **`HP2-3.2-A-T02` (P1 | Blocked by `HP2-3.2-A-T01`):** Add automated target-leakage pre-check (flagging deterministic/derived columns with `> 0.98` correlation to target and excluding ID/timestamp columns) + UI Target Selector dropdown with **"Re-train Model"** button in `CsvAnalyticsPage.tsx`.
-  - **Depends on:** `HP2-3.2-A-T01`.
-  - **Targets:** `backend/services/automl_service.py`, `src/app/pages/dashboard/CsvAnalyticsPage.tsx`.
-  - **Acceptance & Verification:** Selecting a different target column re-trains via SSE and updates metrics/feature importance; showcase datasets score realistically (`0.76–0.88`) with zero leakage warnings; pytest + Vitest tests pass.
-- [ ] **`HP2-3.2-A-T03` (P1 | Blocked by `HP2-3.1-A`):** Wire an inline **"Ask this CSV"** question bar on `src/app/pages/dashboard/CsvAnalyticsPage.tsx` calling `POST /api/file-insights/chat/{file_id}`.
-  - **Depends on:** `HP2-3.1-A-T01`.
-  - **Targets:** `src/app/pages/dashboard/CsvAnalyticsPage.tsx`.
-  - **Acceptance & Verification:** Users can ask natural-language questions about the open CSV and view grounded answers inline without leaving CSV Analytics; Vitest test + `npm.cmd run build` pass.
+##### Sprint `HP2-4.2-A` — 5-Step Guided Walkthrough Tour & Onboarding Checklist (`HP2-I10`)
+- [ ] **`HP2-4.2-A-T01` (P1 | Blocked by `HP2-4.1-B`):** Build `WalkthroughTour` (`src/app/components/walkthrough/WalkthroughTour.tsx`) with spotlight + step popover + *"Next / Skip / Replay"* controls covering the 5-step end-to-end SaaS lifecycle: **1. Plan & Quotas** (`/dashboard/billing`) → **2. Connect DB or Upload CSV/PDF** (`/dashboard/databases`, `/dashboard/csv-analytics`) → **3. Explore Insights V2** (`/dashboard/insights`) → **4. Grounded AI Chat & Evidence** (`/dashboard/chat`, `/dashboard/evidence`) → **5. Deploy Widget & Voice** (`/dashboard/chatbot`, `/dashboard/voice-support`).
+  - **Depends on:** `HP2-2.2-A` (archived), `HP2-3.2-A` (archived), `HP2-4.1-B-T01`.
+  - **Targets:** `src/app/components/walkthrough/WalkthroughTour.tsx`, `src/app/components/DashboardLayout.tsx`.
+  - **Acceptance & Verification:** Interactive 5-step tour navigates cleanly across all 5 stages with Next/Skip/Replay controls; Vitest component tests pass.
+- [ ] **`HP2-4.2-A-T02` (P1 | Blocked by `HP2-4.2-A-T01`):** Add an `OnboardingChecklist` card on `src/app/pages/dashboard/DashboardOverview.tsx` (auto-tracking real completion: has active plan, has DB/CSV/Doc, has run query, has widget key) plus a **"Start System Walkthrough"** button in the top header.
+  - **Depends on:** `HP2-4.2-A-T01`.
+  - **Targets:** `src/app/components/walkthrough/OnboardingChecklist.tsx`, `src/app/pages/dashboard/DashboardOverview.tsx`, `src/app/components/DashboardLayout.tsx`.
+  - **Acceptance & Verification:** Checklist reflects real workspace state and clicking **"Start System Walkthrough"** launches the 5-step tour; Vitest tests pass.
+- [ ] **`HP2-4.2-A-T03` (P1 | Ready):** Persist `User.walkthrough_completed_at` via `PATCH /api/users/me/walkthrough` (using column from migration `032`) with `localStorage` fallback.
+  - **Depends on:** `HP2-0.1-B-T02` (archived/verified).
+  - **Targets:** `backend/routers/users.py`, `backend/schemas.py`, `src/app/components/walkthrough/WalkthroughTour.tsx`.
+  - **Acceptance & Verification:** Completing or skipping the tour persists `walkthrough_completed_at` in DB (with `localStorage` fallback) and replay clears/updates cleanly; pytest + Vitest pass.
+<!-- phase-hp2-4-plan:end -->
+
+<!-- phase-hp2-3-plan:start -->
+### Phase HP2-3 — Instant & Streaming CSV Analytics, Target Selection, and Resilient Ingestion (COMPLETED & VERIFIED — 9/9)
+- Release: `HP2-R2` — High-Speed Interactive CSV Analytics & Cohesive Guided UX
+- Source: [Hardening Phase 2 Implementation Pathway — Section 9](docs/hardening_phase2_implementation_pathway.md#phase-hp2-3) (`HP2-3.1-A`, `HP2-3.1-B`, `HP2-3.2-A`); issues `HP2-I05`, `HP2-I06`, `HP2-I07`, `HP2-I08`.
+- Branch / baseline: `trail_main_branch_refresh_v2` from `e686254` (Alembic head `032_billing_sandbox_and_walkthrough`, no new migrations).
+- Progress summary: `Milestone HP2-3.1`: `6/6` (`Sprint HP2-3.1-A`: `3/3`; `Sprint HP2-3.1-B`: `3/3`); `Milestone HP2-3.2`: `3/3` (`Sprint HP2-3.2-A`: `3/3`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- Implementation decisions: Approach 1 (single-pass `ai_domain_strategy_and_charts` with `15s` timeout + deterministic fallback in parallel with `detect_problem_type` / `run_automl_pipeline`), shared `read_tabular_file()` across all 4 CSV read sites, pure-pandas `< 2s` `quick-stats`, `fetch()` + `ReadableStream` SSE (`Authorization: Bearer` header), isolated custom-target Redis cache keys, and `NaN`/`Inf` JSON sanitization.
+- Exit criteria (MET): `pytest tests/test_hp2_baseline_probes.py tests/test_hp2_showcase_csvs.py tests/test_hp2_3_csv_analytics.py tests/test_storage_routers.py tests/test_storage_adapter.py -q` (`19 passed`), `npm.cmd run typecheck` (`0` errors), `npx.cmd vitest run` (all tests pass incl. `CsvAnalyticsPage.render.test.tsx` `11/11` & `csvAnalytics.test.ts` `14/14`), and `npm.cmd run build` (`0` errors).
 <!-- phase-hp2-3-plan:end -->
 
 <!-- phase-hp2-2-plan:start -->
@@ -910,6 +917,17 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **HP2-3.1-A-T01..HP2-3.2-A-T03 (Phase HP2-3 Instant & Streaming CSV Analytics, Target Selection & Resilient Ingestion — 9/9)**:
+  - [x] **HP2-3.1-A-T01**: Two-phase dataset load in `CsvAnalyticsPage.tsx` + pure-pandas `< 2s` `GET /api/file-insights/quick-stats/{id}` (zero LLM calls, `NaN`/`Inf` sanitized via `_sanitize_json_payload`). [Completed: 2026-12-16 | Antigravity AI Engineer | `test_quick_stats_runs_pure_pandas_with_zero_llm_calls` & `CsvAnalyticsPage.render.test.tsx` passed]
+  - [x] **HP2-3.1-A-T02**: Real 6-stage `asyncio.Queue` SSE streaming on `GET /api/file-insights/stream-ml/{id}` & `/ml-analysis/{id}/stream` consumed via `fetch()` + `ReadableStream` (`Authorization: Bearer` header) with live stage progress bar. [Completed: 2026-12-16 | Antigravity AI Engineer | `test_stream_ml_emits_real_progress_stages_and_result` & `CsvAnalyticsPage.render.test.tsx` passed]
+  - [x] **HP2-3.1-A-T03**: Consolidated `ai_domain_strategy_and_charts(profile)` with strict `15s` timeout (`_invoke_llm_with_timeout`) and deterministic fallback running in parallel with `detect_problem_type` and `run_automl_pipeline`. [Completed: 2026-12-16 | Antigravity AI Engineer | `test_llm_timeout_fallback_is_deterministic` passed]
+  - [x] **HP2-3.1-B-T01**: Created shared `backend/services/tabular_reader.py` (`read_tabular_file`, `TabularReadError`) with `utf-8-sig`/`utf-8`/`cp1252`/`latin-1` + `csv.Sniffer` delimiter detection across all 4 CSV read sites (`files.py`, `file_insights.py`, `automl_service.py`). [Completed: 2026-12-16 | Antigravity AI Engineer | `test_hp2_i06_csv_cp1252_semicolon_upload_succeeds` & `test_read_tabular_file_encodings_and_delimiters` passed]
+  - [x] **HP2-3.1-B-T02**: Added `dataset_file_exists` in `backend/services/storage.py` and `storage_available` in `GET /api/files/datasets`; orphaned datasets show **"File missing"** badge, block 404 clicks, and provide 1-click **Remove**. [Completed: 2026-12-16 | Antigravity AI Engineer | `test_hp2_i07_csv_missing_backing_file_flagged_and_returns_404` & `CsvAnalyticsPage.render.test.tsx` passed]
+  - [x] **HP2-3.1-B-T03**: Kept compact **"Upload CSV / Excel"** button in open-dataset toolbar and enabled page-wide drag-and-drop overlay even when a dataset is open. [Completed: 2026-12-16 | Antigravity AI Engineer | `CsvAnalyticsPage.render.test.tsx` passed]
+  - [x] **HP2-3.2-A-T01**: Added optional `target_column` and `problem_type` (`auto`/`regression`/`classification`) to `detect_problem_type()`, `run_full_pipeline()`, and `/stream-ml/{id}` with isolated Redis cache keys (never overwriting default `dataset.ml_insights_cache`). [Completed: 2026-12-16 | Antigravity AI Engineer | `test_target_override_and_cache_isolation` passed]
+  - [x] **HP2-3.2-A-T02**: Added `_filter_leaky_and_noise_features` (`|corr| > 0.98` + ID/timestamp/constant exclusion) in `automl_service.py` + Target/Task-Type selectors & **"Re-train Model"** button in `CsvAnalyticsPage.tsx`. [Completed: 2026-12-16 | Antigravity AI Engineer | `test_leakage_precheck_excludes_derived_column_and_ids` & `test_hp2_showcase_csvs.py` 3/3 passed]
+  - [x] **HP2-3.2-A-T03**: Wired inline **"Ask this CSV"** Q&A panel in `CsvAnalyticsPage.tsx` calling `POST /api/file-insights/chat/{file_id}`. [Completed: 2026-12-16 | Antigravity AI Engineer | `CsvAnalyticsPage.render.test.tsx` passed]
 
 - [x] **HP2-0.1-A-T01..HP2-0.1-B-T02 (Phase HP2-0 Baseline Reproduction, Showcase Fixtures & Migration Control — 6/6)**:
   - [x] **HP2-0.1-A-T01**: Vitest chunk-load failure probe (`src/app/__tests__/hp2_chunk_probe.test.tsx`) reproducing unretried `RouteErrorBoundary` failure on `/dashboard/insights`. [Completed: 2026-12-15 | Antigravity AI Engineer | `npx.cmd vitest run src/app/__tests__/hp2_chunk_probe.test.tsx` 1/1 passed]

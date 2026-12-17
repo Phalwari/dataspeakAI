@@ -9,9 +9,9 @@ import json
 import re
 import math
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 import pandas as pd
 import numpy as np
 
@@ -43,7 +43,129 @@ except ImportError:
     xgb = None
 
 from services.multi_llm import get_intent_llm
+from services.tabular_reader import TabularReadError, read_tabular_file
 from schemas import TrainingSpecification
+
+
+DEFAULT_LLM_TIMEOUT_SECONDS = 15.0
+
+
+def _invoke_llm_with_timeout(
+    llm_factory: Callable[[], Any],
+    prompt: str,
+    timeout_s: float = DEFAULT_LLM_TIMEOUT_SECONDS,
+) -> str:
+    """Invoke an LLM with a strict wall-clock timeout so slow providers trigger deterministic fallback."""
+    def _call() -> str:
+        llm = llm_factory()
+        response = llm.invoke(prompt)
+        content = getattr(response, "content", response)
+        return str(content).strip()
+
+    executor = ThreadPoolExecutor(max_workers=1)
+    future = executor.submit(_call)
+    try:
+        return future.result(timeout=timeout_s)
+    except FuturesTimeoutError as exc:
+        future.cancel()
+        raise TimeoutError(f"LLM call timed out after {timeout_s:.1f}s") from exc
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
+def _is_identifier_or_noise_column(col: str, series: pd.Series) -> bool:
+    """Identify ID, timestamp, constant, or high-cardinality unique text columns."""
+    name_lower = str(col).strip().lower()
+    tokens = set(re.split(r"[^a-z0-9]+", name_lower))
+    if (
+        name_lower == "id"
+        or name_lower.endswith("_id")
+        or name_lower.startswith("id_")
+        or bool(tokens & {"id", "uuid", "guid", "email", "phone", "ssn", "token"})
+    ):
+        return True
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return True
+    if "timestamp" in name_lower or name_lower.endswith("_at") or name_lower.endswith("_date"):
+        return True
+    nunique = int(series.nunique(dropna=True))
+    if nunique <= 1:
+        return True
+    if (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)) and len(series) >= 20:
+        if nunique >= max(20, int(0.95 * len(series))):
+            return True
+    return False
+
+
+def _select_safe_feature_columns(df: pd.DataFrame, target_column: Optional[str]) -> list[str]:
+    """Select candidate numeric and low-cardinality categorical features excluding target/IDs/timestamps."""
+    features: list[str] = []
+    for col in df.columns:
+        if col == target_column:
+            continue
+        series = df[col]
+        if _is_identifier_or_noise_column(col, series):
+            continue
+        if pd.api.types.is_numeric_dtype(series):
+            features.append(col)
+        elif int(series.nunique(dropna=True)) < 100:
+            features.append(col)
+    return features[:25]
+
+
+def _filter_leaky_and_noise_features(
+    df: pd.DataFrame,
+    feature_columns: list[str],
+    target_column: Optional[str],
+    problem_type: str,
+) -> tuple[list[str], list[dict], list[str]]:
+    """Exclude ID/timestamp/constant columns and features with |corr(col, target)| > 0.98."""
+    cleaned: list[str] = []
+    high_corr_cols: list[str] = []
+    excluded: list[dict] = []
+    warnings: list[str] = []
+
+    target_numeric: Optional[pd.Series] = None
+    if target_column and target_column in df.columns and problem_type != "clustering":
+        t_series = df[target_column]
+        if pd.api.types.is_numeric_dtype(t_series):
+            target_numeric = pd.to_numeric(t_series, errors="coerce")
+        elif int(t_series.nunique(dropna=True)) <= 20:
+            encoded = pd.Series(pd.factorize(t_series, sort=True)[0], index=df.index, dtype="float64")
+            encoded[t_series.isna()] = np.nan
+            target_numeric = encoded
+
+    for col in feature_columns:
+        if col not in df.columns or col == target_column:
+            continue
+        series = df[col]
+        if _is_identifier_or_noise_column(col, series):
+            excluded.append({"column": col, "correlation": None, "reason": "identifier_or_timestamp"})
+            continue
+
+        if target_numeric is not None and pd.api.types.is_numeric_dtype(series):
+            feat_num = pd.to_numeric(series, errors="coerce")
+            valid_mask = feat_num.notna() & target_numeric.notna()
+            if int(valid_mask.sum()) >= 5 and feat_num[valid_mask].nunique() > 1 and target_numeric[valid_mask].nunique() > 1:
+                corr_val = feat_num[valid_mask].corr(target_numeric[valid_mask])
+                if pd.notna(corr_val) and abs(float(corr_val)) > 0.98:
+                    abs_corr = round(abs(float(corr_val)), 4)
+                    high_corr_cols.append(col)
+                    excluded.append({"column": col, "correlation": abs_corr, "reason": "high_target_correlation"})
+                    warnings.append(
+                        f"Excluded '{col}' (|corr|={abs_corr:.4f} > 0.98 with '{target_column}') to prevent target leakage."
+                    )
+                    continue
+
+        cleaned.append(col)
+
+    if not cleaned and high_corr_cols:
+        cleaned = list(high_corr_cols)
+        warnings.append(
+            f"Retained {high_corr_cols} because no other non-leaky feature columns remained."
+        )
+
+    return cleaned, excluded, warnings
 
 def clean_float(val: Any) -> float:
     """Helper to convert a value to a JSON-serializable float, replacing NaN/Inf with 0.0."""
@@ -55,14 +177,46 @@ def clean_float(val: Any) -> float:
     except (ValueError, TypeError):
         return 0.0
 
-def detect_problem_type(df: pd.DataFrame) -> dict:
+def detect_problem_type(
+    df: pd.DataFrame,
+    target_column: Optional[str] = None,
+    problem_type: Optional[str] = None,
+) -> dict:
     """
-    Use Gemini to analyze the dataframe and decide:
+    Analyze the dataframe (or honor an explicit user target/problem_type) and decide:
     - problem_type: "regression", "classification", or "clustering"
     - target_column: which column to predict
     - feature_columns: which columns to use as features
     - reasoning: why these choices were made
     """
+    req_problem = (problem_type or "").strip().lower()
+    if req_problem in {"", "auto"}:
+        req_problem = ""
+    elif req_problem not in {"regression", "classification", "clustering"}:
+        raise ValueError(f"Unsupported problem_type '{problem_type}'. Use 'auto', 'regression', or 'classification'.")
+
+    if target_column is not None and str(target_column).strip() != "":
+        target_col = str(target_column).strip()
+        if target_col not in df.columns:
+            raise ValueError(f"Target column '{target_col}' not found in dataset.")
+
+        resolved_type = req_problem
+        if not resolved_type or resolved_type == "clustering":
+            series = df[target_col]
+            is_num = pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series)
+            nunique = int(series.nunique(dropna=True))
+            resolved_type = "regression" if (is_num and nunique > 10) else "classification"
+
+        features = _select_safe_feature_columns(df, target_col)
+        return {
+            "problem_type": resolved_type,
+            "target_column": target_col,
+            "feature_columns": features,
+            "reasoning": f"User-selected target '{target_col}' for {resolved_type}.",
+            "business_question": f"What factors drive {target_col}?",
+            "user_selected": True,
+        }
+
     # Build compact data summary for Gemini
     from datetime import datetime
     sample_values = {}
@@ -114,11 +268,12 @@ Return ONLY this JSON:
 }}"""
     
     try:
-        llm = get_intent_llm()
-        response = llm.invoke(prompt)
-        content = response.content.strip()
+        content = _invoke_llm_with_timeout(get_intent_llm, prompt, timeout_s=DEFAULT_LLM_TIMEOUT_SECONDS)
         content = re.sub(r"```json|```", "", content).strip()
-        return json.loads(content)
+        parsed = json.loads(content)
+        if req_problem:
+            parsed["problem_type"] = req_problem
+        return parsed
     except Exception as e:
         print(f"Gemini auto-detect failed: {e}. Falling back to rule-based detection.")
         # Fallback: auto-detect without LLM
@@ -129,24 +284,24 @@ Return ONLY this JSON:
         for keyword in ['revenue','sales','price','amount','score',
                         'churn','status','category','result']:
             for col in df.columns:
-                if keyword in col.lower():
+                if keyword in col.lower() and not _is_identifier_or_noise_column(col, df[col]):
                     target = col
                     break
             if target:
                 break
         
         if not target and numeric_cols:
-            target = numeric_cols[-1]
+            non_id_nums = [c for c in numeric_cols if not _is_identifier_or_noise_column(c, df[c])]
+            target = non_id_nums[-1] if non_id_nums else numeric_cols[-1]
         
-        features = [c for c in (numeric_cols + categorical_cols) 
-                   if c != target and df[c].nunique() < 100][:15]
+        features = _select_safe_feature_columns(df, target)
         
-        problem = "clustering"
-        if target:
-            if df[target].nunique() <= 10:
-                problem = "classification"
-            else:
+        problem = req_problem or "clustering"
+        if not req_problem and target:
+            if pd.api.types.is_numeric_dtype(df[target]) and df[target].nunique() > 10:
                 problem = "regression"
+            else:
+                problem = "classification"
         
         return {
             "problem_type": problem,
@@ -386,10 +541,20 @@ def _run_automl_pipeline(
     timeout = specification.training_timeout_seconds
     problem_type = problem_info.get("problem_type", "clustering")
     target = problem_info.get("target_column")
-    features = problem_info.get("feature_columns", [])
+    raw_features = problem_info.get("feature_columns", [])
+    features, excluded_leaky_columns, leakage_warnings = _filter_leaky_and_noise_features(
+        df, raw_features, target, problem_type
+    )
 
     if not features:
-        return {"error": "No feature columns found for model training"}
+        return {
+            "error": "No non-leaky feature columns found for model training",
+            "excluded_leaky_columns": excluded_leaky_columns,
+            "leakage_warnings": leakage_warnings,
+            "all_models": [],
+            "best_model": None,
+            "problem_type": problem_type,
+        }
 
     if len(df) < 20:
         return {
@@ -658,6 +823,8 @@ def _run_automl_pipeline(
         "class_imbalance_warning": partition.get("imbalance_warning"),
         "majority_baseline": partition.get("majority_baseline"),
         "class_distribution": partition.get("class_distribution"),
+        "excluded_leaky_columns": excluded_leaky_columns,
+        "leakage_warnings": leakage_warnings,
         "training_time_seconds": round(time.time() - start_time, 2),
     }
 
@@ -825,12 +992,32 @@ def deep_profile(df: pd.DataFrame) -> dict:
 
 # === LAYER 2: GEMINI DOMAIN STRATEGIST ===
 
-def ai_domain_strategy(profile: dict) -> dict:
-    """
-    Gemini analyzes full profile and decides 
-    what this data is about and how to analyze it.
-    """
-    compact = {
+def _deterministic_domain_strategy(profile: dict) -> dict:
+    """Deterministic fallback strategy computed purely from column profile."""
+    numeric_cols = [c for c, i in profile["columns"].items() if i["type"] == "numeric"]
+    return {
+        "domain": "general",
+        "business_context": "Dataset analysis",
+        "target_column": numeric_cols[0] if numeric_cols else None,
+        "key_columns": numeric_cols[:6],
+        "noise_columns": [],
+        "analysis_type": "descriptive",
+        "primary_question": "What are the key patterns in this dataset?",
+        "kpi_columns": [
+            {
+                "column": c,
+                "label": c.replace("_", " ").title(),
+                "aggregation": "sum",
+                "format": "number",
+                "icon_type": "neutral",
+            }
+            for c in numeric_cols[:5]
+        ],
+    }
+
+
+def _compact_profile_for_prompt(profile: dict) -> dict:
+    return {
         "shape": profile["shape"],
         "columns": {
             col: {
@@ -838,18 +1025,99 @@ def ai_domain_strategy(profile: dict) -> dict:
                 "missing_pct": info["missing_pct"],
                 "unique_count": info["unique_count"],
                 "sample_values": info.get(
-                    "sample_values", 
-                    list(info.get("top_values", {}).keys())[:3]
+                    "sample_values",
+                    list(info.get("top_values", {}).keys())[:3],
                 ),
-                **({"mean": info["mean"], 
-                    "max": info["max"],
-                    "skewness": info["skewness"]} 
-                   if info["type"] == "numeric" else {})
+                **(
+                    {"mean": info["mean"], "max": info["max"], "skewness": info["skewness"]}
+                    if info["type"] == "numeric"
+                    else {}
+                ),
             }
             for col, info in profile["columns"].items()
         },
-        "top_correlations": profile["correlations"][:5]
+        "top_correlations": profile["correlations"][:5],
     }
+
+
+def ai_domain_strategy_and_charts(profile: dict) -> tuple[dict, list]:
+    """Single-pass structured LLM call returning both domain strategy and chart specs with 15s timeout."""
+    compact = _compact_profile_for_prompt(profile)
+    prompt = f"""You are a senior data scientist and data visualization expert.
+Analyze this dataset profile and design both the analytical strategy and the best dashboard charts in ONE response.
+
+Profile:
+{json.dumps(compact, indent=2)}
+
+Return ONLY this JSON object (no markdown, no explanation):
+{{
+  "strategy": {{
+    "domain": "one of: manufacturing/ecommerce/hr/financial/marketing/supply_chain/healthcare/education/general",
+    "business_context": "1 sentence: what this data represents",
+    "target_column": "most important column to analyze or predict (the main metric)",
+    "key_columns": ["5-8 most analytically important columns"],
+    "noise_columns": ["columns to ignore: IDs, free text, high-cardinality strings"],
+    "analysis_type": "one of: descriptive/diagnostic/predictive/comparative",
+    "primary_question": "The main business question this data can answer",
+    "kpi_columns": [
+      {{"column": "col_name", "label": "Human label", "aggregation": "sum/avg/count/max", "format": "number/currency/percent", "icon_type": "positive/negative/neutral"}}
+    ]
+  }},
+  "charts": [
+    {{
+      "title": "Descriptive chart title",
+      "subtitle": "One sentence: what to notice here",
+      "type": "bar|horizontal_bar|line|area|donut|scatter|heatmap|gauge|treemap",
+      "x_column": "column name for x axis or grouping",
+      "y_column": "column name for values",
+      "aggregation": "sum|avg|count|max|min",
+      "color_key": "primary|secondary|warning|danger|success",
+      "priority": 1
+    }}
+  ]
+}}
+
+Rules:
+- kpi_columns: pick 4-6 numeric columns that are most meaningful as KPIs; exclude IDs, email, phone, UUIDs.
+- charts: design 6-10 charts using ONLY valid non-noise columns from the profile.
+- Include at least 1 trend chart (datetime if available, else top categorical), 1 breakdown (donut/treemap), 2 comparison charts (bar/horizontal_bar), and 1 correlation chart (scatter/heatmap) if 2+ numeric cols exist.
+- Priority 1 = most important chart (shown first). For heatmap: x_column and y_column = comma-separated numeric cols. For gauge: y_column = target_column, x_column = null."""
+
+    fallback_strategy = _deterministic_domain_strategy(profile)
+    try:
+        content = _invoke_llm_with_timeout(get_intent_llm, prompt, timeout_s=DEFAULT_LLM_TIMEOUT_SECONDS)
+        content = re.sub(r"```json|```", "", content).strip()
+        parsed = json.loads(content)
+        if not isinstance(parsed, dict):
+            raise ValueError("Expected JSON object with strategy and charts")
+
+        raw_strategy = parsed.get("strategy")
+        if isinstance(raw_strategy, dict):
+            strategy = {**fallback_strategy, **raw_strategy}
+            if not isinstance(strategy.get("kpi_columns"), list) or not strategy["kpi_columns"]:
+                strategy["kpi_columns"] = fallback_strategy["kpi_columns"]
+        else:
+            strategy = fallback_strategy
+
+        raw_charts = parsed.get("charts")
+        if isinstance(raw_charts, list) and len(raw_charts) > 0:
+            valid_charts = [c for c in raw_charts if isinstance(c, dict)]
+            if valid_charts:
+                valid_charts.sort(key=lambda x: x.get("priority", 99))
+                return strategy, valid_charts
+
+        return strategy, _deterministic_chart_plan(profile, strategy)
+    except Exception as e:
+        print(f"[Layer2+3] Combined strategy+charts failed ({e}), using deterministic fallback.")
+        return fallback_strategy, _deterministic_chart_plan(profile, fallback_strategy)
+
+
+def ai_domain_strategy(profile: dict) -> dict:
+    """
+    Gemini analyzes full profile and decides 
+    what this data is about and how to analyze it.
+    """
+    compact = _compact_profile_for_prompt(profile)
     
     prompt = f"""You are a senior data scientist.
 Analyze this dataset profile and return a strategy.
@@ -877,33 +1145,13 @@ Rules:
 - noise_columns: definitely exclude ID columns, email, phone, UUID columns"""
 
     try:
-        from services.multi_llm import get_intent_llm
-        llm = get_intent_llm()
-        response = llm.invoke(prompt)
-        content = response.content.strip()
+        content = _invoke_llm_with_timeout(get_intent_llm, prompt, timeout_s=DEFAULT_LLM_TIMEOUT_SECONDS)
         content = re.sub(r"```json|```", "", content).strip()
         result = json.loads(content)
         return result
     except Exception as e:
         print(f"[Layer2] Strategy failed: {e}")
-        # Fallback
-        numeric_cols = [c for c, i in profile["columns"].items() 
-                       if i["type"] == "numeric"]
-        return {
-            "domain": "general",
-            "business_context": "Dataset analysis",
-            "target_column": numeric_cols[0] if numeric_cols else None,
-            "key_columns": numeric_cols[:6],
-            "noise_columns": [],
-            "analysis_type": "descriptive",
-            "primary_question": "What are the key patterns in this dataset?",
-            "kpi_columns": [
-                {"column": c, "label": c.replace("_"," ").title(),
-                 "aggregation": "sum", "format": "number",
-                 "icon_type": "neutral"}
-                for c in numeric_cols[:5]
-            ]
-        }
+        return _deterministic_domain_strategy(profile)
 
 
 # === LAYER 3: GEMINI CHART PLANNER ===
@@ -976,10 +1224,7 @@ Rules:
    - secondary: trend charts"""
 
     try:
-        from services.multi_llm import get_intent_llm
-        llm = get_intent_llm()
-        response = llm.invoke(prompt)
-        content = response.content.strip()
+        content = _invoke_llm_with_timeout(get_intent_llm, prompt, timeout_s=DEFAULT_LLM_TIMEOUT_SECONDS)
         content = re.sub(r"```json|```", "", content).strip()
         charts = json.loads(content)
         
@@ -1513,9 +1758,7 @@ Return ONLY this JSON array:
 
     try:
         from services.multi_llm import get_response_llm
-        llm = get_response_llm()
-        response = llm.invoke(prompt)
-        content = response.content.strip()
+        content = _invoke_llm_with_timeout(get_response_llm, prompt, timeout_s=DEFAULT_LLM_TIMEOUT_SECONDS)
         content = re.sub(r"```json|```", "", content).strip()
         return json.loads(content)
     except Exception as e:
@@ -1896,29 +2139,49 @@ class AutoMLPipeline:
 
 # === MASTER PIPELINE ===
 
+def _list_available_targets(df: pd.DataFrame) -> list[dict]:
+    """Return candidate target columns with inferred default problem type for UI target selection."""
+    targets: list[dict] = []
+    for col in df.columns:
+        series = df[col]
+        if _is_identifier_or_noise_column(col, series):
+            continue
+        is_num = pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series)
+        nunique = int(series.nunique(dropna=True))
+        if nunique < 2:
+            continue
+        if not is_num and nunique > 25:
+            continue
+        inferred = "regression" if (is_num and nunique > 10) else "classification"
+        targets.append({"column": col, "problem_type": inferred, "unique_count": nunique})
+    return targets
+
+
 def run_full_pipeline(
     file_path: str,
     file_type: str,
-    template_type: str = None
+    template_type: str = None,
+    target_column: Optional[str] = None,
+    problem_type: Optional[str] = None,
+    progress_cb: Optional[Callable[[str, int, int, str], None]] = None,
 ) -> dict:
     """
-    Master function — runs all 6 layers.
-    Layers 2,3,5 run Gemini/Groq.
-    Layers 1,4,6 run pure pandas (fast).
-    ML runs in parallel via asyncio.to_thread.
+    Master function — runs all analytical & AutoML layers with real stage progress callbacks.
+    Uses single-pass Strategy+Chart LLM planning in parallel with target detection,
+    and runs AutoML training in parallel with Insights generation.
     """
-    # Load file
+    def _emit(stage: str, step: int, total: int, message: str) -> None:
+        if progress_cb:
+            try:
+                progress_cb(stage, step, total, message)
+            except Exception:
+                pass
+
+    _emit("profiling", 1, 6, "Profiling columns & exact dataset statistics...")
+    # Load file using resilient reader
     try:
-        if file_type.lower() in ["csv"]:
-            df = pd.read_csv(file_path, skip_blank_lines=True)
-        elif file_type.lower() in ["xlsx","xls","excel"]:
-            df = pd.read_excel(file_path)
-        else:
-            return {"success": False, "error": f"Unsupported: {file_type}"}
-        
-        if df.empty:
-            return {"success": False, "error": "Uploaded file is empty."}
-            
+        df = read_tabular_file(file_path, file_type, skip_blank_lines=True)
+
         # Clean data before profiling & analysis
         df, cleaning_report = clean_dataframe(df)
 
@@ -1943,78 +2206,91 @@ def run_full_pipeline(
             "cleaning_report": cleaning_report,
             "is_sampled": False,
         }
-        
+
     except Exception as e:
         return {"success": False, "error": str(e)}
-    
+
     # ── LAYER 1: Profile (fast, always first) ──
     print("[Pipeline] Layer 1: Profiling...")
     profile = deep_profile(full_df)
-    
-    # ── LAYER 2 & ML Detection (Parallelized for speed) ──
-    print("[Pipeline] Layer 2 & ML Problem Detection (Parallel)...")
-    with ThreadPoolExecutor(max_workers=2) as executor:
-        future_strategy = executor.submit(ai_domain_strategy, profile)
-        future_problem = executor.submit(detect_problem_type, full_df)
-        strategy = future_strategy.result()
-        problem_info = future_problem.result()
-    
-    # ── LAYER 3: Chart Plan (Gemini) ──
-    print("[Pipeline] Layer 3: Chart planning...")
-    chart_specs = ai_chart_planner(profile, strategy)
-    
-    # ── LAYER 4: Compute Data (fast) ──
-    print("[Pipeline] Layer 4: Computing chart data...")
+    available_targets = _list_available_targets(full_df)
+
+    # ── LAYER 2+3 & ML Detection (Single-pass LLM + parallel target detection) ──
+    _emit("strategy", 2, 6, "Analyzing business domain, KPIs & chart plan...")
+    print("[Pipeline] Layer 2+3 & ML Problem Detection (Parallel)...")
+    try:
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            future_strat_charts = executor.submit(ai_domain_strategy_and_charts, profile)
+            future_problem = executor.submit(
+                detect_problem_type, full_df, target_column, problem_type
+            )
+            strategy, chart_specs = future_strat_charts.result()
+            problem_info = future_problem.result()
+    except ValueError as val_err:
+        return {"success": False, "error": str(val_err)}
+
+    # ── LAYER 4: Compute Chart Data & Exact KPIs ──
+    _emit("charts", 3, 6, "Computing interactive charts & exact KPIs...")
+    print("[Pipeline] Layer 4: Computing chart data & exact KPIs...")
     computed_charts = compute_chart_data(chart_df, chart_specs, profile)
     for c in computed_charts:
         if isinstance(c, dict):
             c["is_sampled"] = is_sampled_charts
             c["sample_size"] = len(chart_df)
             c["total_rows"] = total_rows_full
-    
-    # ── LAYER 5 & LAYER 6: Insights & KPIs (Parallelized) ──
-    print("[Pipeline] Layer 5 & 6: Insights & KPIs (Parallel)...")
+
+    kpis = compute_kpis(full_df, strategy, profile)
+
+    # ── LAYER 5 & ML Pipeline (Parallelized for speed) ──
+    _emit("automl", 4, 6, "Training leak-free AutoML models & generating AI insights...")
+    print("[Pipeline] ML & Insights (Parallel)...")
+
+    def _run_ml_task() -> Optional[dict]:
+        try:
+            if problem_info and problem_info.get("feature_columns"):
+                train_df = full_df if len(full_df) <= 5000 else full_df.sample(5000, random_state=42)
+                return run_automl_pipeline(train_df, problem_info)
+            return None
+        except Exception as e:
+            print(f"[Pipeline] ML failed: {e}")
+            return None
+
     with ThreadPoolExecutor(max_workers=2) as executor:
-        future_insights = executor.submit(ai_generate_insights, profile, strategy, computed_charts, full_df)
-        future_kpis = executor.submit(compute_kpis, full_df, strategy, profile)
+        future_ml = executor.submit(_run_ml_task)
+        future_insights = executor.submit(
+            ai_generate_insights, profile, strategy, computed_charts, full_df
+        )
+        ml_results = future_ml.result()
+        _emit("insights", 5, 6, "Finalizing AI executive insights & model diagnostics...")
         insights = future_insights.result()
-        kpis = future_kpis.result()
-    
-    # ── ML Pipeline (optimized for speed & leak-free NR-2.1-B) ──
-    print("[Pipeline] ML: Training models...")
-    try:
-        if problem_info and problem_info.get("feature_columns"):
-            train_df = full_df if len(full_df) <= 5000 else full_df.sample(5000, random_state=42)
-            ml_results = run_automl_pipeline(train_df, problem_info)
-        else:
-            ml_results = None
-    except Exception as e:
-        print(f"[Pipeline] ML failed: {e}")
-        ml_results = None
-    
+
+    _emit("complete", 6, 6, "Analysis complete")
     print("[Pipeline] Complete!")
-    
+
     return {
         "success": True,
         "df_stats": {
             **df_stats,
             "column_stats": profile["columns"],
             "correlations": profile["correlations"],
-            "sample_rows": profile["sample_rows"]
+            "sample_rows": profile["sample_rows"],
         },
         "profile": profile,
         "strategy": strategy,
         "charts": computed_charts,
         "key_metrics": kpis,
         "ml_insights": {
-            "key_findings": [i["text"] for i in insights],
-            "insights_full": insights
+            "key_findings": [i["text"] for i in insights if isinstance(i, dict) and "text" in i],
+            "insights_full": insights,
         },
         "automl_results": ml_results,
         "problem_info": problem_info if ml_results else None,
+        "available_targets": available_targets,
+        "selected_target": problem_info.get("target_column") if problem_info else None,
+        "selected_problem_type": problem_info.get("problem_type") if problem_info else None,
         "recommended_templates": [
-            {"template": strategy.get("domain","general"), "match_score": 95}
-        ]
+            {"template": strategy.get("domain", "general"), "match_score": 95}
+        ],
     }
 
 def background_run_automl(dataset_id: str, file_path: str, file_type: str):

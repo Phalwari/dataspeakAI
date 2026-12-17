@@ -141,7 +141,8 @@ describe("CsvAnalyticsPage", () => {
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (url.endsWith("/files/datasets")) return json(DATASETS);
       if (url.includes("/files/6/data")) return json(ROWS);
-      if (url.includes("/ml-analysis/6")) return json(ML);
+      if (url.includes("/quick-stats/6")) return json(ML);
+      if (url.includes("/stream-ml/6") || url.includes("/ml-analysis/6")) return json(ML);
       return json({});
     }));
     renderPage();
@@ -150,6 +151,87 @@ describe("CsvAnalyticsPage", () => {
 
     expect(await screen.findByRole("heading", { name: "covid.csv" })).toBeInTheDocument();
     expect(screen.getByText("Hospital costs by patient.")).toBeInTheDocument();
+  });
+
+  it("renders quick-stats immediately, streams SSE progress, and supports target re-train & Ask this CSV", async () => {
+    const encoder = new TextEncoder();
+    const makeSseResponse = () => {
+      const sseBody = new ReadableStream({
+        start(controller) {
+          controller.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({ type: "progress", stage: "automl", step: 4, total: 6, message: "Training AutoML..." })}\n\n`
+            )
+          );
+          controller.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({
+                type: "result",
+                data: {
+                  ...ML,
+                  selected_target: "cost",
+                  selected_problem_type: "regression",
+                  available_targets: [{ column: "cost", problem_type: "regression" }],
+                },
+              })}\n\n`
+            )
+          );
+          controller.close();
+        },
+      });
+      return new Response(sseBody, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    };
+
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/files/datasets")) return json(DATASETS);
+      if (url.includes("/files/6/data")) return json(ROWS);
+      if (url.includes("/quick-stats/6")) return json({ ...ML, quick_stats: true, automl_results: null });
+      if (url.includes("/stream-ml/6")) {
+        return makeSseResponse();
+      }
+      if (url.includes("/file-insights/chat/6") && init?.method === "POST") {
+        return json({ response: "Average cost is $300 across 2,500 rows." });
+      }
+      return json({});
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Open dataset covid.csv" }));
+
+    expect(await screen.findByRole("heading", { name: "covid.csv" })).toBeInTheDocument();
+    // Persistent upload button remains mounted while a dataset is open
+    expect(screen.getByRole("button", { name: /Upload CSV \/ Excel/i })).toBeInTheDocument();
+
+    // Target selector + Re-train Model
+    await screen.findByLabelText("Target column");
+    fireEvent.click(screen.getByRole("button", { name: /Re-train Model/i }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/file-insights/stream-ml/6?refresh=true"),
+        expect.anything()
+      );
+    });
+
+    // Inline Ask this CSV
+    fireEvent.change(screen.getByLabelText("Ask this CSV"), { target: { value: "What is the avg cost?" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Ask$/i }));
+    expect(await screen.findByText("Average cost is $300 across 2,500 rows.")).toBeInTheDocument();
+  });
+
+  it("marks orphaned datasets with File missing badge and blocks opening", async () => {
+    const withOrphan = [
+      ...DATASETS,
+      { id: 9, name: "orphan.csv", file_type: "csv", file_size: "12 KB", row_count: 10, columns: ["a"], storage_available: false, created_at: "2026-12-01T10:00:00" },
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.endsWith("/files/datasets") ? json(withOrphan) : json({}))));
+    renderPage();
+
+    const orphanCard = await screen.findByRole("button", { name: "Missing dataset file orphan.csv" });
+    expect(within(orphanCard).getByText("File missing")).toBeInTheDocument();
+    expect(within(orphanCard).getByRole("button", { name: "Remove" })).toBeInTheDocument();
+    fireEvent.click(orphanCard);
+    expect(screen.queryByText("Analysing your data")).not.toBeInTheDocument();
   });
 });
 

@@ -46,6 +46,8 @@ class StorageAdapter(Protocol):
 
     def materialize_dataset_file(self, storage_key: str) -> Optional[str]: ...
 
+    def dataset_file_exists(self, storage_key: str) -> bool: ...
+
     def delete_dataset_file(self, storage_key: str) -> bool: ...
 
     def put_bytes(self, key: str, data: bytes, content_type: str = "application/octet-stream") -> None: ...
@@ -190,6 +192,9 @@ class LocalStorageAdapter:
         if os.path.exists(resolved):
             return resolved
         return None
+
+    def dataset_file_exists(self, storage_key: str) -> bool:
+        return self.materialize_dataset_file(storage_key) is not None
 
     def delete_dataset_file(self, storage_key: str) -> bool:
         if not storage_key:
@@ -491,6 +496,19 @@ class S3StorageAdapter:
         with open(cache_path, "wb") as f:
             f.write(data)
         return cache_path
+
+    def dataset_file_exists(self, storage_key: str) -> bool:
+        if not storage_key:
+            return False
+        if os.path.exists(storage_key):
+            return True
+        if os.path.exists(self._cache_path(storage_key)):
+            return True
+        try:
+            self.client.head_object(Bucket=self.bucket, Key=storage_key)
+            return True
+        except Exception:
+            return False
 
     def delete_dataset_file(self, storage_key: str) -> bool:
         if not storage_key:
