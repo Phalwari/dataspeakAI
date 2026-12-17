@@ -287,7 +287,7 @@ export function DashboardLayout() {
           ) : (
             <div className="flex flex-col overflow-hidden">
               <BrandMark className="text-sidebar-foreground text-base leading-none" />
-              <span className="mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground mt-1.5 pl-[32px]">
+              <span className="mono text-xs uppercase tracking-[0.12em] text-muted-foreground mt-1.5 pl-[32px]">
                 Enterprise BI
               </span>
             </div>
@@ -301,7 +301,7 @@ export function DashboardLayout() {
             size="icon"
             aria-label="Close navigation menu"
             onClick={() => setMobileMenuOpen(false)}
-            className="h-10 w-10 md:hidden"
+            className="h-11 w-11 md:hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             <X className="w-4 h-4" />
           </Button>
@@ -517,7 +517,7 @@ export function DashboardLayout() {
       <div className="relative flex-1 min-w-0 flex flex-col overflow-hidden">
         <div aria-hidden="true" className="app-stars pointer-events-none absolute inset-0" />
         {/* Top Bar Header */}
-        <header className="relative z-10 bg-background/75 backdrop-blur-md px-3 sm:px-6 py-2.5 sm:py-3 shrink-0">
+        <header className="relative z-10 border-b border-border bg-background/95 backdrop-blur-sm px-3 sm:px-6 py-2.5 sm:py-3 shrink-0">
           <div className="flex items-center justify-between gap-2 sm:gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <Button
@@ -526,13 +526,13 @@ export function DashboardLayout() {
                 size="icon"
                 aria-label="Open navigation menu"
                 onClick={() => setMobileMenuOpen(true)}
-                className="h-11 w-11 md:hidden shrink-0"
+                className="h-11 w-11 md:hidden shrink-0 focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Menu className="w-5 h-5" />
               </Button>
 
               <nav aria-label="Breadcrumb" className="min-w-0">
-                <div className="mono flex items-center gap-1.5 text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
+                <div className="mono flex items-center gap-1.5 text-xs uppercase tracking-[0.08em] text-muted-foreground">
                   <span className="truncate">{activeBreadcrumb.section}</span>
                   <span>/</span>
                 </div>
@@ -548,11 +548,11 @@ export function DashboardLayout() {
                 variant="outline"
                 size="sm"
                 onClick={() => setCommandOpen(true)}
-                className="hidden sm:inline-flex items-center gap-2 h-9 px-3 text-xs text-muted-foreground bg-input-background dark:bg-input-background"
+                className="hidden sm:inline-flex items-center gap-2 h-9 px-3 text-xs text-muted-foreground bg-input-background dark:bg-input-background focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Search className="w-3.5 h-3.5" />
                 <span>Quick jump…</span>
-                <kbd className="px-1.5 py-0.5 rounded-[5px] border border-input text-muted-foreground font-mono text-[11px]">
+                <kbd className="px-1.5 py-0.5 rounded-[5px] border border-input text-muted-foreground font-mono text-xs">
                   ⌘K
                 </kbd>
               </Button>

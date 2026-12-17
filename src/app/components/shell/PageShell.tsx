@@ -138,7 +138,7 @@ export function PageHeader({
       data-slot="page-header"
       data-tour-target={tourTarget}
       className={cn(
-        "ds-page-header rounded-2xl border border-border bg-card px-5 py-4 sm:px-6 sm:py-5 text-card-foreground",
+        "ds-page-header rounded-2xl border border-border bg-card px-5 py-4 sm:px-6 sm:py-5 text-card-foreground shadow-xs",
         className,
       )}
     >
@@ -173,7 +173,7 @@ export function PageHeader({
       </div>
 
       {subNav && (
-        <div className="mt-4 pt-3 border-t border-hairline flex flex-wrap items-center justify-between gap-3">
+        <div className="mt-4 pt-3 border-t border-border flex flex-wrap items-center justify-between gap-3">
           {subNav}
         </div>
       )}

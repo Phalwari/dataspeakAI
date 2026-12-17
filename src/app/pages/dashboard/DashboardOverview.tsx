@@ -606,14 +606,14 @@ export function DashboardOverview() {
 
       {/* Onboarding Banner if Zero Activity */}
       {(!hasQueries || !hasDatabases) && (
-        <Card className="overflow-hidden rounded-2xl border border-indigo-500/25 bg-gradient-to-r from-indigo-50 via-violet-50/70 to-blue-50 dark:from-indigo-950/60 dark:via-violet-950/40 dark:to-slate-950/70">
+        <Card className="overflow-hidden rounded-2xl border border-border bg-card">
           <CardContent className="p-6">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div>
-                <h3 className="text-base font-semibold text-indigo-950 dark:text-indigo-100 mb-1">
+                <h3 className="text-base font-semibold text-foreground mb-1">
                   Get Started with DataSpeakAI
                 </h3>
-                <p className="text-sm text-indigo-700 dark:text-indigo-300/90">
+                <p className="text-sm text-muted-foreground">
                   {!hasDatabases
                     ? "Connect your SQL or NoSQL database to start running natural language queries."
                     : "Your database is connected! Ask your first data question in Conversational Chat."}
@@ -621,7 +621,7 @@ export function DashboardOverview() {
               </div>
               <div className="flex flex-wrap items-center gap-3">
                 {!hasDatabases && (
-                  <Button asChild size="sm" className="gap-2 bg-indigo-600 hover:bg-indigo-700 text-white">
+                  <Button asChild size="sm" className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground">
                     <Link to="/dashboard/databases">
                       <PlusCircle className="w-4 h-4" /> Connect Database
                     </Link>
@@ -634,7 +634,7 @@ export function DashboardOverview() {
                     </Link>
                   </Button>
                 )}
-                <Button asChild size="sm" variant="default" className="gap-2 bg-violet-600 hover:bg-violet-700 text-white">
+                <Button asChild size="sm" variant="outline" className="gap-2 bg-card">
                   <Link to="/dashboard/chat">
                     <MessageSquare className="w-4 h-4" /> Start Chat
                   </Link>

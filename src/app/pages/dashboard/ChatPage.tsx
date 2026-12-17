@@ -215,14 +215,14 @@ export function ActiveContextBar({
         </span>
       )}
       {activeContext.metric?.name && (
-        <span className="inline-flex items-center gap-1 bg-indigo-50 text-indigo-800 border border-indigo-200 rounded-full px-2.5 py-0.5">
+        <span className="inline-flex items-center gap-1 bg-accent text-accent-foreground border border-primary/25 rounded-full px-2.5 py-0.5">
           <span>Metric: {activeContext.metric.name}</span>
           {!isSharedReadOnly && (
             <button
               type="button"
               aria-label="Remove metric context"
               onClick={() => onRemoveChip("metric")}
-              className="hover:text-indigo-950 cursor-pointer"
+              className="hover:text-foreground cursor-pointer"
             >
               <X className="w-3 h-3" />
             </button>
@@ -232,7 +232,7 @@ export function ActiveContextBar({
       {activeContext.filters?.map((f, fIdx) => (
         <span
           key={`${f.field}-${f.value}-${fIdx}`}
-          className="inline-flex items-center gap-1 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-full px-2.5 py-0.5"
+          className="inline-flex items-center gap-1 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 rounded-full px-2.5 py-0.5"
         >
           <span>
             {f.field} {f.op || "="} {String(f.value)}
@@ -1070,7 +1070,7 @@ export function ChatPage() {
           <div className="flex items-center gap-2">
             <Button
               onClick={handleNewChat}
-              className="flex-1 h-10 justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-blue-600 hover:brightness-110 text-white shadow-md shadow-indigo-600/25 font-semibold transition-all cursor-pointer"
+              className="flex-1 h-10 justify-center gap-2 rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground shadow-xs font-semibold transition-colors cursor-pointer"
             >
               <Plus className="w-4 h-4" />
               New Conversation
@@ -1097,7 +1097,7 @@ export function ChatPage() {
               value={searchFilter}
               onChange={(e) => setSearchFilter(e.target.value)}
               placeholder="Search chat history..."
-              className="pl-9 h-9 rounded-xl bg-muted/50 dark:bg-white/[0.04] border-border/80 text-xs focus-visible:ring-indigo-500/40"
+              className="pl-9 h-9 rounded-xl bg-muted/50 dark:bg-white/[0.04] border-border/80 text-xs focus-visible:ring-ring/40"
             />
           </div>
         </div>
@@ -1106,7 +1106,7 @@ export function ChatPage() {
         <div className="custom-sidebar-scroll flex-1 overflow-y-auto p-2.5 space-y-1.5">
           {filteredConversations.length === 0 ? (
             <div className="text-center py-12 px-4 text-muted-foreground text-xs">
-              <div className="w-10 h-10 rounded-2xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center mx-auto mb-2.5">
+              <div className="w-10 h-10 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto mb-2.5">
                 <MessageSquare className="w-5 h-5" />
               </div>
               <p className="font-medium text-foreground">No conversations yet</p>
@@ -1137,14 +1137,14 @@ export function ChatPage() {
                   }}
                   className={`group relative flex flex-col gap-1 p-3 rounded-xl cursor-pointer transition-all border text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     isActive
-                      ? "bg-indigo-50/90 dark:bg-indigo-500/14 border-indigo-300/80 dark:border-indigo-400/40 shadow-xs"
+                      ? "bg-accent border-primary/40 shadow-xs"
                       : "border-transparent hover:bg-muted/60 dark:hover:bg-white/[0.04] hover:border-border/70"
                   }`}
                 >
                   {isActive && (
                     <span
                       aria-hidden="true"
-                      className="absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full bg-gradient-to-b from-indigo-500 to-violet-500"
+                      className="absolute left-0 top-2.5 bottom-2.5 w-1 rounded-r-full bg-primary"
                     />
                   )}
                   <div className="flex items-center justify-between gap-1">
@@ -1158,7 +1158,7 @@ export function ChatPage() {
                         />
                         <button
                           onClick={(e) => handleSaveRename(e, conv.id)}
-                          className="p-1 hover:bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 rounded-md"
+                          className="p-1 hover:bg-primary/15 text-primary rounded-md"
                         >
                           <Check className="w-3.5 h-3.5" />
                         </button>
@@ -1175,16 +1175,12 @@ export function ChatPage() {
                           <MessageSquare
                             className={`w-3.5 h-3.5 flex-shrink-0 ${
                               isActive
-                                ? "text-indigo-600 dark:text-indigo-400"
+                                ? "text-primary"
                                 : "text-muted-foreground group-hover:text-foreground"
                             }`}
                           />
                           <span
-                            className={`text-xs font-semibold truncate ${
-                              isActive
-                                ? "text-indigo-950 dark:text-white"
-                                : "text-foreground"
-                            }`}
+                            className="text-xs font-semibold truncate text-foreground"
                           >
                             {conv.title}
                           </span>
@@ -1272,7 +1268,7 @@ export function ChatPage() {
                 <PanelLeftOpen className="w-4 h-4" />
               </Button>
             )}
-            <div className="relative w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 via-violet-600 to-blue-500 flex items-center justify-center text-white shadow-md shadow-indigo-500/25 shrink-0">
+            <div className="relative w-9 h-9 rounded-xl bg-primary flex items-center justify-center text-primary-foreground shadow-xs shrink-0">
               <Bot className="w-4.5 h-4.5" />
               <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-card" />
             </div>
@@ -1280,24 +1276,24 @@ export function ChatPage() {
               <h1 className="text-sm font-bold text-foreground flex items-center gap-2 flex-wrap">
                 <span className="truncate max-w-[min(42vw,24rem)]">{activeConv?.title || "Unified Conversational Assistant"}</span>
                 {isSharedReadOnly && (
-                  <Badge variant="outline" className="text-[11px] bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30 gap-1 font-medium">
+                  <Badge variant="outline" className="text-xs bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30 gap-1 font-medium">
                     <Users className="w-3 h-3" />
                     Shared (Read-Only)
                   </Badge>
                 )}
                 {activeConv?.is_shared && activeConv?.is_owner && (
-                  <Badge variant="outline" className="text-[11px] bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/30 gap-1 font-medium">
+                  <Badge variant="outline" className="text-xs bg-accent text-accent-foreground border-primary/30 gap-1 font-medium">
                     <Users className="w-3 h-3" />
                     Shared with Team
                   </Badge>
                 )}
                 {activeConv && !activeConv.is_shared && (
-                  <Badge variant="outline" className="text-[10px] text-muted-foreground border-border/80 bg-muted/40 font-medium px-2 py-0">
+                  <Badge variant="outline" className="text-xs text-muted-foreground border-border/80 bg-muted/40 font-medium px-2 py-0">
                     Private
                   </Badge>
                 )}
               </h1>
-              <p className="text-[11px] text-muted-foreground truncate">
+              <p className="text-xs text-muted-foreground truncate">
                 Grounded Multi-Modal RAG &amp; NL-to-SQL Intelligence
               </p>
             </div>
@@ -1306,18 +1302,18 @@ export function ChatPage() {
           {/* Sleek Compact Source Engine Pill Switcher (No Scrollbar!) */}
           <div className="no-scrollbar w-full overflow-x-auto sm:w-auto">
             <div className="flex w-max items-center gap-2 sm:ml-auto">
-              <span className="text-[11px] text-muted-foreground font-medium hidden xl:inline">Engine:</span>
+              <span className="text-xs text-muted-foreground font-medium hidden xl:inline">Engine:</span>
               <div className="inline-flex items-center rounded-xl border border-border/80 p-1 bg-muted/60 dark:bg-white/[0.04] text-xs gap-0.5">
                 <button
                   type="button"
                   onClick={() => setSourcePreference("auto")}
                   className={`px-3 py-1.5 rounded-lg font-semibold transition-all flex items-center gap-1.5 cursor-pointer ${
                     sourcePreference === "auto"
-                      ? "bg-white dark:bg-indigo-500/22 text-indigo-700 dark:text-indigo-200 shadow-xs ring-1 ring-indigo-500/25"
+                      ? "bg-card text-foreground shadow-xs ring-1 ring-primary/30"
                       : "text-muted-foreground hover:text-foreground hover:bg-muted/70 dark:hover:bg-white/[0.05]"
                   }`}
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />
+                  <Sparkles className="w-3.5 h-3.5 text-primary" />
                   <span>Auto</span>
                 </button>
                 <button
@@ -1361,7 +1357,7 @@ export function ChatPage() {
         <div className="custom-sidebar-scroll min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-8 space-y-6">
           {messages.length === 0 ? (
             <div className="max-w-2xl mx-auto py-14 text-center space-y-7">
-              <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-tr from-indigo-600 via-violet-600 to-fuchsia-500 flex items-center justify-center mx-auto text-white shadow-xl shadow-indigo-600/30">
+              <div className="relative w-16 h-16 rounded-2xl bg-primary/10 border border-primary/25 flex items-center justify-center mx-auto text-primary shadow-xs">
                 <Sparkles className="w-8 h-8" />
               </div>
               <div className="space-y-2">
@@ -1385,10 +1381,10 @@ export function ChatPage() {
                         setSourcePreference(effectivePref as any);
                         handleSendMessage(p.text);
                       }}
-                      className="p-4 rounded-2xl border border-border/80 hover:border-indigo-400/60 bg-card/90 dark:bg-[#111728]/90 hover:bg-indigo-50/50 dark:hover:bg-indigo-500/[0.09] hover:-translate-y-0.5 transition-all text-left group shadow-xs hover:shadow-md cursor-pointer"
+                      className="p-4 rounded-2xl border border-border/80 hover:border-primary/50 bg-card hover:bg-accent/50 hover:-translate-y-0.5 transition-all text-left group shadow-xs hover:shadow-md cursor-pointer"
                     >
-                      <div className="flex items-center gap-2 mb-2 text-xs font-semibold text-foreground group-hover:text-indigo-600 dark:group-hover:text-indigo-300">
-                        <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-indigo-500/12 text-indigo-600 dark:text-indigo-400">
+                      <div className="flex items-center gap-2 mb-2 text-xs font-semibold text-foreground group-hover:text-primary">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/10 text-primary">
                           <Icon className="w-3.5 h-3.5" />
                         </span>
                         <span>Prompt Suggestion</span>
@@ -1417,8 +1413,8 @@ export function ChatPage() {
                   <div
                     className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 text-xs ${
                       isUser
-                        ? "bg-gradient-to-tr from-indigo-600 to-violet-600 text-white font-semibold shadow-sm shadow-indigo-500/25"
-                        : "bg-gradient-to-tr from-blue-600 via-indigo-600 to-violet-600 text-white shadow-sm shadow-indigo-500/25"
+                        ? "bg-primary text-primary-foreground font-semibold shadow-xs"
+                        : "bg-muted border border-border text-primary shadow-xs"
                     }`}
                   >
                     {isUser ? <User className="w-4 h-4" /> : <Bot className="w-4 h-4" />}
@@ -1429,7 +1425,7 @@ export function ChatPage() {
                     <div
                       className={`p-4 sm:p-5 rounded-2xl text-[13px] leading-relaxed ${
                         isUser
-                          ? "bg-gradient-to-br from-indigo-600 via-violet-600 to-blue-600 text-white rounded-tr-xs shadow-md shadow-indigo-600/20"
+                          ? "bg-primary text-primary-foreground rounded-tr-xs shadow-xs"
                           : "chat-assistant-bubble text-foreground rounded-tl-xs"
                       }`}
                     >
@@ -1438,31 +1434,31 @@ export function ChatPage() {
                         <div className="flex items-center justify-between gap-2 mb-2 pb-2 border-b border-border">
                           <div className="flex items-center gap-1.5 flex-wrap">
                             {routeType === "rag" && (
-                              <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]">
+                              <Badge variant="outline" className="bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border-emerald-500/25 text-xs">
                                 <FileText className="w-2.5 h-2.5 mr-1" />
                                 RAG Knowledge Base
                               </Badge>
                             )}
                             {routeType === "sql" && (
-                              <Badge variant="outline" className="bg-purple-50 text-purple-700 border-purple-200 text-[10px]">
+                              <Badge variant="outline" className="bg-violet-500/10 text-violet-700 dark:text-violet-300 border-violet-500/25 text-xs">
                                 <Database className="w-2.5 h-2.5 mr-1" />
                                 SQL Database Query
                               </Badge>
                             )}
                             {routeType === "hybrid" && (
-                              <Badge variant="outline" className="bg-blue-50 text-blue-700 border-blue-200 text-[10px]">
+                              <Badge variant="outline" className="bg-blue-500/10 text-blue-700 dark:text-blue-300 border-blue-500/25 text-xs">
                                 <Layers className="w-2.5 h-2.5 mr-1" />
                                 Hybrid Multi-Source
                               </Badge>
                             )}
                             {routeType === "conversational" && (
-                              <Badge variant="outline" className="bg-sky-50 text-sky-700 border-sky-200 text-[10px]">
+                              <Badge variant="outline" className="bg-accent text-accent-foreground border-primary/25 text-xs">
                                 <Bot className="w-2.5 h-2.5 mr-1" />
                                 Platform Assistant
                               </Badge>
                             )}
                             {msg.metadata_json?.sql_agent?.corrections_made && (
-                              <Badge variant="outline" className="bg-indigo-50 text-indigo-700 border-indigo-200 text-[10px]">
+                              <Badge variant="outline" className="bg-accent text-accent-foreground border-primary/25 text-xs">
                                 <Sparkles className="w-2.5 h-2.5 mr-1" />
                                 Self-Corrected (Attempt {msg.metadata_json.sql_agent.attempts || 2})
                               </Badge>
@@ -1594,15 +1590,15 @@ export function ChatPage() {
 
                     {/* SQL Execution Card (if present) */}
                     {sqlData && sqlData.status === "success" && (
-                      <div className="bg-card border border-purple-200 rounded-xl p-3 shadow-xs space-y-2 text-xs">
+                      <div className="bg-card border border-border rounded-xl p-3 shadow-xs space-y-2 text-xs">
                         <div className="flex items-center justify-between border-b border-border pb-2">
-                          <div className="flex items-center gap-1.5 font-semibold text-purple-900">
-                            <TableIcon className="w-3.5 h-3.5 text-purple-600" />
+                          <div className="flex items-center gap-1.5 font-semibold text-foreground tabular-nums">
+                            <TableIcon className="w-3.5 h-3.5 text-primary" />
                             <span>Executed SQL ({sqlData.row_count} rows • {sqlData.execution_time_ms}ms)</span>
                           </div>
                           <button
                             onClick={() => copyToClipboard(sqlData.generated_sql)}
-                            className="text-xs text-purple-600 hover:text-purple-800 flex items-center gap-1 font-medium"
+                            className="text-xs text-primary hover:text-primary/80 flex items-center gap-1 font-medium"
                           >
                             <Copy className="w-3 h-3" />
                             Copy SQL
@@ -1713,7 +1709,7 @@ export function ChatPage() {
                                     setSelectedCitation(src);
                                   }
                                 }}
-                                className="w-full p-2.5 rounded-xl border border-border/80 hover:border-indigo-400/60 bg-muted/40 dark:bg-white/[0.03] hover:bg-indigo-50/50 dark:hover:bg-indigo-500/12 cursor-pointer transition-all space-y-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="w-full p-2.5 rounded-xl border border-border/80 hover:border-primary/50 bg-muted/40 dark:bg-white/[0.03] hover:bg-accent/50 cursor-pointer transition-all space-y-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                               >
                                 <div className="flex items-center justify-between text-[11px] font-semibold text-foreground">
                                   <span className="truncate max-w-[140px]">{src.document_name}</span>
@@ -1836,7 +1832,7 @@ export function ChatPage() {
           {/* Loading Typing Indicator */}
           {isLoading && (
             <div className="flex gap-3 max-w-2xl mr-auto items-center">
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/25">
+              <div className="w-8 h-8 rounded-xl bg-muted border border-border text-primary flex items-center justify-center shadow-xs">
                 <Bot className="w-4 h-4 animate-pulse" />
               </div>
               <div className="chat-assistant-bubble px-4 py-3 rounded-2xl rounded-tl-xs flex items-center gap-2.5">
@@ -1928,7 +1924,7 @@ export function ChatPage() {
                     size="sm"
                     aria-label="Send message"
                     disabled={!inputText.trim()}
-                    className="h-9 w-10 p-0 rounded-xl bg-gradient-to-tr from-indigo-600 via-violet-600 to-blue-600 hover:brightness-110 disabled:opacity-40 text-white shadow-md shadow-indigo-600/25 transition-all cursor-pointer shrink-0"
+                    className="h-9 w-10 p-0 rounded-xl bg-primary hover:bg-primary/90 disabled:opacity-40 text-primary-foreground shadow-xs transition-colors cursor-pointer shrink-0"
                   >
                     <Send className="w-4 h-4" />
                   </Button>
