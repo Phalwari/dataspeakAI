@@ -570,20 +570,20 @@ export function AIInsightsPage() {
     switch (priority.toLowerCase()) {
       case "high":
         return (
-          <Badge className="bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800 text-[10px] font-bold">
+          <Badge className="bg-red-50 text-red-700 border-red-200 dark:bg-red-950/40 dark:text-red-300 dark:border-red-800 text-xs font-bold">
             HIGH PRIORITY
           </Badge>
         );
       case "low":
         return (
-          <Badge className="bg-muted text-muted-foreground border-border text-[10px]">
+          <Badge className="bg-muted text-muted-foreground border-border text-xs">
             LOW
           </Badge>
         );
       case "medium":
       default:
         return (
-          <Badge className="bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800 text-[10px]">
+          <Badge className="bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800 text-xs">
             MEDIUM
           </Badge>
         );
@@ -974,7 +974,7 @@ export function AIInsightsPage() {
                           <Badge
                             key={`${src.type}-${src.id ?? idx}`}
                             variant="outline"
-                            className="text-[11px] bg-background border-border text-muted-foreground gap-1"
+                            className="text-xs bg-background border-border text-muted-foreground gap-1"
                           >
                             {src.type === "database" ? (
                               <Database className="w-3 h-3" />
@@ -987,12 +987,12 @@ export function AIInsightsPage() {
                           </Badge>
                         ))}
                         {isDismissed && (
-                          <Badge className="bg-muted text-muted-foreground text-[10px]">
+                          <Badge className="bg-muted text-muted-foreground text-xs">
                             DISMISSED
                           </Badge>
                         )}
                         {insight.status === "archived" && (
-                          <Badge className="bg-muted text-muted-foreground text-[10px]">
+                          <Badge className="bg-muted text-muted-foreground text-xs">
                             ARCHIVED
                           </Badge>
                         )}
@@ -1003,11 +1003,11 @@ export function AIInsightsPage() {
                     </div>
 
                     <div className="flex items-center gap-2 flex-shrink-0">
-                      <div className="text-right hidden sm:block">
+                      <div className="text-right hidden sm:block tabular-nums">
                         <div className="text-xs font-bold text-foreground">
                           Impact: {insight.impact_score.toFixed(1)}/10
                         </div>
-                        <div className="text-[11px] text-muted-foreground">
+                        <div className="text-xs text-muted-foreground">
                           {Math.round(insight.confidence_score * 100)}% Confidence
                         </div>
                       </div>
@@ -1126,7 +1126,7 @@ export function AIInsightsPage() {
                               <div className="font-semibold text-muted-foreground mb-1">
                                 SQL / Recipe
                               </div>
-                              <pre className="overflow-x-auto rounded-md border border-border bg-background p-2.5 text-[11px] font-mono text-foreground">
+                              <pre className="overflow-x-auto rounded-md border border-border bg-background p-2.5 text-xs font-mono text-foreground">
                                 {evidence.sql}
                               </pre>
                             </div>
@@ -1155,7 +1155,7 @@ export function AIInsightsPage() {
                     insight.recommendations.length > 0 && (
                       <div className="space-y-2 pt-1">
                         <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                          <Target className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                          <Target className="w-3.5 h-3.5 text-primary" />
                           Tactical Action Playbook (
                           {insight.recommendations.length})
                         </div>
@@ -1221,12 +1221,12 @@ export function AIInsightsPage() {
                                 <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
                                   {rec.executed_resource_url ? (
                                     <div className="inline-flex items-center gap-2">
-                                      <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800 text-[11px] font-semibold">
+                                      <Badge className="bg-emerald-100 text-emerald-800 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800 text-xs font-semibold">
                                         Executed
                                       </Badge>
                                       <Link
                                         to={rec.executed_resource_url}
-                                        className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300 underline-offset-2 hover:underline"
+                                        className="inline-flex items-center gap-1 text-xs font-semibold text-primary hover:text-primary/80 underline-offset-2 hover:underline"
                                       >
                                         View
                                         <ArrowRight className="w-3 h-3" />
@@ -1237,7 +1237,7 @@ export function AIInsightsPage() {
                                       variant="outline"
                                       size="sm"
                                       onClick={() => setExecuteModalRec(rec)}
-                                      className="h-7 text-xs font-semibold text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800 gap-1"
+                                      className="h-7 text-xs font-semibold text-primary hover:text-primary/80 hover:bg-primary/10 border-primary/30 gap-1"
                                     >
                                       {execMeta.icon}
                                       {execMeta.label}
@@ -1249,7 +1249,7 @@ export function AIInsightsPage() {
                                         variant="outline"
                                         size="sm"
                                         onClick={() => navigate(rec.action_url!)}
-                                        className="h-7 text-xs font-semibold text-indigo-600 hover:text-indigo-700 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800 gap-1"
+                                        className="h-7 text-xs font-semibold text-primary hover:text-primary/80 hover:bg-primary/10 border-primary/30 gap-1"
                                       >
                                         Take Action
                                         <ArrowRight className="w-3 h-3" />
@@ -1265,15 +1265,15 @@ export function AIInsightsPage() {
                     )}
 
                   {/* Footer: Deep-Dive Links, Timestamp, Engine Badge & Feedback */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-[11px] text-muted-foreground border-t border-border">
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-muted-foreground border-t border-border">
                     <div className="flex flex-wrap items-center gap-3">
-                      <span className="flex items-center gap-1">
+                      <span className="flex items-center gap-1 tabular-nums">
                         <Clock className="w-3 h-3" />
                         {new Date(insight.created_at).toLocaleString()}
                       </span>
                       <Badge
                         variant="outline"
-                        className="text-[10px] font-mono bg-muted/40 border-border text-muted-foreground"
+                        className="text-xs font-mono bg-muted/40 border-border text-muted-foreground"
                       >
                         {engineLabel}
                       </Badge>

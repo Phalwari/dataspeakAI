@@ -1202,7 +1202,7 @@ export function ChatbotWidgetPage() {
             <div className="flex items-center gap-2 mr-1">
               <Badge
                 variant="outline"
-                className={`gap-1.5 text-[10px] ${widgetKey.enabled
+                className={`gap-1.5 text-xs ${widgetKey.enabled
                   ? "bg-success/10 text-success border-success/30"
                   : "bg-destructive/10 text-destructive border-destructive/30"
                 }`}
@@ -1211,7 +1211,7 @@ export function ChatbotWidgetPage() {
                 {widgetKey.enabled ? "Active" : "Disabled"}
               </Badge>
               <div className="flex flex-col text-right">
-                <span className="mono text-[10px] uppercase text-muted-foreground tracking-[0.12em]">Publishable Key</span>
+                <span className="mono text-xs uppercase text-muted-foreground tracking-[0.12em]">Publishable Key</span>
                 <span className="font-mono text-xs font-semibold text-foreground">
                   {widgetKey.public_key.substring(0, 14)}...{widgetKey.public_key.slice(-6)}
                 </span>
@@ -1346,7 +1346,7 @@ export function ChatbotWidgetPage() {
                 <CardHeader className="pb-3">
                   <div className="flex items-center justify-between">
                     <CardTitle className="text-base font-semibold">Production Embed Snippet</CardTitle>
-                    <Badge variant="outline" className="bg-success/10 text-success border-success/30 text-[10px]">
+                    <Badge variant="outline" className="bg-success/10 text-success border-success/30 text-xs">
                       Shadow DOM IIFE
                     </Badge>
                   </div>
@@ -1376,7 +1376,7 @@ export function ChatbotWidgetPage() {
                       <div className="font-semibold text-foreground flex items-center gap-1.5">
                         <Lock className="w-3.5 h-3.5 text-primary" /> Zero Secret Leakage
                       </div>
-                      <p className="text-muted-foreground text-[11px] leading-relaxed">
+                      <p className="text-muted-foreground text-xs leading-relaxed">
                         Uses a publishable key (<code>pk_live_</code>). Your database credentials and tenant secret tokens are never exposed.
                       </p>
                     </div>
@@ -1384,7 +1384,7 @@ export function ChatbotWidgetPage() {
                       <div className="font-semibold text-foreground flex items-center gap-1.5">
                         <Shield className="w-3.5 h-3.5 text-success" /> CSS Isolation
                       </div>
-                      <p className="text-muted-foreground text-[11px] leading-relaxed">
+                      <p className="text-muted-foreground text-xs leading-relaxed">
                         Mounted inside an open Shadow DOM root with pixel-pinned sizing. Host styles cannot break the widget.
                       </p>
                     </div>
@@ -1398,7 +1398,7 @@ export function ChatbotWidgetPage() {
                         {copiedIframe ? "Copied" : "Copy Iframe"}
                       </Button>
                     </div>
-                    <pre className="code-surface p-3.5 rounded-[12px] text-[11px] font-mono leading-relaxed whitespace-pre-wrap break-all">
+                    <pre className="code-surface p-3.5 rounded-[12px] text-xs font-mono leading-relaxed whitespace-pre-wrap break-all">
                       <code>{iframeSnippet}</code>
                     </pre>
                   </div>
@@ -1667,7 +1667,7 @@ export function ChatbotWidgetPage() {
                       <p className="leading-relaxed">
                         DataSpeakAI deterministically validates all generated SQL:
                       </p>
-                      <ul className="list-disc pl-5 space-y-1 text-muted-foreground text-[11px]">
+                      <ul className="list-disc pl-5 space-y-1 text-muted-foreground text-xs">
                         <li>DDL/DML keywords (DROP, DELETE, UPDATE, INSERT, ALTER) are strictly rejected.</li>
                         <li>Multi-statement and stacked queries (semicolon tricks) are blocked.</li>
                         <li>Queries execute through read-only connections capped at 100 preview rows.</li>
@@ -1703,7 +1703,7 @@ export function ChatbotWidgetPage() {
                               />
                               <Label htmlFor={`db-${db.id}`} className="font-normal cursor-pointer flex items-center gap-2">
                                 <span className="font-medium text-foreground">{db.name}</span>
-                                <Badge variant="outline" className="text-[10px] py-0 px-1.5 uppercase font-mono">
+                                <Badge variant="outline" className="text-xs py-0 px-1.5 uppercase font-mono">
                                   {db.db_type}
                                 </Badge>
                               </Label>
@@ -1789,14 +1789,14 @@ export function ChatbotWidgetPage() {
                                 <div className="font-medium text-foreground truncate" title={doc.name}>
                                   {doc.name}
                                 </div>
-                                <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
+                                <div className="flex items-center gap-2 text-xs tabular-nums text-muted-foreground mt-0.5">
                                   <span>{(doc.size / 1024).toFixed(1)} KB</span>
                                   <span>•</span>
                                   <span>{doc.embeddings_count || 0} chunks</span>
                                   <span>•</span>
                                   <Badge
                                     variant="outline"
-                                    className={`text-[9px] py-0 px-1 ${
+                                    className={`text-xs py-0 px-1.5 ${
                                       isReady ? "text-success bg-success/10 border-success/30" : "text-warning bg-warning/10 border-warning/30"
                                     }`}
                                   >
@@ -1809,7 +1809,7 @@ export function ChatbotWidgetPage() {
                             <div className="flex items-center gap-3 shrink-0">
                               <Badge
                                 variant="outline"
-                                className={`text-[10px] ${
+                                className={`text-xs ${
                                   isPublished
                                     ? "bg-primary/10 text-primary border-primary/30"
                                     : "bg-muted text-muted-foreground border-border"
@@ -1829,7 +1829,7 @@ export function ChatbotWidgetPage() {
                     </div>
                   )}
 
-                  <div className="p-3 bg-primary/8 border border-primary/20 rounded-[12px] text-[11px] text-foreground flex items-start gap-2">
+                  <div className="p-3 bg-primary/8 border border-primary/20 rounded-[12px] text-xs text-foreground flex items-start gap-2">
                     <Shield className="w-3.5 h-3.5 text-primary shrink-0 mt-0.5" />
                     <span>
                       <strong>Strict Knowledge Isolation:</strong> Documents marked as <em>Private</em> will be filtered out before context reaches the LLM. Visitors cannot access internal memos, proprietary files, or unpublished documents.
@@ -1880,7 +1880,7 @@ export function ChatbotWidgetPage() {
                   <p className="flex items-center gap-2 text-sm font-semibold text-foreground">
                     {lookScope === "own" && widgetKey ? `Look for "${widgetKey.name}"` : "Organization look"}
                     {lookDirty && (
-                      <Badge variant="outline" className="border-warning/40 bg-warning/10 text-[10px] text-warning">
+                      <Badge variant="outline" className="border-warning/40 bg-warning/10 text-xs text-warning">
                         Unsaved changes
                       </Badge>
                     )}
@@ -2037,7 +2037,7 @@ export function ChatbotWidgetPage() {
                 placeholder="https://shop.example.com"
                 className="font-mono text-sm"
               />
-              <p className="text-[11px] text-muted-foreground">The site's origin only: scheme and host, no path. You can add more later.</p>
+              <p className="text-xs text-muted-foreground">The site's origin only: scheme and host, no path. You can add more later.</p>
             </div>
             <DialogFooter>
               <Button type="button" variant="ghost" onClick={() => setAddWidgetOpen(false)} disabled={isCreatingKey}>

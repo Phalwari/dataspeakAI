@@ -131,7 +131,7 @@ function Section({
         <span className="flex size-8 items-center justify-center rounded-[10px] bg-primary/10 text-primary">{icon}</span>
         <span className="flex-1 min-w-0">
           <span className="block text-sm font-semibold text-foreground">{title}</span>
-          {hint && <span className="block text-[11px] text-muted-foreground truncate">{hint}</span>}
+          {hint && <span className="block text-xs text-muted-foreground truncate">{hint}</span>}
         </span>
         <ChevronDown className={`size-4 text-muted-foreground transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
@@ -200,7 +200,7 @@ function RangeField({
     <div className="space-y-2">
       <div className="flex items-center justify-between">
         <Label className="text-xs font-semibold">{label}</Label>
-        <span className="font-mono text-[11px] text-muted-foreground">
+        <span className="font-mono text-xs tabular-nums text-muted-foreground">
           {value}
           {unit}
         </span>
@@ -237,7 +237,7 @@ function ColorField({
   }
   return (
     <div className="space-y-1">
-      <Label className="text-[11px] font-medium text-muted-foreground">{label}</Label>
+      <Label className="text-xs font-medium text-muted-foreground">{label}</Label>
       <div className="flex gap-1.5">
         <Input
           type="color"
@@ -254,7 +254,7 @@ function ColorField({
             setDraft(e.target.value);
             if (HEX_RE.test(e.target.value)) onChange(e.target.value.toLowerCase());
           }}
-          className="h-8 font-mono text-[11px]"
+          className="h-8 font-mono text-xs"
           aria-label={`${label} hex`}
         />
       </div>
@@ -366,7 +366,7 @@ function ImageField({
           Use
         </Button>
       </div>
-      <p className="text-[11px] text-muted-foreground">PNG, JPEG, WebP or GIF, up to 1 MB.</p>
+      <p className="text-xs text-muted-foreground">PNG, JPEG, WebP or GIF, up to 1 MB.</p>
     </div>
   );
 }
@@ -606,7 +606,7 @@ export function AppearanceEditor({
                 {syncing ? "Reading site…" : "Sync with website"}
               </Button>
             </div>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               We read the page once, pick colors and fonts, and fill this editor. Nothing is saved until you press Save.
             </p>
           </>
@@ -615,7 +615,7 @@ export function AppearanceEditor({
           <div className="rounded-[12px] border border-border bg-muted/50 p-3 text-xs">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-foreground">Imported from {syncReport.source}</span>
-              <Badge variant="secondary" className="gap-1 text-[10px]">
+              <Badge variant="secondary" className="gap-1 text-xs">
                 <Sparkles className="size-3" />
                 {syncReport.ai_used ? "AI picked" : "Rules picked"}
               </Badge>
@@ -701,7 +701,7 @@ export function AppearanceEditor({
           ]}
         />
         {a.mode !== "light" && (
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             Dark mode keeps your brand, header, visitor and launcher colors and uses dark neutrals for the panel, bot
             messages, input and borders.
           </p>
@@ -717,7 +717,7 @@ export function AppearanceEditor({
             />
           ))}
         </div>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Changing the brand color also updates every other color that matched it.
         </p>
         {warnings.length > 0 && (
@@ -775,7 +775,7 @@ export function AppearanceEditor({
             </SelectContent>
           </Select>
           {a.typography.font.startsWith("google:") && (
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Loaded from Google Fonts on your website when the widget opens.
             </p>
           )}
@@ -795,7 +795,7 @@ export function AppearanceEditor({
               placeholder="e.g. Brandon Grotesque"
               className="h-8 text-xs"
             />
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               Nothing is downloaded: the widget uses this font only if your page already loads it.
             </p>
           </div>
@@ -902,7 +902,7 @@ export function AppearanceEditor({
           />
         </div>
         {a.shape.launcher_icon === "logo" && !a.branding.logo_url && (
-          <p className="text-[11px] text-warning">Add a logo under Branding & content; until then the chat icon shows.</p>
+          <p className="text-xs text-warning">Add a logo under Branding & content; until then the chat icon shows.</p>
         )}
         {a.shape.launcher_shape === "pill" && (
           <div className="space-y-1.5">
@@ -925,7 +925,7 @@ export function AppearanceEditor({
           <RangeField label="Distance from side" value={a.shape.offset_x} min={8} max={48} disabled={disabled} onChange={(v) => setShape("offset_x", v)} />
           <RangeField label="Distance from bottom" value={a.shape.offset_y} min={8} max={48} disabled={disabled} onChange={(v) => setShape("offset_y", v)} />
         </div>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-xs text-muted-foreground">
           Position and distances apply on your website; in this preview you can drag the widget anywhere.
         </p>
       </Section>
@@ -995,7 +995,7 @@ export function AppearanceEditor({
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <Label className="text-xs font-semibold">Starter questions</Label>
-            <span className="text-[11px] text-muted-foreground">{a.branding.starter_questions.length}/4</span>
+            <span className="text-xs tabular-nums text-muted-foreground">{a.branding.starter_questions.length}/4</span>
           </div>
           {a.branding.starter_questions.map((q, i) => (
             <div key={i} className="flex gap-2">
@@ -1047,7 +1047,7 @@ export function AppearanceEditor({
               Add question
             </Button>
           )}
-          <p className="text-[11px] text-muted-foreground">Shown as tappable chips before the visitor's first message.</p>
+          <p className="text-xs text-muted-foreground">Shown as tappable chips before the visitor's first message.</p>
         </div>
         <div className="flex items-center justify-between gap-3 rounded-[12px] border border-border p-3">
           <div className="space-y-0.5">
@@ -1055,7 +1055,7 @@ export function AppearanceEditor({
               Show "Powered by DataSpeakAI"
               {!canRemoveBranding && <Lock className="size-3 text-muted-foreground" />}
             </Label>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {canRemoveBranding ? "Hide the footer credit on your website." : "Hiding the footer needs a paid plan."}
             </p>
           </div>
@@ -1092,7 +1092,7 @@ export function AppearanceEditor({
                 <MessageCircle className="size-3.5 text-muted-foreground" />
                 Proactive greeting
               </Label>
-              <p className="text-[11px] text-muted-foreground">A small message pops up next to the launcher after a delay.</p>
+              <p className="text-xs text-muted-foreground">A small message pops up next to the launcher after a delay.</p>
             </div>
             <Switch
               checked={a.behavior.teaser.enabled}
@@ -1146,7 +1146,7 @@ export function AppearanceEditor({
         <div className="flex items-center justify-between gap-3 rounded-[12px] border border-border p-3">
           <div className="space-y-0.5">
             <Label className="text-xs font-semibold">Notification sound</Label>
-            <p className="text-[11px] text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               A soft chime when the greeting pops up or an answer arrives while the chat is closed. Browsers only play it after the visitor has clicked on the page.
             </p>
           </div>
@@ -1161,7 +1161,7 @@ export function AppearanceEditor({
         <div className="space-y-3 rounded-[12px] border border-border p-3">
           <p className="text-xs font-semibold text-foreground">On phones</p>
           <div className="flex items-center justify-between gap-3">
-            <Label className="text-[11px] font-normal text-muted-foreground">Open the chat full screen (otherwise a bottom sheet)</Label>
+            <Label className="text-xs font-normal text-muted-foreground">Open the chat full screen (otherwise a bottom sheet)</Label>
             <Switch
               checked={a.behavior.mobile_fullscreen}
               disabled={disabled}
@@ -1170,7 +1170,7 @@ export function AppearanceEditor({
             />
           </div>
           <div className="flex items-center justify-between gap-3">
-            <Label className="text-[11px] font-normal text-muted-foreground">Hide the widget on phones</Label>
+            <Label className="text-xs font-normal text-muted-foreground">Hide the widget on phones</Label>
             <Switch
               checked={a.behavior.hide_on_mobile}
               disabled={disabled}
@@ -1196,7 +1196,7 @@ export function AppearanceEditor({
             <>
               <div className="flex flex-wrap gap-1.5">
                 {a.behavior.page_rules.paths.map((p) => (
-                  <Badge key={p} variant="secondary" className="gap-1 font-mono text-[11px]">
+                  <Badge key={p} variant="secondary" className="gap-1 font-mono text-xs">
                     {p}
                     <button
                       type="button"
@@ -1210,7 +1210,7 @@ export function AppearanceEditor({
                   </Badge>
                 ))}
                 {a.behavior.page_rules.paths.length === 0 && (
-                  <span className="text-[11px] text-muted-foreground">No pages yet: the widget shows everywhere.</span>
+                  <span className="text-xs text-muted-foreground">No pages yet: the widget shows everywhere.</span>
                 )}
               </div>
               <form
@@ -1233,7 +1233,7 @@ export function AppearanceEditor({
                   Add
                 </Button>
               </form>
-              <p className="text-[11px] text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Paths on your site, like <code>/pricing</code>. Use <code>*</code> for &ldquo;anything&rdquo;: <code>/blog/*</code>, <code>/checkout*</code>. This only hides the widget; it is not a security control.
               </p>
             </>

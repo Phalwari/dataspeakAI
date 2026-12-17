@@ -446,11 +446,11 @@ export function KnowledgeBasePage() {
                       </div>
                       <div className="mt-1 flex items-center gap-1.5">
                         {publishedDocIds.includes(doc.id) ? (
-                          <Badge variant="outline" className="shrink-0 text-[10px] py-0 px-1.5 bg-primary/10 text-primary border-primary/30">
+                          <Badge variant="outline" className="shrink-0 text-xs py-0 px-1.5 bg-primary/10 text-primary border-primary/30">
                             Widget Published
                           </Badge>
                         ) : (
-                          <Badge variant="outline" className="shrink-0 text-[10px] py-0 px-1.5 bg-muted text-muted-foreground border-border">
+                          <Badge variant="outline" className="shrink-0 text-xs py-0 px-1.5 bg-muted text-muted-foreground border-border">
                             Private
                           </Badge>
                         )}
@@ -469,7 +469,7 @@ export function KnowledgeBasePage() {
                     {new Date(doc.created_at).toLocaleDateString()}
                   </TableCell>
                   <TableCell>{renderStatusCell(doc)}</TableCell>
-                  <TableCell className="text-muted-foreground">
+                  <TableCell className="text-muted-foreground tabular-nums">
                     {(doc.size / 1024).toFixed(1)} KB
                   </TableCell>
                   <TableCell className="hidden xl:table-cell text-muted-foreground">

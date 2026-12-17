@@ -47,11 +47,11 @@ export function TableDetailsDrawer({
             </h3>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+            <span className="px-2 py-0.5 rounded text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
               {table.kind}
             </span>
             {table.schema && (
-              <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400">
+              <span className="px-2 py-0.5 rounded text-xs font-medium bg-primary/10 text-primary">
                 schema: {table.schema}
               </span>
             )}
@@ -62,7 +62,7 @@ export function TableDetailsDrawer({
           type="button"
           onClick={onClose}
           aria-label="Close details panel"
-          className="h-9 w-9 inline-flex items-center justify-center rounded-md text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          className="h-9 w-9 inline-flex items-center justify-center rounded-md text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <X className="w-4 h-4" />
         </button>
@@ -74,7 +74,7 @@ export function TableDetailsDrawer({
         <div>
           <h4 className="font-semibold text-slate-900 dark:text-slate-100 mb-2 flex items-center justify-between">
             <span>Columns</span>
-            <span className="text-[11px] font-normal text-slate-400">
+            <span className="text-xs font-normal tabular-nums text-slate-400">
               {table.columns.length} total
             </span>
           </h4>
@@ -104,16 +104,16 @@ export function TableDetailsDrawer({
                   </span>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <span className="font-mono text-[10px] text-slate-500 uppercase">
+                  <span className="font-mono text-xs text-slate-500 uppercase">
                     {c.type}
                   </span>
                   {!c.nullable && (
-                    <span className="px-1 py-0.2 rounded text-[9px] bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400">
+                    <span className="px-1.5 py-0.5 rounded text-xs bg-red-100 dark:bg-red-950/60 text-red-600 dark:text-red-400">
                       NOT NULL
                     </span>
                   )}
                   {c.is_unique && (
-                    <span className="px-1 py-0.2 rounded text-[9px] bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400">
+                    <span className="px-1.5 py-0.5 rounded text-xs bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400">
                       UNIQUE
                     </span>
                   )}
@@ -128,12 +128,12 @@ export function TableDetailsDrawer({
           <h4 className="font-semibold text-slate-900 dark:text-slate-100 mb-2 flex items-center gap-1">
             <ArrowRight className="w-3.5 h-3.5 text-indigo-500" />
             <span>References (Outbound)</span>
-            <span className="text-[11px] font-normal text-slate-400 ml-auto">
+            <span className="text-xs font-normal tabular-nums text-slate-400 ml-auto">
               {outboundRels.length}
             </span>
           </h4>
           {outboundRels.length === 0 ? (
-            <p className="text-[11px] text-slate-400 italic">No outgoing foreign keys</p>
+            <p className="text-xs text-slate-400 italic">No outgoing foreign keys</p>
           ) : (
             <div className="space-y-1.5">
               {outboundRels.map((r) => (
@@ -141,17 +141,17 @@ export function TableDetailsDrawer({
                   type="button"
                   key={r.id}
                   onClick={() => onSelectTable(r.target_table)}
-                  className="w-full text-left p-2 rounded-lg bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/60 hover:border-indigo-300 dark:hover:border-indigo-700 cursor-pointer transition-colors"
+                  className="w-full text-left p-2 rounded-lg bg-primary/8 border border-primary/20 hover:border-primary/40 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <div className="flex items-center justify-between font-medium text-indigo-700 dark:text-indigo-300">
+                  <div className="flex items-center justify-between font-medium text-primary">
                     <span>{r.target_table}</span>
                     {r.kind === "inferred" && (
-                      <span className="text-[9px] px-1 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400">
+                      <span className="text-xs px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400">
                         Inferred
                       </span>
                     )}
                   </div>
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  <div className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5">
                     ({r.source_columns.join(", ")}) → ({r.target_columns.join(", ")})
                   </div>
                 </button>
@@ -165,12 +165,12 @@ export function TableDetailsDrawer({
           <h4 className="font-semibold text-slate-900 dark:text-slate-100 mb-2 flex items-center gap-1">
             <ArrowLeft className="w-3.5 h-3.5 text-emerald-500" />
             <span>Referenced By (Inbound)</span>
-            <span className="text-[11px] font-normal text-slate-400 ml-auto">
+            <span className="text-xs font-normal tabular-nums text-slate-400 ml-auto">
               {inboundRels.length}
             </span>
           </h4>
           {inboundRels.length === 0 ? (
-            <p className="text-[11px] text-slate-400 italic">No tables reference this table</p>
+            <p className="text-xs text-slate-400 italic">No tables reference this table</p>
           ) : (
             <div className="space-y-1.5">
               {inboundRels.map((r) => (
@@ -178,17 +178,17 @@ export function TableDetailsDrawer({
                   type="button"
                   key={r.id}
                   onClick={() => onSelectTable(r.source_table)}
-                  className="w-full text-left p-2 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/60 hover:border-emerald-300 dark:hover:border-emerald-700 cursor-pointer transition-colors"
+                  className="w-full text-left p-2 rounded-lg bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-900/60 hover:border-emerald-300 dark:hover:border-emerald-700 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <div className="flex items-center justify-between font-medium text-emerald-700 dark:text-emerald-300">
                     <span>{r.source_table}</span>
                     {r.kind === "inferred" && (
-                      <span className="text-[9px] px-1 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400">
+                      <span className="text-xs px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400">
                         Inferred
                       </span>
                     )}
                   </div>
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  <div className="text-xs font-mono text-slate-500 dark:text-slate-400 mt-0.5">
                     ({r.source_columns.join(", ")}) → ({r.target_columns.join(", ")})
                   </div>
                 </button>

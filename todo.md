@@ -54,7 +54,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [Core Hybrid Engine Hardening Pathway (`CE1`–`CE3` / `CE-0`–`CE-5`)](docs/core_engine_hardening_pathway.md) — Officially closed (`49/49` tasks, `docs/reports/ce_core_engine_signoff.md`).
 - **Completed:** [Feature Expansion Pathway (`FE1`–`FE3` / `FE-0`–`FE-5`)](docs/feature_expansion_pathway.md) — Officially closed (`docs/reports/fe_expansion_signoff.md`).
 - **Completed:** [Hardening Phase 2 Implementation Pathway (`HP2-R1`–`HP2-R3` / `HP2-0`–`HP2-5`)](docs/hardening_phase2_implementation_pathway.md) — Officially closed (`46/46` tasks, `docs/reports/hp2_hardening_signoff.md`).
-- **Active:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Phase `UX-0` (`8/8`), Phase `UX-1` (`8/8`), & Phase `UX-2` (`9/9`) completed; Phase `UX-3` mapped (`0/9`, ready for implementation).
+- **Active:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Phase `UX-0` (`8/8`), Phase `UX-1` (`8/8`), Phase `UX-2` (`9/9`), & Phase `UX-3` (`9/9`) completed; Phase `UX-4` mapped (`0/8`, ready for implementation).
 
 ### Planning session: map one whole phase
 
@@ -95,132 +95,128 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release `UX3` — Flagship Workspace Craft & Production Sign-Off / Phase `UX-3` — Flagship Operate Workspace Craft Pass (`0/9` tasks) |
-| Planning status | Ready for implementation — All 9 Phase `UX-3` tasks across `Milestone UX-3.1` (`Sprint UX-3.1-A`: `0/4`, `Sprint UX-3.1-B`: `0/5`) mapped and dependency-checked; `UX-1` prerequisites (`UX-1.1-A`, `UX-1.1-B`) and `UX-2` (`UX-2.1-A`, `UX-2.1-B`) verified and archived. |
-| Baseline revision / working directory | `cc6a4bd` + `UX-2` (`UX-0`, `UX-1`, & `UX-2` completed & archived; Alembic head `032_billing_sandbox_and_walkthrough`; branch `trail_main_branch_catchup`) |
+| Selected release / phase | Release `UX3` — Flagship Workspace Craft & Production Sign-Off / Phase `UX-4` — Cross-Surface Hardening, Final Polish & Visual Regression Sign-Off (`0/8` tasks) |
+| Planning status | Ready for implementation — All 8 Phase `UX-4` tasks across `Milestone UX-4.1` (`Sprint UX-4.1-A`: `0/4`, `Sprint UX-4.1-B`: `0/4`) mapped and dependency-checked; `UX-0`–`UX-3` prerequisites verified and archived. |
+| Baseline revision / working directory | `067661f` + `UX-3` (`UX-0`, `UX-1`, `UX-2`, & `UX-3` completed & archived; Alembic head `032_billing_sandbox_and_walkthrough`; branch `trail_main_branch_alignment`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `UX-3.1-A-T01` — Elevate `DashboardOverview.tsx` & `HourlyActivityCard.tsx` |
-| Last update | 2026-12-17 — Completed Phase `UX-2` (9/9) and mapped Phase `UX-3` (9 tasks across `UX-3.1-A` and `UX-3.1-B`) into `todo.md`. |
+| First ready task | `UX-4.1-A-T01` — Run `/impeccable adapt` across `390×844` and `768×1024` viewports |
+| Last update | 2026-12-18 — Completed Phase `UX-3` (9/9) and mapped Phase `UX-4` (8 tasks across `UX-4.1-A` and `UX-4.1-B`) into `todo.md`. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
+<!-- phase-ux-4-plan:start -->
+### Phase UX-4 — Cross-Surface Hardening, Final Polish & Visual Regression Sign-Off (0/8 — Ready for implementation)
+- **Release:** `UX3` — Flagship Workspace Craft & Production Sign-Off
+- **Source:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway — Section 8](docs/ui_ux_design_enhancement_pathway.md#8-release-ux3--phase-ux-4--cross-surface-hardening-final-polish--visual-regression-sign-off) (`UX-4.1-A`, `UX-4.1-B`)
+- **Baseline / Branch:** `067661f` + `UX-3` / `trail_main_branch_alignment` (Alembic head `032_billing_sandbox_and_walkthrough`, zero backend/DB changes)
+- **Issues Addressed:** `UX-I13`, `UX-I14` (and final closure of `UX-I01`–`UX-I14`)
+- **Prerequisites (Verified & Archived):** `UX-2.1-B-T01`–`T05` and `UX-3.1-B-T01`–`T05` (all `[x]` in `## 📦 Archived / Completed Tasks`).
+- **Phase Exit Criteria:** Mobile (`390×844`) and tablet (`768×1024`) pass responsive checks; `/platform/*` and secondary governance routes pass token contrast & `[role="tab"]` checks; `public/widget.js` rebuilt cleanly; Technical Audit `>= 18/20`; UX Critique `>= 34/40`; `impeccable.cmd detect --json src/app` = `[]`; `npm.cmd run typecheck`, `npm.cmd test`, `npm.cmd run build`, `npm.cmd run build:widget`, and `trail.cmd check` clean; `docs/reports/ux_design_enhancement_signoff.md` published.
+
+#### Milestone UX-4.1 — Responsive Hardening, Final Re-Audit & Sign-Off (0/8)
+
+##### Sprint UX-4.1-A — Responsive Adapt, Production Hardening & Platform Sweep (0/4)
+
+- [ ] **UX-4.1-A-T01 — Run `/impeccable adapt` across `390×844` and `768×1024` viewports**
+  - **State / Priority:** `Ready` / `P1`
+  - **Baseline / Branch:** `067661f` + `UX-3` / `trail_main_branch_alignment`
+  - **Depends on:** `UX-2.1-B`, `UX-3.1-B` (archived)
+  - **Issues Addressed:** `UX-I14`
+  - **Owned Files:** `src/app/components/DashboardLayout.tsx`, `src/app/pages/dashboard/*.tsx`, `src/app/pages/platform/*.tsx`
+  - **Implementation Steps:**
+    1. Verify `>= 44×44px` touch targets, responsive table scroll containers, and mobile drawer dismissal (`Esc` + backdrop) across `390×844` and `768×1024`.
+  - **Acceptance Criteria:** Zero horizontal overflow or undersized touch targets on mobile/tablet.
+  - **Verification:** `npm.cmd run typecheck` and `npm.cmd test` pass.
+
+- [ ] **UX-4.1-A-T02 — Run `/impeccable harden` across error, empty, loading, and truncation states**
+  - **State / Priority:** `Ready` / `P1`
+  - **Baseline / Branch:** `067661f` + `UX-3` / `trail_main_branch_alignment`
+  - **Depends on:** `UX-2.1-B`, `UX-3.1-B` (archived)
+  - **Issues Addressed:** `UX-I14`
+  - **Owned Files:** `src/app/pages/**/*.tsx`, `src/styles/theme.css`
+  - **Implementation Steps:**
+    1. Audit error, empty, loading, and long-string truncation states; verify keyboard tab order and intentional `prefers-reduced-motion` fallbacks.
+  - **Acceptance Criteria:** Resilient edge states and WCAG 2.1 AA keyboard/motion compliance.
+  - **Verification:** `npm.cmd run typecheck` and `npm.cmd test` pass.
+
+- [ ] **UX-4.1-A-T03 — Sweep `/platform/*` and secondary governance routes for token contrast & `[role="tab"]` scoping**
+  - **State / Priority:** `Ready` / `P2`
+  - **Baseline / Branch:** `067661f` + `UX-3` / `trail_main_branch_alignment`
+  - **Depends on:** `UX-2.1-B`, `UX-3.1-B` (archived)
+  - **Issues Addressed:** `UX-I13`
+  - **Owned Files:** `src/app/pages/platform/*.tsx`, `src/app/pages/dashboard/VoiceSupportPage.tsx`, `src/app/pages/dashboard/AICredentialsPage.tsx`, `src/app/pages/dashboard/EnterpriseIdentityPage.tsx`, `src/app/pages/dashboard/MonitoringPage.tsx`, `src/app/pages/dashboard/AlertsPage.tsx`, `src/app/pages/dashboard/GlossaryPage.tsx`, `src/app/pages/dashboard/JoinsPage.tsx`, `src/app/pages/dashboard/UsagePage.tsx`, `src/app/pages/dashboard/LogsPage.tsx`, `src/app/pages/dashboard/SettingsPage.tsx`
+  - **Implementation Steps:**
+    1. Sweep `/platform/*` (6 operator pages) and secondary governance routes for Precision Data Instrument token contrast, `>= 12px` typography floor, `.tabular-nums`, and `[role="tab"]` scoping.
+  - **Acceptance Criteria:** 100% cross-app visual consistency under Precision Data Instrument.
+  - **Verification:** `npx.cmd vitest run src/app/pages/platform/PlatformConsole.test.tsx src/app/pages/dashboard/VoiceSupportPage.test.tsx src/app/pages/dashboard/AICredentialsPage.test.tsx src/app/pages/dashboard/EnterpriseIdentityPage.test.tsx` passes.
+
+- [ ] **UX-4.1-A-T04 — Rebuild `public/widget.js` and verify white-label isolation**
+  - **State / Priority:** `Ready` / `P2`
+  - **Baseline / Branch:** `067661f` + `UX-3` / `trail_main_branch_alignment`
+  - **Depends on:** `UX-3.1-B` (archived)
+  - **Issues Addressed:** `UX-I13`
+  - **Owned Files:** `src/widget/*`, `public/widget.js`
+  - **Implementation Steps:**
+    1. Run `npm.cmd run build:widget` and verify white-label customer theme precedence and `FloatingWidgetPreview` isolation.
+  - **Acceptance Criteria:** Synchronized widget bundle (`public/widget.js`) with all widget tests green.
+  - **Verification:** `npm.cmd run build:widget` and `npx.cmd vitest run src/widget/__tests__/*.test.ts` pass.
+
+##### Sprint UX-4.1-B — Final Polish, Re-Audit & Visual Sign-Off (0/4)
+
+- [ ] **UX-4.1-B-T01 — Run `/impeccable polish` final alignment, spacing, and micro-copy pass**
+  - **State / Priority:** `Blocked` / `P1`
+  - **Baseline / Branch:** `067661f` + `UX-3` / `trail_main_branch_alignment`
+  - **Depends on:** `UX-4.1-A-T01`, `UX-4.1-A-T02`, `UX-4.1-A-T03`, `UX-4.1-A-T04`
+  - **Issues Addressed:** All `UX-I01`–`UX-I14`
+  - **Owned Files:** `src/app/pages/**/*.tsx`
+  - **Implementation Steps:**
+    1. Execute final `/impeccable polish` pass across flagship surfaces.
+  - **Acceptance Criteria:** Zero rough edges before final measurement.
+  - **Verification:** `impeccable.cmd detect --json src/app` == `[]`.
+
+- [ ] **UX-4.1-B-T02 — Re-run `detect`, 5-dimension `audit`, dual-agent `critique`, and Light/Dark screenshots**
+  - **State / Priority:** `Blocked` / `P1`
+  - **Baseline / Branch:** `067661f` + `UX-3` / `trail_main_branch_alignment`
+  - **Depends on:** `UX-4.1-B-T01`
+  - **Issues Addressed:** All `UX-I01`–`UX-I14`
+  - **Owned Files:** `.impeccable/audit/`, `.impeccable/critique/`
+  - **Implementation Steps:**
+    1. Re-run `impeccable.cmd detect --json src/app`, 5-dimension `audit` (`audit-storage write`), and dual-agent `critique` (`critique-storage write`) on flagship targets, plus capture Light+Dark desktop/mobile screenshots.
+  - **Acceptance Criteria:** Measured `UX-4` scores meet Section 9 gates (`Audit >= 18/20`, `Critique >= 34/40`, `detect = 0`).
+  - **Verification:** Persisted `.impeccable/audit/` and `.impeccable/critique/` snapshots.
+
+- [ ] **UX-4.1-B-T03 — Execute full regression gate and record design-system learning**
+  - **State / Priority:** `Blocked` / `P1`
+  - **Baseline / Branch:** `067661f` + `UX-3` / `trail_main_branch_alignment`
+  - **Depends on:** `UX-4.1-B-T02`
+  - **Issues Addressed:** All `UX-I01`–`UX-I14`
+  - **Owned Files:** `.trail/learnings/`
+  - **Implementation Steps:**
+    1. Run `npm.cmd run typecheck`, `npm.cmd test`, `npm.cmd run build`, `npm.cmd run build:widget`, bundle chunk inspection (`0 KB` Three.js in dashboard), and `trail.cmd check`; record learning via `trail.cmd note`.
+  - **Acceptance Criteria:** All automated gates & Trail checks green.
+  - **Verification:** All commands exit 0.
+
+- [ ] **UX-4.1-B-T04 — Publish `docs/reports/ux_design_enhancement_signoff.md`**
+  - **State / Priority:** `Blocked` / `P1`
+  - **Baseline / Branch:** `067661f` + `UX-3` / `trail_main_branch_alignment`
+  - **Depends on:** `UX-4.1-B-T03`
+  - **Issues Addressed:** All `UX-I01`–`UX-I14`
+  - **Owned Files:** `docs/reports/ux_design_enhancement_signoff.md`, `todo.md`, `CHANGELOG.md`
+  - **Implementation Steps:**
+    1. Publish `docs/reports/ux_design_enhancement_signoff.md` comparing `UX-0` baseline vs `UX-4` post-enhancement scores against Section 9 release gates, archive `UX-4` in `todo.md`, and update `CHANGELOG.md`.
+  - **Acceptance Criteria:** Auditable UI/UX Release Sign-Off (`UX1` + `UX2` + `UX3`).
+  - **Verification:** Sign-off report committed and `trail.cmd check` clean.
+<!-- phase-ux-4-plan:end -->
+
 <!-- phase-ux-3-plan:start -->
-### Phase UX-3 — Flagship Operate Workspace Craft Pass (Core 8 + Auth) (0/9 — Ready for implementation)
+### Phase UX-3 — Flagship Operate Workspace Craft Pass (Core 8 + Auth) (COMPLETED & VERIFIED — 9/9)
 - **Release:** `UX3` — Flagship Workspace Craft & Production Sign-Off
 - **Source:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway — Section 7](docs/ui_ux_design_enhancement_pathway.md#7-release-ux3--phase-ux-3--flagship-operate-workspace-craft-pass-core-8--auth) (`UX-3.1-A`, `UX-3.1-B`)
-- **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup` (Alembic head `032_billing_sandbox_and_walkthrough`, zero backend/DB changes)
-- **Issues Addressed:** `UX-I10`, `UX-I11`, `UX-I12`, `UX-I13`
-- **Prerequisites (Verified & Archived):** `UX-1.1-A-T01`–`T04`, `UX-1.1-B-T01`–`T04` (all `[x]` in `## 📦 Archived / Completed Tasks`).
-- **Non-Regression Invariants:**
-  - Preserve all 23 dashboard routes, 6-group sidebar, `Focused (8) / All (22)` toggle, `PageShell` / `PageHeader` / `PageSubNav`, `.csv-hero`/`.csv-canvas`, `ConfirmActionDialog` destructive guards, and `FloatingWidgetPreview.tsx` sandboxed srcdoc iframe (`no allow-same-origin`).
-  - Maintain `0` `impeccable detect` findings across `src/app` and `.tabular-nums` on all KPIs, counts, latencies, and prices.
-- **Phase Exit Criteria:** Overview and Chat score `>= 34/40` on Impeccable critique; Core 8 pages share unified spacing, `.tabular-nums` metrics, and accessible empty/loading/error states with `100%` passing Vitest suites and `0` typecheck/build errors.
-
-#### Milestone UX-3.1 — Core 8 Flagship Workflow Elevation (0/9)
-
-##### Sprint UX-3.1-A — Overview & AI Assistant / Evidence Craft Pass (0/4)
-
-- [ ] **UX-3.1-A-T01 — Elevate `DashboardOverview.tsx` & `HourlyActivityCard.tsx`**
-  - **State / Priority:** `Ready` / `P1`
-  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
-  - **Depends on:** `UX-1.1-B` (archived)
-  - **Issues Addressed:** `UX-I12`
-  - **Owned Files:** `src/app/pages/dashboard/DashboardOverview.tsx`, `src/app/pages/dashboard/HourlyActivityCard.tsx`
-  - **Implementation Steps:**
-    1. Refine the editorial KPI strip with `.tabular-nums`, semantic chart cards, interactive inventory donut keyboard/hover polish, and clean activity/quick-action hierarchy without removing any card or test-queried label.
-  - **Acceptance Criteria:** High-scanability executive workspace overview with zero removed cards or regressions.
-  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/KpiCards.pages.test.tsx src/app/pages/dashboard/HourlyActivityCard.test.tsx` passes.
-
-- [ ] **UX-3.1-A-T02 — Elevate `ChatPage.tsx`**
-  - **State / Priority:** `Ready` / `P1`
-  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
-  - **Depends on:** `UX-1.1-B` (archived)
-  - **Issues Addressed:** `UX-I10`
-  - **Owned Files:** `src/app/pages/dashboard/ChatPage.tsx`
-  - **Implementation Steps:**
-    1. Refine `ChatPage.tsx` for a calm high-focus message canvas, clean composer bar (`Deep Analysis` toggle, source selector, mode pills), structured SSE `step` timeline chips, and SQL/code block formatting in `JetBrains Mono`.
-  - **Acceptance Criteria:** Uncluttered conversational BI workspace with `0` `impeccable detect` findings.
-  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/ChatPage.test.tsx src/app/pages/dashboard/ChatPage.qa.test.ts src/app/pages/dashboard/ChatPage.suggestions.test.ts` passes.
-
-- [ ] **UX-3.1-A-T03 — Elevate `EvidenceInspector.tsx`**
-  - **State / Priority:** `Ready` / `P1`
-  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
-  - **Depends on:** `UX-1.1-B` (archived)
-  - **Issues Addressed:** `UX-I10`
-  - **Owned Files:** `src/app/components/EvidenceInspector.tsx`
-  - **Implementation Steps:**
-    1. Refine `EvidenceInspector.tsx` with structured SQL/Mongo result preview + RAG passage citation drawer and clear Dual-Grounding status hierarchy (`supported`, `partially_supported`, `abstained`).
-  - **Acceptance Criteria:** Scannable verification drawer for analysts.
-  - **Verification:** `npx.cmd vitest run src/app/components/EvidenceInspector.test.tsx` passes.
-
-- [ ] **UX-3.1-A-T04 — Verify Overview, Chat & Evidence Vitest suites**
-  - **State / Priority:** `Blocked` / `P1`
-  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
-  - **Depends on:** `UX-3.1-A-T01`, `UX-3.1-A-T02`, `UX-3.1-A-T03`
-  - **Issues Addressed:** `UX-I10`, `UX-I12`
-  - **Owned Files:** `src/app/pages/dashboard/ChatPage.test.tsx`, `src/app/pages/dashboard/KpiCards.pages.test.tsx`, `src/app/pages/dashboard/HourlyActivityCard.test.tsx`, `src/app/components/EvidenceInspector.test.tsx`
-  - **Implementation Steps:**
-    1. Run and verify all Overview, Chat, and Evidence Vitest suites plus `npm.cmd run typecheck` and `impeccable.cmd detect --json src/app`.
-  - **Acceptance Criteria:** `100%` passing Overview, Chat, and Evidence suites with `0` detector findings.
-  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/ChatPage.test.tsx src/app/pages/dashboard/KpiCards.pages.test.tsx src/app/pages/dashboard/HourlyActivityCard.test.tsx src/app/components/EvidenceInspector.test.tsx` passes.
-
-##### Sprint UX-3.1-B — Data Sources, Insights & Widget/Billing Craft Pass (0/5)
-
-- [ ] **UX-3.1-B-T01 — Elevate `DatabasesPage.tsx`, `DatabaseErdPage.tsx`, & `TableDetailsDrawer.tsx`**
-  - **State / Priority:** `Ready` / `P2`
-  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
-  - **Depends on:** `UX-1.1-B` (archived)
-  - **Issues Addressed:** `UX-I11`
-  - **Owned Files:** `src/app/pages/dashboard/DatabasesPage.tsx`, `src/app/pages/dashboard/DatabaseErdPage.tsx`, `src/app/components/erd/TableDetailsDrawer.tsx`
-  - **Implementation Steps:**
-    1. Polish connection cards, dialect badges, ERD canvas toolbar, and Light/Dark node contrast while preserving `ConfirmActionDialog` destructive guards and Shopify connector modal.
-  - **Acceptance Criteria:** Cohesive database & schema exploration UX in Light and Dark themes.
-  - **Verification:** `npm.cmd run typecheck` and `npx.cmd vitest run src/app/pages/dashboard/ShopifyConnector.test.tsx src/app/utils/__tests__/erdTransformAndLayout.test.ts` pass.
-
-- [ ] **UX-3.1-B-T02 — Elevate `KnowledgeBasePage.tsx` & `UploadDocumentsPage.tsx`**
-  - **State / Priority:** `Ready` / `P2`
-  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
-  - **Depends on:** `UX-1.1-B` (archived)
-  - **Issues Addressed:** `UX-I11`
-  - **Owned Files:** `src/app/pages/dashboard/KnowledgeBasePage.tsx`, `src/app/pages/dashboard/UploadDocumentsPage.tsx`
-  - **Implementation Steps:**
-    1. Unify ingestion progress, chunk/index generation status hierarchy, and helpful empty states while preserving toolbar/badge/truncation layout invariants.
-  - **Acceptance Criteria:** Frictionless RAG document onboarding with zero toolbar clipping or badge regressions.
-  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/KnowledgeBasePage.layout.test.tsx src/app/pages/dashboard/KnowledgeGapsPanel.test.tsx` passes.
-
-- [ ] **UX-3.1-B-T03 — Elevate `BusinessInsightsPage.tsx` & `AIInsightsPage.tsx`**
-  - **State / Priority:** `Ready` / `P2`
-  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
-  - **Depends on:** `UX-1.1-B` (archived)
-  - **Issues Addressed:** `UX-I12`
-  - **Owned Files:** `src/app/pages/dashboard/BusinessInsightsPage.tsx`, `src/app/pages/dashboard/AIInsightsPage.tsx`
-  - **Implementation Steps:**
-    1. Unify BI card chrome, `.tabular-nums` metric alignment, and decision-card hierarchy across Insights V2 and AI Decision Hub (`InsightMiniChart`, `ActionExecuteModal`) without altering KPI single-value invariants.
-  - **Acceptance Criteria:** Consistent analytical rigor across Insights V2 & Decision Hub.
-  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/BusinessInsightsPage.test.tsx src/app/pages/dashboard/AIInsightsPage.test.tsx` passes.
-
-- [ ] **UX-3.1-B-T04 — Polish `ChatbotWidgetPage.tsx`, `BillingPage.tsx`, & `SandboxCheckoutPage.tsx`**
-  - **State / Priority:** `Ready` / `P2`
-  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
-  - **Depends on:** `UX-1.1-B` (archived)
-  - **Issues Addressed:** `UX-I13`
-  - **Owned Files:** `src/app/pages/dashboard/ChatbotWidgetPage.tsx`, `src/app/pages/dashboard/widget-appearance/AppearanceEditor.tsx`, `src/app/pages/dashboard/BillingPage.tsx`, `src/app/pages/checkout/SandboxCheckoutPage.tsx`
-  - **Implementation Steps:**
-    1. Polish widget appearance editor, billing cards, and sandbox checkout framing while preserving `FloatingWidgetPreview.tsx` srcdoc iframe bridge and `ConfirmActionDialog` guards.
-  - **Acceptance Criteria:** Polished widget & billing surfaces with zero iframe sandbox or branding regressions.
-  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/BillingPage.test.tsx src/app/pages/checkout/SandboxCheckoutPage.test.tsx` passes.
-
-- [ ] **UX-3.1-B-T05 — Run full Core 8 Vitest & build verification**
-  - **State / Priority:** `Blocked` / `P1`
-  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
-  - **Depends on:** `UX-3.1-A-T04`, `UX-3.1-B-T01`, `UX-3.1-B-T02`, `UX-3.1-B-T03`, `UX-3.1-B-T04`
-  - **Issues Addressed:** `UX-I10`, `UX-I11`, `UX-I12`, `UX-I13`
-  - **Owned Files:** `todo.md`, `CHANGELOG.md`
-  - **Implementation Steps:**
-    1. Run `impeccable.cmd detect --json src/app`, `npm.cmd run typecheck`, `npm.cmd test`, `npm.cmd run build`, and `trail.cmd check`.
-  - **Acceptance Criteria:** `100%` passing Core 8 & full Vitest suites, `0` detector findings, `0` build errors, `trail.cmd check` clean.
-  - **Verification:** All `UX-3` verification commands pass with `0` errors.
+- **Baseline / Branch:** `067661f` / `trail_main_branch_alignment` (Alembic head `032_billing_sandbox_and_walkthrough`, zero backend/DB changes)
+- **Progress summary:** `Milestone UX-3.1`: `9/9` (`Sprint UX-3.1-A`: `4/4`; `Sprint UX-3.1-B`: `5/5`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- **Implementation decisions:** Enforced `>= 12px` (`text-xs`) typography floor and `tabular-nums` metrics across `DashboardOverview.tsx`, `ChatPage.tsx`, `EvidenceInspector.tsx`, `DatabasesPage.tsx`, `DatabaseErdPage.tsx`, `TableDetailsDrawer.tsx`, `KnowledgeBasePage.tsx`, `AIInsightsPage.tsx`, `InsightMiniChart.tsx`, `ActionExecuteModal.tsx`, `ChatbotWidgetPage.tsx`, `AppearanceEditor.tsx`, and `BillingPage.tsx`; restored `focus-visible` rings on `DashboardOverview.tsx` date inputs and legend buttons; eliminated nested `<button>` inside `<div role="button">` on `ChatPage.tsx` citation cards and `BusinessInsightsPage.tsx` connection cards; fixed dark-mode contrast leaks (`ActiveContextBar`, emerald/amber/clarification pills, `BillingPage.tsx` token cards, `BusinessInsightsPage.tsx` `#0A0D12` canvas and `#0B7285` Mineral Teal accents).
+- **Exit criteria (MET):** `impeccable.cmd detect --json src/app`: `[]` (`0` findings); `npm.cmd run typecheck`: `0` errors; `npm.cmd test`: `58` files / `402` passed; `npm.cmd run build`: `0` errors; `trail.cmd check`: `0` real conflicts (`3` lexical false positives).
 <!-- phase-ux-3-plan:end -->
 
 <!-- phase-ux-2-plan:start -->
@@ -2592,3 +2588,12 @@ Historical completion claims are retained. The [current verification record](doc
 - [x] **UX-1.1-B-T02 — Unify DashboardLayout.tsx & PageShell.tsx under Precision Data Instrument** [Completed: 2026-12-17 | Antigravity AI Engineer | Applied `1px` top-bar border, `>= 12px` (`text-xs`) floor, `44x44px` mobile controls, and `focus-visible` rings while preserving 6-group `Focused/All` sidebar and `Cmd+K`; `PageShell.test.tsx` & `navigation.test.tsx` green]
 - [x] **UX-1.1-B-T03 — Upgrade AuthShell.tsx & auth.css to Precision Data Instrument dark stage** [Completed: 2026-12-17 | Antigravity AI Engineer | Replaced cosmic planet & `Space Grotesk` with Precision Data Instrument dark stage & `var(--font-sans)` in `AuthShell.tsx` and `auth.css`; `impeccable detect --json src/app/components/auth` = `0` findings]
 - [x] **UX-1.1-B-T04 — Add theme.tokens.test.ts regression guard & run UX-1 exit gate** [Completed: 2026-12-17 | Antigravity AI Engineer | Added `src/styles/theme.tokens.test.ts` (4/4 WCAG AA & font tests); `typecheck` `0` errors, `vitest` `57/57` files (`396` tests), `vite build` `0` errors]
+- [x] **UX-3.1-A-T01 — Elevate `DashboardOverview.tsx` & `HourlyActivityCard.tsx`** [Completed: 2026-12-18 | Antigravity AI Engineer | Enforced `text-xs` floor, `tabular-nums`, and `focus-visible` rings on date inputs and legend buttons; `KpiCards.pages.test.tsx` & `HourlyActivityCard.test.tsx` 19/19 passed]
+- [x] **UX-3.1-A-T02 — Elevate `ChatPage.tsx`** [Completed: 2026-12-18 | Antigravity AI Engineer | Enforced `text-xs` floor, fixed `ActiveContextBar` & emerald/amber dark-mode contrast, replaced `bg-white` mode tabs with `bg-card`, and eliminated nested `<button>` inside `<div role="button">` on citation cards; `ChatPage` suites 10/10 passed]
+- [x] **UX-3.1-A-T03 — Elevate `EvidenceInspector.tsx`** [Completed: 2026-12-18 | Antigravity AI Engineer | Replaced all 19 sub-12px instances with `text-xs` and added `tabular-nums` to confidence, coverage, latencies, and token counts; `EvidenceInspector.test.tsx` 2/2 passed]
+- [x] **UX-3.1-A-T04 — Verify Overview, Chat & Evidence Vitest suites** [Completed: 2026-12-18 | Antigravity AI Engineer | `6` files / `31` tests passed, `npm.cmd run typecheck` `0` errors, `impeccable.cmd detect --json src/app` `[]`]
+- [x] **UX-3.1-B-T01 — Elevate `DatabasesPage.tsx`, `DatabaseErdPage.tsx`, & `TableDetailsDrawer.tsx`** [Completed: 2026-12-18 | Antigravity AI Engineer | Enforced `text-xs` floor, `tabular-nums`, `bg-primary` actions, and `focus-visible` rings; `ShopifyConnector.test.tsx` & `erdTransformAndLayout.test.ts` 15/15 passed]
+- [x] **UX-3.1-B-T02 — Elevate `KnowledgeBasePage.tsx` & `UploadDocumentsPage.tsx`** [Completed: 2026-12-18 | Antigravity AI Engineer | Enforced `text-xs` badges and `tabular-nums` file sizes while preserving inner-cell truncation invariants; `KnowledgeBasePage.layout.test.tsx` & `KnowledgeGapsPanel.test.tsx` 10/10 passed]
+- [x] **UX-3.1-B-T03 — Elevate `BusinessInsightsPage.tsx` & `AIInsightsPage.tsx`** [Completed: 2026-12-18 | Antigravity AI Engineer | Replaced `#090C12` / `#6C63FF` overrides with `#0A0D12` / `#0B7285`, eliminated nested `<button>` inside `<div role="button">` on connection cards, and enforced `text-xs` + `tabular-nums` across `AIInsightsPage`, `InsightMiniChart`, and `ActionExecuteModal`; `16/16` tests passed]
+- [x] **UX-3.1-B-T04 — Polish `ChatbotWidgetPage.tsx`, `BillingPage.tsx`, & `SandboxCheckoutPage.tsx`** [Completed: 2026-12-18 | Antigravity AI Engineer | Enforced `text-xs` floor across `ChatbotWidgetPage.tsx` & `AppearanceEditor.tsx`, fixed dark-mode contrast on `BillingPage.tsx` token cards, and added `tabular-nums` pricing/usage metrics]
+- [x] **UX-3.1-B-T05 — Run full Core 8 Vitest & build verification** [Completed: 2026-12-18 | Antigravity AI Engineer | `impeccable.cmd detect --json src/app`: `[]`, `npm.cmd run typecheck`: `0` errors, `npm.cmd test`: `58/58` files (`402/402` tests), `npm.cmd run build`: `0` errors, `trail.cmd check`: `0` real conflicts (`3` lexical false positives)]
