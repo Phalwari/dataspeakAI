@@ -153,7 +153,7 @@ export function SandboxCheckoutPage() {
             </div>
 
             <h1 className="text-2xl font-bold text-white">{plan.name}</h1>
-            <p className="text-3xl font-extrabold text-indigo-300 mt-2">
+            <p className="text-3xl font-extrabold text-primary mt-2 tabular-nums">
               {plan.priceLabel}
             </p>
             <p className="text-xs text-slate-400 mt-1">
