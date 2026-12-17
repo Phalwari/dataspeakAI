@@ -9,7 +9,7 @@ def _seed_user(db, suffix: str):
     db.add(tenant)
     db.flush()
     user = models.User(
-        email=f"walkthrough-{suffix}@dataspeak.test",
+        email=f"walkthrough-{suffix}@dataspeak.io",
         hashed_password=get_password_hash("StrongPass123!"),
         full_name="HP2 Walkthrough User",
         role="Admin",
