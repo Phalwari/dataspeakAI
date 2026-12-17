@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { useOutletContext, useSearchParams } from "react-router";
 import type { DashboardOutletContext } from "../../components/DashboardLayout";
 import { API_BASE_URL } from "../../config/api";
+import { PageShell } from "../../components/shell/PageShell";
 import {
   EvidenceInspector,
   EvidenceInspectorData,
@@ -1046,7 +1047,7 @@ export function ChatPage() {
   ];
 
   return (
-    <div className="premium-page premium-chat-page relative flex min-h-0 h-[calc(100vh-4rem)] overflow-hidden">
+    <PageShell fullBleed className="premium-page premium-chat-page relative flex-row min-h-0 h-[calc(100vh-4rem)] overflow-hidden">
       {/* 1. Left Conversation Sidebar */}
       {isChatHistoryOpen && (
         <button
@@ -2084,6 +2085,6 @@ export function ChatPage() {
           </form>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

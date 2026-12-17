@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { GitMerge } from "lucide-react";
 import { API_BASE_URL } from "../../config/api";
+import { Button } from "../../components/ui/button";
+import { DATA_GOVERNANCE_TABS, PageHeader, PageShell, PageSubNav } from "../../components/shell/PageShell";
 
 interface DatabaseConnection {
   id: number;
@@ -235,30 +238,33 @@ export function JoinsPage() {
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Governed Joins</h1>
-          <p className="text-sm text-muted-foreground">
-            Manage approved cross-table join paths and resolve multi-hop relationships.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={handleSyncFromCatalog}
-            disabled={syncing || selectedConnId === ""}
-            className="px-3 py-2 text-sm font-medium rounded-md border bg-background hover:bg-muted disabled:opacity-50"
-          >
-            {syncing ? "Syncing..." : "Sync from Catalog"}
-          </button>
-          <button
-            onClick={() => setShowCreate((v) => !v)}
-            className="px-3 py-2 text-sm font-medium rounded-md bg-primary text-primary-foreground hover:opacity-90"
-          >
-            {showCreate ? "Cancel" : "New Join"}
-          </button>
-        </div>
-      </div>
+    <PageShell className="max-w-6xl">
+      <PageHeader
+        title="Governed Joins"
+        subtitle="Manage approved cross-table join paths and resolve multi-hop relationships."
+        icon={<GitMerge className="w-5 h-5" />}
+        subNav={<PageSubNav items={DATA_GOVERNANCE_TABS} label="Data Governance navigation" />}
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleSyncFromCatalog}
+              disabled={syncing || selectedConnId === ""}
+            >
+              {syncing ? "Syncing..." : "Sync from Catalog"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setShowCreate((v) => !v)}
+            >
+              {showCreate ? "Cancel" : "New Join"}
+            </Button>
+          </div>
+        }
+      />
 
       {/* Filters */}
       <div className="flex flex-wrap gap-3 items-center">
@@ -454,6 +460,6 @@ export function JoinsPage() {
           </div>
         )}
       </form>
-    </div>
+    </PageShell>
   );
 }

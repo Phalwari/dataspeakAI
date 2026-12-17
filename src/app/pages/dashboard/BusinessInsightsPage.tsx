@@ -23,6 +23,7 @@ import {
   reasonLabel, selectTrendChart, sparklineFor, splitCharts, splitKpis, unfilteredNote,
 } from './insightsDashboard';
 import { ConfirmActionDialog } from '../../components/ConfirmActionDialog';
+import { ANALYTICS_HUB_TABS, PageHeader, PageShell, PageSubNav } from '../../components/shell/PageShell';
 const API_URL = `${API_BASE_URL}/api`;
 
 // Validated categorical palette (fixed order, never cycled past its length for one chart).
@@ -753,21 +754,16 @@ export function BusinessInsightsPage() {
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.35 }}
         >
-          {/* Header Bar */}
-          <div className="premium-page-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '14px', marginBottom: '22px' }}>
-            <div>
-              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '3px 9px', borderRadius: '20px', background: 'rgba(0,194,203,0.1)', border: '1px solid rgba(0,194,203,0.25)', color: '#00c2cb', fontSize: '11px', fontWeight: 700, letterSpacing: '0.06em', textTransform: 'uppercase', marginBottom: '8px' }}>
-                <Activity size={12} /> Enterprise SQL / Relational Pipeline
-              </div>
-              <h1 style={{ fontSize: '26px', fontWeight: 800, margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <Database size={28} color="var(--primary)" />
-                Database AI Insights Hub
-              </h1>
-              <p style={{ fontSize: '13px', color: 'var(--text-secondary)', margin: '4px 0 0', maxWidth: '750px', lineHeight: 1.5 }}>
-                Connect and analyze live SQL databases. Computes 100% deterministic metric recipes, executes pushdown relational aggregations, and delivers interactive drill-down dashboards.
-              </p>
-            </div>
-          </div>
+          <PageShell>
+            <PageHeader
+              title="Database AI Insights Hub"
+              subtitle="Connect and analyze live SQL databases. Computes 100% deterministic metric recipes, executes pushdown relational aggregations, and delivers interactive drill-down dashboards."
+              eyebrow="Enterprise SQL / Relational Pipeline"
+              icon={<Database className="w-5 h-5" />}
+              subNav={<PageSubNav items={ANALYTICS_HUB_TABS} label="Analytics Hub navigation" />}
+              tourTarget="insights-header"
+              className="mb-5"
+            />
 
           {error && (
             <div style={{ background: 'rgba(239, 68, 68, 0.1)', border: '1px solid rgba(239, 68, 68, 0.25)', color: '#ef4444', borderRadius: '12px', padding: '12px 16px', marginBottom: '18px', display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px' }}>
@@ -967,6 +963,7 @@ export function BusinessInsightsPage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><TrendingUp size={14} color="#f59e0b" /><span>Automated Relational Federation</span></div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><Cpu size={14} color="var(--primary)" /><span>Interactive Point Drilldown</span></div>
           </div>
+          </PageShell>
         </motion.div>
       )}
 

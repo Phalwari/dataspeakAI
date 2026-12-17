@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { Gauge } from "lucide-react";
 import { API_BASE_URL } from "../../config/api";
+import { Button } from "../../components/ui/button";
+import { DATA_GOVERNANCE_TABS, PageHeader, PageShell, PageSubNav } from "../../components/shell/PageShell";
 
 interface DriftEvent {
   id: number;
@@ -238,59 +241,61 @@ export function MonitoringPage() {
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold">Schema &amp; Data-Quality Monitoring</h1>
-          <p className="text-sm text-muted-foreground">
-            Track schema drift, freshness gaps, null spikes, and repair affected metrics or analyses.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={selectedConnId}
-            onChange={(e) => setSelectedConnId(e.target.value ? Number(e.target.value) : "")}
-            className="border rounded-md px-3 py-1.5 text-sm bg-background"
-          >
-            <option value="">Select connection...</option>
-            {connections.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({c.db_type})
-              </option>
-            ))}
-          </select>
-          <button
-            onClick={handleScanNow}
-            disabled={scanning || selectedConnId === ""}
-            className="px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-md hover:opacity-90 disabled:opacity-50"
-          >
-            {scanning ? "Scanning..." : "Scan Now"}
-          </button>
-          <button
-            onClick={() => selectedConnId !== "" && handleRevalidate(selectedConnId)}
-            disabled={selectedConnId === ""}
-            className="px-3 py-1.5 text-sm border rounded-md hover:bg-muted disabled:opacity-50"
-          >
-            Revalidate Connection
-          </button>
-          <select
-            value={severityFilter}
-            onChange={(e) => setSeverityFilter(e.target.value)}
-            className="border rounded-md px-3 py-1.5 text-sm bg-background"
-          >
-            <option value="">All severities</option>
-            <option value="breaking">Breaking</option>
-            <option value="warning">Warning</option>
-            <option value="info">Info</option>
-          </select>
-          <button
-            onClick={fetchData}
-            className="px-3 py-1.5 text-sm border rounded-md hover:bg-muted"
-          >
-            Refresh
-          </button>
-        </div>
-      </div>
+    <PageShell className="max-w-6xl">
+      <PageHeader
+        title="Schema & Data-Quality Monitoring"
+        subtitle="Track schema drift, freshness gaps, null spikes, and repair affected metrics or analyses."
+        icon={<Gauge className="w-5 h-5" />}
+        subNav={<PageSubNav items={DATA_GOVERNANCE_TABS} label="Data Governance navigation" />}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Select connection"
+              value={selectedConnId}
+              onChange={(e) => setSelectedConnId(e.target.value ? Number(e.target.value) : "")}
+              className="ds-select border rounded-md px-3 py-1.5 text-sm h-9"
+            >
+              <option value="">Select connection...</option>
+              {connections.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.db_type})
+                </option>
+              ))}
+            </select>
+            <Button
+              type="button"
+              size="sm"
+              onClick={handleScanNow}
+              disabled={scanning || selectedConnId === ""}
+            >
+              {scanning ? "Scanning..." : "Scan Now"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => selectedConnId !== "" && handleRevalidate(selectedConnId)}
+              disabled={selectedConnId === ""}
+            >
+              Revalidate Connection
+            </Button>
+            <select
+              aria-label="Filter by severity"
+              value={severityFilter}
+              onChange={(e) => setSeverityFilter(e.target.value)}
+              className="ds-select border rounded-md px-3 py-1.5 text-sm h-9"
+            >
+              <option value="">All severities</option>
+              <option value="breaking">Breaking</option>
+              <option value="warning">Warning</option>
+              <option value="info">Info</option>
+            </select>
+            <Button type="button" variant="outline" size="sm" onClick={fetchData}>
+              Refresh
+            </Button>
+          </div>
+        }
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-3">
@@ -502,6 +507,6 @@ export function MonitoringPage() {
           </div>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

@@ -15,6 +15,7 @@ import {
   Users,
 } from "lucide-react";
 import { API_BASE_URL } from "../../config/api";
+import { PageHeader, PageShell } from "../../components/shell/PageShell";
 
 export type EnterpriseIdentityTab = "oidc" | "scim" | "audit";
 
@@ -677,19 +678,12 @@ export function EnterpriseIdentityPage({
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-            <KeyRound className="w-6 h-6 text-primary" />
-            Enterprise Identity &amp; Audit
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Configure OIDC Single Sign-On, SCIM 2.0 provisioning, active session revocation, and
-            tamper-sanitized audit history.
-          </p>
-        </div>
-      </div>
+    <PageShell className="max-w-6xl">
+      <PageHeader
+        title="Enterprise Identity & Audit"
+        subtitle="Configure OIDC Single Sign-On, SCIM 2.0 provisioning, active session revocation, and tamper-sanitized audit history."
+        icon={<KeyRound className="w-5 h-5" />}
+      />
 
       {/* Tabs Navigation */}
       <div
@@ -1640,6 +1634,6 @@ export function EnterpriseIdentityPage({
           </div>
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }

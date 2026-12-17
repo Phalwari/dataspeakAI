@@ -1503,3 +1503,63 @@
 @media (prefers-reduced-motion: reduce) {
   .kpi-card:hover { transform: none; }
 }
+
+/* ==========================================================================
+   Phase HP2-4: Unified PageShell, Form Controls, Tables & Shell Transition
+   ========================================================================== */
+.ds-page-header {
+  background: var(--card);
+  border-color: var(--border);
+  box-shadow: var(--shadow-card);
+}
+
+.dark .ds-page-header {
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--primary) 8%, var(--card)),
+    var(--card) 70%
+  );
+}
+
+/* Unified native select & form styling inside dashboard pages */
+.premium-page :is(.ds-select, select:not([data-slot])) {
+  background-color: var(--input-background);
+  border-color: var(--input);
+  color: var(--foreground);
+  border-radius: var(--radius-md);
+}
+
+.premium-page :is(.ds-select, select:not([data-slot])):focus-visible {
+  outline: none;
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 20%, transparent);
+}
+
+.premium-page table[data-slot="table"] th,
+.premium-page .ds-table th {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted-foreground);
+}
+
+/* Smooth Auth -> Dashboard entry transition */
+.dashboard-shell-enter {
+  animation: ds-shell-fade 180ms ease-out;
+}
+
+@keyframes ds-shell-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-shell-enter {
+    animation: none !important;
+  }
+}

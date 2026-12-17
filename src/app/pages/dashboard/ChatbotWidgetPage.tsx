@@ -33,6 +33,7 @@ import { Switch } from "../../components/ui/switch";
 import { Badge } from "../../components/ui/badge";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../components/ui/select";
+import { PageShell } from "../../components/shell/PageShell";
 import {
   Dialog,
   DialogContent,
@@ -1113,18 +1114,18 @@ export function ChatbotWidgetPage() {
   }, [widgetKey, previewSession]);
 
   return (
-    <div className="premium-page premium-chatbot-page space-y-6 max-w-7xl mx-auto pb-28">
+    <PageShell className="premium-page premium-chatbot-page max-w-7xl pb-28">
       {/* Page Header */}
-      <section className="widget-hero relative overflow-hidden rounded-[18px] border border-border bg-card px-5 py-5 sm:px-7 sm:py-6">
+      <section data-tour-target="widget-header" className="ds-page-header widget-hero relative overflow-hidden rounded-2xl border border-border bg-card px-5 py-4 sm:px-6 sm:py-5">
         <div aria-hidden="true" className="widget-hero-glow" />
         <div className="relative flex flex-col xl:flex-row xl:items-center justify-between gap-5">
         <div className="min-w-0 max-w-2xl">
-          <div className="mono flex items-center gap-2 text-[10.5px] uppercase tracking-[0.14em] text-primary">
+          <div className="mono flex items-center gap-2 text-xs uppercase tracking-[0.12em] text-primary">
             <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.8} />
             Website chatbot
           </div>
           <div className="flex flex-wrap items-center gap-3 mt-2">
-            <h1 className="text-[26px] sm:text-[28px] font-bold tracking-tight text-foreground leading-tight">Standalone Chatbot Widget</h1>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground leading-tight">Standalone Chatbot Widget</h1>
             <Badge variant="outline" className="border-violet/30 text-violet bg-violet/10">
               Phase 2 Enterprise
             </Badge>
@@ -2099,6 +2100,6 @@ export function ChatbotWidgetPage() {
           return executeDeleteKey();
         }}
       />
-    </div>
+    </PageShell>
   );
 }

@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Building2,
+  Compass,
   LogOut,
   Menu,
   X,
@@ -36,12 +37,25 @@ import {
 } from "./ui/command";
 import { Avatar, AvatarFallback, AvatarImage } from "./ui/avatar";
 import { formatRoleName } from "../utils/permissions";
-import { navigationGroups, findBreadcrumb } from "./shell/navigation";
+import {
+  navigationGroups,
+  findBreadcrumb,
+  getVisibleNavigationGroups,
+  type NavMode,
+} from "./shell/navigation";
 import { prefetchDashboardRoute } from "../routes";
 import { BrandMark } from "./cosmic/BrandMark";
+import { WalkthroughTour } from "./walkthrough/WalkthroughTour";
+import { readLocalWalkthroughCompletedAt } from "./walkthrough/walkthroughSteps";
+
+const NAV_MODE_STORAGE_KEY = "dataspeak_nav_mode";
+const COLLAPSED_GROUPS_STORAGE_KEY = "dataspeak_nav_collapsed_groups";
 
 export interface DashboardOutletContext {
   currentUser: PermissionUser | null;
+  startWalkthrough?: () => void;
+  walkthroughCompletedAt?: string | null;
+  isWalkthroughOpen?: boolean;
 }
 
 export function DashboardLayout() {
@@ -67,6 +81,55 @@ export function DashboardLayout() {
       return false;
     }
   });
+  const [navMode, setNavMode] = useState<NavMode>(() => {
+    try {
+      return localStorage.getItem(NAV_MODE_STORAGE_KEY) === "all" ? "all" : "focused";
+    } catch {
+      return "focused";
+    }
+  });
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>(() => {
+    try {
+      const raw = localStorage.getItem(COLLAPSED_GROUPS_STORAGE_KEY);
+      return raw ? JSON.parse(raw) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [walkthroughOpen, setWalkthroughOpen] = useState(false);
+  const [walkthroughCompletedAt, setWalkthroughCompletedAt] = useState<string | null>(() =>
+    readLocalWalkthroughCompletedAt()
+  );
+
+  const visibleNavigationGroups = useMemo(
+    () => getVisibleNavigationGroups(navMode, pathname),
+    [navMode, pathname]
+  );
+
+  const handleSetNavMode = (mode: NavMode) => {
+    setNavMode(mode);
+    try {
+      localStorage.setItem(NAV_MODE_STORAGE_KEY, mode);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const toggleGroupCollapsed = (groupTitle: string) => {
+    setCollapsedGroups((prev) => {
+      const next = { ...prev, [groupTitle]: !prev[groupTitle] };
+      try {
+        localStorage.setItem(COLLAPSED_GROUPS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const startWalkthrough = () => {
+    setWalkthroughOpen(true);
+  };
 
   const activeBreadcrumb = useMemo(() => findBreadcrumb(pathname), [pathname]);
 
@@ -167,6 +230,9 @@ export function DashboardLayout() {
         const userData = await userRes.json();
         setCurrentUser(userData);
         setStoredUser(userData);
+        if (typeof userData.walkthrough_completed_at === "string") {
+          setWalkthroughCompletedAt(userData.walkthrough_completed_at);
+        }
 
         if (canAccessPlatformConsole(userData) && !userData.tenant_id) {
           navigate("/platform", { replace: true });
@@ -242,59 +308,115 @@ export function DashboardLayout() {
         )}
       </div>
 
+      {/* Workspace View Mode Switch (Focused Core 8 vs All Features 22) */}
+      {!collapsed && (
+        <div className="px-3 pb-2">
+          <div
+            role="group"
+            aria-label="Sidebar view mode"
+            className="grid grid-cols-2 gap-1 rounded-xl border border-border bg-muted/60 p-1"
+          >
+            <button
+              type="button"
+              aria-pressed={navMode === "focused"}
+              onClick={() => handleSetNavMode("focused")}
+              className={`rounded-lg px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                navMode === "focused"
+                  ? "bg-card text-foreground border border-border/80 shadow-xs"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              Focused (8)
+            </button>
+            <button
+              type="button"
+              aria-pressed={navMode === "all"}
+              onClick={() => handleSetNavMode("all")}
+              className={`rounded-lg px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                navMode === "all"
+                  ? "bg-card text-foreground border border-border/80 shadow-xs"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              All (22)
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Navigation Sections */}
       <nav
         aria-label="Primary navigation"
-        className="flex-1 px-3 py-3 space-y-4 overflow-y-auto overflow-x-hidden custom-sidebar-scroll"
+        className="flex-1 px-3 py-2 space-y-4 overflow-y-auto overflow-x-hidden custom-sidebar-scroll"
       >
-        {navigationGroups.map((group, gIdx) => (
-          <div key={group.title} className="space-y-1">
-            {!collapsed ? (
-              <div className="mono text-[10.5px] font-normal text-muted-foreground tracking-[0.12em] uppercase px-3 pt-1 pb-1">
-                {group.title}
-              </div>
-            ) : (
-              gIdx > 0 && <div className="border-t border-hairline my-2 mx-1" />
-            )}
-
-            {group.items.map((item) => (
-              <NavLink
-                key={item.href}
-                to={item.href}
-                end={item.href === "/dashboard"}
-                onMouseEnter={() => prefetchDashboardRoute(item.href)}
-                onFocus={() => prefetchDashboardRoute(item.href)}
-                title={collapsed ? item.name : undefined}
-                aria-label={collapsed ? item.name : undefined}
-                className={({ isActive }) =>
-                  `group flex items-center rounded-[10px] text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                    collapsed
-                      ? "justify-center h-10 w-10 mx-auto"
-                      : "gap-3 px-3 py-2 w-full"
-                  } ${
-                    isActive
-                      ? "nav-item-active text-sidebar-foreground"
-                      : "text-subtle-foreground hover:text-sidebar-foreground hover:bg-muted/70"
-                  }`
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <item.icon
-                      strokeWidth={1.8}
-                      className={`w-4 h-4 shrink-0 transition-colors ${
-                        isActive
-                          ? "text-primary"
-                          : "text-muted-foreground group-hover:text-sidebar-foreground"
+        {visibleNavigationGroups.map((group, gIdx) => {
+          const isGroupCollapsed = navMode === "all" && Boolean(collapsedGroups[group.title]);
+          return (
+            <div key={group.title} className="space-y-1">
+              {!collapsed ? (
+                navMode === "all" ? (
+                  <button
+                    type="button"
+                    aria-expanded={!isGroupCollapsed}
+                    onClick={() => toggleGroupCollapsed(group.title)}
+                    className="w-full flex items-center justify-between mono text-xs font-normal text-muted-foreground hover:text-foreground tracking-[0.1em] uppercase px-3 pt-1 pb-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span>{group.title}</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform ${
+                        isGroupCollapsed ? "-rotate-90" : ""
                       }`}
                     />
-                    {!collapsed && <span className="truncate">{item.name}</span>}
-                  </>
-                )}
-              </NavLink>
-            ))}
-          </div>
-        ))}
+                  </button>
+                ) : (
+                  <div className="mono text-xs font-normal text-muted-foreground tracking-[0.1em] uppercase px-3 pt-1 pb-1">
+                    {group.title}
+                  </div>
+                )
+              ) : (
+                gIdx > 0 && <div className="border-t border-hairline my-2 mx-1" />
+              )}
+
+              {(!isGroupCollapsed || collapsed) &&
+                group.items.map((item) => (
+                  <NavLink
+                    key={item.href}
+                    to={item.href}
+                    end={item.href === "/dashboard"}
+                    onMouseEnter={() => prefetchDashboardRoute(item.href)}
+                    onFocus={() => prefetchDashboardRoute(item.href)}
+                    title={collapsed ? item.name : undefined}
+                    aria-label={collapsed ? item.name : undefined}
+                    className={({ isActive }) =>
+                      `group flex items-center rounded-[10px] text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                        collapsed
+                          ? "justify-center h-10 w-10 mx-auto"
+                          : "gap-3 px-3 py-2 w-full"
+                      } ${
+                        isActive
+                          ? "nav-item-active text-sidebar-foreground"
+                          : "text-subtle-foreground hover:text-sidebar-foreground hover:bg-muted/70"
+                      }`
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        <item.icon
+                          strokeWidth={1.8}
+                          className={`w-4 h-4 shrink-0 transition-colors ${
+                            isActive
+                              ? "text-primary"
+                              : "text-muted-foreground group-hover:text-sidebar-foreground"
+                          }`}
+                        />
+                        {!collapsed && <span className="truncate">{item.name}</span>}
+                      </>
+                    )}
+                  </NavLink>
+                ))}
+            </div>
+          );
+        })}
 
       </nav>
 
@@ -352,7 +474,7 @@ export function DashboardLayout() {
   );
 
   return (
-    <div className="flex h-screen bg-background text-foreground font-sans">
+    <div className="dashboard-shell-enter flex h-screen bg-background text-foreground font-sans">
       {/* Mobile Overlay Drawer (< 768px) */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-40 md:hidden">
@@ -446,6 +568,18 @@ export function DashboardLayout() {
 
               <Button
                 type="button"
+                variant="outline"
+                size="sm"
+                onClick={startWalkthrough}
+                aria-label="Start System Walkthrough"
+                className="gap-1.5 h-9 px-2.5 sm:px-3 text-xs"
+              >
+                <Compass className="w-3.5 h-3.5 text-primary" />
+                <span className="hidden md:inline">Start System Walkthrough</span>
+              </Button>
+
+              <Button
+                type="button"
                 variant="ghost"
                 size="icon"
                 aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
@@ -521,9 +655,23 @@ export function DashboardLayout() {
             isChatRoute ? "overflow-hidden p-0" : "overflow-auto p-3 sm:p-6"
           }`}
         >
-          <Outlet context={{ currentUser } satisfies DashboardOutletContext} />
+          <Outlet
+            context={{
+              currentUser,
+              startWalkthrough,
+              walkthroughCompletedAt,
+              isWalkthroughOpen: walkthroughOpen,
+            } satisfies DashboardOutletContext}
+          />
         </main>
       </div>
+
+      <WalkthroughTour
+        open={walkthroughOpen}
+        onOpenChange={setWalkthroughOpen}
+        completedAt={walkthroughCompletedAt}
+        onCompletedAtChange={setWalkthroughCompletedAt}
+      />
 
       {/* Cmd+K Quick-Jump Command Palette */}
       <CommandDialog open={commandOpen} onOpenChange={setCommandOpen}>

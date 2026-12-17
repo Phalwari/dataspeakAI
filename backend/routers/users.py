@@ -14,6 +14,7 @@ import os
 import resend
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+users_router = APIRouter(prefix="/api/users", tags=["users"])
 
 AVATARS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "uploads", "avatars")
 os.makedirs(AVATARS_DIR, exist_ok=True)
@@ -387,6 +388,21 @@ def change_password(data: schemas.UserChangePassword, request: Request, db: Sess
 
 @router.get("/me", response_model=schemas.UserResponse)
 def get_user_me(current_user: models.User = Depends(get_current_user)):
+    return current_user
+
+
+@users_router.patch("/me/walkthrough", response_model=schemas.UserResponse)
+def update_user_walkthrough_state(
+    payload: schemas.WalkthroughStateUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    """Persist or reset the authenticated user's guided system walkthrough timestamp."""
+    current_user.walkthrough_completed_at = (
+        datetime.now(timezone.utc) if payload.completed else None
+    )
+    db.commit()
+    db.refresh(current_user)
     return current_user
 
 

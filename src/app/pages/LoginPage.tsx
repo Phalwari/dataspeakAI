@@ -7,7 +7,10 @@ import {
   ChevronDown,
   ChevronUp,
   ShieldAlert,
+  Sun,
+  Moon,
 } from "lucide-react";
+import { useTheme } from "next-themes";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
@@ -42,6 +45,8 @@ export function isOidcCallbackParams(params: {
 
 export function LoginPage() {
   const navigate = useNavigate();
+  const { resolvedTheme, setTheme } = useTheme();
+  const dashboardTheme = resolvedTheme === "dark" ? "dark" : "light";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -395,6 +400,29 @@ export function LoginPage() {
             Create an account
           </Link>
         </>
+      }
+      footer={
+        <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
+          <span>Workspace theme:</span>
+          <button
+            type="button"
+            onClick={() => setTheme(dashboardTheme === "dark" ? "light" : "dark")}
+            aria-label={`Set workspace theme to ${dashboardTheme === "dark" ? "light" : "dark"}`}
+            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card/60 px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {dashboardTheme === "dark" ? (
+              <>
+                <Moon className="w-3.5 h-3.5 text-primary" />
+                Dark
+              </>
+            ) : (
+              <>
+                <Sun className="w-3.5 h-3.5 text-primary" />
+                Light
+              </>
+            )}
+          </button>
+        </div>
       }
     >
       <Button

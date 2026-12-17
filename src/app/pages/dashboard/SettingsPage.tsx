@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { API_BASE_URL } from "../../config/api";
 import { Button } from "../../components/ui/button";
+import { PageHeader, PageShell } from "../../components/shell/PageShell";
 import { Input } from "../../components/ui/input";
 import { Label } from "../../components/ui/label";
 import { Switch } from "../../components/ui/switch";
@@ -680,11 +681,11 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="settings-page space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold mb-1 text-foreground">Settings</h1>
-        <p className="text-muted-foreground">Your account, your workspace and your team in one place.</p>
-      </div>
+    <PageShell className="settings-page">
+      <PageHeader
+        title="Settings"
+        subtitle="Your account, your workspace and your team in one place."
+      />
 
       <Tabs value={activeTab} onValueChange={openTab} orientation="vertical" className="settings-layout">
         <TabsList className="settings-nav" aria-label="Settings sections">
@@ -1152,6 +1153,6 @@ export function SettingsPage() {
         loading={isRemovingMember}
         onConfirm={handleRemoveMember}
       />
-    </div>
+    </PageShell>
   );
 }

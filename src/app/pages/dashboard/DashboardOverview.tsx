@@ -1,5 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
-import { Link } from "react-router";
+import { Link, useNavigate, useOutletContext } from "react-router";
+import type { DashboardOutletContext } from "../../components/DashboardLayout";
+import { OnboardingChecklist } from "../../components/walkthrough/OnboardingChecklist";
 import { toast } from "sonner";
 import { API_BASE_URL } from "../../config/api";
 import {
@@ -23,6 +25,7 @@ import {
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
 import { StatCard } from "../../components/cosmic";
+import { PageHeader, PageShell } from "../../components/shell/PageShell";
 import { KPI_ART, engineLogos, fileTypeLogos, logosOr, type SourceLogo } from "../../utils/sourceLogos";
 import { Button } from "../../components/ui/button";
 import {
@@ -149,8 +152,11 @@ function toIsoLocal(date: Date): string {
 }
 
 export function DashboardOverview() {
+  const navigate = useNavigate();
+  const outletCtx = useOutletContext<DashboardOutletContext | undefined>();
   const [data, setData] = useState<OverviewData | null>(null);
   const [datasetCount, setDatasetCount] = useState(0);
+  const [widgetKeyCount, setWidgetKeyCount] = useState(0);
   const [documentLogos, setDocumentLogos] = useState<SourceLogo[]>([]);
   const [dailyUsage, setDailyUsage] = useState<DailyUsagePoint[]>([]);
   const [hoveredSourceIndex, setHoveredSourceIndex] = useState<number | null>(null);
@@ -208,15 +214,22 @@ export function DashboardOverview() {
     fetchOverview();
   }, []);
 
-  // File-type logos for the documents card. Optional: if this fails the card keeps its icon.
+  // File-type logos & optional widget key count for OnboardingChecklist.
   useEffect(() => {
     let cancelled = false;
     const token = localStorage.getItem("token");
     if (!token) return;
-    fetch(`${API_BASE_URL}/api/documents`, { headers: { Authorization: `Bearer ${token}` } })
+    const headers = { Authorization: `Bearer ${token}` };
+    fetch(`${API_BASE_URL}/api/documents`, { headers })
       .then((res) => (res.ok ? res.json() : []))
       .then((docs) => {
         if (!cancelled && Array.isArray(docs)) setDocumentLogos(fileTypeLogos(docs));
+      })
+      .catch(() => {});
+    fetch(`${API_BASE_URL}/api/keys/widget`, { headers })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((keys) => {
+        if (!cancelled && Array.isArray(keys)) setWidgetKeyCount(keys.length);
       })
       .catch(() => {});
     return () => {
@@ -536,32 +549,27 @@ export function DashboardOverview() {
   const hasChartActivity = chartData.length > 0 && rangeTotalRequests > 0;
 
   return (
-    <div className="premium-overview w-full space-y-6">
-      {/* Header */}
-      <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-bold tracking-tight text-foreground">
-              Dashboard Overview
-            </h1>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              Live telemetry
-            </span>
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Real-time workspace activity, query execution volume, and connected engine breakdown.
-          </p>
-        </div>
-        <Button
-          onClick={handleRefresh}
-          variant="outline"
-          size="sm"
-          className="gap-2 self-start rounded-xl sm:self-auto"
-        >
-          <RefreshCw className="w-3.5 h-3.5" /> Refresh
-        </Button>
-      </header>
+    <PageShell className="premium-overview">
+      <PageHeader
+        title="Dashboard Overview"
+        subtitle="Real-time workspace activity, query execution volume, and connected engine breakdown."
+        badge={
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            Live telemetry
+          </span>
+        }
+        actions={
+          <Button
+            onClick={handleRefresh}
+            variant="outline"
+            size="sm"
+            className="gap-2 rounded-xl"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Refresh
+          </Button>
+        }
+      />
 
       {/* KPI Stats Grid */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
@@ -577,6 +585,24 @@ export function DashboardOverview() {
           />
         ))}
       </div>
+
+      {/* Onboarding Checklist & Guided System Walkthrough Launcher */}
+      <OnboardingChecklist
+        subscriptionPlan={data?.subscription_plan}
+        connectedDatabases={data?.connected_databases ?? 0}
+        datasetCount={datasetCount}
+        uploadedDocuments={data?.uploaded_documents ?? 0}
+        totalQueries={data?.total_queries ?? 0}
+        widgetKeyCount={widgetKeyCount}
+        walkthroughCompletedAt={outletCtx?.walkthroughCompletedAt}
+        onStartWalkthrough={() => {
+          if (outletCtx?.startWalkthrough) {
+            outletCtx.startWalkthrough();
+          } else {
+            navigate("/dashboard/billing");
+          }
+        }}
+      />
 
       {/* Onboarding Banner if Zero Activity */}
       {(!hasQueries || !hasDatabases) && (
@@ -1172,6 +1198,6 @@ export function DashboardOverview() {
           </Link>
         ))}
       </section>
-    </div>
+    </PageShell>
   );
 }

@@ -29,6 +29,7 @@ import { Label } from "../../components/ui/label";
 import { Switch } from "../../components/ui/switch";
 import { Checkbox } from "../../components/ui/checkbox";
 import { Progress } from "../../components/ui/progress";
+import { PageHeader, PageShell } from "../../components/shell/PageShell";
 import {
   Table,
   TableBody,
@@ -345,13 +346,12 @@ export function KnowledgeBasePage() {
   );
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-3xl font-bold">Knowledge Base</h1>
-        <p className="text-muted-foreground mt-1">
-          Upload and manage documents for AI-powered semantic search
-        </p>
-      </div>
+    <PageShell>
+      <PageHeader
+        title="Knowledge Base"
+        subtitle="Upload and manage documents for AI-powered semantic search"
+        icon={<Files className="w-5 h-5" />}
+      />
 
       {/* Overview Cards */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -859,6 +859,6 @@ export function KnowledgeBasePage() {
         onConfirm={handleDelete}
       />
 
-    </div>
+    </PageShell>
   );
 }

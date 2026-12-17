@@ -13,6 +13,7 @@ import {
   Panel,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import { PageShell } from "../../components/shell/PageShell";
 
 import {
   ArrowLeft,
@@ -322,29 +323,30 @@ export function DatabaseErdPage() {
   const noFkFound = (erdData?.relationships.length || 0) === 0 && (erdData?.tables.length || 0) > 0;
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] w-full overflow-hidden bg-slate-50 dark:bg-slate-950">
+    <PageShell fullBleed className="h-[calc(100vh-4rem)] w-full overflow-hidden bg-background">
       {/* Top Header / Toolbar */}
-      <header className="h-14 px-4 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-3 shrink-0 z-10 shadow-sm">
+      <header className="h-14 px-4 border-b border-border bg-card flex items-center justify-between gap-3 shrink-0 z-10 shadow-xs">
         {/* Left: Back button & Title */}
         <div className="flex items-center gap-3 overflow-hidden">
           <button
+            type="button"
             onClick={() => navigate("/dashboard/databases")}
             aria-label="Back to databases"
-            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
 
           <div className="flex items-center gap-2 overflow-hidden">
-            <Database className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
-            <h1 className="font-semibold text-slate-900 dark:text-slate-100 text-sm truncate">
+            <Database className="w-4 h-4 text-primary shrink-0" />
+            <h1 className="font-semibold text-foreground text-sm truncate m-0">
               Entity-Relationship Diagram
             </h1>
             {erdData && (
-              <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+              <span className="hidden sm:inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs font-medium bg-muted text-muted-foreground">
                 <span className="capitalize">{erdData.dialect}</span>
                 <span>•</span>
-                <span>{erdData.table_count} tables</span>
+                <span className="tabular-nums">{erdData.table_count} tables</span>
               </span>
             )}
           </div>
@@ -352,13 +354,13 @@ export function DatabaseErdPage() {
 
         {/* Center: Search Table */}
         <div className="relative w-48 sm:w-64 max-w-xs">
-          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400" />
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
             type="text"
             placeholder="Find table..."
             value={searchQuery}
             onChange={(e) => handleSearch(e.target.value)}
-            className="w-full h-8 pl-8 pr-3 text-xs rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            className="w-full h-8 pl-8 pr-3 text-xs rounded-lg border border-input bg-input-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
           />
         </div>
 
@@ -560,7 +562,7 @@ export function DatabaseErdPage() {
           onSelectTable={handleSelectTableFromDrawer}
         />
       </main>
-    </div>
+    </PageShell>
   );
 }
 

@@ -19,6 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/ca
 import { StatCard } from "../../components/cosmic";
 import { KPI_ART } from "../../utils/sourceLogos";
 import { Input } from "../../components/ui/input";
+import { PageHeader, PageShell } from "../../components/shell/PageShell";
 import {
   Select,
   SelectContent,
@@ -224,37 +225,35 @@ export function LogsPage() {
   const totalPages = Math.ceil(total / limit) || 1;
 
   return (
-    <div className="premium-page premium-logs-page space-y-6">
-      <div className="premium-page-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold mb-1 text-foreground">Query Logs & Audit History</h1>
-          <p className="text-muted-foreground text-sm">
-            Inspect natural language queries, generated SQL execution metrics, and error traces
-          </p>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <Button
-            onClick={fetchLogs}
-            variant="outline"
-            size="sm"
-            className="gap-2"
-            disabled={loading}
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
-          <Button
-            onClick={handleExportCsv}
-            disabled={exporting || logs.length === 0}
-            className="gap-2"
-            size="sm"
-          >
-            <Download className="w-4 h-4" />
-            {exporting ? "Exporting..." : "Export CSV"}
-          </Button>
-        </div>
-      </div>
+    <PageShell className="premium-page premium-logs-page">
+      <PageHeader
+        title="Query Logs & Audit History"
+        subtitle="Inspect natural language queries, generated SQL execution metrics, and error traces"
+        icon={<FileCode2 className="w-5 h-5" />}
+        actions={
+          <div className="flex items-center gap-2.5">
+            <Button
+              onClick={fetchLogs}
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              disabled={loading}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              Refresh
+            </Button>
+            <Button
+              onClick={handleExportCsv}
+              disabled={exporting || logs.length === 0}
+              className="gap-2"
+              size="sm"
+            >
+              <Download className="w-4 h-4" />
+              {exporting ? "Exporting..." : "Export CSV"}
+            </Button>
+          </div>
+        }
+      />
 
       {/* Stats Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -450,7 +449,7 @@ export function LogsPage() {
                 >
                   <ChevronLeft className="w-4 h-4" /> Previous
                 </Button>
-                <span className="text-xs font-medium text-gray-700 px-2">
+                <span className="text-xs font-medium text-muted-foreground px-2 tabular-nums">
                   {page} / {totalPages}
                 </span>
                 <Button
@@ -467,6 +466,6 @@ export function LogsPage() {
           )}
         </CardContent>
       </Card>
-    </div>
+    </PageShell>
   );
 }

@@ -7,6 +7,7 @@ import { KPI_ART } from "../../utils/sourceLogos";
 import { seriesColor, useChartTheme } from "../../utils/chartPalette";
 import { HourlyActivityCard } from "./HourlyActivityCard";
 import { Button } from "../../components/ui/button";
+import { PageHeader, PageShell } from "../../components/shell/PageShell";
 import {
   Select,
   SelectContent,
@@ -29,6 +30,7 @@ import {
   ResponsiveContainer,
 } from "recharts";
 import {
+  Activity,
   TrendingUp,
   Database,
   Zap,
@@ -289,51 +291,50 @@ export function UsagePage({
   };
 
   return (
-    <div className="premium-page premium-usage-page space-y-6">
-      <div className="premium-page-header flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold mb-1 text-foreground">Usage & Metering</h1>
-          <p className="text-muted-foreground text-sm">
-            Monitor API token consumption, reconciled ledger entries, plan quotas, and reservations
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          {data?.plan && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
+    <PageShell className="premium-page premium-usage-page">
+      <PageHeader
+        title="Usage & Metering"
+        subtitle="Monitor API token consumption, reconciled ledger entries, plan quotas, and reservations"
+        icon={<Activity className="w-5 h-5" />}
+        badge={
+          data?.plan ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-primary/10 text-primary border border-primary/25">
               <ShieldCheck className="w-3.5 h-3.5" />
               Plan: {data.plan}
               {data.quota_source ? ` (${data.quota_source})` : ""}
             </span>
-          )}
+          ) : undefined
+        }
+        actions={
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Select value={period} onValueChange={setPeriod}>
+              <SelectTrigger className="w-[180px] h-9">
+                <SelectValue placeholder="Select period" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="24h">Last 24 Hours</SelectItem>
+                <SelectItem value="7d">Last 7 Days</SelectItem>
+                <SelectItem value="30d">Last 30 Days</SelectItem>
+                <SelectItem value="90d">Last 90 Days</SelectItem>
+              </SelectContent>
+            </Select>
 
-          <Select value={period} onValueChange={setPeriod}>
-            <SelectTrigger className="w-[180px]">
-              <SelectValue placeholder="Select period" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="24h">Last 24 Hours</SelectItem>
-              <SelectItem value="7d">Last 7 Days</SelectItem>
-              <SelectItem value="30d">Last 30 Days</SelectItem>
-              <SelectItem value="90d">Last 90 Days</SelectItem>
-            </SelectContent>
-          </Select>
-
-          <Button
-            onClick={() => {
-              fetchUsage();
-              fetchLedger();
-            }}
-            variant="outline"
-            size="sm"
-            className="gap-2"
-            disabled={loading}
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
-        </div>
-      </div>
+            <Button
+              onClick={() => {
+                fetchUsage();
+                fetchLedger();
+              }}
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              disabled={loading}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+              Refresh
+            </Button>
+          </div>
+        }
+      />
 
       {loading ? (
         <div className="space-y-6 animate-pulse">
@@ -850,6 +851,6 @@ export function UsagePage({
           />
         </>
       )}
-    </div>
+    </PageShell>
   );
 }

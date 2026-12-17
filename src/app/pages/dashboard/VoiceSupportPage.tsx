@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Button } from "../../components/ui/button";
 import { PlanLimitBanner } from "../../components/PlanLimitBanner";
 import { EvidenceInspector, EvidenceInspectorData } from "../../components/EvidenceInspector";
+import { PageHeader, PageShell } from "../../components/shell/PageShell";
 import {
   SupportEscalation,
   VoiceCallSession,
@@ -127,38 +128,34 @@ export function VoiceSupportPage() {
   };
 
   return (
-    <div className="p-6 space-y-6 bg-background text-foreground">
+    <PageShell>
       <PlanLimitBanner resource="voice" />
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-            <PhoneCall className="w-6 h-6 text-primary" />
-            Voice Support &amp; Escalations
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Inspect PII-masked AI voice transcripts, verify citations, and reply to escalated visitors live.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant={activeTab === "sessions" ? "default" : "outline"}
-            size="sm"
-            onClick={() => setActiveTab("sessions")}
-          >
-            Call Sessions ({sessions.length})
-          </Button>
-          <Button
-            variant={activeTab === "escalations" ? "default" : "outline"}
-            size="sm"
-            onClick={() => setActiveTab("escalations")}
-          >
-            Escalations ({escalations.filter((e) => e.status !== "resolved").length})
-          </Button>
-          <Button variant="ghost" size="sm" onClick={loadAll} disabled={loading} aria-label="Refresh voice support">
-            <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title="Voice Support & Escalations"
+        subtitle="Inspect PII-masked AI voice transcripts, verify citations, and reply to escalated visitors live."
+        icon={<PhoneCall className="w-5 h-5" />}
+        actions={
+          <div className="flex items-center gap-2">
+            <Button
+              variant={activeTab === "sessions" ? "default" : "outline"}
+              size="sm"
+              onClick={() => setActiveTab("sessions")}
+            >
+              Call Sessions ({sessions.length})
+            </Button>
+            <Button
+              variant={activeTab === "escalations" ? "default" : "outline"}
+              size="sm"
+              onClick={() => setActiveTab("escalations")}
+            >
+              Escalations ({escalations.filter((e) => e.status !== "resolved").length})
+            </Button>
+            <Button variant="outline" size="sm" onClick={loadAll} disabled={loading} aria-label="Refresh voice support">
+              <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
+            </Button>
+          </div>
+        }
+      />
 
       {activeTab === "sessions" ? (
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
@@ -307,6 +304,6 @@ export function VoiceSupportPage() {
           <EvidenceInspector data={inspectorData} />
         </div>
       )}
-    </div>
+    </PageShell>
   );
 }
