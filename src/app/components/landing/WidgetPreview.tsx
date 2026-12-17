@@ -29,21 +29,22 @@ export function WidgetPreview({ still, embedTemplate }: { still: boolean; embedT
   const [turns, setTurns] = useState<number[]>([0]);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(false);
+  const [userInteracted, setUserInteracted] = useState(false);
   const messagesRef = useRef<HTMLDivElement>(null);
   const current = BRANDS[brand];
   const rootRef = useRef<HTMLDivElement>(null);
   const inView = useInView(rootRef);
 
-  // Rotate the sample brand, and play the conversation, unless motion is paused
-  // or the demo is off screen.
+  // Rotate the sample brand, and play the conversation, unless motion is paused,
+  // the user has interacted, or the demo is off screen.
   useEffect(() => {
-    if (still || !inView) return;
+    if (still || !inView || userInteracted) return;
     const timer = window.setInterval(() => setBrand((b) => (b + 1) % BRANDS.length), 4200);
     return () => window.clearInterval(timer);
-  }, [still, inView]);
+  }, [still, inView, userInteracted]);
 
   useEffect(() => {
-    if (still || !open || !inView) return;
+    if (still || !open || !inView || userInteracted) return;
     const timer = window.setInterval(() => {
       setTurns((list) => {
         const next = (list[list.length - 1] + 1) % TURNS.length;
@@ -51,7 +52,7 @@ export function WidgetPreview({ still, embedTemplate }: { still: boolean; embedT
       });
     }, 4600);
     return () => window.clearInterval(timer);
-  }, [still, open, inView]);
+  }, [still, open, inView, userInteracted]);
 
   // Scroll only the message list, never the page.
   useEffect(() => {
@@ -76,10 +77,10 @@ export function WidgetPreview({ still, embedTemplate }: { still: boolean; embedT
         <span className="lx-wdemo-over">01 / MAKE IT YOURS</span>
         <div role="group" aria-label="Sample website brand">
           {BRANDS.map((b, index) => (
-            <button key={b.name} type="button" aria-pressed={brand === index} onClick={() => { setBrand(index); setTurns([0]); }}>{b.name}</button>
+            <button key={b.name} type="button" aria-pressed={brand === index} onClick={() => { setUserInteracted(true); setBrand(index); setTurns([0]); }}>{b.name}</button>
           ))}
         </div>
-        <button type="button" className="lx-wdemo-toggle" onClick={() => { setInstalled(!installed); setOpen(true); }}>
+        <button type="button" className="lx-wdemo-toggle" onClick={() => { setUserInteracted(true); setInstalled(!installed); setOpen(true); }}>
           <Code2 size={16} aria-hidden="true" />
           {installed ? 'Edit widget design' : 'Preview on website'}
           <ArrowRight size={16} aria-hidden="true" />
@@ -107,7 +108,7 @@ export function WidgetPreview({ still, embedTemplate }: { still: boolean; embedT
         <div className={`lx-site-widget${installed ? ' installed' : ''}${open ? '' : ' is-closed'}`}>
           <div className="lx-site-whead">
             <span><Sparkles size={18} aria-hidden="true" /><b>{current.title}</b></span>
-            <button type="button" aria-label="Close sample widget" onClick={() => setOpen(false)}><X size={17} /></button>
+            <button type="button" aria-label="Close sample widget" onClick={() => { setUserInteracted(true); setOpen(false); }}><X size={17} /></button>
           </div>
           <div ref={messagesRef} className="lx-site-messages" aria-live="polite">
             <span className="lx-site-label">ILLUSTRATIVE EMBED PREVIEW</span>
@@ -116,7 +117,7 @@ export function WidgetPreview({ still, embedTemplate }: { still: boolean; embedT
               const message = TURNS[turn];
               return (
                 <div className="lx-site-turn" key={`${turn}-${index}`}>
-                  <button type="button" onClick={() => setTurns((list) => [...list, turn].slice(-6))}>
+                  <button type="button" onClick={() => { setUserInteracted(true); setTurns((list) => [...list, turn].slice(-6)); }}>
                     {message.question} <ArrowUpRight size={13} aria-hidden="true" />
                   </button>
                   <p>{message.answer}</p>
@@ -131,7 +132,7 @@ export function WidgetPreview({ still, embedTemplate }: { still: boolean; embedT
           <button
             type="button"
             className="lx-site-launcher"
-            onClick={() => setOpen(!open)}
+            onClick={() => { setUserInteracted(true); setOpen(!open); }}
             aria-label={open ? 'Minimize sample widget' : 'Open sample widget'}
             aria-expanded={open}
           >

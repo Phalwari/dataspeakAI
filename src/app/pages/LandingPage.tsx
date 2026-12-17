@@ -1,16 +1,28 @@
 import { Link, useNavigate } from 'react-router';
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { lazy, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { MotionConfig, useReducedMotion } from 'motion/react';
 import { Loader2, Menu, Pause, Play, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE_URL } from '../config/api';
 import { getAppHref, getMarketingRedirectForAppRoute } from '../config/domains';
 import { canAccessPlatformConsole, setStoredUser, type PermissionUser } from '../utils/permissions';
-import { HyperspaceCanvas, createPointerState } from '../components/landing/HyperspaceCanvas';
+import { createPointerState } from '../components/landing/HyperspaceCanvas';
 import { ChatDemo } from '../components/landing/ChatDemo';
-import { InsightKpis, InsightsCity } from '../components/landing/InsightsCity';
+import { InsightKpis } from '../components/landing/InsightsCity';
 import { WidgetPreview } from '../components/landing/WidgetPreview';
+import {
+  HeroDataLatticeFallback,
+  WebGLStageGuard,
+} from '../components/landing3d/WebGLStageGuard';
+import { ProductStage3D } from '../components/landing3d/ProductStage3D';
+import { ArchitectureStack3D } from '../components/landing3d/ArchitectureStack3D';
+import { TiltFeatureCard3D } from '../components/landing3d/TiltFeatureCard3D';
+import { ConnectorOrbit3D } from '../components/landing3d/ConnectorOrbit3D';
 import '../components/landing/landing.css';
+
+const HeroDataLattice3D = lazy(
+  () => import('../components/landing3d/HeroDataLattice3D'),
+);
 
 const NAV = [
   ['Platform', 'connect'],
@@ -33,38 +45,15 @@ const faqs = [
   ['Can I verify the AI’s answers?', 'Review the generated query, the underlying rows and document citations where available. Important decisions still deserve your review.'],
 ] as const;
 
-/** Planet data streams in the #connect section: [path, stroke]. All converge on the planet at (620,360). */
-const ORBIT_STREAMS: [string, string][] = [
-  ['M70 130 C 380 130, 440 360, 620 360', '#3DF5FF'],
-  ['M40 320 C 320 320, 440 370, 620 360', '#9D5CFF'],
-  ['M130 500 C 380 500, 460 370, 620 360', '#3DF5FF'],
-  ['M1170 130 C 860 130, 800 360, 620 360', '#9D5CFF'],
-  ['M1200 320 C 920 320, 800 370, 620 360', '#3DF5FF'],
-  ['M1110 500 C 860 500, 780 370, 620 360', '#9D5CFF'],
-  ['M620 600 C 660 530, 580 440, 620 360', '#3DF5FF'],
-];
-const PACKET_BEGIN = ['-0.0s', '-0.4s', '-0.7s', '-1.1s', '-1.5s', '-1.9s'];
-
-/** Source labels around the planet: [label, logo under /assets/landing/, position]. */
-const ORBIT_TAGS: [string, string, React.CSSProperties][] = [
-  ['POSTGRESQL', 'postgresql.svg', { left: 30, top: 108 }],
-  ['MYSQL', 'mysql.svg', { left: 0, top: 298 }],
-  ['MONGODB', 'mongodb.svg', { left: 90, top: 478 }],
-  ['PDF', 'pdf.svg', { right: 30, top: 108 }],
-  ['CSV · EXCEL', 'microsoft-excel.svg', { right: 0, top: 298 }],
-  ['SQLITE', 'sqlite.svg', { right: 70, top: 478 }],
-  ['SHOPIFY', 'shopify.svg', { left: '50%', top: 600, transform: 'translateX(-50%)' }],
-];
-
 const ICON = { fill: 'none', strokeWidth: 1.6, viewBox: '0 0 24 24', 'aria-hidden': true } as const;
 
 const FEATURES: { title: string; body: string; stroke: string; icon: ReactNode }[] = [
-  { title: 'Plain words to SQL', body: 'Ask naturally. Get a safe, read-only query with timeouts and preview limits built in.', stroke: '#3DF5FF', icon: <><path d="M4 6h16M4 12h10M4 18h7" /><path d="M17 15l4 3-4 3" /></> },
-  { title: 'Documents that answer back', body: 'Upload PDFs and notes. Text, tables and even charts inside them become searchable.', stroke: '#C39BFF', icon: <><path d="M6 3h9l4 4v14H6z" /><path d="M9 17v-3M12 17v-6M15 17v-4" /></> },
-  { title: 'Glossary & governed joins', body: 'Teach it what “revenue” means for your business, and which tables belong together.', stroke: '#3DF5FF', icon: <><path d="M4 5h7v14H4zM13 5h7v14h-7z" /><path d="M11 12h2" /></> },
-  { title: 'Evidence for every answer', body: 'Inspect the query, the rows and the document passages behind each response.', stroke: '#C39BFF', icon: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5M9 11l1.5 1.5L13 10" /></> },
-  { title: 'Alerts & monitoring', body: 'Get told when a number moves, and keep an eye on usage and answer quality.', stroke: '#3DF5FF', icon: <path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4" /> },
-  { title: 'Voice support', body: 'Let customers ask out loud, answered from the same trusted sources.', stroke: '#C39BFF', icon: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></> },
+  { title: 'Plain words to SQL', body: 'Ask naturally. Get a safe, read-only query with timeouts and preview limits built in.', stroke: '#38BDF8', icon: <><path d="M4 6h16M4 12h10M4 18h7" /><path d="M17 15l4 3-4 3" /></> },
+  { title: 'Documents that answer back', body: 'Upload PDFs and notes. Text, tables and even charts inside them become searchable.', stroke: '#7DD3FC', icon: <><path d="M6 3h9l4 4v14H6z" /><path d="M9 17v-3M12 17v-6M15 17v-4" /></> },
+  { title: 'Glossary & governed joins', body: 'Teach it what “revenue” means for your business, and which tables belong together.', stroke: '#38BDF8', icon: <><path d="M4 5h7v14H4zM13 5h7v14h-7z" /><path d="M11 12h2" /></> },
+  { title: 'Evidence for every answer', body: 'Inspect the query, the rows and the document passages behind each response.', stroke: '#7DD3FC', icon: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5M9 11l1.5 1.5L13 10" /></> },
+  { title: 'Alerts & monitoring', body: 'Get told when a number moves, and keep an eye on usage and answer quality.', stroke: '#38BDF8', icon: <path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4" /> },
+  { title: 'Voice support', body: 'Let customers ask out loud, answered from the same trusted sources.', stroke: '#7DD3FC', icon: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></> },
 ];
 
 const TRUST = [
@@ -101,26 +90,6 @@ function AppNavLink({
     <Link className={className} to={to}>
       {children}
     </Link>
-  );
-}
-
-/** SVG data streams with travelling packets (packets omitted in still mode). */
-function Streams({ paths, className, dur, still }: { paths: [string, string][]; className: string; dur: string; still: boolean }) {
-  return (
-    <>
-      <g fill="none" strokeWidth="1.5">
-        {paths.map(([d, stroke]) => <path key={d} className={className} d={d} stroke={stroke} />)}
-      </g>
-      {!still && (
-        <g style={{ filter: 'drop-shadow(0 0 6px #3DF5FF)' }}>
-          {paths.map(([d], i) => (
-            <circle key={d} r="3.5" fill={i % 2 ? '#E6D9FF' : '#BFFBFF'} opacity=".95">
-              <animateMotion dur={dur} begin={PACKET_BEGIN[i]} repeatCount="indefinite" path={d} />
-            </circle>
-          ))}
-        </g>
-      )}
-    </>
   );
 }
 
@@ -254,32 +223,41 @@ export function LandingPage() {
 
   return (
     <MotionConfig reducedMotion={stopMotion ? 'always' : 'user'}>
-      <div ref={rootRef} className="lx dark cosmic" data-still={stopMotion}>
+      <div ref={rootRef} className="lx dark" data-still={stopMotion}>
         <a className="lx-skip" href="#content">Skip to content</a>
         {isLoggingIn && (
           <div className="lx-login-overlay" role="status"><Loader2 className="animate-spin" size={18} /> Completing secure login…</div>
         )}
 
         <div aria-hidden="true">
-          <div className="lx-stars" style={{ opacity: 0.55 }} />
-          <div className="lx-stars lx-twinkle" style={{ backgroundPosition: '170px 120px' }} />
-          <div className="lx-neb" style={{ left: -260, top: -200, width: 820, height: 620, background: 'radial-gradient(closest-side, rgba(90,50,200,.55), transparent)' }} />
-          <div className="lx-neb" style={{ right: -300, top: 380, width: 900, height: 700, background: 'radial-gradient(closest-side, rgba(20,140,170,.45), transparent)', animationDelay: '-9s' }} />
-          <div className="lx-neb" style={{ left: '20%', top: 2300, width: 1000, height: 700, background: 'radial-gradient(closest-side, rgba(150,40,140,.3), transparent)', animationDelay: '-15s' }} />
-          <div className="lx-neb" style={{ right: -200, top: 4200, width: 900, height: 700, background: 'radial-gradient(closest-side, rgba(40,70,200,.35), transparent)', animationDelay: '-4s' }} />
-          {[[1250, -2], [2050, -7], [3150, -4], [4300, -9], [5400, -1], [6400, -6]].map(([top, delay]) => (
-            <span key={top} className="lx-comet" style={{ top, animationDelay: `${delay}s` }} />
-          ))}
+          <div className="lx-neb" style={{ left: -260, top: -200, width: 820, height: 620, background: 'radial-gradient(closest-side, rgba(11,114,133,.36), transparent)' }} />
+          <div className="lx-neb" style={{ right: -300, top: 380, width: 900, height: 700, background: 'radial-gradient(closest-side, rgba(56,189,248,.18), transparent)', animationDelay: '-9s' }} />
+          <div className="lx-neb" style={{ left: '20%', top: 2300, width: 1000, height: 700, background: 'radial-gradient(closest-side, rgba(15,23,42,.55), transparent)', animationDelay: '-15s' }} />
+          <div className="lx-neb" style={{ right: -200, top: 4200, width: 900, height: 700, background: 'radial-gradient(closest-side, rgba(11,114,133,.22), transparent)', animationDelay: '-4s' }} />
         </div>
 
         <main id="main">
         <section className="lx-hero" onMouseMove={stopMotion ? undefined : onHeroMove}>
-          <HyperspaceCanvas still={stopMotion} pointer={pointer} />
+          <WebGLStageGuard
+            still={stopMotion}
+            className="lx-canvas"
+            fallback={<HeroDataLatticeFallback />}
+          >
+            {({ visible, dpr, onContextLost }) => (
+              <HeroDataLattice3D
+                pointer={pointer}
+                visible={visible}
+                dpr={dpr}
+                onContextLost={onContextLost}
+              />
+            )}
+          </WebGLStageGuard>
 
           <header className={`lx-header${scrolled ? ' is-scrolled' : ''}${menu ? ' is-menu' : ''}`}>
             <Link to="/" className="lx-brand" aria-label="DataSpeakAI home"><span className="lx-orb" aria-hidden="true" />DataSpeakAI</Link>
             <nav id="landing-navigation" className={`lx-nav${menu ? ' is-open' : ''}`} aria-label="Main">
               {NAV.map(([label, id]) => <a key={id} href={`#${id}`} onClick={() => setMenu(false)}>{label}</a>)}
+              <AppNavLink to="/signup" className="lx-nav-signup lx-mono">SIGN UP_</AppNavLink>
             </nav>
             <AppNavLink to="/login" className="lx-login">Log in</AppNavLink>
             <AppNavLink to="/signup" className="lx-signup lx-mono">SIGN UP_</AppNavLink>
@@ -299,7 +277,7 @@ export function LandingPage() {
           <div id="content" tabIndex={-1} style={{ outline: 'none' }}>
             <div className="lx-hero-copy">
               <span className="lx-eyebrow lx-eyebrow-cyan">// INTELLIGENCE, IN YOUR ELEMENT</span>
-              <h1 className="lx-glitch">
+              <h1 className="lx-hero-title">
                 <span>Your</span>{' '}
                 <span>data.</span>
                 <br />
@@ -319,8 +297,8 @@ export function LandingPage() {
         </section>
 
         <div className="lx-tickers lx-mono" aria-hidden="true">
-          <Ticker items={SOURCE_TICKER} star="#3DF5FF" />
-          <Ticker items={CAPABILITY_TICKER} star="#9D5CFF" />
+          <Ticker items={SOURCE_TICKER} star="#38BDF8" />
+          <Ticker items={CAPABILITY_TICKER} star="#7DD3FC" />
         </div>
 
         <section id="connect" className="lx-section lx-connect lx-reveal">
@@ -330,45 +308,7 @@ export function LandingPage() {
             <p className="lx-lead" style={{ maxWidth: 620 }}>From your first spreadsheet to your business database. Bring the knowledge — DataSpeakAI pulls it into one gravitational field and helps you find the answers.</p>
           </div>
           <p className="sr-only">Connects to PostgreSQL, MySQL, SQLite, MongoDB, Firebase, CSV and Excel files, PDFs and documents, and Shopify.</p>
-          <div className="lx-orbit-wrap">
-            <div className="lx-orbit-stage" aria-hidden="true">
-              <svg width="1240" height="640" viewBox="0 0 1240 640">
-                <Streams paths={ORBIT_STREAMS} className="lx-stream" dur="2.2s" still={stopMotion} />
-              </svg>
-              <div className="lx-planet-wrap">
-                <div className="lx-sys">
-                  <div className="lx-rings" />
-                  <div className="lx-ringsheen" />
-                  <div className="lx-planet">
-                    <div className="lx-surface" />
-                    <div className="lx-planet-light" />
-                    <div className="lx-planet-rim" />
-                  </div>
-                  <div className="lx-orbit lx-oa">
-                    <div style={{ border: '1px solid rgba(61,245,255,.25)' }}>
-                      <span style={{ left: '50%', top: -11, width: 22, height: 22, background: 'radial-gradient(circle at 35% 30%, #F4F1E8, #9A968C 55%, #2A2825)' }} />
-                    </div>
-                  </div>
-                  <div className="lx-orbit lx-oc">
-                    <div style={{ border: '1px solid rgba(255,255,255,.08)' }}>
-                      <span style={{ right: '12%', top: '10%', width: 12, height: 12, background: 'radial-gradient(circle at 35% 30%, #DDEBFF, #6F86B8 55%, #121A30)' }} />
-                    </div>
-                  </div>
-                  <div className="lx-orbit lx-ob">
-                    <div style={{ border: '1px dashed rgba(157,92,255,.35)' }}>
-                      <span style={{ left: -8, top: '50%', width: 16, height: 16, background: 'radial-gradient(circle at 35% 30%, #FFE3C4, #C9734A 55%, #3A1A10)' }} />
-                    </div>
-                  </div>
-                </div>
-              </div>
-              {ORBIT_TAGS.map(([label, logo, pos]) => (
-                <span key={label} className="lx-source-tag lx-mono" style={pos}>
-                  <span className="lx-tag-logo"><img src={`/assets/landing/${logo}`} alt="" width={21} height={21} /></span>
-                  {label}
-                </span>
-              ))}
-            </div>
-          </div>
+          <ConnectorOrbit3D still={stopMotion} />
         </section>
 
         <section id="insights" className="lx-section lx-split lx-reveal" style={{ gap: 50 }}>
@@ -379,7 +319,7 @@ export function LandingPage() {
             <InsightKpis still={stopMotion} />
             <span className="lx-note lx-mono">SAMPLE DATA · ILLUSTRATIVE</span>
           </div>
-          <InsightsCity />
+          <ProductStage3D still={stopMotion} />
         </section>
 
         <section id="chat" className="lx-section lx-split lx-reveal">
@@ -392,18 +332,21 @@ export function LandingPage() {
         </section>
 
         <section className="lx-section lx-features lx-reveal">
-          <div className="lx-stack" style={{ gap: 14, maxWidth: 700 }}>
-            <span className="lx-eyebrow">// ONE WORKSPACE. EVERY ANSWER.</span>
-            <h2 className="lx-h2">Built for analysts.<br /><span className="lx-shim">Simple for everyone.</span></h2>
+          <div className="lx-features-head">
+            <div className="lx-stack" style={{ gap: 14, maxWidth: 640 }}>
+              <span className="lx-eyebrow">// ONE WORKSPACE. EVERY ANSWER.</span>
+              <h2 className="lx-h2">Built for analysts.<br /><span className="lx-shim">Simple for everyone.</span></h2>
+            </div>
+            <ArchitectureStack3D still={stopMotion} />
           </div>
           <div className="lx-feature-grid">
             {FEATURES.map((f, i) => (
-              <div key={f.title} className="lx-feat">
+              <TiltFeatureCard3D key={f.title} still={stopMotion} className="lx-feat">
                 <span className="lx-edge" aria-hidden="true" style={{ animationDelay: `${-0.7 * (i + 1)}s` }} />
                 <svg width="30" height="30" stroke={f.stroke} {...ICON} strokeWidth={1.5}>{f.icon}</svg>
                 <h3>{f.title}</h3>
                 <p>{f.body}</p>
-              </div>
+              </TiltFeatureCard3D>
             ))}
           </div>
         </section>
@@ -469,11 +412,11 @@ export function LandingPage() {
 
         <section className="lx-final">
           <div className="lx-horizon" aria-hidden="true" />
-          <div className="lx-flare" aria-hidden="true" style={{ left: '50%', bottom: 150, width: 900, height: 160, marginLeft: -450, borderRadius: '50%', background: 'radial-gradient(closest-side, rgba(220,250,255,.75), rgba(61,245,255,.25) 45%, transparent)', opacity: 0.7 }} />
-          <span className="lx-flare" aria-hidden="true" style={{ left: '62%', bottom: 330, width: 60, height: 60, borderRadius: '50%', border: '1px solid rgba(195,155,255,.4)', opacity: 0.5 }} />
-          <span className="lx-flare" aria-hidden="true" style={{ left: '70%', bottom: 420, width: 22, height: 22, borderRadius: '50%', background: 'rgba(61,245,255,.25)', opacity: 0.5, animationDelay: '-2s' }} />
+          <div className="lx-flare" aria-hidden="true" style={{ left: '50%', bottom: 150, width: 900, height: 160, marginLeft: -450, borderRadius: '50%', background: 'radial-gradient(closest-side, rgba(125,211,252,.32), rgba(56,189,248,.14) 45%, transparent)', opacity: 0.7 }} />
+          <span className="lx-flare" aria-hidden="true" style={{ left: '62%', bottom: 330, width: 60, height: 60, borderRadius: '50%', border: '1px solid rgba(125,211,252,.3)', opacity: 0.5 }} />
+          <span className="lx-flare" aria-hidden="true" style={{ left: '70%', bottom: 420, width: 22, height: 22, borderRadius: '50%', background: 'rgba(56,189,248,.22)', opacity: 0.5, animationDelay: '-2s' }} />
           <span className="lx-eyebrow lx-eyebrow-cyan">// THE POSSIBILITIES ARE IN YOUR DATA</span>
-          <h2 className="lx-glitch">Let’s find<br />what’s next.</h2>
+          <h2 className="lx-final-title">Let’s find<br />what’s next.</h2>
           <AppNavLink to="/signup" className="lx-cta">Get started with DataSpeakAI<span className="lx-sheen" aria-hidden="true" /></AppNavLink>
         </section>
         </main>

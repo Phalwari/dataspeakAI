@@ -54,7 +54,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [Core Hybrid Engine Hardening Pathway (`CE1`–`CE3` / `CE-0`–`CE-5`)](docs/core_engine_hardening_pathway.md) — Officially closed (`49/49` tasks, `docs/reports/ce_core_engine_signoff.md`).
 - **Completed:** [Feature Expansion Pathway (`FE1`–`FE3` / `FE-0`–`FE-5`)](docs/feature_expansion_pathway.md) — Officially closed (`docs/reports/fe_expansion_signoff.md`).
 - **Completed:** [Hardening Phase 2 Implementation Pathway (`HP2-R1`–`HP2-R3` / `HP2-0`–`HP2-5`)](docs/hardening_phase2_implementation_pathway.md) — Officially closed (`46/46` tasks, `docs/reports/hp2_hardening_signoff.md`).
-- **Active:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Phase `UX-0` (`8/8`) & Phase `UX-1` (`8/8`) completed; Phase `UX-2` mapped (`0/9`, ready for implementation).
+- **Active:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Phase `UX-0` (`8/8`), Phase `UX-1` (`8/8`), & Phase `UX-2` (`9/9`) completed; Phase `UX-3` mapped (`0/9`, ready for implementation).
 
 ### Planning session: map one whole phase
 
@@ -95,143 +95,142 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release `UX2` — 3D Architectural Landing Showcase / Phase `UX-2` — Hardware-Accelerated 3D Architectural Landing Showcase (`0/9` tasks) |
-| Planning status | Ready for implementation — All 9 Phase `UX-2` tasks across `Milestone UX-2.1` (`Sprint UX-2.1-A`: `0/4`, `Sprint UX-2.1-B`: `0/5`) mapped and dependency-checked; `UX-1` prerequisites (`UX-1.1-A`, `UX-1.1-B`) verified and archived. |
-| Baseline revision / working directory | `f9bba3a` (PR #116 merged; `UX-0` & `UX-1` completed & archived; Alembic head `032_billing_sandbox_and_walkthrough`; branch `sync_main_trail_v2`, worktree `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\sync_main_trail_v2`) |
+| Selected release / phase | Release `UX3` — Flagship Workspace Craft & Production Sign-Off / Phase `UX-3` — Flagship Operate Workspace Craft Pass (`0/9` tasks) |
+| Planning status | Ready for implementation — All 9 Phase `UX-3` tasks across `Milestone UX-3.1` (`Sprint UX-3.1-A`: `0/4`, `Sprint UX-3.1-B`: `0/5`) mapped and dependency-checked; `UX-1` prerequisites (`UX-1.1-A`, `UX-1.1-B`) and `UX-2` (`UX-2.1-A`, `UX-2.1-B`) verified and archived. |
+| Baseline revision / working directory | `cc6a4bd` + `UX-2` (`UX-0`, `UX-1`, & `UX-2` completed & archived; Alembic head `032_billing_sandbox_and_walkthrough`; branch `trail_main_branch_catchup`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `UX-2.1-A-T01` — Add `three` + `@types/three` lazy chunk boundary & build `WebGLStageGuard.tsx` |
-| Last update | 2026-12-17 — Completed Phase `UX-1` (8/8) and mapped Phase `UX-2` (9 tasks across `UX-2.1-A` and `UX-2.1-B`) into `todo.md`. |
+| First ready task | `UX-3.1-A-T01` — Elevate `DashboardOverview.tsx` & `HourlyActivityCard.tsx` |
+| Last update | 2026-12-17 — Completed Phase `UX-2` (9/9) and mapped Phase `UX-3` (9 tasks across `UX-3.1-A` and `UX-3.1-B`) into `todo.md`. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
+<!-- phase-ux-3-plan:start -->
+### Phase UX-3 — Flagship Operate Workspace Craft Pass (Core 8 + Auth) (0/9 — Ready for implementation)
+- **Release:** `UX3` — Flagship Workspace Craft & Production Sign-Off
+- **Source:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway — Section 7](docs/ui_ux_design_enhancement_pathway.md#7-release-ux3--phase-ux-3--flagship-operate-workspace-craft-pass-core-8--auth) (`UX-3.1-A`, `UX-3.1-B`)
+- **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup` (Alembic head `032_billing_sandbox_and_walkthrough`, zero backend/DB changes)
+- **Issues Addressed:** `UX-I10`, `UX-I11`, `UX-I12`, `UX-I13`
+- **Prerequisites (Verified & Archived):** `UX-1.1-A-T01`–`T04`, `UX-1.1-B-T01`–`T04` (all `[x]` in `## 📦 Archived / Completed Tasks`).
+- **Non-Regression Invariants:**
+  - Preserve all 23 dashboard routes, 6-group sidebar, `Focused (8) / All (22)` toggle, `PageShell` / `PageHeader` / `PageSubNav`, `.csv-hero`/`.csv-canvas`, `ConfirmActionDialog` destructive guards, and `FloatingWidgetPreview.tsx` sandboxed srcdoc iframe (`no allow-same-origin`).
+  - Maintain `0` `impeccable detect` findings across `src/app` and `.tabular-nums` on all KPIs, counts, latencies, and prices.
+- **Phase Exit Criteria:** Overview and Chat score `>= 34/40` on Impeccable critique; Core 8 pages share unified spacing, `.tabular-nums` metrics, and accessible empty/loading/error states with `100%` passing Vitest suites and `0` typecheck/build errors.
+
+#### Milestone UX-3.1 — Core 8 Flagship Workflow Elevation (0/9)
+
+##### Sprint UX-3.1-A — Overview & AI Assistant / Evidence Craft Pass (0/4)
+
+- [ ] **UX-3.1-A-T01 — Elevate `DashboardOverview.tsx` & `HourlyActivityCard.tsx`**
+  - **State / Priority:** `Ready` / `P1`
+  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
+  - **Depends on:** `UX-1.1-B` (archived)
+  - **Issues Addressed:** `UX-I12`
+  - **Owned Files:** `src/app/pages/dashboard/DashboardOverview.tsx`, `src/app/pages/dashboard/HourlyActivityCard.tsx`
+  - **Implementation Steps:**
+    1. Refine the editorial KPI strip with `.tabular-nums`, semantic chart cards, interactive inventory donut keyboard/hover polish, and clean activity/quick-action hierarchy without removing any card or test-queried label.
+  - **Acceptance Criteria:** High-scanability executive workspace overview with zero removed cards or regressions.
+  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/KpiCards.pages.test.tsx src/app/pages/dashboard/HourlyActivityCard.test.tsx` passes.
+
+- [ ] **UX-3.1-A-T02 — Elevate `ChatPage.tsx`**
+  - **State / Priority:** `Ready` / `P1`
+  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
+  - **Depends on:** `UX-1.1-B` (archived)
+  - **Issues Addressed:** `UX-I10`
+  - **Owned Files:** `src/app/pages/dashboard/ChatPage.tsx`
+  - **Implementation Steps:**
+    1. Refine `ChatPage.tsx` for a calm high-focus message canvas, clean composer bar (`Deep Analysis` toggle, source selector, mode pills), structured SSE `step` timeline chips, and SQL/code block formatting in `JetBrains Mono`.
+  - **Acceptance Criteria:** Uncluttered conversational BI workspace with `0` `impeccable detect` findings.
+  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/ChatPage.test.tsx src/app/pages/dashboard/ChatPage.qa.test.ts src/app/pages/dashboard/ChatPage.suggestions.test.ts` passes.
+
+- [ ] **UX-3.1-A-T03 — Elevate `EvidenceInspector.tsx`**
+  - **State / Priority:** `Ready` / `P1`
+  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
+  - **Depends on:** `UX-1.1-B` (archived)
+  - **Issues Addressed:** `UX-I10`
+  - **Owned Files:** `src/app/components/EvidenceInspector.tsx`
+  - **Implementation Steps:**
+    1. Refine `EvidenceInspector.tsx` with structured SQL/Mongo result preview + RAG passage citation drawer and clear Dual-Grounding status hierarchy (`supported`, `partially_supported`, `abstained`).
+  - **Acceptance Criteria:** Scannable verification drawer for analysts.
+  - **Verification:** `npx.cmd vitest run src/app/components/EvidenceInspector.test.tsx` passes.
+
+- [ ] **UX-3.1-A-T04 — Verify Overview, Chat & Evidence Vitest suites**
+  - **State / Priority:** `Blocked` / `P1`
+  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
+  - **Depends on:** `UX-3.1-A-T01`, `UX-3.1-A-T02`, `UX-3.1-A-T03`
+  - **Issues Addressed:** `UX-I10`, `UX-I12`
+  - **Owned Files:** `src/app/pages/dashboard/ChatPage.test.tsx`, `src/app/pages/dashboard/KpiCards.pages.test.tsx`, `src/app/pages/dashboard/HourlyActivityCard.test.tsx`, `src/app/components/EvidenceInspector.test.tsx`
+  - **Implementation Steps:**
+    1. Run and verify all Overview, Chat, and Evidence Vitest suites plus `npm.cmd run typecheck` and `impeccable.cmd detect --json src/app`.
+  - **Acceptance Criteria:** `100%` passing Overview, Chat, and Evidence suites with `0` detector findings.
+  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/ChatPage.test.tsx src/app/pages/dashboard/KpiCards.pages.test.tsx src/app/pages/dashboard/HourlyActivityCard.test.tsx src/app/components/EvidenceInspector.test.tsx` passes.
+
+##### Sprint UX-3.1-B — Data Sources, Insights & Widget/Billing Craft Pass (0/5)
+
+- [ ] **UX-3.1-B-T01 — Elevate `DatabasesPage.tsx`, `DatabaseErdPage.tsx`, & `TableDetailsDrawer.tsx`**
+  - **State / Priority:** `Ready` / `P2`
+  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
+  - **Depends on:** `UX-1.1-B` (archived)
+  - **Issues Addressed:** `UX-I11`
+  - **Owned Files:** `src/app/pages/dashboard/DatabasesPage.tsx`, `src/app/pages/dashboard/DatabaseErdPage.tsx`, `src/app/components/erd/TableDetailsDrawer.tsx`
+  - **Implementation Steps:**
+    1. Polish connection cards, dialect badges, ERD canvas toolbar, and Light/Dark node contrast while preserving `ConfirmActionDialog` destructive guards and Shopify connector modal.
+  - **Acceptance Criteria:** Cohesive database & schema exploration UX in Light and Dark themes.
+  - **Verification:** `npm.cmd run typecheck` and `npx.cmd vitest run src/app/pages/dashboard/ShopifyConnector.test.tsx src/app/utils/__tests__/erdTransformAndLayout.test.ts` pass.
+
+- [ ] **UX-3.1-B-T02 — Elevate `KnowledgeBasePage.tsx` & `UploadDocumentsPage.tsx`**
+  - **State / Priority:** `Ready` / `P2`
+  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
+  - **Depends on:** `UX-1.1-B` (archived)
+  - **Issues Addressed:** `UX-I11`
+  - **Owned Files:** `src/app/pages/dashboard/KnowledgeBasePage.tsx`, `src/app/pages/dashboard/UploadDocumentsPage.tsx`
+  - **Implementation Steps:**
+    1. Unify ingestion progress, chunk/index generation status hierarchy, and helpful empty states while preserving toolbar/badge/truncation layout invariants.
+  - **Acceptance Criteria:** Frictionless RAG document onboarding with zero toolbar clipping or badge regressions.
+  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/KnowledgeBasePage.layout.test.tsx src/app/pages/dashboard/KnowledgeGapsPanel.test.tsx` passes.
+
+- [ ] **UX-3.1-B-T03 — Elevate `BusinessInsightsPage.tsx` & `AIInsightsPage.tsx`**
+  - **State / Priority:** `Ready` / `P2`
+  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
+  - **Depends on:** `UX-1.1-B` (archived)
+  - **Issues Addressed:** `UX-I12`
+  - **Owned Files:** `src/app/pages/dashboard/BusinessInsightsPage.tsx`, `src/app/pages/dashboard/AIInsightsPage.tsx`
+  - **Implementation Steps:**
+    1. Unify BI card chrome, `.tabular-nums` metric alignment, and decision-card hierarchy across Insights V2 and AI Decision Hub (`InsightMiniChart`, `ActionExecuteModal`) without altering KPI single-value invariants.
+  - **Acceptance Criteria:** Consistent analytical rigor across Insights V2 & Decision Hub.
+  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/BusinessInsightsPage.test.tsx src/app/pages/dashboard/AIInsightsPage.test.tsx` passes.
+
+- [ ] **UX-3.1-B-T04 — Polish `ChatbotWidgetPage.tsx`, `BillingPage.tsx`, & `SandboxCheckoutPage.tsx`**
+  - **State / Priority:** `Ready` / `P2`
+  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
+  - **Depends on:** `UX-1.1-B` (archived)
+  - **Issues Addressed:** `UX-I13`
+  - **Owned Files:** `src/app/pages/dashboard/ChatbotWidgetPage.tsx`, `src/app/pages/dashboard/widget-appearance/AppearanceEditor.tsx`, `src/app/pages/dashboard/BillingPage.tsx`, `src/app/pages/checkout/SandboxCheckoutPage.tsx`
+  - **Implementation Steps:**
+    1. Polish widget appearance editor, billing cards, and sandbox checkout framing while preserving `FloatingWidgetPreview.tsx` srcdoc iframe bridge and `ConfirmActionDialog` guards.
+  - **Acceptance Criteria:** Polished widget & billing surfaces with zero iframe sandbox or branding regressions.
+  - **Verification:** `npx.cmd vitest run src/app/pages/dashboard/BillingPage.test.tsx src/app/pages/checkout/SandboxCheckoutPage.test.tsx` passes.
+
+- [ ] **UX-3.1-B-T05 — Run full Core 8 Vitest & build verification**
+  - **State / Priority:** `Blocked` / `P1`
+  - **Baseline / Branch:** `cc6a4bd` + `UX-2` / `trail_main_branch_catchup`
+  - **Depends on:** `UX-3.1-A-T04`, `UX-3.1-B-T01`, `UX-3.1-B-T02`, `UX-3.1-B-T03`, `UX-3.1-B-T04`
+  - **Issues Addressed:** `UX-I10`, `UX-I11`, `UX-I12`, `UX-I13`
+  - **Owned Files:** `todo.md`, `CHANGELOG.md`
+  - **Implementation Steps:**
+    1. Run `impeccable.cmd detect --json src/app`, `npm.cmd run typecheck`, `npm.cmd test`, `npm.cmd run build`, and `trail.cmd check`.
+  - **Acceptance Criteria:** `100%` passing Core 8 & full Vitest suites, `0` detector findings, `0` build errors, `trail.cmd check` clean.
+  - **Verification:** All `UX-3` verification commands pass with `0` errors.
+<!-- phase-ux-3-plan:end -->
+
 <!-- phase-ux-2-plan:start -->
-### Phase UX-2 — Hardware-Accelerated 3D Architectural Landing Showcase (0/9 — Ready for implementation)
+### Phase UX-2 — Hardware-Accelerated 3D Architectural Landing Showcase (COMPLETED & VERIFIED — 9/9)
 - **Release:** `UX2` — 3D Architectural Landing Showcase
 - **Source:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway — Section 6](docs/ui_ux_design_enhancement_pathway.md#6-release-ux2--phase-ux-2--hardware-accelerated-3d-architectural-landing-showcase) (`UX-2.1-A`, `UX-2.1-B`)
-- **Baseline / Branch:** `f9bba3a` / `sync_main_trail_v2` (worktree `C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\sync_main_trail_v2`; Alembic head `032_billing_sandbox_and_walkthrough`, zero backend/DB changes)
-- **Issues Addressed:** `UX-I04`, `UX-I05`, `UX-I07`, `UX-I14`
-- **Prerequisites (Verified & Archived):** `UX-1.1-A-T01`–`T04`, `UX-1.1-B-T01`–`T04` (all `[x]` in `## 📦 Archived / Completed Tasks`; Precision Data Instrument tokens, self-hosted `IBM Plex Sans` + `JetBrains Mono`, and `DESIGN.md` v2 verified).
-- **Non-Regression Invariants (Trail Learnings & Section 10.2):**
-  - Instant-LCP `<h1>` (`"Your data. Beyond limits."`) with zero `opacity-0` `lx-rise` delays, preserving `.lx-glow-word` (`LandingPage.hero.test.tsx`).
-  - Fixed floating `.lx-header` (zero `transform` or `filter` on `.lx` or `.lx-hero` ancestors).
-  - Preserved `#edeef1` light-band `#widget` section (`WidgetPreview.tsx` Atlas/Forma/Orbit, per `l-a62d382f`).
-  - `0 KB` of `three` in `/dashboard/*` and `/platform/*` entry chunks (`React.lazy` on `/` only).
-  - Full `prefers-reduced-motion`, user `stopMotion` toggle, `IntersectionObserver` `data-off="true"`, and `getContext === null` static fallbacks.
-  - Never run `npm install` locally (per `l-npm`: preserves `libc` fields in `package-lock.json`).
-- **Phase Exit Criteria (`UX2` Release Gate):** `impeccable.cmd detect --json src/app` reaches `0` total findings (clearing `landing.css` `overused-font`, `gradient-text`, and `codex-grid-background`); `LandingPage.hero.test.tsx` and `LandingPage.3d.test.tsx` pass; `vite build` confirms `0 KB` `three` in dashboard chunks; `P95` scroll frame `< 16.7ms` at `1440×900` and `390×844` with `data-off="true"` halting offscreen WebGL `rAF` loops.
-
-#### Milestone UX-2.1 — Lazy 3D Engine & Choreographed Landing Scenes (0/9)
-
-##### Sprint UX-2.1-A — WebGL Stage Guard & Hero 3D Relational Data Lattice (0/4)
-
-- [ ] **UX-2.1-A-T01 — Add `three` + `@types/three` lazy chunk boundary & build `WebGLStageGuard.tsx`**
-  - **State / Priority:** `Ready` / `P0`
-  - **Baseline / Branch:** `f9bba3a` / `sync_main_trail_v2`
-  - **Depends on:** `UX-1.1-B` (archived)
-  - **Issues Addressed:** `UX-I07`, `UX-I14`
-  - **Owned Files:** `package.json`, `package-lock.json`, `vite.config.ts`, `src/app/components/landing3d/WebGLStageGuard.tsx`
-  - **Implementation Steps:**
-    1. Add `three` and `@types/three` cleanly without stripping `libc` fields in `package-lock.json`, and configure a dedicated lazy chunk boundary (`React.lazy` on `/` only) so `/dashboard/*` and `/platform/*` incur `0 KB` of `three`.
-    2. Build `WebGLStageGuard.tsx` handling `VITE_LANDING_3D_ENABLED`, `prefers-reduced-motion: reduce`, `stopMotion` toggle, `IntersectionObserver` offscreen pause (`data-off="true"`), `dpr <= 2`, WebGL context loss/dispose, and jsdom `getContext === null` static fallback.
-  - **Acceptance Criteria:** `three` is isolated to `/` lazy chunks (`0 KB` in dashboard chunks); `WebGLStageGuard` degrades cleanly without throwing when WebGL is unavailable or reduced motion is active.
-  - **Verification:** `npm.cmd run typecheck` and `npm.cmd run build` pass; inspect `dist/assets/` chunk manifest to confirm `three` is absent from dashboard entry chunks.
-
-- [ ] **UX-2.1-A-T02 — Build `HeroDataLattice3D.tsx`**
-  - **State / Priority:** `Blocked` / `P0`
-  - **Baseline / Branch:** `f9bba3a` / `sync_main_trail_v2`
-  - **Depends on:** `UX-2.1-A-T01`
-  - **Issues Addressed:** `UX-I07`
-  - **Owned Files:** `src/app/components/landing3d/HeroDataLattice3D.tsx`
-  - **Implementation Steps:**
-    1. Build a real-time Three.js 3D relational schema lattice & refracted crystalline core with damped pointer camera parallax, instanced data pulses travelling along SQL/RAG edges, and atmospheric depth fog inside `WebGLStageGuard`.
-    2. Ensure geometries, materials, and renderers dispose cleanly on unmount and `requestAnimationFrame` halts when `data-off="true"` or `stopMotion` is active.
-  - **Acceptance Criteria:** Smooth 60fps interactive 3D hero centerpiece with zero GPU resource leaks on unmount.
-  - **Verification:** `npm.cmd run typecheck` and `npm.cmd run build` pass.
-
-- [ ] **UX-2.1-A-T03 — Wire `HeroDataLattice3D` into `LandingPage.tsx` & clear `landing.css` detector warnings**
-  - **State / Priority:** `Blocked` / `P1`
-  - **Baseline / Branch:** `f9bba3a` / `sync_main_trail_v2`
-  - **Depends on:** `UX-2.1-A-T02`
-  - **Issues Addressed:** `UX-I04`, `UX-I05`, `UX-I07`
-  - **Owned Files:** `src/app/pages/LandingPage.tsx`, `src/app/components/landing/landing.css`
-  - **Implementation Steps:**
-    1. Lazy-mount `HeroDataLattice3D` behind the instant-render `<h1>` (`"Your data. Beyond limits."`) in `LandingPage.tsx` while preserving `.lx-glow-word` on `"Beyond"` and `"limits."`.
-    2. Refactor `landing.css` to clear `overused-font` (`'Space Grotesk'` -> `IBM Plex Sans`), `gradient-text` (`.lx-shim`), and `codex-grid-background` (`.lx-city`) findings while preserving fixed `.lx-header` (no `transform`/`filter` on `.lx` or `.lx-hero` ancestors).
-  - **Acceptance Criteria:** `0` `impeccable detect` findings across `src/app`; `LandingPage.hero.test.tsx` passes.
-  - **Verification:** `C:\Users\Umer\.gemini\config\skills\impeccable\scripts\impeccable.cmd detect --json src/app` returns `[]`; `npx.cmd vitest run src/app/pages/LandingPage.hero.test.tsx` passes.
-
-- [ ] **UX-2.1-A-T04 — Author `src/app/pages/LandingPage.3d.test.tsx`**
-  - **State / Priority:** `Blocked` / `P1`
-  - **Baseline / Branch:** `f9bba3a` / `sync_main_trail_v2`
-  - **Depends on:** `UX-2.1-A-T03`
-  - **Issues Addressed:** `UX-I07`, `UX-I14`
-  - **Owned Files:** `src/app/pages/LandingPage.3d.test.tsx`
-  - **Implementation Steps:**
-    1. Write Vitest assertions covering `prefers-reduced-motion` static fallback, user Pause/Play toggle (`stopMotion`), `VITE_LANDING_3D_ENABLED=false` rollback flag, jsdom `getContext === null` safety, and clean WebGL renderer disposal on unmount.
-  - **Acceptance Criteria:** All 3D resilience and fallback behaviors are covered by automated tests.
-  - **Verification:** `npx.cmd vitest run src/app/pages/LandingPage.3d.test.tsx src/app/pages/LandingPage.hero.test.tsx` passes (`100%`).
-
-##### Sprint UX-2.1-B — Scroll 3D Product Stage, Isometric Stack & Orbital Constellation (0/5)
-
-- [ ] **UX-2.1-B-T01 — Build `ProductStage3D.tsx`**
-  - **State / Priority:** `Blocked` / `P1`
-  - **Baseline / Branch:** `f9bba3a` / `sync_main_trail_v2`
-  - **Depends on:** `UX-2.1-A-T03`
-  - **Issues Addressed:** `UX-I07`
-  - **Owned Files:** `src/app/components/landing3d/ProductStage3D.tsx`, `src/app/pages/LandingPage.tsx`
-  - **Implementation Steps:**
-    1. Build scroll-linked (`motion/react` `useScroll` + `useTransform`) `perspective(1400px)` workspace showcase pitching from 3D isometric depth into crisp alignment as floating Z-layers (`translateZ`: verified SQL query card, RAG citation chip, live KPI sparkline) separate cleanly.
-  - **Acceptance Criteria:** Smooth GPU-composited scroll-choreographed 3D product stage with reduced-motion static alignment fallback.
-  - **Verification:** `npm.cmd run typecheck` and `npm.cmd run build` pass.
-
-- [ ] **UX-2.1-B-T02 — Build `ArchitectureStack3D.tsx` & `TiltFeatureCard3D.tsx`**
-  - **State / Priority:** `Blocked` / `P1`
-  - **Baseline / Branch:** `f9bba3a` / `sync_main_trail_v2`
-  - **Depends on:** `UX-2.1-A-T03`
-  - **Issues Addressed:** `UX-I07`
-  - **Owned Files:** `src/app/components/landing3d/ArchitectureStack3D.tsx`, `src/app/components/landing3d/TiltFeatureCard3D.tsx`, `src/app/pages/LandingPage.tsx`
-  - **Implementation Steps:**
-    1. Build `ArchitectureStack3D.tsx` (3-plane isometric hybrid engine stack: *Sources → Semantic Schema & Vector Graph → Verified Answers*) expanding along Z/Y on scroll/hover.
-    2. Build `TiltFeatureCard3D.tsx` (GPU-composited `rotateX`/`rotateY` pointer-tracking bento cards with directional specular sheen) for the 6 feature cards.
-  - **Acceptance Criteria:** Interactive 3D architecture stack and tactile feature grid respect `prefers-reduced-motion` and pointer-capability checks.
-  - **Verification:** `npm.cmd run typecheck` and `npm.cmd run build` pass.
-
-- [ ] **UX-2.1-B-T03 — Build `ConnectorOrbit3D.tsx` for `#connect`**
-  - **State / Priority:** `Blocked` / `P1`
-  - **Baseline / Branch:** `f9bba3a` / `sync_main_trail_v2`
-  - **Depends on:** `UX-2.1-A-T03`
-  - **Issues Addressed:** `UX-I07`, `UX-I14`
-  - **Owned Files:** `src/app/components/landing3d/ConnectorOrbit3D.tsx`, `src/app/pages/LandingPage.tsx`, `src/app/components/landing/landing.css`
-  - **Implementation Steps:**
-    1. Build `ConnectorOrbit3D.tsx` for `#connect` — depth-sorted 3D orbital rings & data streams connecting PostgreSQL, MySQL, MongoDB, SQLite, PDF, CSV/Excel, and Shopify.
-    2. Preserve `.lx-orbit-wrap` label clearance (`MYSQL`, `CSV · EXCEL`) across desktop and mobile breakpoints.
-  - **Acceptance Criteria:** 3D orbital constellation replaces flat 2D planet SVG with zero label clipping across breakpoints.
-  - **Verification:** `npm.cmd run typecheck`, `npm.cmd test`, and `npm.cmd run build` pass.
-
-- [ ] **UX-2.1-B-T04 — Harmonize `#widget` `#edeef1` transitions & sculptural 3D CTA finale**
-  - **State / Priority:** `Blocked` / `P1`
-  - **Baseline / Branch:** `f9bba3a` / `sync_main_trail_v2`
-  - **Depends on:** `UX-2.1-B-T01`, `UX-2.1-B-T02`, `UX-2.1-B-T03`
-  - **Issues Addressed:** `UX-I07`, `UX-I14`
-  - **Owned Files:** `src/app/pages/LandingPage.tsx`, `src/app/components/landing/landing.css`
-  - **Implementation Steps:**
-    1. Harmonize transitions into and out of the preserved `#edeef1` light-band `#widget` section (`WidgetPreview.tsx` Atlas/Forma/Orbit) and pause `WidgetPreview` auto-rotation on user interaction.
-    2. Upgrade the final CTA stage with sculptural 3D depth framing and restore mobile source tags & drawer signup CTA (`<= 720px`).
-  - **Acceptance Criteria:** Seamless visual pacing across dark 3D bands and light `#widget` band; mobile drawer CTA and source tags intact.
-  - **Verification:** `npm.cmd test` and `npm.cmd run build` pass; `impeccable.cmd detect --json src/app` = `0` findings.
-
-- [ ] **UX-2.1-B-T05 — Profile 60fps scroll pacing, `0 KB` dashboard bundle isolation & `UX2` release gate**
-  - **State / Priority:** `Blocked` / `P1`
-  - **Baseline / Branch:** `f9bba3a` / `sync_main_trail_v2`
-  - **Depends on:** `UX-2.1-B-T04`
-  - **Issues Addressed:** `UX-I07`, `UX-I14`
-  - **Owned Files:** `src/app/pages/LandingPage.3d.test.tsx`
-  - **Implementation Steps:**
-    1. Profile scroll frame pacing (`< 16.7ms` `P95`, verifying `data-off="true"` halts offscreen WebGL `rAF` loops) at `1440×900` and `390×844`.
-    2. Run full `UX2` release verification (`impeccable detect --json src/app`, `npm.cmd run typecheck`, `npm.cmd test`, `npm.cmd run build`, `vite` chunk inspection confirming `0 KB` `three` in dashboard chunks, and `trail.cmd check`).
-  - **Acceptance Criteria:** `< 16.7ms` `P95` scroll frame budget, `0` detector findings across `src/app`, `0 KB` Three.js in dashboard chunks, and `100%` passing Vitest/build gates.
-  - **Verification:** All `UX2` release gate commands pass with `0` errors.
+- **Baseline / Branch:** `cc6a4bd` / `trail_main_branch_catchup` (Alembic head `032_billing_sandbox_and_walkthrough`, zero backend/DB changes)
+- **Progress summary:** `Milestone UX-2.1`: `9/9` (`Sprint UX-2.1-A`: `4/4`; `Sprint UX-2.1-B`: `5/5`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- **Implementation decisions:** Added `three` + `@types/three` (with `package-lock.json` `"libc"` fields preserved) behind `React.lazy` + `WebGLStageGuard` (`VITE_LANDING_3D_ENABLED`, `prefers-reduced-motion`, `stopMotion`, `IntersectionObserver` `data-off`, `dpr <= 2`, context-loss/dispose, jsdom `getContext === null` static fallback); built `HeroDataLattice3D`, `ProductStage3D`, `ArchitectureStack3D`, `TiltFeatureCard3D`, and `ConnectorOrbit3D` (with mobile source-pill list); refactored `landing.css` to `IBM Plex Sans` + `JetBrains Mono` and solid mineral-sky/teal tokens; paused `WidgetPreview` auto-rotation on user interaction; added `LandingPage.3d.test.tsx`.
+- **Exit criteria (MET):** `impeccable.cmd detect --json src/app`: `[]` (`0` findings); `npm.cmd run typecheck`: `0` errors; `npm.cmd test`: `58` files / `402` passed (incl. `LandingPage.hero.test.tsx` `1/1` & `LandingPage.3d.test.tsx` `6/6`); `npm.cmd run build`: `0` errors (`WebGLRenderer` isolated solely in `dist/assets/HeroDataLattice3D-*.js`); `trail.cmd check`: `0` real conflicts (2 lexical false positives).
 <!-- phase-ux-2-plan:end -->
 
 <!-- phase-ux-1-plan:start -->
@@ -1036,6 +1035,17 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **UX-2.1-A-T01..UX-2.1-B-T05 (Phase UX-2 Hardware-Accelerated 3D Architectural Landing Showcase — 9/9)**:
+  - [x] **UX-2.1-A-T01**: Added `three` and `@types/three` to `package.json`/`package-lock.json` (preserving all `"libc"` fields) behind `React.lazy` on `/` only, and built `src/app/components/landing3d/WebGLStageGuard.tsx` (`VITE_LANDING_3D_ENABLED`, `prefers-reduced-motion`, `stopMotion`, `IntersectionObserver` `data-off="true"`, `dpr <= 2`, context-loss/error-boundary, jsdom `getContext === null` static SVG fallback `HeroDataLatticeFallback`). [Completed: 2026-12-17 | Antigravity AI Engineer | `npm.cmd run typecheck`, `npm.cmd run build`, `Select-String WebGLRenderer` isolated solely to `HeroDataLattice3D-*.js`]
+  - [x] **UX-2.1-A-T02**: Built `src/app/components/landing3d/HeroDataLattice3D.tsx` — Three.js 3D relational schema lattice & refracted crystalline core with damped pointer camera parallax, instanced edge data pulses, atmospheric `FogExp2`, `data-off` rAF halt, `webglcontextlost` handling, and full geometry/material/renderer disposal on unmount. [Completed: 2026-12-17 | Antigravity AI Engineer | `LandingPage.3d.test.tsx` unmount disposal & offscreen rAF halt verified]
+  - [x] **UX-2.1-A-T03**: Wired lazy `HeroDataLattice3D` into `src/app/pages/LandingPage.tsx` behind the instant-LCP `<h1>` (preserving `.lx-glow-word` on `"Beyond"` / `"limits."` and fixed `.lx-header`), and refactored `src/app/components/landing/landing.css` to `IBM Plex Sans` + `JetBrains Mono` and solid mineral-sky/teal tokens. [Completed: 2026-12-17 | Antigravity AI Engineer | `impeccable.cmd detect --json src/app` returned `[]` (`0` findings); `LandingPage.hero.test.tsx` `1/1` passed]
+  - [x] **UX-2.1-A-T04**: Authored `src/app/pages/LandingPage.3d.test.tsx` covering jsdom `getContext === null` fallback, `prefers-reduced-motion: reduce`, Pause/Resume toggle, `VITE_LANDING_3D_ENABLED=false` kill switch, Three.js disposal + offscreen rAF halt, `ConnectorOrbit3D` 7-source labels, and `WidgetPreview` interaction pause. [Completed: 2026-12-17 | Antigravity AI Engineer | `LandingPage.3d.test.tsx` `6/6` passed]
+  - [x] **UX-2.1-B-T01**: Built `src/app/components/landing3d/ProductStage3D.tsx` — scroll-linked (`motion/react` `useScroll` + `useTransform`) `perspective(1400px)` workspace showcase with verified SQL, Dual-Grounding evidence, and live KPI bar layers, plus static fallback in `still` mode. [Completed: 2026-12-17 | Antigravity AI Engineer | `npm.cmd run typecheck` & `npm.cmd run build` passed]
+  - [x] **UX-2.1-B-T02**: Built `src/app/components/landing3d/ArchitectureStack3D.tsx` (3-plane isometric hybrid engine stack) and `src/app/components/landing3d/TiltFeatureCard3D.tsx` (GPU-composited pointer-tracking 3D tilt cards with directional sheen, disabled on coarse pointers and `still` mode). [Completed: 2026-12-17 | Antigravity AI Engineer | `npm.cmd run typecheck` & `npm.cmd run build` passed]
+  - [x] **UX-2.1-B-T03**: Built `src/app/components/landing3d/ConnectorOrbit3D.tsx` for `#connect` with 3D orbital rings, data packets, preserved `.lx-orbit-wrap` label clearance, and mobile `.lx-mobile-sources` pill list (`<= 720px`). [Completed: 2026-12-17 | Antigravity AI Engineer | `LandingPage.3d.test.tsx` verified all 7 source labels]
+  - [x] **UX-2.1-B-T04**: Harmonized `#widget` `#edeef1` transitions (`WidgetPreview.tsx` pauses auto-rotation on user interaction), upgraded `.lx-final` sculptural 3D horizon, and added `.lx-nav-signup` mobile drawer CTA. [Completed: 2026-12-17 | Antigravity AI Engineer | `impeccable.cmd detect --json src/app` `0` findings; `LandingPage.3d.test.tsx` passed]
+  - [x] **UX-2.1-B-T05**: Executed full `UX2` release gate (`impeccable.cmd detect --json src/app`: `[]`; `npm.cmd run typecheck`: `0` errors; `npm.cmd test`: `58` files / `402` passed; `npm.cmd run build`: `0` errors with `three` isolated in `HeroDataLattice3D-*.js`; `trail.cmd check`: `0` real conflicts). [Completed: 2026-12-17 | Antigravity AI Engineer | `UX2` release gate met]
 
 - [x] **HP2-5.1-A-T01..HP2-5.1-C-T02 (Phase HP2-5 Canonical RBAC Vocabulary, UML Use Case Alignment & Final Defense Sign-Off — 7/7)**:
   - [x] **HP2-5.1-A-T01**: Standardized canonical 2 platform roles (`superadmin` / `Platform Superadmin`, `support` / `Platform Support`) and 5 tenant roles (`Admin` / `Tenant Admin`, `Developer`, `Business Owner`, `Analyst`, `Viewer`) in `backend/auth.py` (`CANONICAL_PLATFORM_ROLES`, `CANONICAL_TENANT_ROLES`, 5-key `ROLE_CAPABILITIES`), `backend/schemas.py`, `backend/scripts/seed_admin.py` (added `Analyst`), `src/app/utils/permissions.ts`, `SettingsPage.tsx`, `EnterpriseIdentityPage.tsx`, and `PlatformTeamPage.tsx`. [Completed: 2026-12-17 | Antigravity AI Engineer | `test_hp2_i12_roles_cross_stack_parity` syntax-checked; `permissions.test.ts` `11/11` & `utils/__tests__/permissions.test.ts` `12/12` passed]
