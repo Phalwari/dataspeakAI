@@ -121,6 +121,7 @@ def _filter_leaky_and_noise_features(
 ) -> tuple[list[str], list[dict], list[str]]:
     """Exclude ID/timestamp/constant columns and features with |corr(col, target)| > 0.98."""
     cleaned: list[str] = []
+    high_corr_cols: list[str] = []
     excluded: list[dict] = []
     warnings: list[str] = []
 
@@ -149,6 +150,7 @@ def _filter_leaky_and_noise_features(
                 corr_val = feat_num[valid_mask].corr(target_numeric[valid_mask])
                 if pd.notna(corr_val) and abs(float(corr_val)) > 0.98:
                     abs_corr = round(abs(float(corr_val)), 4)
+                    high_corr_cols.append(col)
                     excluded.append({"column": col, "correlation": abs_corr, "reason": "high_target_correlation"})
                     warnings.append(
                         f"Excluded '{col}' (|corr|={abs_corr:.4f} > 0.98 with '{target_column}') to prevent target leakage."
@@ -156,6 +158,12 @@ def _filter_leaky_and_noise_features(
                     continue
 
         cleaned.append(col)
+
+    if not cleaned and high_corr_cols:
+        cleaned = list(high_corr_cols)
+        warnings.append(
+            f"Retained {high_corr_cols} because no other non-leaky feature columns remained."
+        )
 
     return cleaned, excluded, warnings
 
