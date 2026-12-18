@@ -299,10 +299,16 @@ def _retrieve_workspace_doc_names_bm25(
 
     vector_dir = getattr(ws, "vector_store_dir", None)
     if vector_dir is not None:
-        tenant_index_dir = Path(vector_dir) / f"tenant_{tenant_id}"
-        bm25_file = tenant_index_dir / "bm25.pkl"
-        if bm25_file.exists():
-            mgr = BM25IndexManager(tenant_id, index_dir=str(tenant_index_dir))
+        vdir = Path(vector_dir)
+        candidate_dirs: List[Path] = []
+        legacy_dir = vdir / f"tenant_{tenant_id}"
+        if (legacy_dir / "bm25.pkl").exists():
+            candidate_dirs.append(legacy_dir)
+        for bm25_path in sorted(vdir.glob(f"tenant_{tenant_id}_*/**/bm25.pkl")):
+            if bm25_path.parent not in candidate_dirs:
+                candidate_dirs.append(bm25_path.parent)
+        for candidate_dir in candidate_dirs:
+            mgr = BM25IndexManager(tenant_id, index_dir=str(candidate_dir))
             if mgr.bm25 is not None:
                 hits = mgr.search(question, top_k=top_k)
                 names: List[str] = []
@@ -343,7 +349,9 @@ def _retrieve_workspace_doc_names_bm25(
         for chunk, doc in rows:
             text = getattr(chunk, "content", None) or ""
             corpus.append(BM25IndexManager.tokenize(text))
-            doc_names.append(str(getattr(doc, "filename", None) or ""))
+            doc_names.append(
+                str(getattr(doc, "name", None) or getattr(doc, "filename", None) or "")
+            )
 
     if not any(corpus):
         return []

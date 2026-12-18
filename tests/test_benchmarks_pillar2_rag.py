@@ -282,3 +282,101 @@ def test_workspace_rag_executor_reuses_single_test_client():
         executor(question="Q1", tenant_slug="northstar")
         executor(question="Q2", tenant_slug="northstar")
         assert tc_cls.call_count == 1
+
+
+def test_deterministic_bm25_db_fallback_reads_document_name_and_generation_dir(tmp_path):
+    import sys
+    from pathlib import Path
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    backend_dir = str(Path(__file__).resolve().parent.parent / "backend")
+    if backend_dir not in sys.path:
+        sys.path.insert(0, backend_dir)
+    import database
+    import models
+    from search.bm25_index import BM25IndexManager
+
+    engine = create_engine("sqlite:///:memory:")
+    database.Base.metadata.create_all(engine)
+    SessionLocal = sessionmaker(bind=engine)
+
+    with SessionLocal() as db:
+        tenant = models.Tenant(name="CloudPulse")
+        db.add(tenant)
+        db.flush()
+        doc1 = models.Document(
+            tenant_id=tenant.id,
+            name="2026_Enterprise_SLA_Policy.pdf",
+            file_type="pdf",
+            status="Completed",
+            is_deleted=False,
+        )
+        doc2 = models.Document(
+            tenant_id=tenant.id,
+            name="Freight_Carrier_Rate_Tables_2026.pdf",
+            file_type="pdf",
+            status="Completed",
+            is_deleted=False,
+        )
+        db.add_all([doc1, doc2])
+        db.flush()
+        db.add_all(
+            [
+                models.DocumentChunk(
+                    document_id=doc1.id,
+                    chunk_index=0,
+                    content="ENTERPRISE tier uptime target is 99.95% and SEV1 response is 15 minutes.",
+                ),
+                models.DocumentChunk(
+                    document_id=doc2.id,
+                    chunk_index=0,
+                    content="OceanLine APAC freight rate is $4.20/kg.",
+                ),
+            ]
+        )
+        db.commit()
+        tenant_id = int(tenant.id)
+
+    golden = [
+        GoldenCase(
+            case_id="RAG-01",
+            category="Straightforward",
+            question="What is the ENTERPRISE tier uptime target?",
+            expected_answer="99.95%",
+            expected_source="PDF",
+            tenant_slug="cloudpulse",
+            expected_doc="2026_Enterprise_SLA_Policy.pdf",
+            expected_page=1,
+        )
+    ]
+
+    # 1. Exercise DB fallback directly (vector_store_dir=None) using models.Document.name
+    ws_db = SimpleNamespace(
+        tenants_by_slug={"cloudpulse": SimpleNamespace(id=tenant_id)},
+        vector_store_dir=None,
+        session_factory=SessionLocal,
+    )
+    res_db = run_pillar2(ws_db, golden, mode="deterministic")
+    assert res_db.metrics["recall_at_5"] == 1.0
+    assert res_db.metrics["context_recall_at_5"] == 1.0
+
+    # 2. Exercise generation-scoped bm25.pkl path (tenant_{id}_{model}/{gen}/bm25.pkl)
+    gen_dir = tmp_path / f"tenant_{tenant_id}_all_minilm_l6_v2" / "gen_001"
+    mgr = BM25IndexManager(tenant_id, index_dir=str(gen_dir))
+    mgr.build_index(
+        [
+            {
+                "id": 1,
+                "content": "ENTERPRISE tier uptime target is 99.95%.",
+                "metadata": {"document_name": "2026_Enterprise_SLA_Policy.pdf", "page_number": 1},
+            }
+        ]
+    )
+    ws_gen = SimpleNamespace(
+        tenants_by_slug={"cloudpulse": SimpleNamespace(id=tenant_id)},
+        vector_store_dir=tmp_path,
+        session_factory=None,
+    )
+    res_gen = run_pillar2(ws_gen, golden, mode="deterministic")
+    assert res_gen.metrics["recall_at_5"] == 1.0
