@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import socket
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import httpx
+import jwt
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 _BACKEND_DIR = _REPO_ROOT / "backend"
@@ -38,6 +40,20 @@ DEFAULT_FULL_DURATION_S = 120
 
 _TOKEN_KEYS = ("token", "delta", "chunk", "text", "content")
 _TERMINAL_EVENT_TYPES = {"done", "complete", "end", "error"}
+_DEFAULT_EVAL_SECRET_KEY = "eval-pillar5-secret-key-not-for-prod"
+_DEFAULT_EVAL_WIDGET_HMAC_SECRET = "eval-pillar5-widget-hmac-secret"
+
+
+def _ensure_eval_secrets() -> Tuple[str, str]:
+    """Ensure deterministic SECRET_KEY and WIDGET_HMAC_SECRET are set in os.environ."""
+    secret = (os.environ.get("SECRET_KEY") or "").strip() or _DEFAULT_EVAL_SECRET_KEY
+    hmac_secret = (
+        (os.environ.get("WIDGET_HMAC_SECRET") or "").strip()
+        or _DEFAULT_EVAL_WIDGET_HMAC_SECRET
+    )
+    os.environ["SECRET_KEY"] = secret
+    os.environ["WIDGET_HMAC_SECRET"] = hmac_secret
+    return secret, hmac_secret
 
 
 def _is_token_payload(payload: Dict[str, Any]) -> bool:
@@ -51,6 +67,39 @@ def _is_token_payload(payload: Dict[str, Any]) -> bool:
         if isinstance(val, str) and val != "":
             return True
     return False
+
+
+def _inspect_sse_events(
+    events: Sequence[Tuple[float, str]],
+) -> Tuple[Optional[str], int]:
+    """Return (error_message, token_count) for a captured SSE event sequence."""
+    token_count = 0
+    for _, raw_line in events:
+        line = (raw_line or "").strip()
+        if not line or line.startswith(":"):
+            continue
+        if line.startswith("event:") or line.startswith("id:") or line.startswith("retry:"):
+            continue
+        payload_str = line[5:].strip() if line.startswith("data:") else line
+        if not payload_str or payload_str == "[DONE]":
+            continue
+        try:
+            parsed = json.loads(payload_str)
+        except (ValueError, TypeError):
+            if line.startswith("data:"):
+                token_count += 1
+            continue
+        if isinstance(parsed, dict):
+            evt_type = str(parsed.get("type") or "").strip().lower()
+            err_val = parsed.get("error")
+            if evt_type == "error" or (err_val is not None and str(err_val).strip() != ""):
+                msg = str(
+                    err_val or parsed.get("detail") or parsed.get("message") or "SSE error event"
+                )
+                return msg, token_count
+            if _is_token_payload(parsed):
+                token_count += 1
+    return None, token_count
 
 
 def measure_sse_stream_timings(
@@ -131,14 +180,13 @@ def _build_uvicorn_env(db_path: Path, mode: str) -> Dict[str, str]:
     if ".." in resolved_db.parts:
         raise ValueError(f"Unsafe SQLite path: {resolved_db}")
 
+    secret, hmac_secret = _ensure_eval_secrets()
     env = os.environ.copy()
     env["DATABASE_URL"] = f"sqlite:///{resolved_db.as_posix()}"
     env["ENVIRONMENT"] = "development"
     env["ENABLE_DEV_STARTUP_DDL"] = "true"
-    env["SECRET_KEY"] = env.get("SECRET_KEY") or "eval-pillar5-secret-key-not-for-prod"
-    env["WIDGET_HMAC_SECRET"] = (
-        env.get("WIDGET_HMAC_SECRET") or "eval-pillar5-widget-hmac-secret"
-    )
+    env["SECRET_KEY"] = secret
+    env["WIDGET_HMAC_SECRET"] = hmac_secret
     if mode == "full":
         env["LLM_PROVIDER_ORDER"] = "azure"
         env["LLM_FAST_PROVIDER_ORDER"] = "azure"
@@ -227,6 +275,8 @@ def _seed_isolated_eval_db(db_path: Path) -> Dict[str, Any]:
     finally:
         conn.close()
 
+    secret, _ = _ensure_eval_secrets()
+
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
@@ -248,7 +298,7 @@ def _seed_isolated_eval_db(db_path: Path) -> Dict[str, Any]:
             ("cloudpulse", "CloudPulse SaaS", "eval_b@cloudpulse.test", "pk_live_p5_cloudpulse"),
         ]
         for slug, name, email, pub_key in specs:
-            tenant = orm_models.Tenant(name=name, slug=slug, is_active=True)
+            tenant = orm_models.Tenant(name=name, status="active")
             db.add(tenant)
             db.flush()
 
@@ -266,8 +316,8 @@ def _seed_isolated_eval_db(db_path: Path) -> Dict[str, Any]:
 
             cfg = orm_models.ChatbotConfig(
                 tenant_id=tenant.id,
-                bot_name=f"{name} Assistant",
-                welcome_message=f"Welcome to {name}!",
+                widget_title=f"{name} Assistant",
+                greeting_message=f"Welcome to {name}!",
             )
             db.add(cfg)
 
@@ -280,15 +330,21 @@ def _seed_isolated_eval_db(db_path: Path) -> Dict[str, Any]:
             )
             db.add(wkey)
 
-            token = auth_mod.create_access_token(
-                data={"sub": email, "tenant_id": tenant.id}
+            token = jwt.encode(
+                {
+                    "sub": email,
+                    "tenant_id": int(tenant.id),
+                    "exp": datetime.now(timezone.utc) + timedelta(minutes=60),
+                },
+                secret,
+                algorithm=auth_mod.ALGORITHM,
             )
             seeded[slug] = {
                 "tenant_id": int(tenant.id),
                 "email": email,
                 "token": token,
                 "public_key": pub_key,
-                "bot_name": f"{name} Assistant",
+                "widget_title": f"{name} Assistant",
             }
         db.commit()
         return seeded
@@ -374,7 +430,7 @@ async def _run_track1_load(
                             errors += 1
                         else:
                             body = resp.json()
-                            if body.get("bot_name") == other_tenant["bot_name"]:
+                            if body.get("widget_title") == other_tenant["widget_title"]:
                                 cross_tenant_bleed += 1
                 except httpx.RequestError:
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
@@ -438,22 +494,38 @@ async def _run_track2_sse_streams(
                 error_msg = str(exc)
 
             if error_msg is None and events:
-                t = measure_sse_stream_timings(events)
-                timings_list.append(t)
-                passed = t["post_stream_freeze_s"] <= POST_STREAM_FREEZE_LIMIT_S
-                cases.append(
-                    CaseResult(
-                        case_id=f"P5-SSE-{idx:02d}",
-                        pillar=5,
-                        question=prompt,
-                        actual_answer=f"ttft={t['ttft_s']}s, freeze={t['post_stream_freeze_s']}s",
-                        expected_answer=f"post_stream_freeze_s <= {POST_STREAM_FREEZE_LIMIT_S}s",
-                        passed=passed,
-                        latency_s=t["total_s"],
-                        failure_reason=None if passed else "Post-stream UI freeze exceeded 2.0s",
-                        metadata=t,
+                stream_error, token_count = _inspect_sse_events(events)
+                if stream_error is not None or token_count == 0:
+                    reason = stream_error or "Zero content token chunks received in SSE stream"
+                    cases.append(
+                        CaseResult(
+                            case_id=f"P5-SSE-{idx:02d}",
+                            pillar=5,
+                            question=prompt,
+                            actual_answer=reason,
+                            expected_answer="200 OK SSE stream with content tokens",
+                            passed=False,
+                            latency_s=round(time.perf_counter() - t0, 4),
+                            failure_reason=reason,
+                        )
                     )
-                )
+                else:
+                    t = measure_sse_stream_timings(events)
+                    timings_list.append(t)
+                    passed = t["post_stream_freeze_s"] <= POST_STREAM_FREEZE_LIMIT_S
+                    cases.append(
+                        CaseResult(
+                            case_id=f"P5-SSE-{idx:02d}",
+                            pillar=5,
+                            question=prompt,
+                            actual_answer=f"ttft={t['ttft_s']}s, freeze={t['post_stream_freeze_s']}s",
+                            expected_answer=f"post_stream_freeze_s <= {POST_STREAM_FREEZE_LIMIT_S}s",
+                            passed=passed,
+                            latency_s=t["total_s"],
+                            failure_reason=None if passed else "Post-stream UI freeze exceeded 2.0s",
+                            metadata=t,
+                        )
+                    )
             else:
                 cases.append(
                     CaseResult(

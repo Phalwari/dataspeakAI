@@ -62,7 +62,7 @@ def test_run_pillar5_deterministic_with_stub_server(tmp_path: Path, monkeypatch)
         "      auth = self.headers.get('Authorization', '')\n"
         "      body = json.dumps({'tenant_id': 1, 'email': 'a@test'}).encode()\n"
         "    elif self.path.startswith('/api/widget/config'):\n"
-        "      body = json.dumps({'bot_name': 'Eval Bot'}).encode()\n"
+        "      body = json.dumps({'widget_title': 'Eval Bot'}).encode()\n"
         "    else:\n"
         "      body = b'{}'\n"
         "    self.send_response(200)\n"
@@ -87,14 +87,14 @@ def test_run_pillar5_deterministic_with_stub_server(tmp_path: Path, monkeypatch)
                 "email": "eval_a@northstar.test",
                 "token": "tok-a",
                 "public_key": "pk_live_a",
-                "bot_name": "NorthStar Assistant",
+                "widget_title": "NorthStar Assistant",
             },
             "cloudpulse": {
                 "tenant_id": 1,
                 "email": "eval_b@cloudpulse.test",
                 "token": "tok-b",
                 "public_key": "pk_live_b",
-                "bot_name": "CloudPulse Assistant",
+                "widget_title": "CloudPulse Assistant",
             },
         },
     )
@@ -107,3 +107,70 @@ def test_run_pillar5_deterministic_with_stub_server(tmp_path: Path, monkeypatch)
     assert result.metrics["cross_tenant_bleed"] == 0
     assert result.metrics["audit_trap_4"]["trap_id"] == 4
     assert result.metrics["audit_trap_4"]["status"] == "SKIPPED"
+
+
+def test_seed_isolated_eval_db_creates_valid_orm_rows_and_matching_tokens(tmp_path: Path):
+    import jwt
+    from benchmarks.pillars.pillar5_concurrency import (
+        _build_uvicorn_env,
+        _seed_isolated_eval_db,
+    )
+
+    db_path = tmp_path / "seed.db"
+    seeded = _seed_isolated_eval_db(db_path)
+    assert set(seeded.keys()) == {"northstar", "cloudpulse"}
+    assert seeded["northstar"]["tenant_id"] != seeded["cloudpulse"]["tenant_id"]
+    assert seeded["northstar"]["widget_title"] == "NorthStar Retail Assistant"
+
+    env = _build_uvicorn_env(db_path, mode="deterministic")
+    decoded = jwt.decode(
+        seeded["northstar"]["token"],
+        env["SECRET_KEY"],
+        algorithms=["HS256"],
+    )
+    assert decoded["sub"] == "eval_a@northstar.test"
+    assert decoded["tenant_id"] == seeded["northstar"]["tenant_id"]
+
+
+def test_run_track2_sse_streams_fails_on_error_event_and_zero_tokens():
+    import asyncio
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from benchmarks.pillars.pillar5_concurrency import _run_track2_sse_streams
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length).decode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            if "err" in body:
+                self.wfile.write(b'data: {"type": "error", "error": "provider failed"}\n\n')
+            else:
+                self.wfile.write(b'data: {"done": true}\n\n')
+
+        def log_message(self, *a):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        timings, cases = asyncio.run(
+            _run_track2_sse_streams(
+                f"http://127.0.0.1:{port}",
+                {"token": "dummy"},
+                prompts=("err prompt", "empty prompt"),
+            )
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert timings == []
+    assert len(cases) == 2
+    assert all(not c.passed for c in cases)
+    assert "provider failed" in (cases[0].failure_reason or "")
+    assert "Zero content token" in (cases[1].failure_reason or "")
