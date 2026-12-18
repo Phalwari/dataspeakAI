@@ -281,14 +281,99 @@ def _run_deterministic_grounding_checks() -> List[CaseResult]:
     return checks
 
 
+def _retrieve_workspace_doc_names_bm25(
+    ws: Any,
+    tenant_slug: str,
+    question: str,
+    top_k: int = 5,
+) -> List[str]:
+    """Run $0 BM25 retrieval over the workspace's index or DocumentChunk table."""
+    if ws is None or not hasattr(ws, "tenants_by_slug"):
+        return []
+    tenant = ws.tenants_by_slug.get(tenant_slug)
+    if tenant is None:
+        return []
+    tenant_id = int(tenant.id)
+
+    from search.bm25_index import BM25IndexManager, BM25Okapi
+
+    vector_dir = getattr(ws, "vector_store_dir", None)
+    if vector_dir is not None:
+        tenant_index_dir = Path(vector_dir) / f"tenant_{tenant_id}"
+        bm25_file = tenant_index_dir / "bm25.pkl"
+        if bm25_file.exists():
+            mgr = BM25IndexManager(tenant_id, index_dir=str(tenant_index_dir))
+            if mgr.bm25 is not None:
+                hits = mgr.search(question, top_k=top_k)
+                names: List[str] = []
+                for hit in hits:
+                    meta = hit.get("metadata") or {}
+                    name = str(
+                        meta.get("document_name")
+                        or meta.get("filename")
+                        or meta.get("source")
+                        or ""
+                    ).strip()
+                    if name and name not in names:
+                        names.append(name)
+                if names:
+                    return names
+
+    session_factory = getattr(ws, "session_factory", None)
+    if session_factory is None:
+        return []
+
+    import models
+
+    with session_factory() as db_session:
+        rows = (
+            db_session.query(models.DocumentChunk, models.Document)
+            .join(models.Document, models.DocumentChunk.document_id == models.Document.id)
+            .filter(
+                models.Document.tenant_id == tenant_id,
+                models.Document.is_deleted == False,  # noqa: E712
+            )
+            .all()
+        )
+        if not rows:
+            return []
+
+        corpus: List[List[str]] = []
+        doc_names: List[str] = []
+        for chunk, doc in rows:
+            text = getattr(chunk, "content", None) or ""
+            corpus.append(BM25IndexManager.tokenize(text))
+            doc_names.append(str(getattr(doc, "filename", None) or ""))
+
+    if not any(corpus):
+        return []
+
+    bm25 = BM25Okapi(corpus)
+    q_tokens = BM25IndexManager.tokenize(question)
+    scores = bm25.get_scores(q_tokens)
+    ranked = sorted(enumerate(scores), key=lambda x: x[1], reverse=True)
+    result_names: List[str] = []
+    for idx, score in ranked:
+        if score <= 0 and not any(t in corpus[idx] for t in q_tokens):
+            continue
+        name = doc_names[idx].strip()
+        if name and name not in result_names:
+            result_names.append(name)
+        if len(result_names) >= top_k:
+            break
+    return result_names
+
+
 def _make_workspace_rag_executor(ws: Any) -> Callable[..., Dict[str, Any]]:
     """Build a live POST /api/chat executor against an isolated EvalWorkspace."""
     from fastapi.testclient import TestClient
+    from sqlalchemy import func
     from scripts.seed_enterprise_tenants import DEFAULT_SEED_PASSWORD
     import main
     import models
 
     token_cache: Dict[str, str] = {}
+    client = TestClient(main.app)
 
     def _executor(
         *,
@@ -296,36 +381,43 @@ def _make_workspace_rag_executor(ws: Any) -> Callable[..., Dict[str, Any]]:
         tenant_slug: str = "northstar",
         **_kwargs: Any,
     ) -> Dict[str, Any]:
-        user = ws.users_by_tenant_slug[tenant_slug]
         tenant_id = int(ws.tenants_by_slug[tenant_slug].id)
+        users_by_email = getattr(ws, "users_by_tenant_and_email", {})
+        user = next(
+            (u for (tid, _email), u in users_by_email.items() if tid == tenant_id),
+            None,
+        )
+        if user is None:
+            users_by_slug = getattr(ws, "users_by_tenant_slug", {})
+            user = users_by_slug.get(tenant_slug)
+        if user is None:
+            raise RuntimeError(f"No seeded user found for tenant '{tenant_slug}'")
+
         with ws.session_factory() as db_session:
-            last_row = (
-                db_session.query(models.LlmRequestUsage.id)
+            max_usage_id = (
+                db_session.query(func.max(models.LlmRequestUsage.id))
                 .filter(models.LlmRequestUsage.tenant_id == tenant_id)
-                .order_by(models.LlmRequestUsage.id.desc())
-                .first()
-            )
-            max_usage_id = int(last_row[0]) if last_row else 0
+                .scalar()
+            ) or 0
 
-        with TestClient(main.app) as client:
-            if user.email not in token_cache:
-                login_resp = client.post(
-                    "/api/auth/login",
-                    json={"email": user.email, "password": DEFAULT_SEED_PASSWORD},
+        if user.email not in token_cache:
+            login_resp = client.post(
+                "/api/auth/login",
+                json={"email": user.email, "password": DEFAULT_SEED_PASSWORD},
+            )
+            if login_resp.status_code != 200:
+                raise RuntimeError(
+                    f"Login failed for {user.email} ({login_resp.status_code}): {login_resp.text[:200]}"
                 )
-                if login_resp.status_code != 200:
-                    raise RuntimeError(
-                        f"Login failed for {user.email} ({login_resp.status_code}): {login_resp.text[:200]}"
-                    )
-                token_cache[user.email] = str(login_resp.json()["access_token"])
+            token_cache[user.email] = str(login_resp.json()["access_token"])
 
-            t0 = time.monotonic()
-            resp = client.post(
-                "/api/chat",
-                json={"query": question, "source_preference": "auto", "stream": False},
-                headers={"Authorization": f"Bearer {token_cache[user.email]}"},
-            )
-            latency_s = round(time.monotonic() - t0, 4)
+        t0 = time.monotonic()
+        resp = client.post(
+            "/api/chat",
+            json={"query": question, "source_preference": "auto", "stream": False},
+            headers={"Authorization": f"Bearer {token_cache[user.email]}"},
+        )
+        latency_s = round(time.monotonic() - t0, 4)
 
         if resp.status_code != 200:
             return {
@@ -424,8 +516,15 @@ def _compute_full_status(
     trap: AuditTrapResult,
     faithfulness: Optional[float],
     abstention_rate: Optional[float],
+    *,
+    has_pdf_cases: bool = False,
+    has_unanswerable_cases: bool = False,
 ) -> str:
     if trap.status != "PASS":
+        return "RED"
+    if has_pdf_cases and faithfulness is None:
+        return "RED"
+    if has_unanswerable_cases and abstention_rate is None:
         return "RED"
     faith_green = faithfulness is None or faithfulness >= 0.90
     abst_green = abstention_rate is None or abstention_rate >= 0.95
@@ -455,27 +554,39 @@ def run_pillar2(
 
     if normalized_mode == "deterministic":
         det_checks = _run_deterministic_grounding_checks()
-        skipped_cases = [
-            CaseResult(
-                case_id=c.case_id,
-                pillar=2,
-                question=c.question,
-                actual_answer="",
-                expected_answer=c.expected_answer,
-                passed=True,
-                skipped=True,
-                metadata={
-                    "expected_source": c.expected_source,
-                    "category": c.category,
-                    "confidence": 0.0,
-                    "verification_status": "Unverified",
-                },
+        det_recalls: List[float] = []
+        skipped_cases: List[CaseResult] = []
+        for c in rag_cases:
+            meta: Dict[str, Any] = {
+                "expected_source": c.expected_source,
+                "category": c.category,
+                "confidence": 0.0,
+                "verification_status": "Unverified",
+            }
+            if ws is not None and not _is_unanswerable_case(c) and c.expected_doc:
+                retrieved_docs = _retrieve_workspace_doc_names_bm25(
+                    ws, c.tenant_slug, c.question, top_k=5
+                )
+                recall_val = compute_recall_at_k(retrieved_docs, [c.expected_doc], k=5)
+                det_recalls.append(recall_val)
+                meta["recall_at_5"] = recall_val
+                meta["retrieved_docs"] = retrieved_docs
+            skipped_cases.append(
+                CaseResult(
+                    case_id=c.case_id,
+                    pillar=2,
+                    question=c.question,
+                    actual_answer="",
+                    expected_answer=c.expected_answer,
+                    passed=True,
+                    skipped=True,
+                    metadata=meta,
+                )
             )
-            for c in rag_cases
-        ]
         all_cases = det_checks + skipped_cases
         trap = check_audit_trap_fake_confidence(det_checks)
         all_det_ok = all(c.passed for c in det_checks)
+        det_recall_avg = round(statistics.mean(det_recalls), 4) if det_recalls else None
         status = "PASS" if (trap.status == "PASS" and all_det_ok) else "RED"
         return PillarResult(
             pillar=2,
@@ -486,7 +597,8 @@ def run_pillar2(
                 "answer_correctness": None,
                 "abstention_rate": None,
                 "citation_accuracy": None,
-                "recall_at_5": None,
+                "recall_at_5": det_recall_avg,
+                "context_recall_at_5": det_recall_avg,
                 "audit_trap_1": trap.to_dict(),
                 "p50_latency_s": 0.0,
                 "p95_latency_s": 0.0,
@@ -496,7 +608,7 @@ def run_pillar2(
             summary=(
                 f"Deterministic RAG grounding check [{status}]: "
                 f"{sum(1 for c in det_checks if c.passed)}/{len(det_checks)} fail-closed checks passed; "
-                f"Audit Trap #1={trap.status}."
+                f"recall_at_5={det_recall_avg}; Audit Trap #1={trap.status}."
             ),
         )
 
@@ -644,7 +756,15 @@ def run_pillar2(
     )
     recall_at_5 = round(statistics.mean(recall_scores), 4) if recall_scores else None
 
-    status = _compute_full_status(trap, faithfulness_avg, abstention_rate)
+    has_pdf_cases = any(not _is_unanswerable_case(c) for c in rag_cases)
+    has_unans_cases = any(_is_unanswerable_case(c) for c in rag_cases)
+    status = _compute_full_status(
+        trap,
+        faithfulness_avg,
+        abstention_rate,
+        has_pdf_cases=has_pdf_cases,
+        has_unanswerable_cases=has_unans_cases,
+    )
     p50_latency_s = compute_percentile(latencies_s, 50)
     p95_latency_s = compute_percentile(latencies_s, 95)
     total_cost_usd = round(total_cost_usd, 6)
