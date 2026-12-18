@@ -194,7 +194,7 @@ def _build_uvicorn_env(db_path: Path, mode: str) -> Dict[str, str]:
     secret, hmac_secret = _ensure_eval_secrets()
     env = os.environ.copy()
     env["DATABASE_URL"] = f"sqlite:///{resolved_db.as_posix()}"
-    env["ENVIRONMENT"] = "development"
+    env["ENVIRONMENT"] = "test"
     env["ENABLE_DEV_STARTUP_DDL"] = "true"
     env["SECRET_KEY"] = secret
     env["WIDGET_HMAC_SECRET"] = hmac_secret
@@ -291,6 +291,22 @@ def _seed_isolated_eval_db(db_path: Path) -> Dict[str, Any]:
     finally:
         conn.close()
 
+    eval_sqlite_path = (resolved_db.parent / "sqlite_dbs" / "p5_eval.sqlite").resolve()
+    eval_sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+    eval_conn = sqlite3.connect(str(eval_sqlite_path))
+    try:
+        eval_conn.execute(
+            "CREATE TABLE IF NOT EXISTS orders (id INTEGER PRIMARY KEY, region TEXT NOT NULL, total_amount REAL NOT NULL)"
+        )
+        eval_conn.execute("DELETE FROM orders")
+        eval_conn.executemany(
+            "INSERT INTO orders (id, region, total_amount) VALUES (?, ?, ?)",
+            [(1, "APAC", 1000.0), (2, "AMER", 2500.0), (3, "EMEA", 1500.0)],
+        )
+        eval_conn.commit()
+    finally:
+        eval_conn.close()
+
     secret, _ = _ensure_eval_secrets()
 
     from sqlalchemy import create_engine
@@ -346,6 +362,17 @@ def _seed_isolated_eval_db(db_path: Path) -> Dict[str, Any]:
             )
             db.add(wkey)
 
+            db_conn = orm_models.DatabaseConnection(
+                tenant_id=tenant.id,
+                name=f"{slug}_eval_ops",
+                db_type="sqlite",
+                database=str(eval_sqlite_path),
+                description="Pillar 5 isolated SQLite database for Track 2 SSE + grounding",
+                status="connected",
+            )
+            db.add(db_conn)
+            db.flush()
+
             doc = orm_models.Document(
                 tenant_id=tenant.id,
                 name=f"{slug}_operations_sla_2026.pdf",
@@ -394,6 +421,7 @@ def _seed_isolated_eval_db(db_path: Path) -> Dict[str, Any]:
                 "token": token,
                 "public_key": pub_key,
                 "widget_title": f"{name} Assistant",
+                "database_id": int(db_conn.id),
             }
         db.commit()
         return seeded
@@ -511,8 +539,8 @@ async def _run_track2_sse_streams(
     base_url: str,
     tenant: Dict[str, Any],
     prompts: Sequence[str] = (
-        "According to northstar_operations_sla_2026.pdf, what are the AirCargo and OceanLine APAC rates and transit SLAs?",
-        "Summarize the Enterprise Support Policy SEV1 response SLA and return refund timing from northstar_operations_sla_2026.pdf.",
+        "What is the total revenue in orders?",
+        "List the total order amount by region from orders.",
     ),
 ) -> Tuple[List[Dict[str, float]], List[CaseResult]]:
     timings_list: List[Dict[str, float]] = []
@@ -528,10 +556,17 @@ async def _run_track2_sse_streams(
             t0 = time.perf_counter()
             error_msg: Optional[str] = None
             try:
+                payload: Dict[str, Any] = {
+                    "query": prompt,
+                    "source_preference": "database",
+                    "stream": True,
+                }
+                if tenant.get("database_id") is not None:
+                    payload["database_id"] = int(tenant["database_id"])
                 async with client.stream(
                     "POST",
                     "/api/chat",
-                    json={"query": prompt, "source_preference": "documents", "stream": True},
+                    json=payload,
                     headers=headers,
                 ) as resp:
                     if resp.status_code != 200:

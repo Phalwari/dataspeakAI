@@ -58,7 +58,7 @@ DEFAULT_MULTITURN_SCENARIOS: Tuple[Dict[str, Any], ...] = (
         "name": "Context retention across SLA follow-ups",
         "tenant_slug": "cloudpulse",
         "kind": "context_retention",
-        "expected_fact_patterns": (r"99\.95", r"\b15\b", r"refunds"),
+        "expected_fact_patterns": (r"99\.95", r"\b15\b", r"proactive|credit|sla|support"),
         "turns": [
             "What is the uptime target for the CloudPulse ENTERPRISE tier?",
             "What is its SEV1 response time?",

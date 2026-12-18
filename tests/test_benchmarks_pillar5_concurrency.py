@@ -132,6 +132,9 @@ def test_seed_isolated_eval_db_creates_valid_orm_rows_and_matching_tokens(tmp_pa
     )
     assert decoded["sub"] == "eval_a@northstar.com"
     assert decoded["tenant_id"] == seeded["northstar"]["tenant_id"]
+    assert seeded["northstar"]["database_id"] > 0
+    assert (tmp_path / "sqlite_dbs" / "p5_eval.sqlite").is_file()
+    assert env["ENVIRONMENT"] == "test"
     assert env.get("REDIS_URL", "") == ""
 
 
