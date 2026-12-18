@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import random
+import shutil
 import sys
+import zipfile
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,6 +22,7 @@ from services.erd_service import validate_sqlite_path_security  # noqa: E402
 
 HF_DATASET_REPO = "birdsql/bird_mini_dev"
 HF_BASE_URL = f"https://huggingface.co/datasets/{HF_DATASET_REPO}/resolve/main"
+MINIDEV_ZIP_URL = "https://bird-bench.oss-cn-beijing.aliyuncs.com/minidev.zip"
 _JSON_CANDIDATE_PATHS = (
     "mini_dev_sqlite.json",
     "minidev/MINIDEV/mini_dev_sqlite.json",
@@ -87,6 +90,52 @@ def _download_first_available(urls: Sequence[str], target_path: Path, descriptio
     )
 
 
+def _extract_minidev_zip(zip_path: Path, cache_root: Path) -> None:
+    """Safely extract mini_dev_sqlite.json and *.sqlite databases from minidev.zip."""
+    cache_root.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for member in zf.infolist():
+            if member.is_dir():
+                continue
+            norm = member.filename.replace("\\", "/")
+            if norm.startswith("/") or ".." in norm.split("/"):
+                raise ValueError(f"Unsafe zip member path in minidev.zip: {member.filename!r}")
+            filename = Path(norm).name
+            if filename == "mini_dev_sqlite.json":
+                dest = cache_root / "mini_dev_sqlite.json"
+            elif filename.endswith(".sqlite"):
+                safe_db_id = _validate_safe_db_id(Path(norm).stem)
+                dest = cache_root / "dev_databases" / safe_db_id / f"{safe_db_id}.sqlite"
+            else:
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with zf.open(member, "r") as src, dest.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+
+
+def _download_and_extract_minidev_zip(cache_root: Path) -> None:
+    """Stream-download minidev.zip and extract JSON + SQLite files into cache_root."""
+    cache_root.mkdir(parents=True, exist_ok=True)
+    zip_path = cache_root / "minidev.zip"
+    try:
+        with httpx.stream("GET", MINIDEV_ZIP_URL, follow_redirects=True, timeout=300.0) as resp:
+            if resp.status_code != 200:
+                raise RuntimeError(
+                    f"Failed to download BIRD minidev.zip from {MINIDEV_ZIP_URL}: HTTP {resp.status_code}."
+                )
+            with zip_path.open("wb") as fh:
+                for chunk in resp.iter_bytes(chunk_size=1024 * 1024):
+                    fh.write(chunk)
+        _extract_minidev_zip(zip_path, cache_root)
+    except httpx.HTTPError as exc:
+        raise RuntimeError(
+            f"Failed to download BIRD minidev.zip from {MINIDEV_ZIP_URL}: {exc}"
+        ) from exc
+    finally:
+        if zip_path.exists():
+            zip_path.unlink(missing_ok=True)
+
+
 def _ensure_mini_dev_json(cache_root: Path, *, allow_download: bool) -> List[Dict[str, Any]]:
     json_path = cache_root / "mini_dev_sqlite.json"
     if not json_path.is_file():
@@ -95,7 +144,16 @@ def _ensure_mini_dev_json(cache_root: Path, *, allow_download: bool) -> List[Dic
                 f"BIRD Mini-Dev metadata not found at {json_path} and allow_download=False."
             )
         urls = [f"{HF_BASE_URL}/{rel}" for rel in _JSON_CANDIDATE_PATHS]
-        _download_first_available(urls, json_path, "mini_dev_sqlite.json")
+        try:
+            _download_first_available(urls, json_path, "mini_dev_sqlite.json")
+        except RuntimeError as hf_err:
+            if "HTTP " not in str(hf_err):
+                raise
+            _download_and_extract_minidev_zip(cache_root)
+            if not json_path.is_file():
+                raise RuntimeError(
+                    f"Downloaded minidev.zip but {json_path} was not found inside archive."
+                ) from hf_err
 
     payload = json.loads(json_path.read_text(encoding="utf-8"))
     if not isinstance(payload, list):
@@ -112,7 +170,16 @@ def _ensure_sqlite_db(cache_root: Path, db_id: str, *, allow_download: bool) -> 
                 f"BIRD Mini-Dev SQLite file not found at {sqlite_path} and allow_download=False."
             )
         urls = [f"{HF_BASE_URL}/{tpl.format(db_id=safe_db_id)}" for tpl in _SQLITE_CANDIDATE_TEMPLATES]
-        _download_first_available(urls, sqlite_path, f"SQLite database '{safe_db_id}'")
+        try:
+            _download_first_available(urls, sqlite_path, f"SQLite database '{safe_db_id}'")
+        except RuntimeError as hf_err:
+            if "HTTP " not in str(hf_err):
+                raise
+            _download_and_extract_minidev_zip(cache_root)
+            if not sqlite_path.is_file():
+                raise RuntimeError(
+                    f"Downloaded minidev.zip but {sqlite_path} was not found inside archive."
+                ) from hf_err
 
     return sqlite_path.resolve()
 

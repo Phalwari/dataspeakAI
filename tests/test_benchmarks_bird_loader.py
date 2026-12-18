@@ -197,3 +197,29 @@ def test_register_bird_connections_creates_and_reuses_rows(isolated_db, tmp_path
         .count()
     )
     assert total == 2
+
+
+
+def test_extract_minidev_zip_safely_extracts_and_rejects_zip_slip(tmp_path: Path):
+    import zipfile
+    from benchmarks.bird_loader import _extract_minidev_zip
+
+    src_sqlite = tmp_path / "src.sqlite"
+    _create_dummy_sqlite(src_sqlite)
+    good_zip = tmp_path / "good.zip"
+    with zipfile.ZipFile(good_zip, "w") as zf:
+        zf.writestr("minidev/MINIDEV/mini_dev_sqlite.json", json.dumps([{"question_id": 1, "db_id": "school", "question": "Q", "SQL": "SELECT 1"}]))
+        zf.write(src_sqlite, arcname="minidev/MINIDEV/dev_databases/school/school.sqlite")
+        zf.writestr("minidev/MINIDEV/readme.txt", "ignored")
+
+    dest = tmp_path / "out"
+    _extract_minidev_zip(good_zip, dest)
+    assert (dest / "mini_dev_sqlite.json").is_file()
+    assert (dest / "dev_databases" / "school" / "school.sqlite").is_file()
+    assert not (dest / "readme.txt").exists()
+
+    bad_zip = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad_zip, "w") as zf:
+        zf.writestr("../../evil.sqlite", "bad")
+    with pytest.raises(ValueError, match="Unsafe zip member"):
+        _extract_minidev_zip(bad_zip, tmp_path / "out_bad")
