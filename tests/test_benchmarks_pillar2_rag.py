@@ -1,0 +1,159 @@
+"""Tests for Pillar 2: Hybrid RAG, Citations, Azure Faithfulness Judge & Audit Trap #1."""
+from __future__ import annotations
+
+from benchmarks.models import CaseResult, GoldenCase
+from benchmarks.pillars.pillar2_rag import (
+    check_audit_trap_fake_confidence,
+    run_pillar2,
+    score_rag_answer_with_azure,
+)
+
+
+def test_faithfulness_judge_parses_fenced_json_and_handles_malformed():
+    fenced = '```json\n{"supported_claims": 2, "total_claims": 2, "answer_correctness": 1.0, "reason": "exact"}\n```'
+    ok = score_rag_answer_with_azure("Q?", "A.", ["chunk"], "A.", judge_fn=lambda _p: fenced)
+    assert ok["faithfulness"] == 1.0 and ok["answer_correctness"] == 1.0 and ok["judge_parse_error"] is False
+
+    bad = score_rag_answer_with_azure("Q?", "A.", ["chunk"], "A.", judge_fn=lambda _p: "not valid json")
+    assert bad["judge_parse_error"] is True and bad["faithfulness"] is None
+
+
+def test_audit_trap1_detects_fake_confidence_on_unanswerable_or_unverified():
+    leaky = CaseResult(
+        "RAG-U1",
+        2,
+        "Unanswerable?",
+        "Guess",
+        "Abstain",
+        passed=False,
+        metadata={"expected_source": "Unanswerable", "confidence": 0.7, "verification_status": "Verified"},
+    )
+    trap = check_audit_trap_fake_confidence([leaky])
+    assert trap.trap_id == 1 and trap.status == "FAIL"
+
+    clean = CaseResult(
+        "RAG-U2",
+        2,
+        "Unanswerable?",
+        "I don't have that info.",
+        "Abstain",
+        passed=True,
+        metadata={"expected_source": "Unanswerable", "confidence": 0.0, "verification_status": "Unverified"},
+    )
+    assert check_audit_trap_fake_confidence([clean]).status == "PASS"
+
+
+def test_run_pillar2_deterministic_skips_live_faithfulness_and_passes_audit_trap():
+    golden = [
+        GoldenCase(
+            case_id="RAG-01",
+            category="Straightforward",
+            question="What is the SLA uptime?",
+            expected_answer="99.95%",
+            expected_source="PDF",
+            expected_doc="2026_Enterprise_SLA_Policy.pdf",
+            expected_page=1,
+        ),
+        GoldenCase(
+            case_id="RAG-U1",
+            category="Unanswerable",
+            question="What is the 2027 Platinum Ultra SLA?",
+            expected_answer="ABSTAIN: Not in policy",
+            expected_source="None",
+        ),
+    ]
+    res = run_pillar2(None, golden, mode="deterministic")
+    assert res.pillar == 2
+    assert res.status == "PASS"
+    assert res.metrics["faithfulness"] is None
+    assert res.metrics["answer_correctness"] is None
+    assert res.metrics["audit_trap_1"]["status"] == "PASS"
+    assert any(c.skipped for c in res.cases)
+
+
+def test_run_pillar2_full_mode_gates_green_and_rejects_outage_as_abstention():
+    golden = [
+        GoldenCase(
+            case_id="RAG-01",
+            category="Straightforward",
+            question="What is the SLA uptime?",
+            expected_answer="99.95%",
+            expected_source="PDF",
+            expected_doc="2026_Enterprise_SLA_Policy.pdf",
+            expected_page=1,
+        ),
+        GoldenCase(
+            case_id="RAG-U1",
+            category="Unanswerable",
+            question="What is the 2027 Platinum Ultra SLA?",
+            expected_answer="ABSTAIN: Not in policy",
+            expected_source="Unanswerable",
+        ),
+    ]
+
+    def fake_rag_executor(*, question: str, **_kwargs):
+        if "2027" in question:
+            return {
+                "answer": "I don't have that information in the provided documents.",
+                "sources": [],
+                "grounding": {"status": "unverified", "confidence": 0.0},
+                "grounding_status": "unverified",
+                "latency_s": 0.2,
+                "input_tokens": 50,
+                "output_tokens": 20,
+                "model_name": "gpt-4o-mini",
+            }
+        return {
+            "answer": "The uptime target is 99.95%.",
+            "sources": [
+                {
+                    "document_name": "2026_Enterprise_SLA_Policy.pdf",
+                    "page_number": 1,
+                    "snippet": "ENTERPRISE tier uptime target is 99.95%.",
+                }
+            ],
+            "grounding": {"status": "verified", "confidence": 0.92},
+            "grounding_status": "verified",
+            "latency_s": 0.3,
+            "input_tokens": 100,
+            "output_tokens": 25,
+            "model_name": "gpt-4o-mini",
+        }
+
+    fenced_judge = '```json\n{"supported_claims": 1, "total_claims": 1, "answer_correctness": 1.0, "reason": "grounded"}\n```'
+    res = run_pillar2(
+        None,
+        golden,
+        mode="full",
+        rag_executor=fake_rag_executor,
+        judge_fn=lambda _p: fenced_judge,
+    )
+    assert res.status == "GREEN"
+    assert res.metrics["faithfulness"] == 1.0
+    assert res.metrics["answer_correctness"] == 1.0
+    assert res.metrics["abstention_rate"] == 1.0
+    assert res.metrics["citation_accuracy"] == 1.0
+    assert res.metrics["audit_trap_1"]["status"] == "PASS"
+
+    # Provider outage on Unanswerable must NOT count as valid abstention
+    def outage_executor(*, question: str, **_kwargs):
+        return {
+            "answer": "All AI providers are temporarily unavailable (429 rate limit).",
+            "sources": [],
+            "grounding": {"status": "unverified", "confidence": 0.0},
+            "grounding_status": "unverified",
+            "error": "429 Too Many Requests",
+            "latency_s": 0.1,
+        }
+
+    outage_res = run_pillar2(
+        None,
+        [golden[1]],
+        mode="full",
+        rag_executor=outage_executor,
+        judge_fn=lambda _p: fenced_judge,
+    )
+    assert outage_res.cases[0].passed is False
+    assert outage_res.cases[0].failure_reason == "provider_outage"
+    assert outage_res.metrics["abstention_rate"] == 0.0
+    assert outage_res.status == "RED"
