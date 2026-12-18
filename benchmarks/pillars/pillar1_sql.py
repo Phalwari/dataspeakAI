@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import sqlite3
 import sys
 import time
@@ -424,6 +425,21 @@ def run_pillar1(
                 bird_tenant = ws.tenants_by_slug["northstar"]
             else:
                 bird_tenant_slug, bird_tenant = next(iter(ws.tenants_by_slug.items()))
+            if getattr(ws, "data_dir", None) is not None:
+                stage_dir = Path(ws.data_dir) / "sqlite_dbs" / "bird_mini_dev"
+                stage_dir.mkdir(parents=True, exist_ok=True)
+                staged_by_db: Dict[str, Path] = {}
+                for bq in bird_questions:
+                    src_path = Path(bq.sqlite_path)
+                    if bq.db_id not in staged_by_db:
+                        dst_path = (stage_dir / f"{bq.db_id}.sqlite").resolve()
+                        if src_path.is_file():
+                            if src_path.resolve() != dst_path:
+                                shutil.copy2(src_path, dst_path)
+                            staged_by_db[bq.db_id] = dst_path
+                        else:
+                            staged_by_db[bq.db_id] = src_path
+                    bq.sqlite_path = staged_by_db[bq.db_id]
             with ws.session_factory() as db_session:
                 bird_conns = register_bird_connections(
                     db_session, int(bird_tenant.id), bird_questions

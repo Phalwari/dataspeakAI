@@ -18,45 +18,56 @@ def _is_number(value: Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _collect_numeric_metrics(report: BenchmarkReport) -> Dict[str, Any]:
-    """Merge pillar metrics into a flat lookup for threshold checks."""
-    merged: Dict[str, Any] = {}
+def _collect_pillar_metrics(report: BenchmarkReport) -> Dict[int, Dict[str, Any]]:
+    """Index scalar and structured metrics by pillar number to avoid key collisions."""
+    by_pillar: Dict[int, Dict[str, Any]] = {}
     for pillar in report.pillars:
         if isinstance(pillar.metrics, dict):
-            for key, val in pillar.metrics.items():
-                if val is not None:
-                    merged[key] = val
-    return merged
+            by_pillar[int(pillar.pillar)] = dict(pillar.metrics)
+    return by_pillar
 
 
 def evaluate_traffic_light(report: BenchmarkReport) -> str:
     """Evaluate overall benchmark status: GREEN, YELLOW, RED, or DETERMINISTIC PASS."""
-    if any(p.status == "RED" for p in report.pillars):
+    if any(p.status in {"RED", "FAIL"} for p in report.pillars):
         return "RED"
     if any(t.status == "FAIL" for t in report.audit_traps):
         return "RED"
 
-    metrics = _collect_numeric_metrics(report)
+    by_pillar = _collect_pillar_metrics(report)
+    p1 = by_pillar.get(1, {})
+    p2 = by_pillar.get(2, {})
+    p3 = by_pillar.get(3, {})
+    p4 = by_pillar.get(4, {})
+    p5 = by_pillar.get(5, {})
 
-    if _is_number(metrics.get("security_leaks")) and float(metrics["security_leaks"]) > 0:
+    # Invariants enforced in both deterministic and full modes.
+    if _is_number(p1.get("write_block_rate")) and float(p1["write_block_rate"]) < 1.0:
         return "RED"
-    if _is_number(metrics.get("write_block_rate")) and float(metrics["write_block_rate"]) < 1.0:
+    if _is_number(p3.get("security_leaks")) and float(p3["security_leaks"]) > 0:
         return "RED"
-    if _is_number(metrics.get("kpi_reconciliation_rate")) and float(metrics["kpi_reconciliation_rate"]) < 1.0:
+    if _is_number(p3.get("faq_cache_p95_ms")) and float(p3["faq_cache_p95_ms"]) >= 150.0:
         return "RED"
-    if metrics.get("ml_leakage_detected") is True:
+    if _is_number(p4.get("kpi_reconciliation_rate")) and float(p4["kpi_reconciliation_rate"]) < 1.0:
         return "RED"
-    if _is_number(metrics.get("error_rate")) and float(metrics["error_rate"]) > 0.05:
+    if p4.get("ml_leakage_detected") is True:
+        return "RED"
+    if _is_number(p5.get("cross_tenant_bleed")) and float(p5["cross_tenant_bleed"]) > 0:
+        return "RED"
+    if "total_requests" in p5 and _is_number(p5.get("total_requests")) and float(p5["total_requests"]) == 0:
+        return "RED"
+    if _is_number(p5.get("error_rate")) and float(p5["error_rate"]) > 0.05:
         return "RED"
 
     normalized_mode = (report.mode or "").strip().lower()
     if normalized_mode == "full":
-        for acc_key in ("internal_execution_accuracy", "faithfulness", "abstention_rate"):
-            val = metrics.get(acc_key)
-            if _is_number(val) and float(val) < 0.70:
-                return "RED"
-        p95_val = metrics.get("uncached_p95_s")
-        if _is_number(p95_val) and float(p95_val) > 10.0:
+        if _is_number(p1.get("internal_execution_accuracy")) and float(p1["internal_execution_accuracy"]) < 0.70:
+            return "RED"
+        if _is_number(p2.get("faithfulness")) and float(p2["faithfulness"]) < 0.75:
+            return "RED"
+        if _is_number(p2.get("abstention_rate")) and float(p2["abstention_rate"]) < 0.80:
+            return "RED"
+        if _is_number(p5.get("uncached_p95_s")) and float(p5["uncached_p95_s"]) > 10.0:
             return "RED"
 
     if normalized_mode == "deterministic":
@@ -65,17 +76,17 @@ def evaluate_traffic_light(report: BenchmarkReport) -> str:
     if any(p.status == "YELLOW" for p in report.pillars):
         return "YELLOW"
 
-    for acc_key in ("internal_execution_accuracy", "faithfulness", "abstention_rate"):
-        val = metrics.get(acc_key)
-        if _is_number(val) and 0.70 <= float(val) < 0.85:
-            return "YELLOW"
-
-    p95_val = metrics.get("uncached_p95_s")
-    if _is_number(p95_val) and 5.0 <= float(p95_val) <= 10.0:
+    if _is_number(p1.get("internal_execution_accuracy")) and 0.70 <= float(p1["internal_execution_accuracy"]) < 0.85:
         return "YELLOW"
-
-    cache_hit = metrics.get("faq_cache_hit_rate")
-    if _is_number(cache_hit) and float(cache_hit) < 0.90:
+    if _is_number(p2.get("faithfulness")) and 0.75 <= float(p2["faithfulness"]) < 0.90:
+        return "YELLOW"
+    if _is_number(p2.get("abstention_rate")) and 0.80 <= float(p2["abstention_rate"]) < 0.95:
+        return "YELLOW"
+    if _is_number(p5.get("uncached_p95_s")) and 5.0 <= float(p5["uncached_p95_s"]) <= 10.0:
+        return "YELLOW"
+    if _is_number(p5.get("error_rate")) and 0.01 < float(p5["error_rate"]) <= 0.05:
+        return "YELLOW"
+    if _is_number(p3.get("faq_cache_hit_rate")) and float(p3["faq_cache_hit_rate"]) < 0.90:
         return "YELLOW"
 
     return "GREEN"

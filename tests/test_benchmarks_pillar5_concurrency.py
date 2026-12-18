@@ -105,6 +105,8 @@ def test_run_pillar5_deterministic_with_stub_server(tmp_path: Path, monkeypatch)
     assert result.metrics["total_requests"] > 0
     assert result.metrics["error_rate"] == 0.0
     assert result.metrics["cross_tenant_bleed"] == 0
+    assert "widget_config_p95_ms" in result.metrics
+    assert "faq_cache_p95_ms" not in result.metrics
     assert result.metrics["audit_trap_4"]["trap_id"] == 4
     assert result.metrics["audit_trap_4"]["status"] == "SKIPPED"
 
@@ -128,8 +130,9 @@ def test_seed_isolated_eval_db_creates_valid_orm_rows_and_matching_tokens(tmp_pa
         env["SECRET_KEY"],
         algorithms=["HS256"],
     )
-    assert decoded["sub"] == "eval_a@northstar.test"
+    assert decoded["sub"] == "eval_a@northstar.com"
     assert decoded["tenant_id"] == seeded["northstar"]["tenant_id"]
+    assert env.get("REDIS_URL", "") == ""
 
 
 def test_run_track2_sse_streams_fails_on_error_event_and_zero_tokens():

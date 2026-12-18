@@ -318,3 +318,62 @@ def test_make_workspace_executor_reads_generated_sql_and_llm_request_usage(monke
     assert out["input_tokens"] == 120
     assert out["output_tokens"] == 45
     assert out["model_name"] == "gpt-4o-eval"
+
+
+def test_pillar1_stages_bird_sqlite_into_workspace_sandbox_root(tmp_path: Path, monkeypatch):
+    import sqlite3
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from services import connection_factory
+    from benchmarks.bird_loader import BirdQuestion
+
+    src_db = tmp_path / "external_bird_cache" / "sales_mini.sqlite"
+    src_db.parent.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(src_db) as conn:
+        conn.execute("CREATE TABLE t (x INT)")
+        conn.execute("INSERT INTO t VALUES (10)")
+        conn.commit()
+
+    ws_data_dir = tmp_path / "ws" / "data"
+    sandbox_root = (ws_data_dir / "sqlite_dbs").resolve()
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setattr(connection_factory, "DEFAULT_SQLITE_ROOT", sandbox_root)
+
+    bq = BirdQuestion(
+        question_id=1,
+        db_id="sales_mini",
+        question="Count rows",
+        evidence="",
+        golden_sql="SELECT COUNT(*) AS cnt FROM t",
+        difficulty="simple",
+        sqlite_path=src_db,
+    )
+    registered_paths = []
+
+    def fake_register(_db_session, _tenant_id, questions):
+        for q in questions:
+            connection_factory.DatabaseConnectionFactory.validate_sqlite_path(str(q.sqlite_path))
+            registered_paths.append(Path(q.sqlite_path))
+        return {q.db_id: SimpleNamespace(id=888) for q in questions}
+
+    monkeypatch.setattr("benchmarks.pillars.pillar1_sql.load_bird_mini_dev", lambda *a, **k: [bq])
+    monkeypatch.setattr("benchmarks.pillars.pillar1_sql.register_bird_connections", fake_register)
+
+    fake_ws = SimpleNamespace(
+        data_dir=ws_data_dir,
+        tenants_by_slug={"northstar": SimpleNamespace(id=1)},
+        conns_by_tenant_and_name={},
+        session_factory=lambda: nullcontext(SimpleNamespace()),
+    )
+
+    res = run_pillar1(
+        fake_ws,
+        [],
+        mode="full",
+        bird_limit=1,
+        chat_executor=lambda **_kw: {"answer": "1", "rows": [{"cnt": 1}], "latency_s": 0.01},
+    )
+    assert res.metrics["bird_execution_accuracy"] == 1.0
+    expected_staged = (sandbox_root / "bird_mini_dev" / "sales_mini.sqlite").resolve()
+    assert registered_paths == [expected_staged]
+    assert expected_staged.is_file()

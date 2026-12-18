@@ -5,6 +5,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
+import os
 import sqlite3
 import sys
 import time
@@ -20,7 +21,6 @@ _BACKEND_DIR = _REPO_ROOT / "backend"
 if str(_BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(_BACKEND_DIR))
 
-from routers import file_insights, insights  # noqa: E402
 from schemas import TrainingSpecification  # noqa: E402
 from services.automl_service import (  # noqa: E402
     _is_identifier_or_noise_column,
@@ -139,6 +139,8 @@ def _reconcile_csv_dataset(
     dataset_id: int,
 ) -> Tuple[CaseResult, int, int, List[Dict[str, Any]]]:
     """Run get_quick_stats on a CSV and reconcile every KPI & numeric profile stat against pandas."""
+    from routers import file_insights
+
     started = time.perf_counter()
     df = pd.read_csv(csv_path)
     resolved_path = csv_path.resolve()
@@ -152,7 +154,11 @@ def _reconcile_csv_dataset(
     user_stub = SimpleNamespace(id=999_001, tenant_id=999_001)
     db_stub = _DatasetSessionStub(dataset_stub)
 
-    with patch("routers.file_insights.cache_get", return_value=None):
+    with (
+        patch.dict(os.environ, {"REDIS_URL": ""}),
+        patch("routers.file_insights.cache_get", return_value=None),
+        patch("routers.file_insights.cache_set", return_value=None),
+    ):
         quick_stats = _run_async(
             file_insights.get_quick_stats(
                 file_id=str(dataset_id),
@@ -272,6 +278,8 @@ def _reconcile_csv_dataset(
 
 def _verify_automl_leakage_and_split(large_csv_path: Path) -> Tuple[CaseResult, bool, Dict[str, Any]]:
     """Run leak-free AutoML detection, training, and partitioning on the 55k boundary CSV."""
+    from routers import file_insights
+
     started = time.perf_counter()
     df = pd.read_csv(large_csv_path)
     train_df = df.sample(5000, random_state=42) if len(df) > 5000 else df
@@ -460,6 +468,7 @@ def _reconcile_db_insights(
         return [], 0, 0, [], 0
 
     import models
+    from routers import insights
 
     tenants_by_id: Dict[int, str] = {}
     for slug, tenant in (getattr(ws, "tenants_by_slug", None) or {}).items():
@@ -483,6 +492,8 @@ def _reconcile_db_insights(
 
     with llm_ctx:
         for (tenant_id, conn_name), conn_obj in sorted(conns_map.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+            if str(conn_name).startswith("bird_"):
+                continue
             if not getattr(conn_obj, "is_active", True):
                 continue
             if str(getattr(conn_obj, "db_type", "") or "").lower() != "sqlite":
@@ -679,7 +690,12 @@ def run_pillar4(ws: Any, *, mode: str, workdir: Path) -> PillarResult:
         },
     )
 
-    all_passed = kpi_reconciliation_rate == 1.0 and not ml_leakage_detected and audit_trap.status == "PASS"
+    all_passed = (
+        kpi_reconciliation_rate == 1.0
+        and not ml_leakage_detected
+        and audit_trap.status == "PASS"
+        and all(c.passed for c in cases)
+    )
     if all_passed:
         status = "PASS" if normalized_mode == "deterministic" else "GREEN"
     else:

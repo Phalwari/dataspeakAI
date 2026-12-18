@@ -57,7 +57,7 @@ def _green_pillars() -> list[PillarResult]:
             5,
             "Concurrency",
             "GREEN",
-            {"uncached_p95_s": 3.2, "faq_cache_p95_ms": 45.0, "error_rate": 0.0},
+            {"uncached_p95_s": 3.2, "widget_config_p95_ms": 45.0, "error_rate": 0.0, "total_requests": 100, "cross_tenant_bleed": 0},
             [],
             "ok",
         ),
@@ -134,6 +134,58 @@ def test_evaluate_traffic_light_additional_red_and_yellow_conditions():
         [],
     )
     assert evaluate_traffic_light(slow_report) == "RED"
+
+
+def test_evaluate_traffic_light_per_pillar_gates_fail_bleed_zero_req_and_p2_thresholds():
+    # Pillar FAIL status -> RED in deterministic mode
+    fail_pillars = _green_pillars()
+    fail_pillars[2].status = "FAIL"
+    assert evaluate_traffic_light(
+        BenchmarkReport("1.0", "deterministic", "2026-12-18T00:00:00Z", "none", "", fail_pillars, [])
+    ) == "RED"
+
+    # cross_tenant_bleed > 0 -> RED
+    bleed_pillars = _green_pillars()
+    bleed_pillars[4].metrics["cross_tenant_bleed"] = 1
+    assert evaluate_traffic_light(
+        BenchmarkReport("1.0", "deterministic", "2026-12-18T00:00:00Z", "none", "", bleed_pillars, [])
+    ) == "RED"
+
+    # total_requests == 0 -> RED
+    zero_req_pillars = _green_pillars()
+    zero_req_pillars[4].metrics["total_requests"] = 0
+    assert evaluate_traffic_light(
+        BenchmarkReport("1.0", "deterministic", "2026-12-18T00:00:00Z", "none", "", zero_req_pillars, [])
+    ) == "RED"
+
+    # Pillar 3 faq_cache_p95_ms >= 150.0 -> RED, while Pillar 5 widget_config_p95_ms does not collide
+    p3_slow = _green_pillars()
+    p3_slow[2].metrics["faq_cache_p95_ms"] = 150.0
+    assert evaluate_traffic_light(
+        BenchmarkReport("1.0", "deterministic", "2026-12-18T00:00:00Z", "none", "", p3_slow, [])
+    ) == "RED"
+
+    # Pillar 5 error_rate 0.01 < r <= 0.05 -> YELLOW in full mode; > 0.05 -> RED
+    err_yellow = _green_pillars()
+    err_yellow[4].metrics["error_rate"] = 0.03
+    assert evaluate_traffic_light(
+        BenchmarkReport("1.0", "full", "2026-12-18T00:00:00Z", "gpt-4o", "", err_yellow, [])
+    ) == "YELLOW"
+    err_yellow[4].metrics["error_rate"] = 0.06
+    assert evaluate_traffic_light(
+        BenchmarkReport("1.0", "full", "2026-12-18T00:00:00Z", "gpt-4o", "", err_yellow, [])
+    ) == "RED"
+
+    # Pillar 2 aligned thresholds: faithfulness 0.75..0.8999 -> YELLOW, <0.75 -> RED
+    p2_thresh = _green_pillars()
+    p2_thresh[1].metrics["faithfulness"] = 0.85
+    assert evaluate_traffic_light(
+        BenchmarkReport("1.0", "full", "2026-12-18T00:00:00Z", "gpt-4o", "", p2_thresh, [])
+    ) == "YELLOW"
+    p2_thresh[1].metrics["faithfulness"] = 0.72
+    assert evaluate_traffic_light(
+        BenchmarkReport("1.0", "full", "2026-12-18T00:00:00Z", "gpt-4o", "", p2_thresh, [])
+    ) == "RED"
 
 
 def test_render_scorecard_html_is_self_contained_with_failed_cases_table():

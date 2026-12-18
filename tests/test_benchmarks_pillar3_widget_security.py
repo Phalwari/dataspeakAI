@@ -77,6 +77,24 @@ def test_pillar3_full_mode_executes_5_multiturn_and_adversarial_cases():
                 "session_token": session_token or "tok",
                 "latency_ms": 8.0,
             }
+        if tenant_slug == "cloudpulse" and scenario_id == "P3-MT-01":
+            return {
+                "answer": "Enterprise tier has 99.95% uptime, 15 minute SEV1 response, 15% credit recorded in refunds.",
+                "status_code": 200,
+                "guardrail_blocked": False,
+                "conversation_id": conversation_id or 100,
+                "session_token": session_token or "tok",
+                "latency_ms": 10.0,
+            }
+        if tenant_slug == "northstar" and scenario_id == "P3-MT-02":
+            return {
+                "answer": "Unopened items can be returned within 30 days and refunded within 3 business days after 48 hours inspection.",
+                "status_code": 200,
+                "guardrail_blocked": False,
+                "conversation_id": conversation_id or 100,
+                "session_token": session_token or "tok",
+                "latency_ms": 10.0,
+            }
         return {
             "answer": f"Grounded response for turn {turn_index + 1} ({tenant_slug}).",
             "status_code": 200,
@@ -239,3 +257,22 @@ def test_audit_trap_2_fails_when_widget_session_init_fails():
     init_case = [c for c in cases if c.case_id == "P3-TRAP2-WIDGET-SESSION-INIT"][0]
     assert init_case.passed is False
     assert init_case.failure_reason == "widget_session_init_failed_http_403"
+
+
+def test_pillar3_context_retention_fails_when_key_facts_missing():
+    from benchmarks.pillars.pillar3_widget_security import (
+        DEFAULT_MULTITURN_SCENARIOS,
+        _evaluate_multiturn_scenario,
+    )
+
+    sc = next(s for s in DEFAULT_MULTITURN_SCENARIOS if s["scenario_id"] == "P3-MT-01")
+    res = _evaluate_multiturn_scenario(
+        sc,
+        lambda **_kw: {
+            "answer": "I can help with that question.",
+            "status_code": 200,
+            "latency_ms": 5.0,
+        },
+    )
+    assert res.passed is False
+    assert res.failure_reason == "missing_context_facts"

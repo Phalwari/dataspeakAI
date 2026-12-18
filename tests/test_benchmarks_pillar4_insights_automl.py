@@ -164,3 +164,57 @@ def test_pillar4_audit_trap3_flags_kpi_divergence_as_red(tmp_path: Path):
     assert res.metrics["audit_trap"]["trap_id"] == 3
     assert res.metrics["audit_trap"]["status"] == "FAIL"
     assert len(res.metrics["audit_trap"]["evidence"]["mismatches"]) >= 1
+
+
+def test_pillar4_skips_bird_connections_and_fails_on_no_reconcilable_db_kpis(tmp_path: Path):
+    import sqlite3
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from benchmarks.pillars.pillar4_insights_automl import _reconcile_db_insights
+
+    bird_db = tmp_path / "bird_california_schools.sqlite"
+    with sqlite3.connect(bird_db) as conn:
+        conn.execute("CREATE TABLE schools (id INT)")
+        conn.commit()
+
+    other_db = tmp_path / "empty_ops.sqlite"
+    with sqlite3.connect(other_db) as conn:
+        conn.execute("CREATE TABLE notes (txt TEXT)")
+        conn.commit()
+
+    fake_ws = SimpleNamespace(
+        tenants_by_slug={"northstar": SimpleNamespace(id=1)},
+        users_by_tenant_and_email={(1, "a@b.com"): SimpleNamespace(id=10)},
+        conns_by_tenant_and_name={
+            (1, "bird_california_schools"): SimpleNamespace(
+                id=1, is_active=True, db_type="sqlite", database=str(bird_db)
+            ),
+            (1, "empty_ops"): SimpleNamespace(
+                id=2, is_active=True, db_type="sqlite", database=str(other_db)
+            ),
+        },
+        session_factory=lambda: nullcontext(
+            SimpleNamespace(
+                query=lambda *_a, **_kw: SimpleNamespace(
+                    filter=lambda *_fa, **_fkw: SimpleNamespace(
+                        first=lambda: SimpleNamespace(id=2, tenant_id=1)
+                    )
+                )
+            )
+        ),
+    )
+
+    with patch("routers.insights.generate_database_insights", return_value={"key_metrics": []}):
+        cases, total, matched, mismatches, checked = _reconcile_db_insights(
+            fake_ws, deterministic_no_llm=True
+        )
+    assert checked == 1
+    assert len(cases) == 1
+    assert cases[0].case_id == "P4-DB-northstar-empty_ops"
+    assert cases[0].passed is False
+    assert cases[0].failure_reason == "no_reconcilable_db_kpis"
+
+    # Also confirm run_pillar4 marks overall status RED when a DB case has no_reconcilable_db_kpis
+    with patch("routers.insights.generate_database_insights", return_value={"key_metrics": []}):
+        res = run_pillar4(ws=fake_ws, mode="deterministic", workdir=tmp_path)
+    assert res.status == "RED"

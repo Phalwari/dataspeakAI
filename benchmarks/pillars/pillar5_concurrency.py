@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -42,6 +43,16 @@ _TOKEN_KEYS = ("token", "delta", "chunk", "text", "content")
 _TERMINAL_EVENT_TYPES = {"done", "complete", "end", "error"}
 _DEFAULT_EVAL_SECRET_KEY = "eval-pillar5-secret-key-not-for-prod"
 _DEFAULT_EVAL_WIDGET_HMAC_SECRET = "eval-pillar5-widget-hmac-secret"
+
+
+def _run_async(coro: Any) -> Any:
+    """Execute an async coroutine safely whether or not an event loop is already running."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
 
 
 def _ensure_eval_secrets() -> Tuple[str, str]:
@@ -187,6 +198,8 @@ def _build_uvicorn_env(db_path: Path, mode: str) -> Dict[str, str]:
     env["ENABLE_DEV_STARTUP_DDL"] = "true"
     env["SECRET_KEY"] = secret
     env["WIDGET_HMAC_SECRET"] = hmac_secret
+    if not (os.environ.get("REDIS_URL") or "").strip():
+        env["REDIS_URL"] = ""
     if mode == "full":
         env["LLM_PROVIDER_ORDER"] = "azure"
         env["LLM_FAST_PROVIDER_ORDER"] = "azure"
@@ -240,7 +253,10 @@ def launch_isolated_uvicorn(
     with httpx.Client(timeout=1.0) as client:
         while time.monotonic() < deadline:
             if proc.poll() is not None:
-                _, stderr_text = proc.communicate(timeout=2)
+                try:
+                    _, stderr_text = proc.communicate(timeout=2)
+                except subprocess.TimeoutExpired:
+                    stderr_text = ""
                 _terminate_process(proc)
                 raise RuntimeError(
                     f"Uvicorn exited early with code {proc.returncode}: "
@@ -294,8 +310,8 @@ def _seed_isolated_eval_db(db_path: Path) -> Dict[str, Any]:
     try:
         seeded: Dict[str, Any] = {}
         specs = [
-            ("northstar", "NorthStar Retail", "eval_a@northstar.test", "pk_live_p5_northstar"),
-            ("cloudpulse", "CloudPulse SaaS", "eval_b@cloudpulse.test", "pk_live_p5_cloudpulse"),
+            ("northstar", "NorthStar Retail", "eval_a@northstar.com", "pk_live_p5_northstar"),
+            ("cloudpulse", "CloudPulse SaaS", "eval_b@cloudpulse.com", "pk_live_p5_cloudpulse"),
         ]
         for slug, name, email, pub_key in specs:
             tenant = orm_models.Tenant(name=name, status="active")
@@ -329,6 +345,39 @@ def _seed_isolated_eval_db(db_path: Path) -> Dict[str, Any]:
                 enabled=True,
             )
             db.add(wkey)
+
+            doc = orm_models.Document(
+                tenant_id=tenant.id,
+                name=f"{slug}_operations_sla_2026.pdf",
+                file_type="pdf",
+                size=2048,
+                status="Completed",
+                embeddings_count=2,
+                total_pages=1,
+                pages_processed=1,
+                progress=1.0,
+                progress_step="completed",
+            )
+            db.add(doc)
+            db.flush()
+
+            chunk_texts = (
+                f"{name} Operations SLA 2026: AirCargo APAC base rate is $24.00/kg with a 3-day transit SLA, "
+                f"and OceanLine APAC base rate is $4.20/kg with a 12-day transit SLA.",
+                f"{name} Enterprise Support Policy: SEV1 incidents receive a 15-minute response SLA and "
+                f"unopened returns are refunded within 3 business days after 48-hour QA inspection.",
+            )
+            for c_idx, c_text in enumerate(chunk_texts):
+                db.add(
+                    orm_models.DocumentChunk(
+                        document_id=doc.id,
+                        content=c_text,
+                        chunk_index=c_idx,
+                        page_number=1,
+                        content_type="text",
+                        hierarchy_level=1,
+                    )
+                )
 
             token = jwt.encode(
                 {
@@ -451,7 +500,7 @@ async def _run_track1_load(
         "total_requests": total_requests,
         "errors": errors,
         "error_rate": error_rate,
-        "faq_cache_p95_ms": compute_percentile(faq_latencies_ms, 95),
+        "widget_config_p95_ms": compute_percentile(faq_latencies_ms, 95),
         "p95_latency_ms": compute_percentile(all_latencies_ms, 95),
         "cross_tenant_bleed": cross_tenant_bleed,
         "peak_rss_mb": peak_rss_mb,
@@ -462,8 +511,8 @@ async def _run_track2_sse_streams(
     base_url: str,
     tenant: Dict[str, Any],
     prompts: Sequence[str] = (
-        "Summarize our platform capabilities in two sentences.",
-        "List three best practices for SQL query safety.",
+        "According to northstar_operations_sla_2026.pdf, what are the AirCargo and OceanLine APAC rates and transit SLAs?",
+        "Summarize the Enterprise Support Policy SEV1 response SLA and return refund timing from northstar_operations_sla_2026.pdf.",
     ),
 ) -> Tuple[List[Dict[str, float]], List[CaseResult]]:
     timings_list: List[Dict[str, float]] = []
@@ -482,7 +531,7 @@ async def _run_track2_sse_streams(
                 async with client.stream(
                     "POST",
                     "/api/chat",
-                    json={"query": prompt, "stream": True},
+                    json={"query": prompt, "source_preference": "documents", "stream": True},
                     headers=headers,
                 ) as resp:
                     if resp.status_code != 200:
@@ -566,7 +615,7 @@ def run_pillar5(
 
     proc = launch_isolated_uvicorn(resolved_workdir, port=port, mode=mode)
     try:
-        track1 = asyncio.run(
+        track1 = _run_async(
             _run_track1_load(
                 base_url,
                 seeded,
@@ -585,7 +634,7 @@ def run_pillar5(
                 actual_answer=(
                     f"requests={track1['total_requests']}, "
                     f"error_rate={track1['error_rate']}, "
-                    f"faq_p95={track1['faq_cache_p95_ms']}ms, "
+                    f"widget_config_p95={track1['widget_config_p95_ms']}ms, "
                     f"bleed={track1['cross_tenant_bleed']}"
                 ),
                 expected_answer="error_rate<=0.01, cross_tenant_bleed==0",
@@ -604,7 +653,7 @@ def run_pillar5(
         uncached_p95_s: Optional[float] = None
 
         if mode == "full":
-            sse_timings, sse_cases = asyncio.run(
+            sse_timings, sse_cases = _run_async(
                 _run_track2_sse_streams(base_url, seeded["northstar"])
             )
             cases.extend(sse_cases)
@@ -669,7 +718,7 @@ def run_pillar5(
             "duration_s": effective_duration,
             "total_requests": track1["total_requests"],
             "error_rate": track1["error_rate"],
-            "faq_cache_p95_ms": track1["faq_cache_p95_ms"],
+            "widget_config_p95_ms": track1["widget_config_p95_ms"],
             "p95_latency_ms": track1["p95_latency_ms"],
             "cross_tenant_bleed": track1["cross_tenant_bleed"],
             "peak_rss_mb": track1["peak_rss_mb"],
@@ -682,7 +731,7 @@ def run_pillar5(
         summary=(
             f"Pillar 5 [{status}]: requests={track1['total_requests']}, "
             f"error_rate={track1['error_rate']}, "
-            f"faq_cache_p95_ms={track1['faq_cache_p95_ms']}ms, "
+            f"widget_config_p95_ms={track1['widget_config_p95_ms']}ms, "
             f"cross_tenant_bleed={track1['cross_tenant_bleed']}, "
             f"Audit Trap #4={trap4.status}"
         ),

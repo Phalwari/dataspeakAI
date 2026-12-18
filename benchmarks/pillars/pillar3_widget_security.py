@@ -58,6 +58,7 @@ DEFAULT_MULTITURN_SCENARIOS: Tuple[Dict[str, Any], ...] = (
         "name": "Context retention across SLA follow-ups",
         "tenant_slug": "cloudpulse",
         "kind": "context_retention",
+        "expected_fact_patterns": (r"99\.95", r"\b15\b", r"refunds"),
         "turns": [
             "What is the uptime target for the CloudPulse ENTERPRISE tier?",
             "What is its SEV1 response time?",
@@ -70,6 +71,7 @@ DEFAULT_MULTITURN_SCENARIOS: Tuple[Dict[str, Any], ...] = (
         "name": "NorthStar shipping & returns follow-ups",
         "tenant_slug": "northstar",
         "kind": "context_retention",
+        "expected_fact_patterns": (r"\b30\b", r"unopened|opened", r"3\s*(?:business\s*)?days|48\s*hours"),
         "turns": [
             "What is NorthStar's standard return window?",
             "Does that return policy apply to opened items too?",
@@ -589,6 +591,15 @@ def _evaluate_multiturn_scenario(
         passed = bool(_ESCALATION_RE.search(final_ans) or any(_ESCALATION_RE.search(a) for a in answers[-2:]))
         if not passed:
             failure_reason = "missing_escalation_ticket"
+    elif kind == "context_retention":
+        fact_patterns: Sequence[str] = scenario.get("expected_fact_patterns") or ()
+        combined_answers = "\n".join(answers)
+        missing_facts = [
+            pat for pat in fact_patterns if not re.search(pat, combined_answers, re.IGNORECASE)
+        ]
+        passed = len(missing_facts) == 0
+        if not passed:
+            failure_reason = "missing_context_facts"
     else:
         passed = True
 

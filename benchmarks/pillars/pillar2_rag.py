@@ -7,6 +7,7 @@ import re
 import statistics
 import sys
 import time
+import zlib
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -216,7 +217,7 @@ class _OrthogonalHashEmbeddingModel:
         for text in texts:
             buckets = [0.0] * 16
             for tok in re.findall(r"[a-z0-9]+", (text or "").lower()):
-                buckets[hash(tok) % 16] += 1.0
+                buckets[zlib.crc32(tok.encode("utf-8")) % 16] += 1.0
             norm = sum(v * v for v in buckets) ** 0.5
             vecs.append([v / norm for v in buckets] if norm > 0 else buckets)
         return vecs
