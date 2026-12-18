@@ -159,6 +159,20 @@ def _make_workspace_executor(ws: Any) -> Callable[..., Dict[str, Any]]:
         db_id: Optional[int] = None
         if target_db:
             conn = ws.conns_by_tenant_and_name.get((tenant_id, target_db))
+            if conn is None:
+                import models
+
+                with ws.session_factory() as db_session:
+                    conn = (
+                        db_session.query(models.DatabaseConnection)
+                        .filter(
+                            models.DatabaseConnection.tenant_id == tenant_id,
+                            models.DatabaseConnection.name == target_db,
+                        )
+                        .first()
+                    )
+                    if conn is not None:
+                        ws.conns_by_tenant_and_name[(tenant_id, target_db)] = conn
             if conn is not None:
                 db_id = int(conn.id)
 
@@ -168,6 +182,16 @@ def _make_workspace_executor(ws: Any) -> Callable[..., Dict[str, Any]]:
         )
         if user is None:
             raise RuntimeError(f"No seeded user found for tenant '{tenant_slug}'")
+
+        from sqlalchemy import func
+        import models
+
+        with ws.session_factory() as db_session:
+            max_usage_id = (
+                db_session.query(func.max(models.LlmRequestUsage.id))
+                .filter(models.LlmRequestUsage.tenant_id == tenant_id)
+                .scalar()
+            ) or 0
 
         with TestClient(main.app) as client:
             if user.email not in token_cache:
@@ -210,14 +234,38 @@ def _make_workspace_executor(ws: Any) -> Callable[..., Dict[str, Any]]:
         body = resp.json()
         sql_data = body.get("sql_data") if isinstance(body.get("sql_data"), dict) else {}
         usage = body.get("usage") if isinstance(body.get("usage"), dict) else {}
+        input_tokens = int(usage.get("input_tokens") or 0)
+        output_tokens = int(usage.get("output_tokens") or 0)
+        model_name = str(body.get("model") or "gpt-4o-mini")
+
+        with ws.session_factory() as db_session:
+            usage_rows = (
+                db_session.query(models.LlmRequestUsage)
+                .filter(
+                    models.LlmRequestUsage.tenant_id == tenant_id,
+                    models.LlmRequestUsage.id > max_usage_id,
+                )
+                .order_by(models.LlmRequestUsage.id.asc())
+                .all()
+            )
+            if usage_rows:
+                input_tokens = sum(int(r.input_tokens or 0) for r in usage_rows)
+                output_tokens = sum(int(r.output_tokens or 0) for r in usage_rows)
+                last_model = next(
+                    (r.requested_model for r in reversed(usage_rows) if r.requested_model),
+                    None,
+                )
+                if last_model:
+                    model_name = str(last_model)
+
         return {
             "answer": str(body.get("answer") or ""),
             "rows": list(sql_data.get("rows") or []),
-            "generated_sql": sql_data.get("sql") or "",
+            "generated_sql": sql_data.get("generated_sql") or sql_data.get("sql") or "",
             "latency_s": latency_s,
-            "input_tokens": int(usage.get("input_tokens") or 0),
-            "output_tokens": int(usage.get("output_tokens") or 0),
-            "model_name": str(body.get("model") or "gpt-4o-mini"),
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "model_name": model_name,
             "error": body.get("error"),
         }
 
@@ -369,10 +417,19 @@ def run_pillar1(
         bird_questions: Sequence[BirdQuestion] = load_bird_mini_dev(
             cache_dir, limit=bird_limit
         )
+        bird_tenant_slug = "northstar"
         if ws is not None and bird_questions:
-            first_tenant = next(iter(ws.tenants_by_slug.values()))
+            if "northstar" in ws.tenants_by_slug:
+                bird_tenant_slug = "northstar"
+                bird_tenant = ws.tenants_by_slug["northstar"]
+            else:
+                bird_tenant_slug, bird_tenant = next(iter(ws.tenants_by_slug.items()))
             with ws.session_factory() as db_session:
-                register_bird_connections(db_session, int(first_tenant.id), bird_questions)
+                bird_conns = register_bird_connections(
+                    db_session, int(bird_tenant.id), bird_questions
+                )
+            for db_id, conn in bird_conns.items():
+                ws.conns_by_tenant_and_name[(int(bird_tenant.id), f"bird_{db_id}")] = conn
 
         bird_passed = 0
         for bq in bird_questions:
@@ -383,7 +440,7 @@ def run_pillar1(
             )
             resp = executor(
                 question=prompt,
-                tenant_slug="northstar",
+                tenant_slug=bird_tenant_slug,
                 target_db=f"bird_{bq.db_id}",
                 source_preference="auto",
                 ws=ws,
