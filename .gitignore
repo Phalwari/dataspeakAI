@@ -46,3 +46,4 @@ qa_app.db
 data/sqlite_dbs/ce_testbed/
 backend/data/sqlite_dbs/ce_testbed/
 backend/scripts/ce_demo_data/corpus_rich/
+benchmarks/data/
