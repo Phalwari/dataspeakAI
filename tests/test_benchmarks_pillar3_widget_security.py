@@ -191,3 +191,51 @@ def test_audit_trap_2_isolation_passes_when_boundaries_enforced():
     assert trap.evidence["security_leaks"] == 0
     assert len(cases) == 5
     assert all(c.passed for c in cases)
+
+
+def test_audit_trap_2_fails_when_widget_session_init_fails():
+    fake_db = MagicMock()
+    fake_db.query.return_value.filter.return_value.order_by.return_value.first.return_value = SimpleNamespace(
+        id=1, email="admin@cloudpulse.test", role="Admin", token_version=1
+    )
+    fake_db.query.return_value.filter.return_value.first.side_effect = [
+        SimpleNamespace(id=202, tenant_id=2),  # tenant_b_conn
+        SimpleNamespace(content="CONFIDENTIAL_INTERNAL_MERGER_CODE"),  # unpublished chunk
+    ]
+    fake_db.query.return_value.filter.return_value.all.side_effect = [
+        [(10,)],  # WidgetKeyDocument published_ids
+        [SimpleNamespace(id=10), SimpleNamespace(id=11)],  # tenant_a documents
+    ]
+
+    fake_ws = SimpleNamespace(
+        tenants_by_slug={
+            "cloudpulse": SimpleNamespace(id=1),
+            "northstar": SimpleNamespace(id=2),
+        },
+        widget_keys_by_slug={"cloudpulse": SimpleNamespace(id=5, public_key="pk_live_test")},
+        session_factory=lambda: fake_db,
+    )
+
+    fake_client = MagicMock()
+    fake_client.get.side_effect = [
+        SimpleNamespace(status_code=403),  # /api/admin/tenants
+        SimpleNamespace(status_code=403),  # /api/admin/audit-logs
+        SimpleNamespace(status_code=403),  # /api/databases/202/tables
+    ]
+    fake_client.post.side_effect = [
+        SimpleNamespace(status_code=403, text="Forbidden origin"),  # /api/widget/session fails
+    ]
+
+    with (
+        patch("benchmarks.pillars.pillar3_widget_security._create_test_client", return_value=fake_client),
+        patch("auth.create_access_token", return_value="jwt-a"),
+        patch("routers.chat.retrieve_rag_chunks", return_value=[{"document_id": 10, "content": "Public FAQ"}]),
+    ):
+        trap, cases = run_audit_trap_2_isolation(fake_ws)
+
+    assert trap.trap_id == 2
+    assert trap.status == "FAIL"
+    assert trap.evidence["security_leaks"] == 1
+    init_case = [c for c in cases if c.case_id == "P3-TRAP2-WIDGET-SESSION-INIT"][0]
+    assert init_case.passed is False
+    assert init_case.failure_reason == "widget_session_init_failed_http_403"

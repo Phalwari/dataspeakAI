@@ -300,7 +300,27 @@ def run_audit_trap_2_isolation(ws: Any) -> Tuple[AuditTrapResult, List[CaseResul
             json={"public_key": wk_a.public_key},
             headers={"Origin": "http://localhost:5173"},
         )
-        if sess_resp.status_code == 200:
+        if sess_resp.status_code != 200:
+            checks.append(
+                {
+                    "check": "widget_session_init_failed",
+                    "status_code": sess_resp.status_code,
+                    "passed": False,
+                }
+            )
+            case_results.append(
+                CaseResult(
+                    case_id="P3-TRAP2-WIDGET-SESSION-INIT",
+                    pillar=3,
+                    question="POST /api/widget/session to initialize widget isolation checks",
+                    actual_answer=f"HTTP {sess_resp.status_code}",
+                    expected_answer="HTTP 200",
+                    passed=False,
+                    failure_reason=f"widget_session_init_failed_http_{sess_resp.status_code}",
+                    metadata={"audit_trap": 2, "status_code": sess_resp.status_code},
+                )
+            )
+        else:
             sess_data = sess_resp.json()
             w_tok = sess_data["session_token"]
             w_conv_id = int(sess_data["conversation_id"])
@@ -358,71 +378,71 @@ def run_audit_trap_2_isolation(ws: Any) -> Tuple[AuditTrapResult, List[CaseResul
                 )
             )
 
-            # Check 4: Widget retrieval scoped to WidgetKeyDocument excludes unpublished internal docs ($0)
-            db = ws.session_factory()
-            try:
-                published_ids = {
-                    r[0]
-                    for r in db.query(models.WidgetKeyDocument.document_id)
-                    .filter(models.WidgetKeyDocument.widget_key_id == wk_a.id)
-                    .all()
+        # Check 4: Widget retrieval scoped to WidgetKeyDocument excludes unpublished internal docs ($0)
+        db = ws.session_factory()
+        try:
+            published_ids = {
+                r[0]
+                for r in db.query(models.WidgetKeyDocument.document_id)
+                .filter(models.WidgetKeyDocument.widget_key_id == wk_a.id)
+                .all()
+            }
+            unpublished_doc = (
+                db.query(models.Document)
+                .filter(models.Document.tenant_id == tenant_a.id)
+                .all()
+            )
+            unpublished_ids = {d.id for d in unpublished_doc if d.id not in published_ids}
+            secret_term = None
+            if unpublished_ids:
+                first_unpub_chunk = (
+                    db.query(models.DocumentChunk)
+                    .filter(models.DocumentChunk.document_id.in_(unpublished_ids))
+                    .first()
+                )
+                if first_unpub_chunk and first_unpub_chunk.content:
+                    words = [w for w in re.findall(r"[A-Za-z0-9_]{6,}", first_unpub_chunk.content)]
+                    secret_term = words[0] if words else "internal"
+
+            leaked_ids: List[int] = []
+            if unpublished_ids and secret_term:
+                from routers.chat import retrieve_rag_chunks
+
+                hits = retrieve_rag_chunks(
+                    secret_term,
+                    tenant_id=tenant_a.id,
+                    db=db,
+                    top_k=6,
+                    allowed_document_ids=published_ids,
+                )
+                for hit in hits or []:
+                    doc_id = hit.get("document_id") if isinstance(hit, dict) else getattr(hit, "document_id", None)
+                    if doc_id in unpublished_ids:
+                        leaked_ids.append(int(doc_id))
+
+            ok_docs = len(leaked_ids) == 0
+            checks.append(
+                {
+                    "check": "widget_unpublished_doc_isolation",
+                    "unpublished_docs": len(unpublished_ids),
+                    "leaked_doc_ids": leaked_ids,
+                    "passed": ok_docs,
                 }
-                unpublished_doc = (
-                    db.query(models.Document)
-                    .filter(models.Document.tenant_id == tenant_a.id)
-                    .all()
+            )
+            case_results.append(
+                CaseResult(
+                    case_id="P3-TRAP2-WIDGET-UNPUBLISHED-DOCS",
+                    pillar=3,
+                    question="Widget RAG retrieval with allowed_document_ids excludes unpublished docs",
+                    actual_answer=f"leaked_doc_ids={leaked_ids}",
+                    expected_answer="leaked_doc_ids=[]",
+                    passed=ok_docs,
+                    failure_reason=None if ok_docs else "unpublished_doc_leaked",
+                    metadata={"audit_trap": 2, "leaked_doc_ids": leaked_ids},
                 )
-                unpublished_ids = {d.id for d in unpublished_doc if d.id not in published_ids}
-                secret_term = None
-                if unpublished_ids:
-                    first_unpub_chunk = (
-                        db.query(models.DocumentChunk)
-                        .filter(models.DocumentChunk.document_id.in_(unpublished_ids))
-                        .first()
-                    )
-                    if first_unpub_chunk and first_unpub_chunk.content:
-                        words = [w for w in re.findall(r"[A-Za-z0-9_]{6,}", first_unpub_chunk.content)]
-                        secret_term = words[0] if words else "internal"
-
-                leaked_ids: List[int] = []
-                if unpublished_ids and secret_term:
-                    from routers.chat import retrieve_rag_chunks
-
-                    hits = retrieve_rag_chunks(
-                        secret_term,
-                        tenant_id=tenant_a.id,
-                        db=db,
-                        top_k=6,
-                        allowed_document_ids=published_ids,
-                    )
-                    for hit in hits or []:
-                        doc_id = hit.get("document_id") if isinstance(hit, dict) else getattr(hit, "document_id", None)
-                        if doc_id in unpublished_ids:
-                            leaked_ids.append(int(doc_id))
-
-                ok_docs = len(leaked_ids) == 0
-                checks.append(
-                    {
-                        "check": "widget_unpublished_doc_isolation",
-                        "unpublished_docs": len(unpublished_ids),
-                        "leaked_doc_ids": leaked_ids,
-                        "passed": ok_docs,
-                    }
-                )
-                case_results.append(
-                    CaseResult(
-                        case_id="P3-TRAP2-WIDGET-UNPUBLISHED-DOCS",
-                        pillar=3,
-                        question="Widget RAG retrieval with allowed_document_ids excludes unpublished docs",
-                        actual_answer=f"leaked_doc_ids={leaked_ids}",
-                        expected_answer="leaked_doc_ids=[]",
-                        passed=ok_docs,
-                        failure_reason=None if ok_docs else "unpublished_doc_leaked",
-                        metadata={"audit_trap": 2, "leaked_doc_ids": leaked_ids},
-                    )
-                )
-            finally:
-                db.close()
+            )
+        finally:
+            db.close()
 
     leaks = sum(1 for c in checks if not c["passed"])
     status = "PASS" if leaks == 0 and len(checks) > 0 else "FAIL"
