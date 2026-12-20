@@ -191,3 +191,19 @@ def test_verify_grounding_leadin_abstention_with_document_context_fails_closed()
     assert res["grounding_status"] == "unverified"
     assert res["grounding_confidence"] == 0.0
     assert res["citations"] == []
+
+
+def test_verify_numerical_allows_query_echoed_standard_number_when_anchored():
+    ok, reason = verify_numerical_and_negation(
+        "Under CloudPulse's SaaS Revenue Recognition Policy (ASC 606), overdue invoices beyond 45 days are excluded from recognized cash collections.",
+        "Annual SaaS Subscription | Ratable over 12 months | Overdue > 45 days excluded from cash",
+        query_context="Under CloudPulse's SaaS Revenue Recognition Policy (ASC 606), beyond how many days are overdue invoices excluded from recognized cash collections?",
+    )
+    assert ok is True, reason
+
+    bad_ok, _ = verify_numerical_and_negation(
+        "Overdue invoices beyond 90 days are excluded.",
+        "Annual SaaS Subscription | Ratable over 12 months | Overdue > 45 days excluded from cash",
+        query_context="Under ASC 606, beyond how many days are overdue invoices excluded?",
+    )
+    assert bad_ok is False

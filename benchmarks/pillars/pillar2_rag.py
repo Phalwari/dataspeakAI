@@ -438,7 +438,7 @@ def _make_workspace_rag_executor(ws: Any) -> Callable[..., Dict[str, Any]]:
         t0 = time.monotonic()
         resp = client.post(
             "/api/chat",
-            json={"query": question, "source_preference": "auto", "stream": False},
+            json={"query": question, "source_preference": "documents", "stream": False},
             headers={"Authorization": f"Bearer {token_cache[user.email]}"},
         )
         latency_s = round(time.monotonic() - t0, 4)
@@ -480,9 +480,32 @@ def _make_workspace_rag_executor(ws: Any) -> Callable[..., Dict[str, Any]]:
                 if last_model:
                     model_name = str(last_model)
 
+        sources_out = list(body.get("sources") or [])
+        chunk_ids = [
+            int(s["chunk_id"])
+            for s in sources_out
+            if isinstance(s, dict) and s.get("chunk_id") is not None
+        ]
+        if chunk_ids:
+            try:
+                with ws.session_factory() as db_session:
+                    chunk_rows = (
+                        db_session.query(models.DocumentChunk.id, models.DocumentChunk.content)
+                        .filter(models.DocumentChunk.id.in_(chunk_ids))
+                        .all()
+                    )
+                full_by_id = {int(cid): str(content or "") for cid, content in chunk_rows}
+                for s in sources_out:
+                    if isinstance(s, dict) and s.get("chunk_id") is not None:
+                        full_txt = full_by_id.get(int(s["chunk_id"]))
+                        if full_txt:
+                            s["content"] = full_txt
+            except Exception:
+                pass
+
         return {
             "answer": str(body.get("answer") or ""),
-            "sources": list(body.get("sources") or []),
+            "sources": sources_out,
             "grounding": body.get("grounding") if isinstance(body.get("grounding"), dict) else {},
             "grounding_status": body.get("grounding_status"),
             "query_type": body.get("query_type"),

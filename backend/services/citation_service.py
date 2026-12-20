@@ -483,6 +483,13 @@ def verify_numerical_and_negation(
     claim_nums = extract_numbers_and_dates(claim)
     chunk_nums = extract_numbers_and_dates(chunk_content)
     allowed_ctx_cal = _extract_calendar_tokens(query_context) if query_context else set()
+    # Allow numbers echoed verbatim from the user's question (e.g. "ASC 606") only when
+    # the claim is also anchored on a number directly present in the retrieved chunk.
+    allowed_ctx_nums: Set[str] = (
+        extract_numbers_and_dates(query_context)
+        if (query_context and (claim_nums & chunk_nums))
+        else set()
+    )
     prior_nums: Set[str] = set()
     if prior_context_text and claim_nums:
         # Only borrow figures from prior turns when the claim is also anchored in current evidence
@@ -505,6 +512,7 @@ def verify_numerical_and_negation(
             or num_clean in chunk_nums
             or any(v in chunk_nums for v in cal_variants)
             or (allowed_ctx_cal and (num_clean.lower() in allowed_ctx_cal or any(v in allowed_ctx_cal for v in cal_variants)))
+            or (allowed_ctx_nums and (num in allowed_ctx_nums or num_clean in allowed_ctx_nums))
             or (prior_nums and (num in prior_nums or num_clean in prior_nums or any(v in prior_nums for v in cal_variants)))
             or _token_in_text_word_boundary(num.lower(), chunk_lower)
             or any(_token_in_text_word_boundary(v, chunk_lower) for v in cal_variants)

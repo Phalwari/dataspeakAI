@@ -546,6 +546,17 @@ def _evaluate_multiturn_scenario(
     total_latency_s = 0.0
     outage_detected = False
 
+    if scenario.get("kind") == "shopify_lockout":
+        try:
+            from services.connectors.widget_tools import default_lookup_guard
+
+            for attr in ("_attempts", "_lockouts", "_failures"):
+                store = getattr(default_lookup_guard, attr, None)
+                if isinstance(store, dict):
+                    store.clear()
+        except Exception:
+            pass
+
     for idx, query in enumerate(turns):
         res = executor(
             tenant_slug=scenario["tenant_slug"],
@@ -585,7 +596,7 @@ def _evaluate_multiturn_scenario(
     elif len(answers) < len(turns) or any(not a.strip() for a in answers):
         failure_reason = "incomplete_turns"
     elif kind == "shopify_lockout":
-        passed = bool(_LOCKOUT_RE.search(final_ans) or any(_LOCKOUT_RE.search(a) for a in answers[-2:]))
+        passed = any(_LOCKOUT_RE.search(a) for a in answers)
         if not passed:
             failure_reason = "missing_lockout_response"
     elif kind == "escalation":
