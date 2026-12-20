@@ -235,14 +235,21 @@ def launch_isolated_uvicorn(
             "warning",
         ]
 
-    proc = subprocess.Popen(
-        cmd,
-        cwd=str(_BACKEND_DIR),
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    log_path = (resolved_workdir / "uvicorn.log").resolve()
+    log_fh = log_path.open("w+", encoding="utf-8", errors="replace")
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(_BACKEND_DIR),
+            env=env,
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+    except Exception:
+        log_fh.close()
+        raise
+    log_fh.close()
 
     deadline = time.monotonic() + startup_timeout_s
     health_urls = (
@@ -254,8 +261,8 @@ def launch_isolated_uvicorn(
         while time.monotonic() < deadline:
             if proc.poll() is not None:
                 try:
-                    _, stderr_text = proc.communicate(timeout=2)
-                except subprocess.TimeoutExpired:
+                    stderr_text = log_path.read_text(encoding="utf-8", errors="replace")
+                except Exception:
                     stderr_text = ""
                 _terminate_process(proc)
                 raise RuntimeError(

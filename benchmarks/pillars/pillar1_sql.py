@@ -463,24 +463,13 @@ def run_pillar1(
                 ws.conns_by_tenant_and_name[(int(bird_tenant.id), f"bird_{db_id}")] = conn
 
         bird_passed = 0
-        for bq in bird_questions:
-            prompt = (
-                f"{bq.question}\nDomain Hint: {bq.evidence}"
-                if bq.evidence
-                else bq.question
-            )
-            resp = executor(
-                question=prompt,
-                tenant_slug=bird_tenant_slug,
-                target_db=f"bird_{bq.db_id}",
-                source_preference="auto",
-                ws=ws,
-            )
-            if ws is not None and _is_outage_response(resp):
-                from benchmarks.pacing import clear_llm_cooldowns
-                import time as _t
-                clear_llm_cooldowns()
-                _t.sleep(10.0)
+        try:
+            for bq in bird_questions:
+                prompt = (
+                    f"{bq.question}\nDomain Hint: {bq.evidence}"
+                    if bq.evidence
+                    else bq.question
+                )
                 resp = executor(
                     question=prompt,
                     tenant_slug=bird_tenant_slug,
@@ -488,50 +477,76 @@ def run_pillar1(
                     source_preference="auto",
                     ws=ws,
                 )
-            if ws is not None:
-                from benchmarks.pacing import pace_between_queries
-                pace_between_queries("full")
-            latency_s = float(resp.get("latency_s") or 0.0)
-            latencies_s.append(latency_s)
-            total_cost_usd += estimate_token_cost_usd(
-                str(resp.get("model_name") or "gpt-4o-mini"),
-                int(resp.get("input_tokens") or 0),
-                int(resp.get("output_tokens") or 0),
-            )
-
-            answer = str(resp.get("answer") or "")
-            actual_rows = list(resp.get("rows") or [])
-            failure_reason = None
-
-            if _is_outage_response(resp):
-                passed = False
-                failure_reason = "provider_outage"
-            else:
-                expected_rows = _execute_sqlite_readonly(bq.sqlite_path, bq.golden_sql)
-                passed = compare_result_sets(actual_rows, expected_rows)
-                if not passed:
-                    failure_reason = "bird_sql_mismatch"
-
-            if passed:
-                bird_passed += 1
-
-            cases_out.append(
-                CaseResult(
-                    case_id=f"BIRD-{bq.question_id}",
-                    pillar=1,
-                    question=bq.question,
-                    actual_answer=answer,
-                    expected_answer=bq.golden_sql,
-                    passed=passed,
-                    latency_s=latency_s,
-                    failure_reason=failure_reason,
-                    metadata={
-                        "db_id": bq.db_id,
-                        "difficulty": bq.difficulty,
-                        "generated_sql": resp.get("generated_sql"),
-                    },
+                if ws is not None and _is_outage_response(resp):
+                    from benchmarks.pacing import clear_llm_cooldowns
+                    import time as _t
+                    clear_llm_cooldowns()
+                    _t.sleep(10.0)
+                    resp = executor(
+                        question=prompt,
+                        tenant_slug=bird_tenant_slug,
+                        target_db=f"bird_{bq.db_id}",
+                        source_preference="auto",
+                        ws=ws,
+                    )
+                if ws is not None:
+                    from benchmarks.pacing import pace_between_queries
+                    pace_between_queries("full")
+                latency_s = float(resp.get("latency_s") or 0.0)
+                latencies_s.append(latency_s)
+                total_cost_usd += estimate_token_cost_usd(
+                    str(resp.get("model_name") or "gpt-4o-mini"),
+                    int(resp.get("input_tokens") or 0),
+                    int(resp.get("output_tokens") or 0),
                 )
-            )
+
+                answer = str(resp.get("answer") or "")
+                actual_rows = list(resp.get("rows") or [])
+                failure_reason = None
+
+                if _is_outage_response(resp):
+                    passed = False
+                    failure_reason = "provider_outage"
+                else:
+                    expected_rows = _execute_sqlite_readonly(bq.sqlite_path, bq.golden_sql)
+                    passed = compare_result_sets(actual_rows, expected_rows)
+                    if not passed:
+                        failure_reason = "bird_sql_mismatch"
+
+                if passed:
+                    bird_passed += 1
+
+                cases_out.append(
+                    CaseResult(
+                        case_id=f"BIRD-{bq.question_id}",
+                        pillar=1,
+                        question=bq.question,
+                        actual_answer=answer,
+                        expected_answer=bq.golden_sql,
+                        passed=passed,
+                        latency_s=latency_s,
+                        failure_reason=failure_reason,
+                        metadata={
+                            "db_id": bq.db_id,
+                            "difficulty": bq.difficulty,
+                            "generated_sql": resp.get("generated_sql"),
+                        },
+                    )
+                )
+        finally:
+            if ws is not None and bird_questions:
+                for db_id in list(bird_conns.keys()):
+                    ws.conns_by_tenant_and_name.pop((int(bird_tenant.id), f"bird_{db_id}"), None)
+                try:
+                    import models as _models
+                    with ws.session_factory() as cleanup_db:
+                        cleanup_db.query(_models.DatabaseConnection).filter(
+                            _models.DatabaseConnection.tenant_id == int(bird_tenant.id),
+                            _models.DatabaseConnection.name.like("bird_%"),
+                        ).delete(synchronize_session=False)
+                        cleanup_db.commit()
+                except Exception:
+                    pass
 
         bird_acc = round(bird_passed / len(bird_questions), 4) if bird_questions else None
 

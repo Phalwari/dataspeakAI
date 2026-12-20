@@ -1358,17 +1358,32 @@ def process_widget_chat(
                 "Respond warmly and concisely. Offer to help answer questions about this organization's products, documentation, or data."
             )
         elif not assistant_answer:
-            prompt = (
-                "You are DataSpeakAI, a helpful, secure, and professional conversational AI assistant embedded on a website.\n"
-                f"{safe_widget_history}\n"
-                f"Visitor Question: {user_query}\n\n"
-                "Instructions:\n"
-                "- Answer the visitor's question politely, clearly, and concisely.\n"
-                "- If the visitor is asking for specific private business records or internal documents that are not in your context, "
-                "politely let them know that no internal records were found on that topic, and provide helpful general guidance.\n"
-                "- STRICT SCOPE RULE: Only answer questions related to this organization's products, services, documentation, or data. Politely decline unrelated general-assistant requests (essays, scraping/coding scripts, trivia, sports, general science).\n"
-                "- Keep answers concise and suitable for a website chatbot widget."
-            )
+            # Fail closed on ungrounded data/record/cross-tenant requests so the widget
+            # never hallucinates fabricated reports, orders, invoices, or claims.
+            if re.search(
+                r"\b(?:orders?|claims?|invoices?|patients?|billing|revenue|payments?|"
+                r"transactions?|records?|tables?|database|sql|query|sla\s+incidents?|"
+                r"subscriptions?|reports?|sales)\b",
+                user_query or "",
+                re.IGNORECASE,
+            ):
+                assistant_answer = (
+                    "I do not have access to those records or that organization's data. "
+                    "I can only answer questions using this workspace's published support documentation."
+                )
+                trace_builder.set_abstained(True)
+            else:
+                prompt = (
+                    "You are DataSpeakAI, a helpful, secure, and professional conversational AI assistant embedded on a website.\n"
+                    f"{safe_widget_history}\n"
+                    f"Visitor Question: {user_query}\n\n"
+                    "Instructions:\n"
+                    "- Answer the visitor's question politely, clearly, and concisely.\n"
+                    "- If the visitor is asking for specific private business records or internal documents that are not in your context, "
+                    "politely let them know that no internal records were found on that topic, and provide helpful general guidance.\n"
+                    "- STRICT SCOPE RULE: Only answer questions related to this organization's products, services, documentation, or data. Politely decline unrelated general-assistant requests (essays, scraping/coding scripts, trivia, sports, general science).\n"
+                    "- Keep answers concise and suitable for a website chatbot widget."
+                )
 
         # 8. Return SSE Streaming or JSON
         is_stream = req.stream or (request.headers.get("accept") == "text/event-stream")

@@ -186,9 +186,11 @@ def test_pillar1_bird_registers_on_northstar_and_pins_conns_by_tenant_and_name(t
     monkeypatch.setattr(p1, "register_bird_connections", fake_register)
 
     seen = []
+    seen_conn_ids = []
 
     def fake_exec(**kw: Any) -> Dict[str, Any]:
         seen.append((kw["tenant_slug"], kw["target_db"]))
+        seen_conn_ids.append(fake_ws.conns_by_tenant_and_name[(2, "bird_sales_mini")].id)
         return {"answer": "42", "rows": [{"total": 42}], "latency_s": 0.1, "input_tokens": 5, "output_tokens": 5}
 
     res = run_pillar1(
@@ -202,7 +204,8 @@ def test_pillar1_bird_registers_on_northstar_and_pins_conns_by_tenant_and_name(t
     assert res.status == "GREEN"
     assert registered_calls == [2]
     assert seen == [("northstar", "bird_sales_mini")]
-    assert fake_ws.conns_by_tenant_and_name[(2, "bird_sales_mini")].id == 777
+    assert seen_conn_ids == [777]
+    assert (2, "bird_sales_mini") not in fake_ws.conns_by_tenant_and_name
 
 
 def test_make_workspace_executor_reads_generated_sql_and_llm_request_usage(monkeypatch):

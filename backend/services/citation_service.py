@@ -981,13 +981,13 @@ class CitationService:
 
     @classmethod
     def _is_pure_abstention(cls, text: str) -> bool:
-        """Return True when an answer is an explicit abstention without affirmative tables."""
+        """Return True when an answer opens with an explicit abstention without data tables."""
         stripped = (text or "").strip()
-        if not stripped or len(stripped) > 600:
+        if not stripped:
             return False
         if "|" in stripped and "\n" in stripped:
             return False
-        return bool(cls._EXPLICIT_ABSTENTION_RE.search(stripped))
+        return bool(cls._EXPLICIT_ABSTENTION_RE.search(stripped[:280]))
 
     def verify_grounding(
         self,

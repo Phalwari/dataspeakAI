@@ -169,3 +169,25 @@ def test_verify_grounding_explicit_abstention_fails_closed():
     assert res["grounding_status"] == "unverified"
     assert res["grounding_confidence"] == 0.0
     assert res["citations"] == []
+
+
+def test_verify_grounding_leadin_abstention_with_document_context_fails_closed():
+    svc = CitationService()
+    res = svc.verify_grounding(
+        answer=(
+            "The provided document context does not contain any information related to "
+            "a recipe for chocolate chip cookies. The content strictly pertains to the "
+            "MedVista HIPAA Minimum Necessary SOP, which outlines protocols for handling "
+            "Protected Health Information (PHI), including masking, SQL access roles, "
+            "and audit requirements, as well as automated de-identification."
+        ),
+        retrieved_chunks=[
+            {
+                "content": "MedVista HIPAA Minimum Necessary SOP outlines protocols for PHI masking, SQL access roles, and audit requirements.",
+                "metadata": {"document_id": 2, "filename": "HIPAA_Minimum_Necessary_SOP.pdf", "page_number": 1},
+            }
+        ],
+    )
+    assert res["grounding_status"] == "unverified"
+    assert res["grounding_confidence"] == 0.0
+    assert res["citations"] == []
