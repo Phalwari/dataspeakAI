@@ -995,7 +995,9 @@ class CitationService:
             return False
         if "|" in stripped and "\n" in stripped:
             return False
-        return bool(cls._EXPLICIT_ABSTENTION_RE.search(stripped[:280]))
+        first_line = stripped.splitlines()[0].strip()
+        first_sentence = re.split(r"(?<=[.!?])\s+", first_line, maxsplit=1)[0]
+        return bool(cls._EXPLICIT_ABSTENTION_RE.search(first_sentence[:280]))
 
     def verify_grounding(
         self,
