@@ -959,6 +959,36 @@ class CitationService:
                 return False
         return True
 
+    _EXPLICIT_ABSTENTION_RE = re.compile(
+        r"\b("
+        r"do\s+not\s+contain\s+(?:any\s+)?information|"
+        r"does\s+not\s+contain\s+(?:any\s+)?information|"
+        r"don't\s+contain\s+(?:any\s+)?information|"
+        r"doesn't\s+contain\s+(?:any\s+)?information|"
+        r"do\s+not\s+have\s+(?:any\s+)?information|"
+        r"don't\s+have\s+(?:any\s+)?information|"
+        r"does\s+not\s+(?:mention|specify|include|state|provide)|"
+        r"do\s+not\s+(?:mention|specify|include|state|provide)|"
+        r"not\s+mentioned\s+in\s+the\s+provided|"
+        r"not\s+(?:available|present|found)\s+in\s+the\s+provided|"
+        r"cannot\s+find\s+(?:any\s+)?information|"
+        r"could\s+not\s+find\s+(?:any\s+)?information|"
+        r"couldn't\s+find\s+(?:any\s+)?information|"
+        r"no\s+information\s+available"
+        r")\b",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def _is_pure_abstention(cls, text: str) -> bool:
+        """Return True when an answer is an explicit abstention without affirmative tables."""
+        stripped = (text or "").strip()
+        if not stripped or len(stripped) > 600:
+            return False
+        if "|" in stripped and "\n" in stripped:
+            return False
+        return bool(cls._EXPLICIT_ABSTENTION_RE.search(stripped))
+
     def verify_grounding(
         self,
         response_text: str = "",
@@ -977,6 +1007,22 @@ class CitationService:
         When the embedding budget is exceeded the deterministic lexical check is used instead.
         """
         actual_text = re.sub(r"[\u00a0\u202f]", " ", answer or response_text or "")
+        if self._is_pure_abstention(actual_text):
+            return {
+                "citations": [],
+                "claims": [],
+                "grounding_status": schemas.GroundingStatus.UNVERIFIED.value,
+                "grounding_confidence": 0.0,
+                "claim_coverage_ratio": 0.0,
+                "total_claims_count": 0,
+                "verified_claims_count": 0,
+                "skipped_claims_count": 0,
+                "unverified_reason": "Answer explicitly abstains due to missing source information",
+                "has_low_confidence": False,
+                "disclaimer": None,
+                "has_contradiction": False,
+                "contradicted_claims": [],
+            }
         derived_numbers = _compute_derived_sql_numbers(structured_evidence)
         effective_query_context = query_context or str(kwargs.get("sql_query") or "")
         original_chunks = list(retrieved_chunks or []) + self._format_structured_evidence_chunks(structured_evidence)

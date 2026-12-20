@@ -1,7 +1,7 @@
 Category,Question,Expected Correct Answer,Expected Source,Tenant_Slug,Target_DB,Golden_SQL,Expected_Doc,Expected_Page
 Straightforward,How many organizations are registered in CloudPulse?,36,SQL,cloudpulse,cloudpulse_billing,SELECT COUNT(*) FROM organizations,,
 Straightforward,How many SLA incidents breached SLA in CloudPulse?,65,SQL,cloudpulse,cloudpulse_billing,SELECT COUNT(*) FROM sla_incidents WHERE breached = 1,,
-Straightforward,How many products are listed in NorthStar inventory_snapshots?,360,SQL,northstar,northstar_ops,SELECT COUNT(*) FROM inventory_snapshots,,
+Straightforward,How many total inventory snapshot rows are in NorthStar inventory_snapshots?,360,SQL,northstar,northstar_ops,SELECT COUNT(*) FROM inventory_snapshots,,
 Straightforward,What is the total refund amount in NorthStar returns?,147870.64,SQL,northstar,northstar_ops,SELECT SUM(refund_amount) FROM returns,,
 Straightforward,How many patients are registered in MedVista?,150,SQL,medvista,medvista_clinical_ops,SELECT COUNT(*) FROM patients,,
 Straightforward,How many clinics does MedVista operate?,4,SQL,medvista,medvista_clinical_ops,SELECT COUNT(*) FROM clinics,,

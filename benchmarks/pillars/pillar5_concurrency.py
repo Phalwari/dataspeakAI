@@ -575,7 +575,7 @@ async def _run_track2_sse_streams(
                         async for line in resp.aiter_lines():
                             events.append((time.perf_counter() - t0, line))
             except httpx.RequestError as exc:
-                error_msg = str(exc)
+                error_msg = str(exc) or type(exc).__name__
 
             if error_msg is None and events:
                 stream_error, token_count = _inspect_sse_events(events)

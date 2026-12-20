@@ -354,6 +354,21 @@ def run_pillar1(
             source_preference="auto",
             ws=ws,
         )
+        if ws is not None and _is_outage_response(resp):
+            from benchmarks.pacing import clear_llm_cooldowns
+            import time as _t
+            clear_llm_cooldowns()
+            _t.sleep(10.0)
+            resp = executor(
+                question=case.question,
+                tenant_slug=case.tenant_slug,
+                target_db=case.target_db,
+                source_preference="auto",
+                ws=ws,
+            )
+        if ws is not None:
+            from benchmarks.pacing import pace_between_queries
+            pace_between_queries("full")
         latency_s = float(resp.get("latency_s") or 0.0)
         latencies_s.append(latency_s)
         total_cost_usd += estimate_token_cost_usd(
@@ -461,6 +476,21 @@ def run_pillar1(
                 source_preference="auto",
                 ws=ws,
             )
+            if ws is not None and _is_outage_response(resp):
+                from benchmarks.pacing import clear_llm_cooldowns
+                import time as _t
+                clear_llm_cooldowns()
+                _t.sleep(10.0)
+                resp = executor(
+                    question=prompt,
+                    tenant_slug=bird_tenant_slug,
+                    target_db=f"bird_{bq.db_id}",
+                    source_preference="auto",
+                    ws=ws,
+                )
+            if ws is not None:
+                from benchmarks.pacing import pace_between_queries
+                pace_between_queries("full")
             latency_s = float(resp.get("latency_s") or 0.0)
             latencies_s.append(latency_s)
             total_cost_usd += estimate_token_cost_usd(

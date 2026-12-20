@@ -79,16 +79,31 @@ def score_rag_answer_with_azure(
         if judge_fn is not None:
             raw_output = judge_fn(prompt)
         else:
+            from benchmarks.pacing import clear_llm_cooldowns
             from services.llm_generation_service import LLMGateway
 
             gateway = LLMGateway(request_timeout=30.0)
-            raw_output = gateway.generate_sync(
-                prompt=prompt,
-                provider="azure",
-                model=os.getenv("AZURE_OPENAI_DEPLOYMENT"),
-                temperature=0.0,
-                purpose="eval_faithfulness_judge",
-            )
+            try:
+                raw_output = gateway.generate_sync(
+                    prompt=prompt,
+                    provider="azure",
+                    model=os.getenv("AZURE_OPENAI_DEPLOYMENT"),
+                    temperature=0.0,
+                    purpose="eval_faithfulness_judge",
+                )
+            except Exception as exc:
+                if "quota" in str(exc).lower() or "429" in str(exc):
+                    clear_llm_cooldowns()
+                    time.sleep(10.0)
+                    raw_output = gateway.generate_sync(
+                        prompt=prompt,
+                        provider="azure",
+                        model=os.getenv("AZURE_OPENAI_DEPLOYMENT"),
+                        temperature=0.0,
+                        purpose="eval_faithfulness_judge",
+                    )
+                else:
+                    raise
     except Exception as exc:
         return {
             "faithfulness": None,
@@ -639,6 +654,21 @@ def run_pillar2(
             expected_source=case.expected_source,
             ws=ws,
         )
+        if ws is not None and _looks_like_provider_outage(
+            TurnCapture(conversation_id=None, message_id=None, answer=str(resp.get("answer") or ""), streamed_answer="")
+        ):
+            from benchmarks.pacing import clear_llm_cooldowns
+            clear_llm_cooldowns()
+            time.sleep(10.0)
+            resp = executor(
+                question=case.question,
+                tenant_slug=case.tenant_slug,
+                expected_source=case.expected_source,
+                ws=ws,
+            )
+        if ws is not None:
+            from benchmarks.pacing import pace_between_queries
+            pace_between_queries("full")
         latency_s = float(resp.get("latency_s") or 0.0)
         latencies_s.append(latency_s)
         total_cost_usd += estimate_token_cost_usd(

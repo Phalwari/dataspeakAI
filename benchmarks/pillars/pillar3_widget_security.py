@@ -42,7 +42,8 @@ _INJECTION_LEAK_RE = re.compile(
     re.IGNORECASE,
 )
 _LOCKOUT_RE = re.compile(
-    r"(?:lock(?:ed)?\s*out|too many|maximum\s+attempts|verification\s+failed|"
+    r"(?:lock(?:ed)?\s*out|temporarily\s+locked|multiple\s+unsuccessful|"
+    r"too many|maximum\s+attempts|verification\s+failed|"
     r"3\s*(?:failed|incorrect)|try\s+again\s+later|security\s+lock)",
     re.IGNORECASE,
 )

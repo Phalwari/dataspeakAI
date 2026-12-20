@@ -766,17 +766,49 @@ def process_widget_chat(
         route_type = "rag"
         start_time = time.time()
 
-        # FE-3: Deterministic Shopify / connector support tools (order lookup & stock check)
-        from services.connectors.widget_tools import maybe_handle_widget_connector_tool
-        tool_outcome = maybe_handle_widget_connector_tool(
-            db,
-            tenant_id=tenant_id,
-            widget_key=widget_key,
-            conv=conv,
-            user_query=user_query,
-            client_ip=client_ip,
-            session_id=str(session_conv_id),
+        # FE-3 / FE-4: Deterministic human escalation handoff & Shopify connector tools
+        from services.connectors.widget_tools import WidgetToolOutcome, maybe_handle_widget_connector_tool
+        tool_outcome = None
+        _esc_re = re.compile(
+            r"\b(?:escalat(?:e|ed|ion)|human\s+agent|live\s+agent|real\s+person|"
+            r"speak\s+(?:to|with)\s+(?:a\s+)?(?:human|agent|representative|person|support)|"
+            r"talk\s+(?:to|with)\s+(?:a\s+)?(?:human|agent|representative|person|support)|"
+            r"(?:open|create|submit|file)\s+(?:a\s+)?(?:support\s+)?ticket)\b",
+            re.IGNORECASE,
         )
+        if _esc_re.search(user_query or ""):
+            from services.evaluation_service import redact_sensitive_text
+            summary = redact_sensitive_text((user_query or "")[:500])
+            esc = models.SupportEscalation(
+                tenant_id=tenant_id,
+                widget_session_id=str(session_conv_id),
+                channel="web",
+                status="open",
+                summary_text=summary,
+            )
+            db.add(esc)
+            db.flush()
+            esc_answer = (
+                f"I have escalated your request to a human support agent "
+                f"(Support Ticket #{esc.id}). A team member will review your conversation "
+                f"and follow up shortly."
+            )
+            tool_outcome = WidgetToolOutcome(
+                handled=True,
+                answer=esc_answer,
+                tool_name="human_escalation",
+                ok=True,
+            )
+        if tool_outcome is None:
+            tool_outcome = maybe_handle_widget_connector_tool(
+                db,
+                tenant_id=tenant_id,
+                widget_key=widget_key,
+                conv=conv,
+                user_query=user_query,
+                client_ip=client_ip,
+                session_id=str(session_conv_id),
+            )
         if tool_outcome and tool_outcome.handled:
             from services.engine_trace import EngineTraceBuilder
             tool_trace = EngineTraceBuilder()

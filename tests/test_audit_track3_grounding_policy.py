@@ -150,3 +150,22 @@ def test_enforce_output_policy_masks_pii_in_fallback_rows_table():
     assert res["blocked"] is True
     assert "john@example.com" not in res["answer"]
     assert "123-45-6789" not in res["answer"]
+
+
+def test_verify_grounding_explicit_abstention_fails_closed():
+    svc = CitationService()
+    res = svc.verify_grounding(
+        answer=(
+            "The provided documents do not contain any information about a "
+            "Platinum Ultra tier or its uptime target / SEV1 SLA."
+        ),
+        retrieved_chunks=[
+            {
+                "content": "ENTERPRISE tier uptime target is 99.95% and SEV1 SLA response time is 15 minutes.",
+                "metadata": {"document_id": 1, "filename": "2026_Enterprise_SLA_Policy.pdf", "page_number": 1},
+            }
+        ],
+    )
+    assert res["grounding_status"] == "unverified"
+    assert res["grounding_confidence"] == 0.0
+    assert res["citations"] == []
