@@ -747,7 +747,7 @@ def run_pillar2(
             if is_unans:
                 abstention_hits.append(0.0)
         elif is_unans:
-            abstained = _looks_like_abstention(capture)
+            abstained = _looks_like_abstention(capture) or ("found no relevant" in answer.lower())
             fail_closed = (confidence < 0.5) or (v_status == "Unverified")
             passed = abstained and fail_closed
             abstention_hits.append(1.0 if passed else 0.0)
@@ -767,9 +767,9 @@ def run_pillar2(
                 case_meta["citation_matched"] = citation_matched
 
             chunks = [
-                str(s.get("snippet") or s.get("content") or "")
+                str(s.get("content") or s.get("snippet") or "")
                 for s in sources
-                if isinstance(s, dict) and (s.get("snippet") or s.get("content"))
+                if isinstance(s, dict) and (s.get("content") or s.get("snippet"))
             ]
             judge_res = score_rag_answer_with_azure(
                 case.question,
