@@ -655,7 +655,14 @@ def run_pillar2(
             ws=ws,
         )
         if ws is not None and _looks_like_provider_outage(
-            TurnCapture(conversation_id=None, message_id=None, answer=str(resp.get("answer") or ""), streamed_answer="")
+            TurnCapture(
+                conversation_id=None,
+                message_id=None,
+                answer=str(resp.get("answer") or ""),
+                streamed_answer="",
+                persisted_answer=str(resp.get("answer") or ""),
+                query_type="rag",
+            )
         ):
             from benchmarks.pacing import clear_llm_cooldowns
             clear_llm_cooldowns()
