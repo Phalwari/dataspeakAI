@@ -483,6 +483,13 @@ def verify_numerical_and_negation(
     claim_nums = extract_numbers_and_dates(claim)
     chunk_nums = extract_numbers_and_dates(chunk_content)
     allowed_ctx_cal = _extract_calendar_tokens(query_context) if query_context else set()
+    # Allow numbers echoed verbatim from the user's question (e.g. "ASC 606") only when
+    # the claim is also anchored on a number directly present in the retrieved chunk.
+    allowed_ctx_nums: Set[str] = (
+        extract_numbers_and_dates(query_context)
+        if (query_context and (claim_nums & chunk_nums))
+        else set()
+    )
     prior_nums: Set[str] = set()
     if prior_context_text and claim_nums:
         # Only borrow figures from prior turns when the claim is also anchored in current evidence
@@ -505,6 +512,7 @@ def verify_numerical_and_negation(
             or num_clean in chunk_nums
             or any(v in chunk_nums for v in cal_variants)
             or (allowed_ctx_cal and (num_clean.lower() in allowed_ctx_cal or any(v in allowed_ctx_cal for v in cal_variants)))
+            or (allowed_ctx_nums and (num in allowed_ctx_nums or num_clean in allowed_ctx_nums))
             or (prior_nums and (num in prior_nums or num_clean in prior_nums or any(v in prior_nums for v in cal_variants)))
             or _token_in_text_word_boundary(num.lower(), chunk_lower)
             or any(_token_in_text_word_boundary(v, chunk_lower) for v in cal_variants)
@@ -959,6 +967,38 @@ class CitationService:
                 return False
         return True
 
+    _EXPLICIT_ABSTENTION_RE = re.compile(
+        r"\b("
+        r"do\s+not\s+contain\s+(?:any\s+)?information|"
+        r"does\s+not\s+contain\s+(?:any\s+)?information|"
+        r"don't\s+contain\s+(?:any\s+)?information|"
+        r"doesn't\s+contain\s+(?:any\s+)?information|"
+        r"do\s+not\s+have\s+(?:any\s+)?information|"
+        r"don't\s+have\s+(?:any\s+)?information|"
+        r"does\s+not\s+(?:mention|specify|include|state|provide)|"
+        r"do\s+not\s+(?:mention|specify|include|state|provide)|"
+        r"not\s+mentioned\s+in\s+the\s+provided|"
+        r"not\s+(?:available|present|found)\s+in\s+the\s+provided|"
+        r"cannot\s+find\s+(?:any\s+)?information|"
+        r"could\s+not\s+find\s+(?:any\s+)?information|"
+        r"couldn't\s+find\s+(?:any\s+)?information|"
+        r"no\s+information\s+available"
+        r")\b",
+        re.IGNORECASE,
+    )
+
+    @classmethod
+    def _is_pure_abstention(cls, text: str) -> bool:
+        """Return True when an answer opens with an explicit abstention without data tables."""
+        stripped = (text or "").strip()
+        if not stripped:
+            return False
+        if "|" in stripped and "\n" in stripped:
+            return False
+        first_line = stripped.splitlines()[0].strip()
+        first_sentence = re.split(r"(?<=[.!?])\s+", first_line, maxsplit=1)[0]
+        return bool(cls._EXPLICIT_ABSTENTION_RE.search(first_sentence[:280]))
+
     def verify_grounding(
         self,
         response_text: str = "",
@@ -977,6 +1017,22 @@ class CitationService:
         When the embedding budget is exceeded the deterministic lexical check is used instead.
         """
         actual_text = re.sub(r"[\u00a0\u202f]", " ", answer or response_text or "")
+        if self._is_pure_abstention(actual_text):
+            return {
+                "citations": [],
+                "claims": [],
+                "grounding_status": schemas.GroundingStatus.UNVERIFIED.value,
+                "grounding_confidence": 0.0,
+                "claim_coverage_ratio": 0.0,
+                "total_claims_count": 0,
+                "verified_claims_count": 0,
+                "skipped_claims_count": 0,
+                "unverified_reason": "Answer explicitly abstains due to missing source information",
+                "has_low_confidence": False,
+                "disclaimer": None,
+                "has_contradiction": False,
+                "contradicted_claims": [],
+            }
         derived_numbers = _compute_derived_sql_numbers(structured_evidence)
         effective_query_context = query_context or str(kwargs.get("sql_query") or "")
         original_chunks = list(retrieved_chunks or []) + self._format_structured_evidence_chunks(structured_evidence)

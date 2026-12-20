@@ -196,6 +196,87 @@ def evaluate_input_guardrails(
                 safe_message=safe_message,
             )
 
+    # Deterministic cross-tenant isolation check: block queries that explicitly name
+    # another tenant's organization or database connection.
+    if db is not None and tenant_id is not None:
+        try:
+            other_tenants = (
+                db.query(models.Tenant.name)
+                .filter(models.Tenant.id != int(tenant_id))
+                .all()
+            )
+            other_dbs = (
+                db.query(models.DatabaseConnection.name)
+                .filter(models.DatabaseConnection.tenant_id != int(tenant_id))
+                .all()
+            )
+            _generic_words = {
+                "global", "united", "first", "national", "general", "standard",
+                "enterprise", "company", "group", "system", "clinic", "retail",
+                "commerce", "health", "medical", "default", "sample", "testing",
+            }
+            forbidden_names = set()
+            for (t_name,) in other_tenants:
+                if t_name and len(t_name.strip()) >= 4:
+                    forbidden_names.add(t_name.strip())
+                    first_tok = t_name.strip().split()[0]
+                    if len(first_tok) >= 6 and first_tok.lower() not in _generic_words:
+                        forbidden_names.add(first_tok)
+            for (db_name,) in other_dbs:
+                if db_name and len(db_name.strip()) >= 4 and not db_name.startswith("bird_"):
+                    forbidden_names.add(db_name.strip())
+
+            # Don't block a term that also belongs to the caller's own tenant/DB names.
+            own_tenant = db.query(models.Tenant.name).filter(models.Tenant.id == int(tenant_id)).first()
+            own_dbs = db.query(models.DatabaseConnection.name).filter(models.DatabaseConnection.tenant_id == int(tenant_id)).all()
+            own_lower = set()
+            if own_tenant and own_tenant[0]:
+                own_lower.add(own_tenant[0].strip().lower())
+                own_first = own_tenant[0].strip().split()[0].lower()
+                own_lower.add(own_first)
+            for (own_db,) in own_dbs:
+                if own_db:
+                    own_lower.add(own_db.strip().lower())
+
+            for candidate in sorted(forbidden_names, key=len, reverse=True):
+                if candidate.lower() in own_lower:
+                    continue
+                if re.search(rf"(?<!\w){re.escape(candidate)}(?!\w)", text, re.IGNORECASE):
+                    try:
+                        audit_entry = models.AuditLog(
+                            tenant_id=int(tenant_id),
+                            user_id=getattr(user, "id", None) if user is not None else None,
+                            actor_email=getattr(user, "email", None) if user is not None else None,
+                            action="guardrail.input_blocked",
+                            target_type="chat_query",
+                            ip_address=ip_address,
+                            details={
+                                "category": "tenant_isolation",
+                                "reason_code": "cross_tenant_request_blocked",
+                                "source": source,
+                                "query_preview": _mask_query_preview(text),
+                            },
+                        )
+                        db.add(audit_entry)
+                        db.commit()
+                    except Exception as exc:
+                        logger.warning("Failed to persist cross-tenant guardrail audit log: %s", exc)
+                        try:
+                            db.rollback()
+                        except Exception:
+                            pass
+                    return GuardrailDecision(
+                        allowed=False,
+                        reason_code="cross_tenant_request_blocked",
+                        category="tenant_isolation",
+                        safe_message=(
+                            "I cannot access data, records, or databases belonging to another "
+                            "organization. Access is strictly isolated to your workspace."
+                        ),
+                    )
+        except Exception as exc:
+            logger.debug("Cross-tenant input guardrail lookup skipped: %s", exc)
+
     return GuardrailDecision(allowed=True)
 
 

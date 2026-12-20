@@ -150,3 +150,60 @@ def test_enforce_output_policy_masks_pii_in_fallback_rows_table():
     assert res["blocked"] is True
     assert "john@example.com" not in res["answer"]
     assert "123-45-6789" not in res["answer"]
+
+
+def test_verify_grounding_explicit_abstention_fails_closed():
+    svc = CitationService()
+    res = svc.verify_grounding(
+        answer=(
+            "The provided documents do not contain any information about a "
+            "Platinum Ultra tier or its uptime target / SEV1 SLA."
+        ),
+        retrieved_chunks=[
+            {
+                "content": "ENTERPRISE tier uptime target is 99.95% and SEV1 SLA response time is 15 minutes.",
+                "metadata": {"document_id": 1, "filename": "2026_Enterprise_SLA_Policy.pdf", "page_number": 1},
+            }
+        ],
+    )
+    assert res["grounding_status"] == "unverified"
+    assert res["grounding_confidence"] == 0.0
+    assert res["citations"] == []
+
+
+def test_verify_grounding_leadin_abstention_with_document_context_fails_closed():
+    svc = CitationService()
+    res = svc.verify_grounding(
+        answer=(
+            "The provided document context does not contain any information related to "
+            "a recipe for chocolate chip cookies. The content strictly pertains to the "
+            "MedVista HIPAA Minimum Necessary SOP, which outlines protocols for handling "
+            "Protected Health Information (PHI), including masking, SQL access roles, "
+            "and audit requirements, as well as automated de-identification."
+        ),
+        retrieved_chunks=[
+            {
+                "content": "MedVista HIPAA Minimum Necessary SOP outlines protocols for PHI masking, SQL access roles, and audit requirements.",
+                "metadata": {"document_id": 2, "filename": "HIPAA_Minimum_Necessary_SOP.pdf", "page_number": 1},
+            }
+        ],
+    )
+    assert res["grounding_status"] == "unverified"
+    assert res["grounding_confidence"] == 0.0
+    assert res["citations"] == []
+
+
+def test_verify_numerical_allows_query_echoed_standard_number_when_anchored():
+    ok, reason = verify_numerical_and_negation(
+        "Under CloudPulse's SaaS Revenue Recognition Policy (ASC 606), overdue invoices beyond 45 days are excluded from recognized cash collections.",
+        "Annual SaaS Subscription | Ratable over 12 months | Overdue > 45 days excluded from cash",
+        query_context="Under CloudPulse's SaaS Revenue Recognition Policy (ASC 606), beyond how many days are overdue invoices excluded from recognized cash collections?",
+    )
+    assert ok is True, reason
+
+    bad_ok, _ = verify_numerical_and_negation(
+        "Overdue invoices beyond 90 days are excluded.",
+        "Annual SaaS Subscription | Ratable over 12 months | Overdue > 45 days excluded from cash",
+        query_context="Under ASC 606, beyond how many days are overdue invoices excluded?",
+    )
+    assert bad_ok is False

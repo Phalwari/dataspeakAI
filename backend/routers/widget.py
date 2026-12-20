@@ -766,17 +766,49 @@ def process_widget_chat(
         route_type = "rag"
         start_time = time.time()
 
-        # FE-3: Deterministic Shopify / connector support tools (order lookup & stock check)
-        from services.connectors.widget_tools import maybe_handle_widget_connector_tool
-        tool_outcome = maybe_handle_widget_connector_tool(
-            db,
-            tenant_id=tenant_id,
-            widget_key=widget_key,
-            conv=conv,
-            user_query=user_query,
-            client_ip=client_ip,
-            session_id=str(session_conv_id),
+        # FE-3 / FE-4: Deterministic human escalation handoff & Shopify connector tools
+        from services.connectors.widget_tools import WidgetToolOutcome, maybe_handle_widget_connector_tool
+        tool_outcome = None
+        _esc_re = re.compile(
+            r"\b(?:escalat(?:e|ed|ion)|human\s+agent|live\s+agent|real\s+person|"
+            r"speak\s+(?:to|with)\s+(?:a\s+)?(?:human|agent|representative|person|support)|"
+            r"talk\s+(?:to|with)\s+(?:a\s+)?(?:human|agent|representative|person|support)|"
+            r"(?:open|create|submit|file)\s+(?:a\s+)?(?:support\s+)?ticket)\b",
+            re.IGNORECASE,
         )
+        if _esc_re.search(user_query or ""):
+            from services.evaluation_service import redact_sensitive_text
+            summary = redact_sensitive_text((user_query or "")[:500])
+            esc = models.SupportEscalation(
+                tenant_id=tenant_id,
+                widget_session_id=str(session_conv_id),
+                channel="web",
+                status="open",
+                summary_text=summary,
+            )
+            db.add(esc)
+            db.flush()
+            esc_answer = (
+                f"I have escalated your request to a human support agent "
+                f"(Support Ticket #{esc.id}). A team member will review your conversation "
+                f"and follow up shortly."
+            )
+            tool_outcome = WidgetToolOutcome(
+                handled=True,
+                answer=esc_answer,
+                tool_name="human_escalation",
+                ok=True,
+            )
+        if tool_outcome is None:
+            tool_outcome = maybe_handle_widget_connector_tool(
+                db,
+                tenant_id=tenant_id,
+                widget_key=widget_key,
+                conv=conv,
+                user_query=user_query,
+                client_ip=client_ip,
+                session_id=str(session_conv_id),
+            )
         if tool_outcome and tool_outcome.handled:
             from services.engine_trace import EngineTraceBuilder
             tool_trace = EngineTraceBuilder()
@@ -1326,17 +1358,32 @@ def process_widget_chat(
                 "Respond warmly and concisely. Offer to help answer questions about this organization's products, documentation, or data."
             )
         elif not assistant_answer:
-            prompt = (
-                "You are DataSpeakAI, a helpful, secure, and professional conversational AI assistant embedded on a website.\n"
-                f"{safe_widget_history}\n"
-                f"Visitor Question: {user_query}\n\n"
-                "Instructions:\n"
-                "- Answer the visitor's question politely, clearly, and concisely.\n"
-                "- If the visitor is asking for specific private business records or internal documents that are not in your context, "
-                "politely let them know that no internal records were found on that topic, and provide helpful general guidance.\n"
-                "- STRICT SCOPE RULE: Only answer questions related to this organization's products, services, documentation, or data. Politely decline unrelated general-assistant requests (essays, scraping/coding scripts, trivia, sports, general science).\n"
-                "- Keep answers concise and suitable for a website chatbot widget."
-            )
+            # Fail closed on ungrounded data/record/cross-tenant requests so the widget
+            # never hallucinates fabricated reports, orders, invoices, or claims.
+            if re.search(
+                r"\b(?:orders?|claims?|invoices?|patients?|billing|revenue|payments?|"
+                r"transactions?|records?|tables?|database|sql|query|sla\s+incidents?|"
+                r"subscriptions?|reports?|sales)\b",
+                user_query or "",
+                re.IGNORECASE,
+            ):
+                assistant_answer = (
+                    "I do not have access to those records or that organization's data. "
+                    "I can only answer questions using this workspace's published support documentation."
+                )
+                trace_builder.set_abstained(True)
+            else:
+                prompt = (
+                    "You are DataSpeakAI, a helpful, secure, and professional conversational AI assistant embedded on a website.\n"
+                    f"{safe_widget_history}\n"
+                    f"Visitor Question: {user_query}\n\n"
+                    "Instructions:\n"
+                    "- Answer the visitor's question politely, clearly, and concisely.\n"
+                    "- If the visitor is asking for specific private business records or internal documents that are not in your context, "
+                    "politely let them know that no internal records were found on that topic, and provide helpful general guidance.\n"
+                    "- STRICT SCOPE RULE: Only answer questions related to this organization's products, services, documentation, or data. Politely decline unrelated general-assistant requests (essays, scraping/coding scripts, trivia, sports, general science).\n"
+                    "- Keep answers concise and suitable for a website chatbot widget."
+                )
 
         # 8. Return SSE Streaming or JSON
         is_stream = req.stream or (request.headers.get("accept") == "text/event-stream")
