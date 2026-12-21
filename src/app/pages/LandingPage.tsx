@@ -435,11 +435,15 @@ export function LandingPage() {
               <a href="#insights">Insights</a>
               <a href="#chat">AI chat</a>
               <a href="#widget">Widget</a>
+              <Link to="/pricing">Pricing</Link>
+              <Link to="/chat-with-postgresql">PostgreSQL Copilot</Link>
+              <Link to="/sql-and-pdf-chatbot">SQL &amp; PDF Chatbot</Link>
             </nav>
             <nav className="lx-footer-col" aria-label="Company">
               <span className="lx-mono">COMPANY</span>
               <a href="#faq">FAQ</a>
-              <a href="#security">Security</a>
+              <Link to="/security">Security</Link>
+              <Link to="/alternatives">Alternatives</Link>
             </nav>
             <nav className="lx-footer-col" aria-label="Account">
               <span className="lx-mono">ACCOUNT</span>

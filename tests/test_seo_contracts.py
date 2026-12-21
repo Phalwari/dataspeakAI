@@ -565,3 +565,80 @@ def test_seo_2_readme_vercel_and_offsite_runbooks() -> None:
         "YouTube",
     ):
         assert platform in kit
+
+
+# ---------------------------------------------------------------------------
+# Enforced live SEO-3 contracts (BoFU pages, Pricing, Security, Use Cases)
+# ---------------------------------------------------------------------------
+
+SEO_3_INDEXABLE_ROUTES = (
+    "/",
+    "/pricing",
+    "/security",
+    "/alternatives",
+    "/alternatives/julius-ai",
+    "/alternatives/chatbase",
+    "/alternatives/draxlr-blazesql",
+    "/chat-with-postgresql",
+    "/sql-and-pdf-chatbot",
+)
+
+
+def test_seo_3_llms_sitemap_and_prerendered_routes() -> None:
+    llms_text = (REPO_ROOT / "public" / "llms.txt").read_text(encoding="utf-8")
+    for route in SEO_3_INDEXABLE_ROUTES:
+        expected_url = f"{CANONICAL_ORIGIN}/" if route == "/" else f"{CANONICAL_ORIGIN}{route}"
+        assert expected_url in llms_text, f"public/llms.txt missing live SEO-3 URL: {expected_url}"
+
+    # Verify /tools and /blog are omitted from MarketingLayout and LandingPage until SEO-4/SEO-5
+    marketing_layout = (REPO_ROOT / "src" / "app" / "components" / "marketing" / "MarketingLayout.tsx").read_text(
+        encoding="utf-8"
+    )
+    landing_page = (REPO_ROOT / "src" / "app" / "pages" / "LandingPage.tsx").read_text(encoding="utf-8")
+    for src, name in ((marketing_layout, "MarketingLayout.tsx"), (landing_page, "LandingPage.tsx")):
+        assert 'to="/tools"' not in src, f"{name} must omit /tools until SEO-4"
+        assert 'to="/blog"' not in src, f"{name} must omit /blog until SEO-5"
+
+    # Zero Three.js / Recharts / dashboard imports in MarketingLayout
+    for forbidden in ("three", "recharts", "DashboardLayout", "landing3d", "@xyflow/react"):
+        assert forbidden not in marketing_layout, f"MarketingLayout must not import {forbidden}"
+
+    dist_index = REPO_ROOT / "dist" / "index.html"
+    if not dist_index.is_file():
+        return
+
+    sitemap_text = (REPO_ROOT / "dist" / "sitemap.xml").read_text(encoding="utf-8")
+    assert validate_sitemap_xml(sitemap_text) == []
+    for route in SEO_3_INDEXABLE_ROUTES:
+        expected_url = f"{CANONICAL_ORIGIN}/" if route == "/" else f"{CANONICAL_ORIGIN}{route}"
+        assert f"<loc>{expected_url}</loc>" in sitemap_text, f"dist/sitemap.xml missing {expected_url}"
+
+        html_path = (
+            REPO_ROOT / "dist" / "index.html"
+            if route == "/"
+            else REPO_ROOT / "dist" / route.lstrip("/") / "index.html"
+        )
+        assert html_path.is_file(), f"Missing prerendered HTML for {route}: {html_path}"
+        html_text = html_path.read_text(encoding="utf-8")
+        violations = validate_html_head_and_jsonld(html_text, expected_canonical=expected_url)
+        assert violations == [], f"SEO violations on {route}: {violations}"
+
+    # Verify non-landing marketing JS chunks carry zero WebGLRenderer bleed
+    assets_dir = REPO_ROOT / "dist" / "assets"
+    if assets_dir.is_dir():
+        for chunk in assets_dir.glob("*.js"):
+            if chunk.name.startswith("HeroDataLattice3D-"):
+                continue
+            if any(
+                chunk.name.startswith(prefix)
+                for prefix in (
+                    "MarketingLayout-",
+                    "PricingMarketingPage-",
+                    "SecurityMarketingPage-",
+                    "AlternativesHubPage-",
+                    "ComparisonPage-",
+                    "UseCasePage-",
+                )
+            ):
+                content = chunk.read_text(encoding="utf-8", errors="ignore")
+                assert "WebGLRenderer" not in content, f"Three.js WebGLRenderer leaked into {chunk.name}"
