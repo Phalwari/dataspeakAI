@@ -451,6 +451,26 @@ def lint_sql_semantics(
     return out_sql, errors, rewritten
 
 
+def _extract_sql_from_llm_response(raw_text: str) -> str:
+    """Extract a SQL statement cleanly from fenced or unfenced LLM output."""
+    text = (raw_text or "").strip()
+    if not text:
+        return ""
+
+    closed_match = re.search(r"```(?:sql)?\s*(.*?)\s*```", text, re.DOTALL | re.IGNORECASE)
+    if closed_match:
+        candidate = closed_match.group(1).strip()
+    else:
+        open_match = re.search(r"```(?:sql)?\s*(.*)", text, re.DOTALL | re.IGNORECASE)
+        candidate = open_match.group(1).strip() if open_match else text
+        candidate = re.split(r"\n\s*Explanation\s*:", candidate, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+
+    candidate = candidate.strip("`").strip()
+    if candidate.endswith(";"):
+        candidate = candidate[:-1].rstrip()
+    return candidate
+
+
 class SQLAgent:
     """
     Agentic SQL generator with AST verification, dialect-safe rollback dry-runs,
@@ -887,7 +907,10 @@ class SQLAgent:
             "  2. Build upon the preceding query and table structure rather than querying disconnected tables or failing.\n"
             "  3. Retain existing valid filters from preceding queries unless the user explicitly requests replacing them.\n\n"
             "OUTPUT SHAPING & SEMANTIC PRECISION RULES:\n"
-            "- Retain requested intermediate columns (e.g., numerators and denominators) alongside calculated ratios, rates, or percentages.\n"
+            "- For single-value questions ('how much', 'how many', 'what is the average/total/difference/count'), return ONLY the single requested column unless the user explicitly asks for a breakdown. Only include intermediate numerator/denominator columns when the user explicitly requests a breakdown or ratio/rate/percentage.\n"
+            "- Do NOT wrap raw AVG(...), ratios, or scalar aggregates in ROUND(..., 2) unless the user explicitly asks to round.\n"
+            "- Always use explicit JOIN ... ON a.col = b.col equality predicates (never USING (...) or comma joins). When the question asks to list unique entities/categories/elements, use SELECT DISTINCT.\n"
+            "- In SQLite, wrap column or table names containing spaces, hyphens, or parentheses (e.g., \"FRPM Count (K-12)\") in double quotes.\n"
             "- Match the exact temporal granularity requested (e.g., quarterly formatted as YYYY-Q# vs monthly YYYY-MM).\n"
             "- When grouping or filtering by foreign keys (e.g., contract, payer, product), join the lookup/dimension table (such as payer_contracts, products) to include human-readable display names alongside IDs.\n\n"
             f"DATABASE SCHEMA:\n{schema_ctx}\n\n"
@@ -939,11 +962,7 @@ class SQLAgent:
                 break
 
             # Parse SQL Block
-            sql_match = re.search(r'```sql\s*(.*?)\s*```', raw_text, re.DOTALL | re.IGNORECASE)
-            if sql_match:
-                candidate_sql = sql_match.group(1).strip()
-            else:
-                candidate_sql = raw_text.split('\n')[0].strip()
+            candidate_sql = _extract_sql_from_llm_response(raw_text)
 
             # Parse Explanation
             explanation_match = re.search(r'Explanation:\s*(.*)', raw_text, re.IGNORECASE | re.DOTALL)
@@ -955,9 +974,16 @@ class SQLAgent:
             last_generated_sql = candidate_sql
             last_explanation = candidate_exp
 
-            # 1. Security Check (Fail-closed)
+            # 1. Security Check (Fail-closed; allow retry only on pure SQL parse errors)
             is_valid, sec_reason = validate_read_only_sql(candidate_sql, dialect=dialect)
             if not is_valid:
+                if sec_reason.startswith("SQL parsing failed:") and attempt < self.max_attempts:
+                    logger.info(f"[SQLAgent] Syntax parse error on attempt {attempt}; retrying: {sec_reason}")
+                    last_error = sec_reason
+                    feedback_history.append(
+                        f"[Attempt {attempt} Syntax Error]: {sec_reason}\nAttempted SQL was: {candidate_sql}"
+                    )
+                    continue
                 logger.warning(f"[SQLAgent] Security check failed on attempt {attempt}: {sec_reason}")
                 return {
                     "sql": "",

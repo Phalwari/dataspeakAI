@@ -166,3 +166,38 @@ def test_sql_agent_exhausted_retries_returns_safe_fallback(mock_db_conn):
     assert result["sql"] == ""
     assert "SELECT *" not in result["sql"]
     assert "could not generate a verified sql query" in result["explanation"].lower()
+
+
+def test_extract_sql_from_llm_response_variants():
+    from services.sql_agent import _extract_sql_from_llm_response
+
+    assert _extract_sql_from_llm_response("```sql\nSELECT 1;\n```\nExplanation: one") == "SELECT 1"
+    assert _extract_sql_from_llm_response("```\nSELECT 2 FROM users;\n```") == "SELECT 2 FROM users"
+    assert _extract_sql_from_llm_response("```sql\nSELECT id\nFROM users\nWHERE id = 1;\nExplanation: unclosed") == (
+        "SELECT id\nFROM users\nWHERE id = 1"
+    )
+    assert _extract_sql_from_llm_response("SELECT id\nFROM users\nExplanation: plain multiline") == (
+        "SELECT id\nFROM users"
+    )
+
+
+def test_sql_agent_retries_parse_error_but_blocks_ddl(mock_db_conn):
+    agent = SQLAgent(max_attempts=3)
+    responses = [
+        "```sql\nSELECT id FROM users WHERE (id = 1\n```\nExplanation: broken paren",
+        "```sql\nSELECT id FROM users WHERE id = 1\n```\nExplanation: fixed",
+    ]
+    with patch("services.sql_agent.llm_gateway.generate_sync", side_effect=responses):
+        result = agent.run(mock_db_conn, "Get user 1")
+    assert result["status"] == "success"
+    assert result["attempts"] == 2
+    assert result["corrections_made"] is True
+
+    with patch(
+        "services.sql_agent.llm_gateway.generate_sync",
+        return_value="```sql\nDELETE FROM users\n```\nExplanation: delete",
+    ) as mock_gen:
+        blocked = agent.run(mock_db_conn, "Delete users")
+    assert blocked["status"] == "failed"
+    assert "Security Guardrail Triggered" in blocked["explanation"]
+    assert mock_gen.call_count == 1
