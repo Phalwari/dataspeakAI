@@ -307,8 +307,8 @@ jobs:
           VITE_APP_URL: ${{ secrets.VITE_APP_URL || 'https://app.dataspeak.live' }}
           VITE_MARKETING_URL: ${{ secrets.VITE_MARKETING_URL || 'https://www.dataspeak.live' }}
         run: |
-          npm run build
           npm run build:widget
+          npm run build
 
       - name: Deploy to Cloudflare Pages
         if: steps.cf_check.outputs.configured == 'true'
@@ -322,17 +322,26 @@ jobs:
         if: steps.cf_check.outputs.configured == 'true'
         env:
           APP_URL: ${{ secrets.VITE_APP_URL || 'https://app.dataspeak.live' }}
+          MARKETING_URL: ${{ secrets.VITE_MARKETING_URL || 'https://www.dataspeak.live' }}
         run: |
           set -euo pipefail
           for attempt in 1 2 3 4 5; do
             headers="$(curl -fsSI "$APP_URL/index.html" || true)"
             route_status="$(curl -sS -o /dev/null -w "%{http_code}" "$APP_URL/dashboard/insights" || echo "000")"
             asset_status="$(curl -sS -o /dev/null -w "%{http_code}" "$APP_URL/assets/nonexistent-hp2-smoke.js" || echo "000")"
-            if echo "$headers" | grep -qiE '^cache-control:.*no-cache' && [ "$route_status" = "200" ] && [ "$asset_status" = "404" ]; then
-              echo "Cloudflare Pages smoke check passed (attempt $attempt): /dashboard/insights=$route_status, missing asset=$asset_status"
+            marketing_html="$(curl -fsSL "$MARKETING_URL/" || true)"
+            robots_status="$(curl -sS -o /dev/null -w "%{http_code}" "$MARKETING_URL/robots.txt" || echo "000")"
+            sitemap_status="$(curl -sS -o /dev/null -w "%{http_code}" "$MARKETING_URL/sitemap.xml" || echo "000")"
+            llms_status="$(curl -sS -o /dev/null -w "%{http_code}" "$MARKETING_URL/llms.txt" || echo "000")"
+            has_h1=0
+            has_canonical=0
+            if echo "$marketing_html" | grep -qi '<h1'; then has_h1=1; fi
+            if echo "$marketing_html" | grep -qi 'rel="canonical"[^>]*https://www\.dataspeak\.live/'; then has_canonical=1; fi
+            if echo "$headers" | grep -qiE '^cache-control:.*no-cache' && [ "$route_status" = "200" ] && [ "$asset_status" = "404" ] && [ "$has_h1" = "1" ] && [ "$has_canonical" = "1" ] && [ "$robots_status" = "200" ] && [ "$sitemap_status" = "200" ] && [ "$llms_status" = "200" ]; then
+              echo "Cloudflare Pages smoke check passed (attempt $attempt): app=$route_status missing_asset=$asset_status robots=$robots_status sitemap=$sitemap_status llms=$llms_status"
               exit 0
             fi
-            echo "Attempt $attempt pending (route=$route_status, missing_asset=$asset_status); retrying in 5s..."
+            echo "Attempt $attempt pending (route=$route_status, missing_asset=$asset_status, h1=$has_h1, canonical=$has_canonical, robots=$robots_status, sitemap=$sitemap_status, llms=$llms_status); retrying in 5s..."
             sleep 5
           done
           echo "Cloudflare Pages smoke check failed after 5 attempts." >&2

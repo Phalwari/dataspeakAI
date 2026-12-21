@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, render } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
 import indexHtmlRaw from "../../../index.html?raw";
 import {
   getAppHref,
@@ -13,6 +16,13 @@ import {
   validateRouteMetaRegistry,
   type SeoRouteMetaEntry,
 } from "../seo/seoContracts";
+import {
+  PUBLIC_ROUTE_META,
+  getIndexableRoutes,
+  getNoindexShellRoutes,
+} from "../seo/routeMeta";
+import { buildHomepageJsonLd, buildRouteJsonLd } from "../seo/schemaBuilders";
+import { SeoHead } from "../seo/SeoHead";
 
 const APP_URL = "https://app.dataspeak.live";
 const WWW_MARKETING_URL = "https://www.dataspeak.live";
@@ -138,10 +148,66 @@ describe("SEO-0.1-A-T03 domain normalization & SEO contract rules", () => {
     ).toBe(true);
   });
 
-  it("baseline probe: index.html is still a bare SPA shell before SEO-1", () => {
-    expect(indexHtmlRaw).toContain("<title>DataSpeakAI</title>");
-    expect(indexHtmlRaw).toContain('<div id="root"></div>');
-    expect(indexHtmlRaw).not.toContain('rel="canonical"');
-    expect(indexHtmlRaw).not.toContain('application/ld+json');
+  it("validates live PUBLIC_ROUTE_META registry and homepage JSON-LD builders", () => {
+    expect(validateRouteMetaRegistry(PUBLIC_ROUTE_META)).toEqual([]);
+    expect(getIndexableRoutes().map((r) => r.path)).toEqual(["/"]);
+    expect(getNoindexShellRoutes().map((r) => r.path)).toEqual([
+      "/login",
+      "/signup",
+      "/forgot-password",
+      "/verify-email",
+    ]);
+
+    const homepageLd = buildHomepageJsonLd();
+    expect(validateJsonLdObjects([homepageLd])).toEqual([]);
+    const graphTypes = (homepageLd["@graph"] as Array<{ "@type": string }>).map((n) => n["@type"]);
+    expect(graphTypes).toContain("Organization");
+    expect(graphTypes).toContain("WebSite");
+    expect(graphTypes).toContain("SoftwareApplication");
+    expect(graphTypes).not.toContain("FAQPage");
+    expect(graphTypes).not.toContain("HowTo");
+    expect(buildRouteJsonLd("/login")).toEqual([]);
   });
+
+  it("synchronizes document head metadata and JSON-LD cleanly via <SeoHead />", () => {
+    const { rerender } = render(<SeoHead path="/" />);
+    expect(document.title).toBe("DataSpeakAI — Conversational BI, NL-to-SQL & Hybrid RAG");
+    expect(document.head.querySelector('link[rel="canonical"]')?.getAttribute("href")).toBe(
+      `${CANONICAL_ORIGIN}/`
+    );
+    expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe(
+      "index, follow"
+    );
+    expect(
+      document.head.querySelectorAll('script[type="application/ld+json"]').length
+    ).toBe(3);
+
+    rerender(<SeoHead path="/login" />);
+    expect(document.title).toBe("Sign In — DataSpeakAI");
+    expect(document.head.querySelector('meta[name="robots"]')?.getAttribute("content")).toBe(
+      "noindex, nofollow"
+    );
+    expect(
+      document.head.querySelector('link[rel="canonical"]')?.getAttribute("href")
+    ).toBe(`${CANONICAL_ORIGIN}/login`);
+    expect(
+      document.head.querySelectorAll('script[type="application/ld+json"][data-seo-head="true"]').length
+    ).toBe(0);
+  });
+
+  it("enriches base index.html with canonical, OG/Twitter tags, and valid JSON-LD", () => {
+    expect(indexHtmlRaw).toContain('rel="canonical"');
+    expect(indexHtmlRaw).toContain(`${CANONICAL_ORIGIN}/`);
+    expect(indexHtmlRaw).toContain('property="og:title"');
+    expect(indexHtmlRaw).toContain('name="twitter:card"');
+    expect(indexHtmlRaw).toContain('type="application/ld+json"');
+    expect(indexHtmlRaw).not.toContain('"@type":"FAQPage"');
+    expect(indexHtmlRaw).not.toContain('"@type":"HowTo"');
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  document.head.innerHTML = "";
+  document.title = "";
 });

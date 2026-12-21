@@ -1,0 +1,31 @@
+# DataSpeakAI
+
+> DataSpeakAI is a multi-tenant Conversational Business Intelligence platform that lets teams query relational databases (PostgreSQL, MySQL, SQLite) and unstructured business documents (PDF, CSV, Excel) in plain English with read-only sqlglot AST validation, Hybrid RAG citations, interactive ERD maps, and an embeddable website chatbot widget.
+
+## Core Capabilities
+
+- **Natural Language to SQL (NL-to-SQL):** Automatic schema introspection and read-only SQL generation validated through `sqlglot` AST checks with query timeouts and row caps.
+- **Hybrid RAG with Fail-Closed Citations:** Document ingestion with text, table, and visual extraction, indexed with FAISS, BM25, and Cross-Encoder reranking so answers link back to inspectable passages.
+- **Interactive ERD & Business Glossary:** Visual schema exploration (`@xyflow/react` + `@dagrejs/dagre`), governed cross-table joins, and shared business metric definitions.
+- **CSV & Excel AutoML Analytics:** Two-phase quick statistics and streaming profiling/modeling for tabular datasets.
+- **Embeddable Chatbot Widget:** Lightweight script (`< 30 KB` gzipped) authenticated via origin-checked HMAC session tokens and publishable `pk_live_...` keys.
+- **Enterprise Governance:** Multi-tenant RBAC, OIDC SSO, SCIM 2.0 provisioning, encrypted database credentials, audit logs, and personal data masking.
+
+## Live Pages
+
+- [DataSpeakAI Home](https://www.dataspeak.live/): Product overview, supported data sources, interactive demo sections, trust controls, and FAQ.
+- [DataSpeakAI App Sign In](https://app.dataspeak.live/login): Workspace login for existing teams.
+- [Start Free Workspace](https://app.dataspeak.live/signup): Create a DataSpeakAI account.
+
+## Machine-Readable Resources
+
+- [Sitemap](https://www.dataspeak.live/sitemap.xml): Canonical list of indexable public URLs.
+- [Robots Policy](https://www.dataspeak.live/robots.txt): Search engine and AI crawler access rules.
+- [GitHub Repository](https://github.com/Phalwari/dataspeakAI): Source code and engineering documentation.
+
+## Key Facts
+
+- Canonical marketing origin: `https://www.dataspeak.live`
+- Application workspace origin: `https://app.dataspeak.live`
+- Supported SQL & data connectors: PostgreSQL, MySQL, SQLite, MongoDB, Firebase, Shopify, CSV, Excel, and PDF documents.
+- SQL safety guarantee: Read-only AST validation before execution, dialect timeouts, and preview row caps.
