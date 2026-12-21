@@ -207,3 +207,21 @@ def test_verify_numerical_allows_query_echoed_standard_number_when_anchored():
         query_context="Under ASC 606, beyond how many days are overdue invoices excluded?",
     )
     assert bad_ok is False
+
+
+def test_extract_claims_preserves_specific_markdown_subheading_for_bullets():
+    svc = CitationService()
+    answer = (
+        "### Executive Answer:\n\n"
+        "#### Comparison of Reimbursement Percentages:\n"
+        "- **BlueCross Northeast (Commercial PPO):** **82.5%** reimbursement rate.\n\n"
+        "#### CPT 93306 Details:\n"
+        "- **Allowed Amount:** **$410.00**.\n"
+        "- **Timely Filing Limit:** **120 days**.\n\n"
+        "---\n"
+    )
+    claims, _ = svc.extract_claims_with_stats(answer)
+    assert any("CPT 93306 Details" in c and "$410.00" in c for c in claims), claims
+    assert any("CPT 93306 Details" in c and "120 days" in c for c in claims), claims
+    assert not any("Executive Answer" in c for c in claims), claims
+    assert not any("Comparison of Reimbursement Percentages" in c for c in claims), claims

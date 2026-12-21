@@ -588,7 +588,66 @@ class CitationService:
                          lambda m: m.group(0) if re.search(r'\d|\b(?:is|are|was|were|has|have|requires|allows|must|can)\b', m.group(1), re.I) else '', cleaned)
         cleaned = re.split(r'(?im)^\s*(?:#{1,6}\s*)?\*{0,2}(?:suggested follow-ups|suggested questions|suggestions)\s*:\*{0,2}', cleaned)[0]
         cleaned = re.sub(r'[\[【]Source:[^\]】]+[\]】]', '', cleaned, flags=re.IGNORECASE)
-        cleaned = re.sub(r'(?m)^\s*#{1,6}\s+.*$', '', cleaned)
+        _generic_heading_prefixes = (
+            "executive answer",
+            "executive summary",
+            "summary",
+            "overview",
+            "key details",
+            "key results",
+            "key findings",
+            "details",
+            "observations",
+            "conclusion",
+            "comparison",
+            "analysis",
+            "sources",
+            "references",
+        )
+        _annotated_lines: List[str] = []
+        _active_heading: Optional[str] = None
+        _saw_blank_after_bullet = False
+        for _line in cleaned.splitlines():
+            _stripped = _line.strip()
+            _heading_match = re.match(r'^#{1,6}\s+(.+?)\s*:?\s*$', _stripped)
+            if _heading_match:
+                _h_text = _heading_match.group(1).replace('**', '').rstrip(':').strip()
+                _h_low = _h_text.lower()
+                _is_generic = any(
+                    _h_low == _p or _h_low.startswith(f"{_p} of ") or _h_low.startswith(f"{_p}:")
+                    for _p in _generic_heading_prefixes
+                )
+                _active_heading = _h_text if (_h_text and not _is_generic) else None
+                _saw_blank_after_bullet = False
+                continue
+            if re.match(r'^-{3,}$', _stripped):
+                _active_heading = None
+                _saw_blank_after_bullet = False
+                _annotated_lines.append(_line)
+                continue
+            if not _stripped:
+                if _active_heading is not None:
+                    _saw_blank_after_bullet = True
+                _annotated_lines.append(_line)
+                continue
+            _bullet_match = re.match(r'^[-*•]\s+(.+)$', _stripped)
+            if _bullet_match and _active_heading:
+                _bullet_body = _bullet_match.group(1).strip()
+                _bullet_plain = _bullet_body.replace('**', '')
+                if (
+                    _active_heading.lower() not in _bullet_plain.lower()
+                    and (":" in _bullet_plain or len(_bullet_plain.split()) < 14)
+                ):
+                    _annotated_lines.append(f"- {_active_heading} — {_bullet_body}")
+                else:
+                    _annotated_lines.append(_line)
+                _saw_blank_after_bullet = False
+                continue
+            if _saw_blank_after_bullet and not _stripped.startswith("|"):
+                _active_heading = None
+                _saw_blank_after_bullet = False
+            _annotated_lines.append(_line)
+        cleaned = "\n".join(_annotated_lines)
         cleaned = cleaned.replace('**', '')
         
         table_claims: List[str] = []
