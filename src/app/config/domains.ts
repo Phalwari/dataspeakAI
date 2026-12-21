@@ -45,9 +45,13 @@ function parseHostname(url: string): string {
 export const CONFIGURED_APP_URL = getEnvUrl("VITE_APP_URL");
 export const CONFIGURED_MARKETING_URL = getEnvUrl("VITE_MARKETING_URL");
 
+export function stripLeadingWww(hostname: string): string {
+  return hostname.trim().toLowerCase().replace(/^www\./, "");
+}
+
 function hasDistinctHosts(appUrl: string, marketingUrl: string): boolean {
-  const appHost = parseHostname(appUrl);
-  const marketingHost = parseHostname(marketingUrl);
+  const appHost = stripLeadingWww(parseHostname(appUrl));
+  const marketingHost = stripLeadingWww(parseHostname(marketingUrl));
   return Boolean(appHost && marketingHost && appHost !== marketingHost);
 }
 
@@ -66,9 +70,9 @@ export function isMarketingHost(
   marketingUrl: string = CONFIGURED_MARKETING_URL
 ): boolean {
   if (!hasDistinctHosts(appUrl, marketingUrl)) return false;
-  const target = parseHostname(marketingUrl);
-  const current = hostname.toLowerCase();
-  return current === target || current === `www.${target}`;
+  const target = stripLeadingWww(parseHostname(marketingUrl));
+  const current = stripLeadingWww(hostname);
+  return Boolean(target && current === target);
 }
 
 export function getAppHref(

@@ -180,4 +180,40 @@ describe("domains host-aware routing helpers", () => {
       )
     ).toBe("/login?code=oauth_code_1");
   });
+
+  it("matches apex and www bidirectionally when VITE_MARKETING_URL uses www", () => {
+    const WWW_MARKETING_URL = "https://www.dataspeak.live";
+    expect(isMarketingHost("dataspeak.live", APP_URL, WWW_MARKETING_URL)).toBe(true);
+    expect(isMarketingHost("www.dataspeak.live", APP_URL, WWW_MARKETING_URL)).toBe(true);
+    expect(isMarketingHost("www.www.dataspeak.live", APP_URL, WWW_MARKETING_URL)).toBe(false);
+    expect(isMarketingHost("app.dataspeak.live", APP_URL, WWW_MARKETING_URL)).toBe(false);
+
+    expect(
+      getMarketingRedirectForAppRoute(
+        {
+          hostname: "dataspeak.live",
+          origin: "https://dataspeak.live",
+          pathname: "/dashboard/chat",
+          search: "",
+          hash: "",
+        },
+        APP_URL,
+        WWW_MARKETING_URL
+      )
+    ).toBe("https://app.dataspeak.live/dashboard/chat");
+
+    expect(
+      getMarketingRedirectForAppRoute(
+        {
+          hostname: "www.dataspeak.live",
+          origin: "https://www.dataspeak.live",
+          pathname: "/",
+          search: "?code=gh_www_1",
+          hash: "",
+        },
+        APP_URL,
+        WWW_MARKETING_URL
+      )
+    ).toBe("https://app.dataspeak.live/login?code=gh_www_1");
+  });
 });
