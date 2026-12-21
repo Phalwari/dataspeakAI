@@ -498,3 +498,70 @@ def test_seo_i04_widget_backlink_and_ci_build_order_enforced() -> None:
     smoke_run = smoke_step["run"]
     for token in ("/robots.txt", "/sitemap.xml", "/llms.txt", "canonical"):
         assert token in smoke_run
+
+
+# ---------------------------------------------------------------------------
+# Enforced live SEO-2 contracts (GitHub SEO, Vercel noindex, off-site runbooks)
+# ---------------------------------------------------------------------------
+
+
+def test_seo_2_readme_vercel_and_offsite_runbooks() -> None:
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert CANONICAL_ORIGIN in readme
+    assert LEGACY_VERCEL_HOST not in readme
+    for keyword in ("NL-to-SQL", "Hybrid RAG", "sqlglot", "PostgreSQL", "Embeddable Chatbot Widget"):
+        assert keyword in readme
+    for topic in (
+        "nl-to-sql",
+        "rag",
+        "hybrid-search",
+        "business-intelligence",
+        "sqlglot",
+        "conversational-ai",
+        "fastapi",
+        "react",
+        "postgresql",
+        "erd",
+        "chatbot-widget",
+        "analytics",
+    ):
+        assert topic in readme
+
+    vercel_cfg = json.loads((REPO_ROOT / "vercel.json").read_text(encoding="utf-8"))
+    assert vercel_cfg["git"]["deploymentEnabled"] is False
+    header_rules = vercel_cfg.get("headers") or []
+    assert any(
+        rule.get("source") == "/(.*)"
+        and any(
+            h.get("key") == "X-Robots-Tag" and h.get("value") == "noindex, nofollow"
+            for h in rule.get("headers", [])
+        )
+        for rule in header_rules
+    ), "vercel.json must send X-Robots-Tag: noindex, nofollow on /(.*)"
+
+    runbook_path = REPO_ROOT / "docs" / "seo" / "DOMAIN_AND_SEARCH_CONSOLE_RUNBOOK.md"
+    assert runbook_path.is_file()
+    runbook = runbook_path.read_text(encoding="utf-8")
+    for token in ("301", CANONICAL_ORIGIN, "curl -I", "Google Search Console", "Bing Webmaster Tools", "IndexNow"):
+        assert token in runbook
+
+    kit_path = REPO_ROOT / "docs" / "seo" / "DIRECTORY_AND_LAUNCH_KIT.md"
+    assert kit_path.is_file()
+    kit = kit_path.read_text(encoding="utf-8")
+    assert CANONICAL_ORIGIN in kit
+    for competitor in ("Julius AI", "Chatbase", "Draxlr", "BlazeSQL"):
+        assert competitor in kit
+    for platform in (
+        "AlternativeTo",
+        "SaaSHub",
+        "G2",
+        "Product Hunt",
+        "Peerlist",
+        "BetaList",
+        "MicroLaunch",
+        "There's An AI For That",
+        "Toolify",
+        "LinkedIn",
+        "YouTube",
+    ):
+        assert platform in kit
