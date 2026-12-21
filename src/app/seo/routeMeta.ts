@@ -12,8 +12,8 @@ export const DEFAULT_OG_IMAGE = "/og/default.png";
 
 /**
  * Live public routes emitted during build-time prerendering.
- * Unbuilt SEO-3..SEO-5 routes (/pricing, /security, /alternatives/*, /tools/*, /blog/*)
- * are intentionally omitted until those pages ship so sitemap.xml never advertises dead URLs.
+ * Unbuilt SEO-4..SEO-5 routes (/tools/*, /blog/*) are intentionally omitted
+ * until those phases ship so sitemap.xml never advertises dead URLs.
  */
 export const PUBLIC_ROUTE_META: readonly SeoRouteMetaEntry[] = [
   {
@@ -26,6 +26,102 @@ export const PUBLIC_ROUTE_META: readonly SeoRouteMetaEntry[] = [
     indexable: true,
     priority: 1.0,
     changefreq: "weekly",
+    lastmod: "2026-12-21",
+  },
+  {
+    path: "/pricing",
+    title: "DataSpeakAI Pricing — Free, Pro & Enterprise BI Plans",
+    description:
+      "Compare transparent DataSpeakAI plans: Starter Free ($0), Pro ($49/mo), and Enterprise ($199/mo) with read-only SQL safety, Hybrid RAG, and OIDC SSO.",
+    canonicalPath: "/pricing",
+    ogImage: DEFAULT_OG_IMAGE,
+    indexable: true,
+    priority: 0.9,
+    changefreq: "weekly",
+    lastmod: "2026-12-21",
+  },
+  {
+    path: "/security",
+    title: "Read-Only AI SQL Security Architecture — DataSpeakAI",
+    description:
+      "Explore DataSpeakAI's security model: sqlglot AST write-blocking, tenant isolation, Fernet encryption, origin-checked HMAC widgets, and citations.",
+    canonicalPath: "/security",
+    ogImage: DEFAULT_OG_IMAGE,
+    indexable: true,
+    priority: 0.8,
+    changefreq: "monthly",
+    lastmod: "2026-12-21",
+  },
+  {
+    path: "/alternatives",
+    title: "DataSpeakAI Alternatives & Platform Comparison Hub",
+    description:
+      "Compare DataSpeakAI against Julius AI, Chatbase, BlazeSQL, and Draxlr with verified December 2026 pricing, live SQL safety, and Hybrid RAG support.",
+    canonicalPath: "/alternatives",
+    ogImage: DEFAULT_OG_IMAGE,
+    indexable: true,
+    priority: 0.8,
+    changefreq: "monthly",
+    lastmod: "2026-12-21",
+  },
+  {
+    path: "/alternatives/julius-ai",
+    title: "Julius AI Alternative for Teams — SQL & Hybrid RAG",
+    description:
+      "Compare DataSpeakAI vs. Julius AI for small teams: live PostgreSQL/MySQL with sqlglot safety, persistent PDF RAG, and flat pricing vs. $450/mo.",
+    canonicalPath: "/alternatives/julius-ai",
+    ogImage: DEFAULT_OG_IMAGE,
+    indexable: true,
+    priority: 0.8,
+    changefreq: "monthly",
+    lastmod: "2026-12-21",
+  },
+  {
+    path: "/alternatives/chatbase",
+    title: "Chatbase Alternative with Live SQL & PDF Hybrid RAG",
+    description:
+      "Compare DataSpeakAI vs. Chatbase: go beyond document-only bots with live PostgreSQL/MySQL, sqlglot safety, Hybrid RAG, and white-label Pro pricing.",
+    canonicalPath: "/alternatives/chatbase",
+    ogImage: DEFAULT_OG_IMAGE,
+    indexable: true,
+    priority: 0.8,
+    changefreq: "monthly",
+    lastmod: "2026-12-21",
+  },
+  {
+    path: "/alternatives/draxlr-blazesql",
+    title: "BlazeSQL & Draxlr Alternative with Built-In PDF RAG",
+    description:
+      "Compare DataSpeakAI vs. BlazeSQL and Draxlr: unify read-only SQL analytics with persistent PDF/DOCX Hybrid RAG, interactive ERDs, and web widgets.",
+    canonicalPath: "/alternatives/draxlr-blazesql",
+    ogImage: DEFAULT_OG_IMAGE,
+    indexable: true,
+    priority: 0.8,
+    changefreq: "monthly",
+    lastmod: "2026-12-21",
+  },
+  {
+    path: "/chat-with-postgresql",
+    title: "AI SQL Copilot for PostgreSQL & MySQL — DataSpeakAI",
+    description:
+      "Query PostgreSQL, MySQL, and SQLite in plain English with sqlglot AST read-only safety, auto schema introspection, ERD maps, and governed joins.",
+    canonicalPath: "/chat-with-postgresql",
+    ogImage: DEFAULT_OG_IMAGE,
+    indexable: true,
+    priority: 0.8,
+    changefreq: "monthly",
+    lastmod: "2026-12-21",
+  },
+  {
+    path: "/sql-and-pdf-chatbot",
+    title: "Query SQL Databases and PDFs Together — DataSpeakAI",
+    description:
+      "Unite PostgreSQL/MySQL analytics with Hybrid FAISS, BM25, and Cross-Encoder PDF RAG inside one multi-tenant chatbot with fail-closed citations.",
+    canonicalPath: "/sql-and-pdf-chatbot",
+    ogImage: DEFAULT_OG_IMAGE,
+    indexable: true,
+    priority: 0.8,
+    changefreq: "monthly",
     lastmod: "2026-12-21",
   },
   {

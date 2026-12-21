@@ -14,6 +14,14 @@
 ## Live Pages
 
 - [DataSpeakAI Home](https://www.dataspeak.live/): Product overview, supported data sources, interactive demo sections, trust controls, and FAQ.
+- [Pricing](https://www.dataspeak.live/pricing): Transparent Starter ($0), Pro ($49/mo), and Enterprise ($199/mo) tiers synced to the platform billing catalog.
+- [Security Architecture](https://www.dataspeak.live/security): Read-only `sqlglot` AST write-blocking, multi-tenant isolation, Fernet encryption, origin-checked HMAC widgets, and fail-closed citation grounding.
+- [Alternatives & Comparisons](https://www.dataspeak.live/alternatives): Balanced side-by-side comparison hub verified December 2026.
+- [DataSpeakAI vs. Julius AI](https://www.dataspeak.live/alternatives/julius-ai): Team access, live SQL connectors, and persistent Hybrid RAG compared to Julius AI tiers.
+- [DataSpeakAI vs. Chatbase](https://www.dataspeak.live/alternatives/chatbase): Live PostgreSQL/MySQL querying, Hybrid RAG citations, and white-label Pro widget pricing compared to Chatbase.
+- [DataSpeakAI vs. BlazeSQL & Draxlr](https://www.dataspeak.live/alternatives/draxlr-blazesql): Unified structured SQL + unstructured PDF/DOCX Hybrid RAG compared to SQL-only AI tools.
+- [Chat with PostgreSQL & MySQL](https://www.dataspeak.live/chat-with-postgresql): Read-only AI SQL copilot with schema introspection, interactive ERDs, and governed joins.
+- [SQL & PDF Hybrid Chatbot](https://www.dataspeak.live/sql-and-pdf-chatbot): Unified query routing combining live SQL results with FAISS + BM25 + Cross-Encoder document citations.
 - [DataSpeakAI App Sign In](https://app.dataspeak.live/login): Workspace login for existing teams.
 - [Start Free Workspace](https://app.dataspeak.live/signup): Create a DataSpeakAI account.
 

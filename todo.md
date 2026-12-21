@@ -55,7 +55,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [Feature Expansion Pathway (`FE1`–`FE3` / `FE-0`–`FE-5`)](docs/feature_expansion_pathway.md) — Officially closed (`docs/reports/fe_expansion_signoff.md`).
 - **Completed:** [Hardening Phase 2 Implementation Pathway (`HP2-R1`–`HP2-R3` / `HP2-0`–`HP2-5`)](docs/hardening_phase2_implementation_pathway.md) — Officially closed (`46/46` tasks, `docs/reports/hp2_hardening_signoff.md`).
 - **Completed:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Officially closed (`42/42` tasks across `UX-0` `8/8`, `UX-1` `8/8`, `UX-2` `9/9`, `UX-3` `9/9`, `UX-4` `8/8`; `docs/reports/ux_design_enhancement_signoff.md`).
-- **Active:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5`)](docs/seo_organic_growth_pathway.md) — **Release `SEO-R1` completed (`24/24` tasks across `SEO-0` `6/6`, `SEO-1` `13/13`, `SEO-2` `5/5`); Phase `SEO-3` (`0/10`) mapped and ready for implementation.**
+- **Active:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5`)](docs/seo_organic_growth_pathway.md) — **Releases `SEO-R1` (`24/24`: `SEO-0` `6/6`, `SEO-1` `13/13`, `SEO-2` `5/5`) and `SEO-R2` (`10/10`: `SEO-3` `10/10`) completed (`34/34` total); Phase `SEO-4` (`0/6`) mapped and ready for implementation.**
 
 ### Planning session: map one whole phase
 
@@ -96,72 +96,63 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release `SEO-R2` — High-Intent BoFU Conversion Pages & Pricing/Security Hub / Phase `SEO-3` — High-intent bottom-of-funnel content, pricing, and security architecture pages (`0/10` tasks) |
+| Selected release / phase | Release `SEO-R3` — Product-Led Free Micro-Tools, Engineering Blog & 90-Day Loop / Phase `SEO-4` — Product-led SEO & free developer micro-tools (`0/6` tasks) |
 | Planning status | Ready for implementation |
-| Baseline revision / working directory | `7bd58c1` (PR #124) + `SEO-2` (`5/5`) / `trail_main_branch_merging` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations) |
+| Baseline revision / working directory | `cdfc1c7` (PR #124) + `SEO-3` (`10/10`) / `turbo_ray_warps_21h37` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `SEO-3.1-A-T01` |
-| Last update | 2026-12-21 — Completed Phase `SEO-2` (`5/5`, closing Release `SEO-R1` `24/24`) and mapped Phase `SEO-3` (`10` tasks across Sprints `SEO-3.1-A`, `SEO-3.1-B`, and `SEO-3.2-A`). |
+| First ready task | `SEO-4.1-A-T01` |
+| Last update | 2026-12-21 — Completed & verified Phase `SEO-3` (`10/10`, closing Release `SEO-R2`; cumulative `SEO-0`–`SEO-3`: `34/34`) and mapped Phase `SEO-4` (`6` tasks across Sprints `SEO-4.1-A` and `SEO-4.1-B`). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
+<!-- phase-seo-4-plan:start -->
+### Phase SEO-4 — Product-Led SEO & Free Developer Micro-Tools
+- **Release:** `SEO-R3` — Product-Led Free Micro-Tools, Engineering Blog & 90-Day Iteration Loop
+- **Source:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway — Section 10](docs/seo_organic_growth_pathway.md#phase-seo-4) (`SEO-4.1-A`, `SEO-4.1-B`)
+- **Baseline / Branch:** `cdfc1c7` (PR #124) + `SEO-3` (`10/10`) / `turbo_ray_warps_21h37` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations)
+- **Issues:** `SEO-I12`
+
+#### Milestone `SEO-4.1` — `/tools` hub, Free SQL Read-Only Safety Checker & Free SQL-to-ERD Visualizer
+
+##### Sprint `SEO-4.1-A` — Stateless `sqlglot` AST safety API & `/tools/sql-safety-checker`
+- [ ] **SEO-4.1-A-T01** (`P1` | Ready) — Create `backend/routers/public_tools.py` exposing `POST /api/public/tools/sql-safety-check` (`dialect` in `postgres`/`mysql`/`sqlite`, `<= 8,192` char payload cap, `20 req/min/IP` rate limit, **zero DB connections/execution**). Parse via `sqlglot` and reuse read-only rules from `backend/services/sql_engine.py`, returning `is_read_only`, `statement_types`, `referenced_tables`, `blocked_reasons`, and `warnings` (e.g. missing `LIMIT`, `SELECT *`, multi-statement, comment-injection patterns).
+  - **Depends on:** `SEO-3.1-A-T01` [Completed in `SEO-3`]
+  - **Owned files:** `backend/routers/public_tools.py`
+  - **Acceptance / verification:** Hardened, stateless AST validation API with zero DB connections and deterministic `429` past `20 req/min/IP`.
+- [ ] **SEO-4.1-A-T02** (`P1` | Blocked) — Register `public_tools` router in `backend/main.py` and add `tests/test_public_sql_safety_tool.py` covering safe `SELECT`, blocked `DROP`/`DELETE`/`INSERT`, stacked multi-statements, malformed SQL fail-closed, `> 8,192` char `413`/`422`, and `429` rate limit enforcement.
+  - **Depends on:** `SEO-4.1-A-T01`
+  - **Owned files:** `backend/main.py`, `tests/test_public_sql_safety_tool.py`
+  - **Acceptance / verification:** Full security & regression test coverage passes offline via `pytest`.
+- [ ] **SEO-4.1-A-T03** (`P1` | Blocked) — Build `/tools` hub (`ToolsHubPage.tsx`) and `/tools/sql-safety-checker` (`SqlSafetyCheckerPage.tsx`) UI with one-click safe/unsafe SQL examples, dialect selector, structured AST risk report card, `SoftwareApplication` + `BreadcrumbList` JSON-LD, `134–167` word educational GEO passages, and CTA: *"Connect your PostgreSQL or MySQL database safely with DataSpeakAI."* Add `/tools` link to `MarketingLayout.tsx` nav and `LandingPage.tsx` footer (deferred from `SEO-3`).
+  - **Depends on:** `SEO-4.1-A-T02`
+  - **Owned files:** `src/app/pages/marketing/ToolsHubPage.tsx`, `src/app/pages/marketing/SqlSafetyCheckerPage.tsx`, `src/app/components/marketing/MarketingLayout.tsx`, `src/app/pages/LandingPage.tsx`
+  - **Acceptance / verification:** Interactive no-signup SQL Safety Checker renders cleanly in SSR and browser; `/tools` link goes live with zero dead URLs.
+
+##### Sprint `SEO-4.1-B` — Client-side DDL parser & `/tools/sql-to-erd` visualizer
+- [ ] **SEO-4.1-B-T01** (`P1` | Blocked) — Implement pure TypeScript `src/app/utils/ddlToErdParser.ts` parsing `CREATE TABLE` blocks, column types, `PRIMARY KEY`, `NOT NULL`, `UNIQUE`, inline `REFERENCES`, and `ALTER TABLE ... ADD CONSTRAINT ... FOREIGN KEY` across PostgreSQL/MySQL/SQLite DDL syntax (handling quoted identifiers & comments).
+  - **Depends on:** `SEO-4.1-A-T03`
+  - **Owned files:** `src/app/utils/ddlToErdParser.ts`, `src/app/utils/__tests__/ddlToErdParser.test.ts`
+  - **Acceptance / verification:** Offline-capable DDL→graph parser passes Vitest unit suite across PostgreSQL, MySQL, and SQLite syntax.
+- [ ] **SEO-4.1-B-T02** (`P1` | Blocked) — Build `/tools/sql-to-erd` (`SqlToErdToolPage.tsx`) lazy-loading `@xyflow/react` + `@dagrejs/dagre` (reusing node styling tokens from `DatabaseErdPage.tsx`) with 3 sample schemas (SaaS Billing, E-Commerce, Healthcare), auto-layout toggle, PNG export, and zero backend dependency.
+  - **Depends on:** `SEO-4.1-B-T01`
+  - **Owned files:** `src/app/pages/marketing/SqlToErdToolPage.tsx`
+  - **Acceptance / verification:** Pasting a 10-table `CREATE TABLE` dump renders a clean, draggable ERD in `< 100ms` with zero network calls; `@xyflow/react` stays excluded from the landing page and main marketing chunks.
+- [ ] **SEO-4.1-B-T03** (`P1` | Blocked) — Add `SoftwareApplication` + `BreadcrumbList` JSON-LD, `134–167` word educational GEO passages, and CTA: *"Chat with this database in plain English using DataSpeakAI."* Register `/tools`, `/tools/sql-safety-checker`, and `/tools/sql-to-erd` in `routeMeta.ts`, `schemaBuilders.ts`, `routes.ts`, `entry-prerender.tsx`, `dist/sitemap.xml`, and `public/llms.txt`.
+  - **Depends on:** `SEO-4.1-B-T02`
+  - **Owned files:** `src/app/seo/routeMeta.ts`, `src/app/seo/schemaBuilders.ts`, `src/app/routes.ts`, `src/entry-prerender.tsx`, `public/llms.txt`
+  - **Acceptance / verification:** All 3 `/tools*` routes pre-render cleanly into `dist/`, pass `validate_schema.py`, appear in `dist/sitemap.xml` and `public/llms.txt`, and pass `tests/test_seo_contracts.py`.
+<!-- phase-seo-4-plan:end -->
+
 <!-- phase-seo-3-plan:start -->
-### Phase SEO-3 — High-Intent Bottom-of-Funnel Content, Pricing, and Security Architecture Pages
-- **Release:** `SEO-R2` — High-Intent BoFU Conversion Pages & Pricing/Security Hub
+### Phase SEO-3 — High-Intent Bottom-of-Funnel Content, Pricing, and Security Architecture Pages (COMPLETED & VERIFIED — 10/10)
+- **Release:** `SEO-R2` — High-Intent BoFU Conversion Pages & Pricing/Security Hub (cumulative `SEO-0`–`SEO-3`: `34/34` tasks)
 - **Source:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway — Section 9](docs/seo_organic_growth_pathway.md#phase-seo-3) (`SEO-3.1-A`, `SEO-3.1-B`, `SEO-3.2-A`)
-- **Baseline / Branch:** `7bd58c1` (PR #124) + `SEO-2` (`5/5`) / `trail_main_branch_merging` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations)
-- **Issues:** `SEO-I07`, `SEO-I08`, `SEO-I10`, `SEO-I11`
-
-#### Milestone `SEO-3.1` — Shared `MarketingLayout`, `/pricing`, `/security`, and `/alternatives` hub
-
-##### Sprint `SEO-3.1-A` — `MarketingLayout`, `/pricing`, and `/security` architecture page
-- [ ] **SEO-3.1-A-T01** (`P1` | Ready) — Build lightweight `MarketingLayout.tsx` using Precision Data Instrument tokens (`IBM Plex Sans`, `JetBrains Mono`, light/dark compatible), top nav (Platform, Pricing, Security, Compare, Free Tools, Blog, Sign In / Start Free via `getAppHref()`), breadcrumb bar, and footer internal-link hub (`0 KB` Three.js/Recharts/dashboard imports).
-  - **Depends on:** `SEO-1.2-B-T03` [Completed in `SEO-1`]
-  - **Owned files:** `src/app/components/marketing/MarketingLayout.tsx`
-  - **Acceptance / verification:** Reusable SEO-optimized marketing shell renders cleanly in SSR and browser with zero Three.js/Recharts/dashboard imports.
-- [ ] **SEO-3.1-A-T02** (`P1` | Blocked) — Build `/pricing` (`PricingMarketingPage.tsx`) featuring transparent Free / Pro / Enterprise tier table (synced to `billing_service.py` plan facts), `SoftwareApplication` + `Offer` JSON-LD, 134–167 word HTML Q&A passages (**no** `FAQPage` JSON-LD), and Free-tier CTA.
-  - **Depends on:** `SEO-3.1-A-T01`
-  - **Owned files:** `src/app/pages/marketing/PricingMarketingPage.tsx`, `src/app/routes.ts`, `src/app/seo/routeMeta.ts`, `src/app/seo/schemaBuilders.ts`, `src/entry-prerender.tsx`
-  - **Acceptance / verification:** `/pricing` pre-renders into `dist/pricing/index.html`, passes `validate_schema.py` with zero `FAQPage` schema, and imports `0 KB` of Three.js/dashboard bundles.
-- [ ] **SEO-3.1-A-T03** (`P1` | Blocked) — Build `/security` (`SecurityMarketingPage.tsx`) targeting *"Read-only AI SQL security architecture"*: `sqlglot` AST write-blocking, multi-tenant isolation, Fernet credential encryption, origin-checked HMAC widget sessions, fail-closed citation grounding, and `TechArticle` + `BreadcrumbList` JSON-LD.
-  - **Depends on:** `SEO-3.1-A-T01`
-  - **Owned files:** `src/app/pages/marketing/SecurityMarketingPage.tsx`, `src/app/routes.ts`, `src/app/seo/routeMeta.ts`, `src/app/seo/schemaBuilders.ts`, `src/entry-prerender.tsx`
-  - **Acceptance / verification:** `/security` pre-renders into `dist/security/index.html`, passes `validate_schema.py`, and imports `0 KB` of Three.js/dashboard bundles.
-
-##### Sprint `SEO-3.1-B` — `/alternatives` hub & 3 competitor comparison pages
-- [ ] **SEO-3.1-B-T01** (`P1` | Blocked) — Build `ComparisonPageTemplate.tsx` enforcing `/seo` `seo-competitor-pages` layout: above-fold summary verdict + Free-tier CTA, structured feature/pricing matrix table, *"Pricing & features verified as of [Month Year]"* disclaimer, balanced competitor strengths (nominative fair use), affiliation disclosure, 134–167 word GEO Q&A passages, related-comparisons links, and post-table/footer CTAs.
-  - **Depends on:** `SEO-3.1-A-T02`, `SEO-3.1-A-T03`
-  - **Owned files:** `src/app/components/marketing/ComparisonPageTemplate.tsx`
-  - **Acceptance / verification:** Reusable, trustworthy comparison template with zero `FAQPage`/`HowTo` JSON-LD.
-- [ ] **SEO-3.1-B-T02** (`P1` | Blocked) — Build `/alternatives` hub (`AlternativesHubPage.tsx`) indexing all comparison pages with `ItemList` + `BreadcrumbList` JSON-LD.
-  - **Depends on:** `SEO-3.1-B-T01`
-  - **Owned files:** `src/app/pages/marketing/AlternativesHubPage.tsx`, `src/app/routes.ts`, `src/app/seo/routeMeta.ts`, `src/app/seo/schemaBuilders.ts`, `src/entry-prerender.tsx`
-  - **Acceptance / verification:** `/alternatives` pre-renders cleanly with `ItemList` + `BreadcrumbList` JSON-LD.
-- [ ] **SEO-3.1-B-T03** (`P1` | Blocked) — Author typed content (`>= 1,500` words each) for `/alternatives/julius-ai` (*"Julius AI alternative for small teams"* — multi-tenant team access, PDF RAG, flat pricing vs. Business tier jump) and `/alternatives/chatbase` (*"Chatbase alternative with SQL database"* — live PostgreSQL/MySQL + Hybrid RAG vs. document-only widget).
-  - **Depends on:** `SEO-3.1-B-T01`, `SEO-3.1-B-T02`
-  - **Owned files:** `src/app/content/comparisons/`, `src/app/pages/marketing/ComparisonPage.tsx`, `src/app/routes.ts`, `src/app/seo/routeMeta.ts`, `src/entry-prerender.tsx`
-  - **Acceptance / verification:** Both pages pre-render `>= 1,500` words, pass `validate_schema.py`, and carry verified date stamps.
-- [ ] **SEO-3.1-B-T04** (`P1` | Blocked) — Author typed content (`>= 1,500` words) for `/alternatives/draxlr-blazesql` (*"BlazeSQL / Draxlr alternative with RAG"* — structured SQL analytics + unstructured PDF/DOCX knowledge base in one workspace).
-  - **Depends on:** `SEO-3.1-B-T01`, `SEO-3.1-B-T02`
-  - **Owned files:** `src/app/content/comparisons/`, `src/app/pages/marketing/ComparisonPage.tsx`, `src/app/routes.ts`, `src/app/seo/routeMeta.ts`, `src/entry-prerender.tsx`
-  - **Acceptance / verification:** All 4 `/alternatives*` URLs pre-render `>= 1,500`-word comparison content, pass `validate_schema.py`, and include verified date stamps.
-
-#### Milestone `SEO-3.2` — Database & Hybrid RAG use-case landing pages
-
-##### Sprint `SEO-3.2-A` — `/chat-with-postgresql`, `/sql-and-pdf-chatbot` & cross-site internal linking
-- [ ] **SEO-3.2-A-T01** (`P1` | Blocked) — Publish `/chat-with-postgresql` targeting *"AI SQL copilot for PostgreSQL & MySQL"* (`sqlglot` AST validation, automatic schema introspection, instant charts, governed joins, 134–167 word GEO answer blocks).
-  - **Depends on:** `SEO-3.1-B-T04`
-  - **Owned files:** `src/app/pages/marketing/UseCasePage.tsx`, `src/app/content/useCases.ts`, `src/app/routes.ts`, `src/app/seo/routeMeta.ts`, `src/entry-prerender.tsx`
-  - **Acceptance / verification:** Pre-rendered `/chat-with-postgresql` passes `validate_schema.py` and SEO metadata checks.
-- [ ] **SEO-3.2-A-T02** (`P1` | Blocked) — Publish `/sql-and-pdf-chatbot` targeting *"Query SQL database and PDFs with AI"* (unified structured BI + Hybrid FAISS/BM25/Cross-Encoder RAG with verifiable citations).
-  - **Depends on:** `SEO-3.1-B-T04`
-  - **Owned files:** `src/app/pages/marketing/UseCasePage.tsx`, `src/app/content/useCases.ts`, `src/app/routes.ts`, `src/app/seo/routeMeta.ts`, `src/entry-prerender.tsx`
-  - **Acceptance / verification:** Pre-rendered `/sql-and-pdf-chatbot` passes `validate_schema.py` and SEO metadata checks.
-- [ ] **SEO-3.2-A-T03** (`P1` | Blocked) — Update `LandingPage.tsx` footer navigation to link to `/pricing`, `/security`, `/alternatives`, `/chat-with-postgresql`, `/sql-and-pdf-chatbot`, `/tools`, and `/blog` (keeping `.lx` layout and header untouched), and update `public/llms.txt` with all newly live `SEO-R2` routes.
-  - **Depends on:** `SEO-3.2-A-T01`, `SEO-3.2-A-T02`
-  - **Owned files:** `src/app/pages/LandingPage.tsx`, `public/llms.txt`
-  - **Acceptance / verification:** Zero orphan marketing pages exist; all 9 `SEO-R1`/`SEO-R2` public routes appear in `dist/sitemap.xml` and `public/llms.txt`.
+- **Design doc:** [docs/superpowers/specs/2026-12-21-phase-seo-3-design.md](docs/superpowers/specs/2026-12-21-phase-seo-3-design.md)
+- **Baseline / Branch:** `cdfc1c7` (PR #124) / `turbo_ray_warps_21h37` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations)
+- **Progress summary:** `Milestone SEO-3.1`: `7/7` (`Sprint SEO-3.1-A`: `3/3`; `Sprint SEO-3.1-B`: `4/4`); `Milestone SEO-3.2`: `3/3` (`Sprint SEO-3.2-A`: `3/3`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- **Implementation decisions:** Approach A (shared `MarketingLayout.tsx`, `ComparisonPageTemplate.tsx`, `UseCasePage.tsx` + typed content modules in `src/app/content/comparisons/` and `src/app/content/useCases.ts`); synced `/pricing` and `DEFAULT_SOFTWARE_OFFERS` strictly to `backend/services/billing_service.py` (`Starter` `$0`, `Pro` `$49/mo`, `Enterprise` `$199/mo`); authored 3 `>= 1,500`-word comparisons (`julius-ai`, `chatbase`, `draxlr-blazesql`) verified December 2026 with affiliation disclosures and balanced strengths; enforced `134–167`-word visible HTML GEO answer blocks with zero `FAQPage`/`HowTo` JSON-LD; **intentionally omitted `/tools` and `/blog` from `MarketingLayout.tsx` nav and `LandingPage.tsx` footer until `SEO-4`/`SEO-5` ship (zero dead links)**.
+- **Exit criteria (MET):** `npm.cmd run typecheck`: `0` errors; `npm.cmd test`: `59/59` files (`412/412` tests); `npm.cmd run build`: `0` errors (all 9 indexable routes + 4 `noindex` auth shells + `dist/sitemap.xml` pre-rendered, marketing chunks `2.85–7.59 kB` gzipped, `HeroDataLattice3D` isolated); `validate_schema.py` across all 9 `dist/**/index.html`: exit `0` (`0` errors/warnings); `python -m pytest tests/test_seo_contracts.py tests/test_cloud_deployment_configs.py -q`: `25 passed`; `trail.cmd check --base HEAD`: `0` real conflicts (`9` lexical false positives).
 <!-- phase-seo-3-plan:end -->
 
 <!-- phase-seo-2-plan:start -->
@@ -2630,3 +2621,13 @@ Historical completion claims are retained. The [current verification record](doc
 - [x] **SEO-0.1-B-T01 — Relocate internal/demo files out of `public/` into `docs/testing/`** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: None | `git mv` relocated `CSV_ANALYTICS_UNIT_TESTING.md`, `dashboards-5-domains.html`, and `external-website-demo.html`; `npm.cmd run build` confirmed zero leaked files in `dist/`]
 - [x] **SEO-0.1-B-T02 — Normalize apex/`www` host matching bidirectionally in `src/app/config/domains.ts`** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: None | Added `stripLeadingWww()` in `domains.ts` (`isMarketingHost`, `hasDistinctHosts`) and extended `domains.test.ts` (`5/5` passed, rejects `www.www.dataspeak.live`)]
 - [x] **SEO-0.1-B-T03 — Standardize canonical `VITE_MARKETING_URL` default (`https://www.dataspeak.live`)** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: None | Updated `.github/workflows/ci-cd.yml` (`deploy-frontend`) and `.env.example` (keeping local dev vars blank); `tests/test_cloud_deployment_configs.py` + `tests/test_seo_contracts.py`: `23 passed`]
+- [x] **SEO-3.1-A-T01 — Build lightweight `MarketingLayout.tsx` (Precision Data Instrument tokens, zero Three.js/Recharts/dashboard imports)** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-1.2-B-T03 | Added `src/app/components/marketing/MarketingLayout.tsx` with sticky nav, breadcrumbs, footer link hub, and cross-host `getAppHref()` auth links; `/tools` and `/blog` intentionally omitted until `SEO-4`/`SEO-5`]
+- [x] **SEO-3.1-A-T02 — Build `/pricing` (`PricingMarketingPage.tsx`) synced to `billing_service.py` `PLAN_CATALOG`** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-3.1-A-T01 | Starter `$0`, Pro `$49/mo`, Enterprise `$199/mo`; updated `DEFAULT_SOFTWARE_OFFERS` Enterprise price to `"199"`; 3 `134–167`-word GEO Q&A blocks; zero `FAQPage` JSON-LD; `validate_schema.py dist/pricing/index.html` exit `0`]
+- [x] **SEO-3.1-A-T03 — Build `/security` (`SecurityMarketingPage.tsx`) read-only AI SQL security architecture page** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-3.1-A-T01 | Documented `sqlglot` AST write-blocking, tenant isolation, Fernet encryption, origin-checked HMAC widgets, fail-closed citations, and OIDC/SCIM; `TechArticle` + `BreadcrumbList` JSON-LD; `validate_schema.py dist/security/index.html` exit `0`]
+- [x] **SEO-3.1-B-T01 — Build `ComparisonPageTemplate.tsx` (`/seo` `seo-competitor-pages` layout)** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-3.1-A-T02, SEO-3.1-A-T03 | Added `src/app/content/comparisons/types.ts` and `ComparisonPageTemplate.tsx` with verdict banner, verified date disclaimer, affiliation disclosure, matrices, balanced strengths, GEO Q&A blocks, and related links]
+- [x] **SEO-3.1-B-T02 — Build `/alternatives` hub (`AlternativesHubPage.tsx`) with `ItemList` + `BreadcrumbList` JSON-LD** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-3.1-B-T01 | Added hub cards, quick decision matrix, and 2 `134–167`-word GEO Q&A blocks; `validate_schema.py dist/alternatives/index.html` exit `0`]
+- [x] **SEO-3.1-B-T03 — Author `>= 1,500`-word comparisons for `/alternatives/julius-ai` and `/alternatives/chatbase`** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-3.1-B-T01, SEO-3.1-B-T02 | Added `juliusAi.ts` and `chatbase.ts` + `ComparisonPage.tsx`; verified December 2026 pricing, affiliation disclosures, honest competitor strengths, and `134–167`-word GEO Q&A blocks]
+- [x] **SEO-3.1-B-T04 — Author `>= 1,500`-word comparison for `/alternatives/draxlr-blazesql`** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-3.1-B-T01, SEO-3.1-B-T02 | Added `draxlrBlazeSql.ts` and `comparisons/index.ts`; all 3 comparison pages pass `>= 1,500`-word Vitest gate and `validate_schema.py` exit `0`]
+- [x] **SEO-3.2-A-T01 — Publish `/chat-with-postgresql` use-case page** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-3.1-B-T04 | Added `useCases.ts` and `UseCasePage.tsx` (`ChatWithPostgresqlPage`) with `sqlglot` AST, schema introspection, ERD, governed joins, and 3 `134–167`-word GEO Q&A blocks; `validate_schema.py dist/chat-with-postgresql/index.html` exit `0`]
+- [x] **SEO-3.2-A-T02 — Publish `/sql-and-pdf-chatbot` use-case page** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-3.1-B-T04 | Added `SqlAndPdfChatbotPage` covering unified query router, FAISS + BM25 + Cross-Encoder RAG, and fail-closed citations; `validate_schema.py dist/sql-and-pdf-chatbot/index.html` exit `0`]
+- [x] **SEO-3.2-A-T03 — Wire `LandingPage.tsx` footer, `public/llms.txt`, `public/_headers`, `routeMeta.ts`, `schemaBuilders.ts`, `routes.ts`, and `entry-prerender.tsx`** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-3.2-A-T01, SEO-3.2-A-T02 | Linked all live `SEO-R2` routes from homepage footer (`.lx` layout/header untouched); **intentionally omitted `/tools` and `/blog` until `SEO-4`/`SEO-5` ship (zero dead links)**; all 9 routes in `dist/sitemap.xml` and `public/llms.txt`; `npm.cmd test`: `59/59` files (`412/412`), `pytest`: `25 passed`]

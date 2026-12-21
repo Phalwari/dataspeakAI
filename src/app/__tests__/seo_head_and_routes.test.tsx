@@ -21,8 +21,13 @@ import {
   getIndexableRoutes,
   getNoindexShellRoutes,
 } from "../seo/routeMeta";
-import { buildHomepageJsonLd, buildRouteJsonLd } from "../seo/schemaBuilders";
+import { buildHomepageJsonLd, buildRouteJsonLd, DEFAULT_SOFTWARE_OFFERS } from "../seo/schemaBuilders";
 import { SeoHead } from "../seo/SeoHead";
+import { COMPARISON_PAGES, countComparisonWords } from "../content/comparisons";
+import { USE_CASE_PAGES } from "../content/useCases";
+import { PRICING_GEO_QA } from "../pages/marketing/PricingMarketingPage";
+import { SECURITY_GEO_QA } from "../pages/marketing/SecurityMarketingPage";
+import { ALTERNATIVES_HUB_GEO_QA } from "../pages/marketing/AlternativesHubPage";
 
 const APP_URL = "https://app.dataspeak.live";
 const WWW_MARKETING_URL = "https://www.dataspeak.live";
@@ -148,9 +153,20 @@ describe("SEO-0.1-A-T03 domain normalization & SEO contract rules", () => {
     ).toBe(true);
   });
 
-  it("validates live PUBLIC_ROUTE_META registry and homepage JSON-LD builders", () => {
+  it("validates live PUBLIC_ROUTE_META registry and all SEO-3 JSON-LD builders", () => {
     expect(validateRouteMetaRegistry(PUBLIC_ROUTE_META)).toEqual([]);
-    expect(getIndexableRoutes().map((r) => r.path)).toEqual(["/"]);
+    const expectedIndexable = [
+      "/",
+      "/pricing",
+      "/security",
+      "/alternatives",
+      "/alternatives/julius-ai",
+      "/alternatives/chatbase",
+      "/alternatives/draxlr-blazesql",
+      "/chat-with-postgresql",
+      "/sql-and-pdf-chatbot",
+    ];
+    expect(getIndexableRoutes().map((r) => r.path)).toEqual(expectedIndexable);
     expect(getNoindexShellRoutes().map((r) => r.path)).toEqual([
       "/login",
       "/signup",
@@ -167,6 +183,59 @@ describe("SEO-0.1-A-T03 domain normalization & SEO contract rules", () => {
     expect(graphTypes).not.toContain("FAQPage");
     expect(graphTypes).not.toContain("HowTo");
     expect(buildRouteJsonLd("/login")).toEqual([]);
+
+    // Offers synced to backend/services/billing_service.py PLAN_CATALOG
+    expect(DEFAULT_SOFTWARE_OFFERS.map((o) => ({ name: o.name, price: o.price }))).toEqual([
+      { name: "Starter", price: "0" },
+      { name: "Pro", price: "49" },
+      { name: "Enterprise", price: "199" },
+    ]);
+
+    for (const routePath of expectedIndexable) {
+      const blocks = buildRouteJsonLd(routePath);
+      expect(blocks.length).toBeGreaterThanOrEqual(2);
+      expect(validateJsonLdObjects(blocks)).toEqual([]);
+    }
+  });
+
+  it("enforces >=1,500 words, verified dates, and honest disclosures across all comparison pages", () => {
+    expect(COMPARISON_PAGES.map((p) => p.slug)).toEqual([
+      "julius-ai",
+      "chatbase",
+      "draxlr-blazesql",
+    ]);
+    for (const page of COMPARISON_PAGES) {
+      const wordCount = countComparisonWords(page);
+      expect(wordCount, `${page.path} word count (${wordCount})`).toBeGreaterThanOrEqual(1500);
+      expect(page.verifiedDate).toBe("December 2026");
+      expect(page.affiliationDisclosure.toLowerCase()).toContain("not affiliated");
+      expect(page.competitorStrengths.length).toBeGreaterThanOrEqual(3);
+      expect(page.dataspeakAdvantages.length).toBeGreaterThanOrEqual(3);
+    }
+  });
+
+  it("enforces 134-167 word self-contained GEO answer blocks across SEO-3 pillar pages", () => {
+    const groups = [
+      { label: "/pricing", blocks: PRICING_GEO_QA },
+      { label: "/security", blocks: SECURITY_GEO_QA },
+      { label: "/alternatives", blocks: ALTERNATIVES_HUB_GEO_QA },
+      ...COMPARISON_PAGES.map((p) => ({ label: p.path, blocks: p.geoQaBlocks })),
+      ...USE_CASE_PAGES.map((p) => ({ label: p.path, blocks: p.geoQaBlocks })),
+    ];
+    for (const group of groups) {
+      expect(group.blocks.length).toBeGreaterThanOrEqual(2);
+      for (const qa of group.blocks) {
+        const words = qa.answer.trim().split(/\s+/).length;
+        expect(
+          words,
+          `${group.label} GEO Q&A "${qa.question}" has ${words} words (expected 134-167)`
+        ).toBeGreaterThanOrEqual(134);
+        expect(
+          words,
+          `${group.label} GEO Q&A "${qa.question}" has ${words} words (expected 134-167)`
+        ).toBeLessThanOrEqual(167);
+      }
+    }
   });
 
   it("synchronizes document head metadata and JSON-LD cleanly via <SeoHead />", () => {

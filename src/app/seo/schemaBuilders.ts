@@ -49,25 +49,25 @@ export interface ArticleSchemaInput {
 
 export const DEFAULT_SOFTWARE_OFFERS: readonly SchemaOfferInput[] = [
   {
-    name: "Free",
+    name: "Starter",
     price: "0",
     priceCurrency: "USD",
-    description: "Starter workspace for conversational SQL and document Q&A.",
-    url: `${CANONICAL_ORIGIN}/`,
+    description: "500,000 monthly tokens, 500 billable units, up to 2 connected databases.",
+    url: `${CANONICAL_ORIGIN}/pricing`,
   },
   {
     name: "Pro",
     price: "49",
     priceCurrency: "USD",
-    description: "Team workspace with expanded quotas, insights, and widget branding controls.",
-    url: `${CANONICAL_ORIGIN}/`,
+    description: "2.5M tokens, 5,000 billable units, 15 databases, OIDC SSO, scheduled reports, branding removal.",
+    url: `${CANONICAL_ORIGIN}/pricing`,
   },
   {
     name: "Enterprise",
-    price: "0",
+    price: "199",
     priceCurrency: "USD",
-    description: "Custom enterprise deployment with OIDC SSO, SCIM 2.0, and dedicated limits.",
-    url: `${CANONICAL_ORIGIN}/`,
+    description: "10M tokens, 50,000 billable units, 100 databases, OIDC SSO, SCIM 2.0, PII masking, audit logs.",
+    url: `${CANONICAL_ORIGIN}/pricing`,
   },
 ];
 
@@ -222,5 +222,82 @@ export function buildRouteJsonLd(path: string): JsonLdObject[] {
       { "@context": "https://schema.org", ...buildSoftwareApplicationSchema() },
     ];
   }
+
+  if (normalized === "/pricing") {
+    return [
+      { "@context": "https://schema.org", ...buildSoftwareApplicationSchema(DEFAULT_SOFTWARE_OFFERS) },
+      buildBreadcrumbListSchema([
+        { name: "Home", path: "/" },
+        { name: "Pricing", path: "/pricing" },
+      ]),
+    ];
+  }
+
+  if (normalized === "/security") {
+    return [
+      buildTechArticleSchema({
+        headline: "Read-Only AI SQL Security & Multi-Tenant Architecture",
+        description:
+          "How DataSpeakAI protects relational databases and documents with sqlglot AST validation, tenant isolation, Fernet encryption, HMAC widget sessions, and fail-closed citations.",
+        path: "/security",
+        datePublished: "2026-12-21",
+        dateModified: "2026-12-21",
+        author: {
+          name: "DataSpeakAI Engineering Team",
+          url: `${CANONICAL_ORIGIN}/security`,
+          sameAs: ["https://github.com/Phalwari/dataspeakAI"],
+        },
+      }),
+      buildBreadcrumbListSchema([
+        { name: "Home", path: "/" },
+        { name: "Security", path: "/security" },
+      ]),
+    ];
+  }
+
+  if (normalized === "/alternatives") {
+    return [
+      buildItemListSchema("DataSpeakAI Platform Comparisons", [
+        { name: "DataSpeakAI vs. Julius AI", url: "/alternatives/julius-ai", position: 1 },
+        { name: "DataSpeakAI vs. Chatbase", url: "/alternatives/chatbase", position: 2 },
+        { name: "DataSpeakAI vs. BlazeSQL & Draxlr", url: "/alternatives/draxlr-blazesql", position: 3 },
+      ]),
+      buildBreadcrumbListSchema([
+        { name: "Home", path: "/" },
+        { name: "Alternatives", path: "/alternatives" },
+      ]),
+    ];
+  }
+
+  const comparisonLabels: Record<string, string> = {
+    "/alternatives/julius-ai": "DataSpeakAI vs. Julius AI",
+    "/alternatives/chatbase": "DataSpeakAI vs. Chatbase",
+    "/alternatives/draxlr-blazesql": "DataSpeakAI vs. BlazeSQL & Draxlr",
+  };
+  if (normalized in comparisonLabels) {
+    return [
+      { "@context": "https://schema.org", ...buildSoftwareApplicationSchema(DEFAULT_SOFTWARE_OFFERS) },
+      buildBreadcrumbListSchema([
+        { name: "Home", path: "/" },
+        { name: "Alternatives", path: "/alternatives" },
+        { name: comparisonLabels[normalized], path: normalized },
+      ]),
+    ];
+  }
+
+  const useCaseLabels: Record<string, string> = {
+    "/chat-with-postgresql": "Chat with PostgreSQL & MySQL",
+    "/sql-and-pdf-chatbot": "SQL & PDF Hybrid Chatbot",
+  };
+  if (normalized in useCaseLabels) {
+    return [
+      { "@context": "https://schema.org", ...buildSoftwareApplicationSchema(DEFAULT_SOFTWARE_OFFERS) },
+      buildBreadcrumbListSchema([
+        { name: "Home", path: "/" },
+        { name: useCaseLabels[normalized], path: normalized },
+      ]),
+    ];
+  }
+
   return [];
 }
