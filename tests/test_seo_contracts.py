@@ -424,29 +424,144 @@ def test_robots_llms_sitemap_and_widget_validators() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Baseline defect-reproduction probes for SEO-1 (flipped when SEO-1 lands)
+# Enforced live SEO-1 contracts (flipped from SEO-0 baseline probes)
 # ---------------------------------------------------------------------------
 
 
-def test_baseline_probe_seo_i01_i02_index_html_bare_shell() -> None:
+def test_seo_i01_i02_index_html_and_prerendered_dist_contracts() -> None:
     index_html = (REPO_ROOT / "index.html").read_text(encoding="utf-8")
     violations = validate_html_head_and_jsonld(index_html, expected_canonical=f"{CANONICAL_ORIGIN}/")
-    joined = "\n".join(violations)
-    assert "<title> length" in joined
-    assert "Missing <meta name='description'>" in joined
-    assert "Expected exactly 1 non-empty <h1>" in joined
-    assert "Expected exactly 1 canonical <link>" in joined
-    assert "Missing OpenGraph meta tag: og:title" in joined
-    assert "Missing JSON-LD" in joined
+    # Source index.html stays an empty <div id="root"></div>; prerender injects <h1> into dist/index.html.
+    non_h1_violations = [v for v in violations if "Expected exactly 1 non-empty <h1>" not in v]
+    assert non_h1_violations == []
+
+    # Verify OG default image is a valid 1200x630 PNG.
+    og_path = REPO_ROOT / "public" / "og" / "default.png"
+    assert og_path.is_file(), "public/og/default.png must exist"
+    png_bytes = og_path.read_bytes()
+    assert png_bytes[:8] == b"\x89PNG\r\n\x1a\n"
+    width = int.from_bytes(png_bytes[16:20], "big")
+    height = int.from_bytes(png_bytes[20:24], "big")
+    assert (width, height) == (1200, 630), f"Expected 1200x630 OG image, got {width}x{height}"
+
+    # Verify public/_headers preserves caching invariants and security headers.
+    headers_text = (REPO_ROOT / "public" / "_headers").read_text(encoding="utf-8")
+    assert "Cache-Control: no-cache, no-store, must-revalidate" in headers_text
+    assert "Cache-Control: public, max-age=31536000, immutable" in headers_text
+    assert "X-Content-Type-Options: nosniff" in headers_text
+    assert "Referrer-Policy: strict-origin-when-cross-origin" in headers_text
+
+    # When dist/ has been built, verify full prerendered HTML, auth noindex shells, and sitemap.xml.
+    dist_index = REPO_ROOT / "dist" / "index.html"
+    if dist_index.is_file():
+        dist_html = dist_index.read_text(encoding="utf-8")
+        assert validate_html_head_and_jsonld(dist_html, expected_canonical=f"{CANONICAL_ORIGIN}/") == []
+        for auth_route in ("login", "signup", "forgot-password", "verify-email"):
+            auth_file = REPO_ROOT / "dist" / auth_route / "index.html"
+            assert auth_file.is_file(), f"Missing noindex shell for /{auth_route}"
+            auth_html = auth_file.read_text(encoding="utf-8")
+            assert 'content="noindex, nofollow"' in auth_html
+            assert "application/ld+json" not in auth_html
 
 
-def test_baseline_probe_seo_i03_crawl_and_geo_files_absent_before_seo1() -> None:
-    assert not (REPO_ROOT / "public" / "robots.txt").exists()
-    assert not (REPO_ROOT / "public" / "llms.txt").exists()
+def test_seo_i03_crawl_and_geo_files_enforced() -> None:
+    robots_path = REPO_ROOT / "public" / "robots.txt"
+    llms_path = REPO_ROOT / "public" / "llms.txt"
+    assert robots_path.is_file(), "public/robots.txt must exist"
+    assert llms_path.is_file(), "public/llms.txt must exist"
+
+    assert validate_robots_txt(robots_path.read_text(encoding="utf-8")) == []
+    assert validate_llms_txt(llms_path.read_text(encoding="utf-8")) == []
+
+    dist_sitemap = REPO_ROOT / "dist" / "sitemap.xml"
+    if dist_sitemap.is_file():
+        assert validate_sitemap_xml(dist_sitemap.read_text(encoding="utf-8")) == []
 
 
-def test_baseline_probe_seo_i04_widget_backlink_points_to_legacy_domain_before_seo1() -> None:
+def test_seo_i04_widget_backlink_and_ci_build_order_enforced() -> None:
     widget_app = (REPO_ROOT / "src" / "widget" / "ui" / "WidgetApp.tsx").read_text(encoding="utf-8")
     widget_bundle = (REPO_ROOT / "public" / "widget.js").read_text(encoding="utf-8")
-    assert any(LEGACY_WIDGET_URL in v for v in validate_widget_backlink(widget_app))
-    assert any(LEGACY_WIDGET_URL in v for v in validate_widget_backlink(widget_bundle))
+    assert validate_widget_backlink(widget_app) == []
+    assert validate_widget_backlink(widget_bundle) == []
+
+    workflow_text = (REPO_ROOT / ".github" / "workflows" / "ci-cd.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(workflow_text)
+    deploy_steps = workflow["jobs"]["deploy-frontend"]["steps"]
+    build_step = next(step for step in deploy_steps if step.get("name") == "Build Frontend Bundle")
+    run_lines = [line.strip() for line in build_step["run"].splitlines() if line.strip()]
+    assert run_lines.index("npm run build:widget") < run_lines.index("npm run build")
+
+    smoke_step = next(
+        step for step in deploy_steps if step.get("name") == "Post-deploy Cloudflare Pages smoke check"
+    )
+    assert "MARKETING_URL" in smoke_step["env"]
+    smoke_run = smoke_step["run"]
+    for token in ("/robots.txt", "/sitemap.xml", "/llms.txt", "canonical"):
+        assert token in smoke_run
+
+
+# ---------------------------------------------------------------------------
+# Enforced live SEO-2 contracts (GitHub SEO, Vercel noindex, off-site runbooks)
+# ---------------------------------------------------------------------------
+
+
+def test_seo_2_readme_vercel_and_offsite_runbooks() -> None:
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert CANONICAL_ORIGIN in readme
+    assert LEGACY_VERCEL_HOST not in readme
+    for keyword in ("NL-to-SQL", "Hybrid RAG", "sqlglot", "PostgreSQL", "Embeddable Chatbot Widget"):
+        assert keyword in readme
+    for topic in (
+        "nl-to-sql",
+        "rag",
+        "hybrid-search",
+        "business-intelligence",
+        "sqlglot",
+        "conversational-ai",
+        "fastapi",
+        "react",
+        "postgresql",
+        "erd",
+        "chatbot-widget",
+        "analytics",
+    ):
+        assert topic in readme
+
+    vercel_cfg = json.loads((REPO_ROOT / "vercel.json").read_text(encoding="utf-8"))
+    assert vercel_cfg["git"]["deploymentEnabled"] is False
+    header_rules = vercel_cfg.get("headers") or []
+    assert any(
+        rule.get("source") == "/(.*)"
+        and any(
+            h.get("key") == "X-Robots-Tag" and h.get("value") == "noindex, nofollow"
+            for h in rule.get("headers", [])
+        )
+        for rule in header_rules
+    ), "vercel.json must send X-Robots-Tag: noindex, nofollow on /(.*)"
+
+    runbook_path = REPO_ROOT / "docs" / "seo" / "DOMAIN_AND_SEARCH_CONSOLE_RUNBOOK.md"
+    assert runbook_path.is_file()
+    runbook = runbook_path.read_text(encoding="utf-8")
+    for token in ("301", CANONICAL_ORIGIN, "curl -I", "Google Search Console", "Bing Webmaster Tools", "IndexNow"):
+        assert token in runbook
+
+    kit_path = REPO_ROOT / "docs" / "seo" / "DIRECTORY_AND_LAUNCH_KIT.md"
+    assert kit_path.is_file()
+    kit = kit_path.read_text(encoding="utf-8")
+    assert CANONICAL_ORIGIN in kit
+    for competitor in ("Julius AI", "Chatbase", "Draxlr", "BlazeSQL"):
+        assert competitor in kit
+    for platform in (
+        "AlternativeTo",
+        "SaaSHub",
+        "G2",
+        "Product Hunt",
+        "Peerlist",
+        "BetaList",
+        "MicroLaunch",
+        "There's An AI For That",
+        "Toolify",
+        "LinkedIn",
+        "YouTube",
+    ):
+        assert platform in kit

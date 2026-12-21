@@ -754,7 +754,7 @@ export function WidgetApp({
             look.branding.show_branding
               ? h('div', { class: 'dataspeak-branding' }, [
                   'Powered by ',
-                  h('a', { href: 'https://dataspeak.ai', target: '_blank', rel: 'noopener noreferrer' }, 'DataSpeakAI'),
+                  h('a', { href: 'https://www.dataspeak.live', target: '_blank', rel: 'noopener noreferrer' }, 'DataSpeakAI'),
                 ])
               : null,
           ]),

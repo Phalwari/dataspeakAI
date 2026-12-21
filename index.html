@@ -1,24 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- seo-head:start -->
+    <title>DataSpeakAI — Conversational BI, NL-to-SQL &amp; Hybrid RAG</title>
+    <meta name="description" content="Query PostgreSQL, MySQL, and PDF documents in plain English with read-only sqlglot AST safety, Hybrid RAG citations, and an embeddable chatbot widget." />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://www.dataspeak.live/" />
+    <meta property="og:title" content="DataSpeakAI — Conversational BI, NL-to-SQL &amp; Hybrid RAG" />
+    <meta property="og:description" content="Query PostgreSQL, MySQL, and PDF documents in plain English with read-only sqlglot AST safety, Hybrid RAG citations, and an embeddable chatbot widget." />
+    <meta property="og:url" content="https://www.dataspeak.live/" />
+    <meta property="og:image" content="https://www.dataspeak.live/og/default.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="DataSpeakAI" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="DataSpeakAI — Conversational BI, NL-to-SQL &amp; Hybrid RAG" />
+    <meta name="twitter:description" content="Query PostgreSQL, MySQL, and PDF documents in plain English with read-only sqlglot AST safety, Hybrid RAG citations, and an embeddable chatbot widget." />
+    <meta name="twitter:image" content="https://www.dataspeak.live/og/default.png" />
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","@id":"https://www.dataspeak.live/#organization","name":"DataSpeakAI","url":"https://www.dataspeak.live/","logo":{"@type":"ImageObject","url":"https://www.dataspeak.live/og/default.png"},"sameAs":["https://github.com/Phalwari/dataspeakAI"]}</script>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","@id":"https://www.dataspeak.live/#website","name":"DataSpeakAI","url":"https://www.dataspeak.live/","publisher":{"@id":"https://www.dataspeak.live/#organization"}}</script>
+    <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareApplication","@id":"https://www.dataspeak.live/#software","name":"DataSpeakAI","applicationCategory":"BusinessApplication","operatingSystem":"Web","url":"https://www.dataspeak.live/","description":"Conversational Business Intelligence platform uniting Natural Language to SQL (read-only sqlglot AST validation), Hybrid RAG document citations, interactive ERDs, and an embeddable chatbot widget.","publisher":{"@id":"https://www.dataspeak.live/#organization"},"offers":[{"@type":"Offer","name":"Free","price":"0","priceCurrency":"USD","description":"Starter workspace for conversational SQL and document Q&A.","url":"https://www.dataspeak.live/"},{"@type":"Offer","name":"Pro","price":"49","priceCurrency":"USD","description":"Team workspace with expanded quotas, insights, and widget branding controls.","url":"https://www.dataspeak.live/"},{"@type":"Offer","name":"Enterprise","price":"0","priceCurrency":"USD","description":"Custom enterprise deployment with OIDC SSO, SCIM 2.0, and dedicated limits.","url":"https://www.dataspeak.live/"}]}</script>
+    <!-- seo-head:end -->
+    <style>html, body { height: 100%; margin: 0; } #root { height: 100%; }</style>
+    <script>
+      // Apply the saved theme before the app loads, so dark-mode users don't see a flash of the light theme.
+      // (next-themes' own script is rendered by React on the client, where scripts never run.)
+      try {
+        if (localStorage.getItem("dataspeak-theme") === "dark") document.documentElement.classList.add("dark");
+      } catch (e) {}
+    </script>
+  </head>
 
-  <!DOCTYPE html>
-  <html lang="en">
-    <head>
-      <meta charset="UTF-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-      <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-      <title>DataSpeakAI</title>
-      <style>html, body { height: 100%; margin: 0; } #root { height: 100%; }</style>
-      <script>
-        // Apply the saved theme before the app loads, so dark-mode users don't see a flash of the light theme.
-        // (next-themes' own script is rendered by React on the client, where scripts never run.)
-        try {
-          if (localStorage.getItem("dataspeak-theme") === "dark") document.documentElement.classList.add("dark");
-        } catch (e) {}
-      </script>
-    </head>
-
-    <body>
-      <div id="root"></div>
-      <script type="module" src="/src/main.tsx"></script>
-    </body>
-  </html>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
   

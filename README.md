@@ -1,13 +1,15 @@
 # DataSpeakAI
 
+[![Live Site](https://img.shields.io/badge/Live-www.dataspeak.live-0B7285?logo=cloudflarepages&logoColor=white)](https://www.dataspeak.live/)
 [![CI/CD Pipeline](https://github.com/Phalwari/dataspeakAI/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/Phalwari/dataspeakAI/actions/workflows/ci-cd.yml)
 ![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white)
-![React 18](https://img.shields.io/badge/React-18.3-61DAFB?logo=react&logoColor=111827)
+![React 19](https://img.shields.io/badge/React-19.3-61DAFB?logo=react&logoColor=111827)
 ![TypeScript](https://img.shields.io/badge/TypeScript-Frontend-3178C6?logo=typescript&logoColor=white)
 ![Tailwind CSS v4](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?logo=tailwindcss&logoColor=white)
+![sqlglot Read-Only](https://img.shields.io/badge/SQL_Safety-sqlglot_AST-38BDF8)
 
-**DataSpeakAI** is a multi-tenant Conversational AI and Business Intelligence SaaS platform that lets teams query relational/document databases and unstructured business files in natural language. It combines parameterized NL-to-SQL, deterministic Insights V2, hybrid RAG with citation grounding, an embeddable chatbot widget, and a dual-channel AI voice agent inside a single modular platform.
+**DataSpeakAI** ([www.dataspeak.live](https://www.dataspeak.live/) · [Start Free](https://app.dataspeak.live/signup)) is a multi-tenant **Conversational AI & Business Intelligence** SaaS platform that lets teams query **PostgreSQL**, MySQL, SQLite, MongoDB, and unstructured business documents (PDF, DOCX, XLSX, CSV) in plain English. It combines read-only **NL-to-SQL** validated via **`sqlglot`** AST checks, deterministic **Insights V2**, **Hybrid RAG** (FAISS + BM25 + Cross-Encoder re-ranking) with fail-closed citation grounding, interactive **ERD** visualization, a `< 30 KB` gzipped **Embeddable Chatbot Widget**, and a dual-channel AI voice agent inside a single modular platform.
 
 ---
 
@@ -37,12 +39,25 @@
 
 ---
 
+## Feature Comparison
+
+| Capability | DataSpeakAI | General AI Chat | SQL-Only BI Tools | Doc-Only Chatbots |
+| :--- | :---: | :---: | :---: | :---: |
+| **NL-to-SQL (`sqlglot` read-only AST validation)** | ✅ Built-in | ❌ No DB guardrails | ✅ Varies | ❌ No |
+| **Hybrid RAG (FAISS + BM25 + Cross-Encoder + citations)** | ✅ Built-in | ⚠️ Uncited / generic | ❌ No | ⚠️ Dense-only |
+| **Interactive ERD (`@xyflow/react` + Dagre)** | ✅ Built-in | ❌ No | ⚠️ Rare | ❌ No |
+| **CSV & Excel AutoML Analytics** | ✅ Built-in | ⚠️ Code sandbox | ❌ No | ❌ No |
+| **Embeddable Chatbot Widget (`< 30 KB` gzipped, HMAC)** | ✅ Built-in | ❌ No | ❌ No | ✅ Often larger |
+| **Multi-Tenant RBAC, OIDC SSO & SCIM 2.0** | ✅ Built-in | ⚠️ Enterprise only | ⚠️ Enterprise only | ⚠️ Limited |
+
+---
+
 ## How It Works
 
 ```mermaid
 flowchart LR
     subgraph Clients["Clients & Channels"]
-        SPA["React 18 SPA (Vite + TypeScript)"]
+        SPA["React 19 SPA (Vite 8 + TypeScript)"]
         Widget["Embeddable Widget (public/widget.js)"]
         Voice["Twilio Voice & Demo Sites"]
     end
@@ -93,10 +108,10 @@ flowchart LR
 
 | Layer | Technologies |
 | :--- | :--- |
-| **Frontend** | React 18.3, Vite 6.3, TypeScript, React Router v7, Tailwind CSS v4, MUI v7, Radix UI, Framer Motion, Recharts, `@xyflow/react` + Dagre, Sonner, standalone `widget.js` build |
-| **Backend** | Python 3.10+, FastAPI, Uvicorn, SQLAlchemy 2.0 (**87 ORM models**), Alembic (**30 migrations**, head `030_widget_key_appearance`), **31 API routers**, Pydantic v2, PyJWT, Passlib (bcrypt), Cryptography (Fernet) |
+| **Frontend** | React 19.3, Vite 8.4, TypeScript, React Router v8, Tailwind CSS v4, MUI v7, Radix UI, Framer Motion, Recharts, `@xyflow/react` + Dagre, Three.js (lazy landing-only), Sonner, standalone `widget.js` (`~25.7 KB` gzipped) |
+| **Backend** | Python 3.10+, FastAPI, Uvicorn, SQLAlchemy 2.0 (**87 ORM models**), Alembic (**32 migrations**, head `032_billing_sandbox_and_walkthrough`), **31 API routers**, `sqlglot`, Pydantic v2, PyJWT, Passlib (bcrypt), Cryptography (Fernet) |
 | **AI, RAG & Voice** | Multi-provider `LLMGateway` (Azure AI Foundry, Gemini, Groq, Cloudflare AI, OpenRouter, SambaNova, Mistral), BYOK, FAISS (`all-MiniLM-L6-v2`), `rank-bm25`, Cross-Encoder (`ms-marco-MiniLM-L-6-v2`), LangChain splitters, `PyMuPDF`, `pdfplumber`, `python-docx`, `openpyxl`, `python-pptx`, Vision APIs, Twilio Voice |
-| **Data, Async & Infra** | PostgreSQL, MySQL/MariaDB, SQLite, MongoDB, Redis, Celery + Celery Beat, MinIO / S3-compatible object storage, Docker Compose, GitHub Actions, AWS Lightsail, Vercel |
+| **Data, Async & Infra** | PostgreSQL, MySQL/MariaDB, SQLite, MongoDB, Redis, Celery + Celery Beat, S3-compatible object storage, Docker Compose, GitHub Actions, AWS Lightsail, **Cloudflare Pages** |
 
 ---
 
@@ -197,8 +212,8 @@ See [`.env.example`](.env.example) and [`backend/.env.example`](backend/.env.exa
 
 ```text
 dataspeakAI/
-├── backend/                   # FastAPI API (31 routers), 87 ORM models, services, search, ingestion, migrations (001–030)
-├── src/                       # React 18 + TypeScript SPA (dashboard, platform console, auth) & standalone widget source
+├── backend/                   # FastAPI API (31 routers), 87 ORM models, services, search, ingestion, migrations (001–032)
+├── src/                       # React 19 + TypeScript SPA (dashboard, platform console, auth, SEO) & standalone widget source
 ├── demo-sites/                # 3 standalone tenant demo websites (cloudpulse, medvista, northstar)
 ├── docs/                      # Architecture, ADRs, database schemas, setup, runbooks, and feature docs
 ├── tests/                     # Backend pytest suite (security, RAG, SQL, Insights V2, voice, connectors, QA)
@@ -221,11 +236,11 @@ dataspeakAI/
 # Backend test suite (from repo root)
 pytest
 
-# Frontend unit tests, typecheck, production build & widget bundle (from repo root)
+# Frontend unit tests, typecheck, widget bundle & production build (from repo root)
 npm run test
 npm run typecheck
-npm run build
 npm run build:widget
+npm run build
 ```
 
 ### CI/CD Pipeline
@@ -236,7 +251,7 @@ npm run build:widget
 - **`frontend-ci`** — TypeScript typecheck, `vitest`, and Vite build
 - **`integration-ci`** — Integration verification across services
 - **`deploy-backend`** — Tag-gated (`v*`) production deployment to **AWS Lightsail** via SSH using [`docker-compose.prod.yml`](docker-compose.prod.yml)
-- **`deploy-frontend`** — Production frontend deployment to **Vercel** via CLI
+- **`deploy-frontend`** — Production frontend deployment to **Cloudflare Pages** (`wrangler pages deploy dist`) with build-time marketing pre-rendering and post-deploy SEO smoke checks (`<h1>`, canonical, `/robots.txt`, `/sitemap.xml`, `/llms.txt`)
 
 ---
 
@@ -265,3 +280,12 @@ npm run build:widget
 | [`docs/streaming.md`](docs/streaming.md) | SSE streaming architecture and lease management |
 | [`docs/setup/DEPLOYMENT_LIGHTSAIL_AZURE.md`](docs/setup/DEPLOYMENT_LIGHTSAIL_AZURE.md) | Production deployment guide (Lightsail & Azure) |
 | [`docs/setup/DEMO_TENANT_WEBSITES.md`](docs/setup/DEMO_TENANT_WEBSITES.md) | Running and configuring the 3 standalone demo sites |
+| [`docs/seo/DOMAIN_AND_SEARCH_CONSOLE_RUNBOOK.md`](docs/seo/DOMAIN_AND_SEARCH_CONSOLE_RUNBOOK.md) | Cloudflare `301` redirects, GSC, Bing Webmaster Tools & IndexNow runbook |
+| [`docs/seo/DIRECTORY_AND_LAUNCH_KIT.md`](docs/seo/DIRECTORY_AND_LAUNCH_KIT.md) | Brand messaging kit, tags, assets & directory/launchpad tracker |
+
+---
+
+## GitHub Repository Discovery Metadata
+
+- **About Website URL:** `https://www.dataspeak.live`
+- **Discovery Topics (12):** `nl-to-sql`, `rag`, `hybrid-search`, `business-intelligence`, `sqlglot`, `conversational-ai`, `fastapi`, `react`, `postgresql`, `erd`, `chatbot-widget`, `analytics`

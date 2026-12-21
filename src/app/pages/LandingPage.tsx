@@ -5,6 +5,7 @@ import { Loader2, Menu, Pause, Play, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE_URL } from '../config/api';
 import { getAppHref, getMarketingRedirectForAppRoute } from '../config/domains';
+import { SeoHead } from '../seo/SeoHead';
 import { canAccessPlatformConsole, setStoredUser, type PermissionUser } from '../utils/permissions';
 import { createPointerState } from '../components/landing/HyperspaceCanvas';
 import { ChatDemo } from '../components/landing/ChatDemo';
@@ -223,6 +224,7 @@ export function LandingPage() {
 
   return (
     <MotionConfig reducedMotion={stopMotion ? 'always' : 'user'}>
+      <SeoHead path="/" />
       <div ref={rootRef} className="lx dark" data-still={stopMotion}>
         <a className="lx-skip" href="#content">Skip to content</a>
         {isLoggingIn && (
