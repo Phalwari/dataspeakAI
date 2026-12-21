@@ -55,6 +55,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [Feature Expansion Pathway (`FE1`–`FE3` / `FE-0`–`FE-5`)](docs/feature_expansion_pathway.md) — Officially closed (`docs/reports/fe_expansion_signoff.md`).
 - **Completed:** [Hardening Phase 2 Implementation Pathway (`HP2-R1`–`HP2-R3` / `HP2-0`–`HP2-5`)](docs/hardening_phase2_implementation_pathway.md) — Officially closed (`46/46` tasks, `docs/reports/hp2_hardening_signoff.md`).
 - **Completed:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Officially closed (`42/42` tasks across `UX-0` `8/8`, `UX-1` `8/8`, `UX-2` `9/9`, `UX-3` `9/9`, `UX-4` `8/8`; `docs/reports/ux_design_enhancement_signoff.md`).
+- **Active:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5`)](docs/seo_organic_growth_pathway.md) — Phase `SEO-0` (`6/6`) completed; Phase `SEO-1` (`0/13`) mapped and ready for implementation.
 
 ### Planning session: map one whole phase
 
@@ -95,15 +96,97 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release `UX3` — Flagship Workspace Craft & Production Sign-Off / Phase `UX-4` — Cross-Surface Hardening, Final Polish & Visual Regression Sign-Off (`8/8` tasks — COMPLETED) |
-| Planning status | **Completed & Signed Off** — All 8 Phase `UX-4` tasks (`Sprint UX-4.1-A`: `4/4`, `Sprint UX-4.1-B`: `4/4`) verified and archived; entire `UX-0`–`UX-4` pathway (`42/42`) officially closed. |
-| Baseline revision / working directory | `f867375` (`origin/main`) / `rebase_trail_with_main` (Alembic head `032_billing_sandbox_and_walkthrough`, zero backend/DB changes) |
+| Selected release / phase | Release `SEO-R1` — Crawlability, GEO Readiness & Domain Authority Foundation / Phase `SEO-1` — Build-time SPA pre-rendering, metadata, JSON-LD schema, crawl/GEO files, and widget backlink (`0/13` tasks) |
+| Planning status | Ready for implementation |
+| Baseline revision / working directory | `4c231ae` (`origin/main`, `v1.9.0`) + `SEO-0` (`6/6`) / `trail_main_branch_alignment_v2` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | None — Phase `UX-4` (`8/8`) and `UX-0`–`UX-4` (`42/42`) complete. |
-| Last update | 2026-12-18 — Completed Phase `UX-4` (`8/8`), persisted `.impeccable/audit/` (`19/20`) & `.impeccable/critique/` (`0` P0/P1), recorded Trail learning, and published `docs/reports/ux_design_enhancement_signoff.md`. |
+| First ready task | `SEO-1.1-A-T01` |
+| Last update | 2026-12-21 — Completed Phase `SEO-0` (`6/6`) and mapped Phase `SEO-1` (`13` tasks across Sprints `SEO-1.1-A`, `SEO-1.1-B`, `SEO-1.2-A`, and `SEO-1.2-B`). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
+
+<!-- phase-seo-1-plan:start -->
+### Phase SEO-1 — Build-Time SPA Pre-Rendering, Metadata, JSON-LD Schema, Crawl/GEO Files, and Widget Backlink
+- **Release:** `SEO-R1` — Crawlability, GEO Readiness & Domain Authority Foundation
+- **Source:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway — Section 7](docs/seo_organic_growth_pathway.md#phase-seo-1) (`SEO-1.1-A`, `SEO-1.1-B`, `SEO-1.2-A`, `SEO-1.2-B`)
+- **Baseline / Branch:** `4c231ae` (`v1.9.0`) + `SEO-0` (`6/6`) / `trail_main_branch_alignment_v2` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations)
+- **Issues:** `SEO-I01`, `SEO-I02`, `SEO-I03`, `SEO-I04`, `SEO-I07`, `SEO-I08`
+
+#### Milestone `SEO-1.1` — Route metadata, JSON-LD & static HTML pre-renderer
+
+##### Sprint `SEO-1.1-A` — `<SeoHead />`, metadata registry, JSON-LD builders & base `index.html`
+- [ ] **SEO-1.1-A-T01** (`P0` | Ready) — Create `src/app/seo/routeMeta.ts` exporting `CANONICAL_ORIGIN = "https://www.dataspeak.live"` and typed metadata entries (`title`, `description`, `canonicalPath`, `ogImage`, `indexable`, `priority`, `changefreq`, `lastmod`) for all public routes validated by `validateRouteMetaRegistry`.
+  - **Depends on:** `SEO-0.1-A-T03`, `SEO-0.1-B-T02`, `SEO-0.1-B-T03` [Completed in `SEO-0`]
+  - **Owned files:** `src/app/seo/routeMeta.ts`
+  - **Acceptance / verification:** `npx.cmd vitest run src/app/__tests__/seo_head_and_routes.test.tsx` passes with `0` registry errors.
+- [ ] **SEO-1.1-A-T02** (`P0` | Blocked) — Create `src/app/seo/schemaBuilders.ts` emitting valid JSON-LD (`Organization`, `WebSite`, `SoftwareApplication` with `Offer` tiers, `BreadcrumbList`, `ItemList`, `BlogPosting`/`TechArticle` with `Person` `sameAs`), explicitly excluding `FAQPage` and `HowTo`.
+  - **Depends on:** `SEO-1.1-A-T01`
+  - **Owned files:** `src/app/seo/schemaBuilders.ts`
+  - **Acceptance / verification:** `validateJsonLdObjects` and `tests/test_seo_contracts.py` pass with zero banned commercial schema types.
+- [ ] **SEO-1.1-A-T03** (`P0` | Blocked) — Create `<SeoHead />` (`src/app/seo/SeoHead.tsx`) updating `document.title`, meta description, canonical, OpenGraph, Twitter Card, robots directive, and JSON-LD `<script type="application/ld+json">` on client navigation.
+  - **Depends on:** `SEO-1.1-A-T01`, `SEO-1.1-A-T02`
+  - **Owned files:** `src/app/seo/SeoHead.tsx`
+  - **Acceptance / verification:** Vitest DOM head assertion suite confirms tags and JSON-LD update cleanly on route change.
+- [ ] **SEO-1.1-A-T04** (`P0` | Blocked) — Enrich base `index.html` with fallback homepage title (`50–60` chars), meta description (`140–160` chars), canonical, OG/Twitter tags, and `1200×630` `public/og/default.png`; wire `<SeoHead />` into `LandingPage.tsx` and ensure widget copy states `< 30 KB gzipped` (not `< 32 KB` raw).
+  - **Depends on:** `SEO-1.1-A-T01`, `SEO-1.1-A-T02`, `SEO-1.1-A-T03`
+  - **Owned files:** `index.html`, `public/og/default.png`, `src/app/pages/LandingPage.tsx`
+  - **Acceptance / verification:** `validate_schema.py` passes with zero errors; `tests/test_seo_contracts.py` confirms valid metadata and zero banned schemas.
+
+##### Sprint `SEO-1.1-B` — Build-time pre-render pipeline (`renderToString`) & edge cache rules
+- [ ] **SEO-1.1-B-T01** (`P0` | Blocked) — Create SSR-safe `src/entry-prerender.tsx` rendering public routes via `react-dom/server` `StaticRouter`/`renderToString` while guarding browser-only APIs (`window`, `localStorage`, WebGL) so `LandingPage` renders its clean fallback HTML and public marketing routes emit full semantic `<h1>`/`<h2>`/copy.
+  - **Depends on:** `SEO-1.1-A-T04`
+  - **Owned files:** `src/entry-prerender.tsx`
+  - **Acceptance / verification:** Node prerender dry-run emits non-empty `<h1>` and semantic body HTML with zero ReferenceErrors.
+- [ ] **SEO-1.1-B-T02** (`P0` | Blocked) — Create `scripts/prerender-marketing.mjs` wired into `npm run build` (`vite build && node scripts/prerender-marketing.mjs`) writing `dist/<route>/index.html` with route `<head>` & JSON-LD for every indexable route, adding `<meta name="robots" content="noindex, nofollow" />` on auth shell fallbacks (`/login`, `/signup`, `/forgot-password`, `/verify-email`), and flipping the `SEO-I01`/`SEO-I02` baseline probe in `tests/test_seo_contracts.py` to hard pass.
+  - **Depends on:** `SEO-1.1-B-T01`
+  - **Owned files:** `scripts/prerender-marketing.mjs`, `package.json`, `tests/test_seo_contracts.py`
+  - **Acceptance / verification:** `npm.cmd run build` and `python -m pytest tests/test_seo_contracts.py -q` pass; `curl` (zero JS) against local `dist/` returns full `<h1>`, copy, title, canonical, and JSON-LD.
+- [ ] **SEO-1.1-B-T03** (`P1` | Blocked) — Update `public/_headers` (preserving `no-cache` on `/` & `/index.html`, `immutable` on `/assets/*`, and `functions/assets/[[path]].ts`) to add `Cache-Control: public, max-age=0, must-revalidate` and security headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`) on pre-rendered marketing routes.
+  - **Depends on:** `SEO-1.1-B-T02`
+  - **Owned files:** `public/_headers`
+  - **Acceptance / verification:** `dist/_headers` includes marketing cache/security headers and `hp2_chunk_probe.test.tsx` continues passing.
+
+#### Milestone `SEO-1.2` — `robots.txt`, `sitemap.xml`, `llms.txt`, widget backlink & CI smoke gates
+
+##### Sprint `SEO-1.2-A` — Crawl governance (`robots.txt`), dynamic `sitemap.xml` & GEO `/llms.txt`
+- [ ] **SEO-1.2-A-T01** (`P0` | Blocked) — Create `public/robots.txt` explicitly allowing `Googlebot`, `Bingbot`, `GPTBot`, `OAI-SearchBot`, `ChatGPT-User`, `ClaudeBot`, `PerplexityBot`, and `Applebot-Extended` on public routes; disallowing `/dashboard/`, `/platform/`, `/admin/`, `/login`, `/signup`, `/forgot-password`, `/verify-email`, `/checkout/`, `/api/`; referencing `Sitemap: https://www.dataspeak.live/sitemap.xml`.
+  - **Depends on:** `SEO-0.1-A-T01` [Completed in `SEO-0`], `SEO-1.1-B-T02`
+  - **Owned files:** `public/robots.txt`
+  - **Acceptance / verification:** `validate_robots_txt` in `tests/test_seo_contracts.py` returns `[]`.
+- [ ] **SEO-1.2-A-T02** (`P0` | Blocked) — Extend `scripts/prerender-marketing.mjs` to emit `dist/sitemap.xml` automatically from indexable `routeMeta.ts` entries using canonical `https://www.dataspeak.live/...` URLs and `<lastmod>` dates (excluding `noindex` routes).
+  - **Depends on:** `SEO-1.1-A-T01`, `SEO-1.1-B-T02`
+  - **Owned files:** `scripts/prerender-marketing.mjs`
+  - **Acceptance / verification:** `validate_sitemap_xml` in `tests/test_seo_contracts.py` returns `[]` on emitted `dist/sitemap.xml`.
+- [ ] **SEO-1.2-A-T03** (`P1` | Blocked) — Create `public/llms.txt` following the `/seo` `seo-geo` specification (brand summary, core capabilities, canonical links, verifiable facts) and flip the `SEO-I03` probe in `tests/test_seo_contracts.py` to enforce live `robots.txt`, `sitemap.xml`, and `llms.txt`.
+  - **Depends on:** `SEO-1.2-A-T01`, `SEO-1.2-A-T02`
+  - **Owned files:** `public/llms.txt`, `tests/test_seo_contracts.py`
+  - **Acceptance / verification:** `python -m pytest tests/test_seo_contracts.py -q` passes with live `robots.txt`, `sitemap.xml`, and `llms.txt`.
+
+##### Sprint `SEO-1.2-B` — Widget footer backlink fix, CI build ordering & live SEO smoke check
+- [ ] **SEO-1.2-B-T01** (`P0` | Blocked) — Update `"Powered by DataSpeakAI"` link in `src/widget/ui/WidgetApp.tsx` from `https://dataspeak.ai` to `https://www.dataspeak.live` (keeping `rel="noopener noreferrer"` and paid-plan `can_remove_branding` logic untouched).
+  - **Depends on:** `SEO-0.1-A-T01` [Completed in `SEO-0`], `SEO-1.2-A-T03`
+  - **Owned files:** `src/widget/ui/WidgetApp.tsx`
+  - **Acceptance / verification:** Widget Vitest suite passes and source link points to `https://www.dataspeak.live`.
+- [ ] **SEO-1.2-B-T02** (`P0` | Blocked) — Rebuild `public/widget.js` via `npm run build:widget`, swap `.github/workflows/ci-cd.yml` build steps so `npm run build:widget` runs **before** `npm run build`, and flip the `SEO-I04` probe in `tests/test_seo_contracts.py` to enforce `validate_widget_backlink(...) == []`.
+  - **Depends on:** `SEO-1.2-B-T01`
+  - **Owned files:** `public/widget.js`, `.github/workflows/ci-cd.yml`, `tests/test_seo_contracts.py`
+  - **Acceptance / verification:** `npm.cmd run build:widget` and `python -m pytest tests/test_seo_contracts.py -q` pass; `trail.cmd grep "dataspeak.ai"` shows zero remaining widget backlink references.
+- [ ] **SEO-1.2-B-T03** (`P1` | Blocked) — Extend the post-deploy Cloudflare Pages smoke check in `.github/workflows/ci-cd.yml` to verify `https://www.dataspeak.live/` returns pre-rendered `<h1>` + canonical link, and `HTTP 200` on `/robots.txt`, `/sitemap.xml`, and `/llms.txt`.
+  - **Depends on:** `SEO-1.1-B-T02`, `SEO-1.2-A-T03`, `SEO-1.2-B-T02`
+  - **Owned files:** `.github/workflows/ci-cd.yml`
+  - **Acceptance / verification:** YAML parse check and `python -m pytest tests/test_cloud_deployment_configs.py -q` pass.
+<!-- phase-seo-1-plan:end -->
+
+<!-- phase-seo-0-plan:start -->
+### Phase SEO-0 — Baseline SEO/GEO Audit Probes, `public/` Hygiene, and Canonical Domain Alignment (COMPLETED & VERIFIED — 6/6)
+- **Release:** `SEO-R1` — Crawlability, GEO Readiness & Domain Authority Foundation
+- **Source:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway — Section 6](docs/seo_organic_growth_pathway.md#phase-seo-0) (`SEO-0.1-A`, `SEO-0.1-B`)
+- **Baseline / Branch:** `4c231ae` (`v1.9.0`) / `trail_main_branch_alignment_v2` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations)
+- **Progress summary:** `Milestone SEO-0.1`: `6/6` (`Sprint SEO-0.1-A`: `3/3`; `Sprint SEO-0.1-B`: `3/3`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- **Implementation decisions:** Relocated `CSV_ANALYTICS_UNIT_TESTING.md`, `dashboards-5-domains.html`, and `external-website-demo.html` from `public/` to `docs/testing/`; added `stripLeadingWww()` in `src/app/config/domains.ts` so `isMarketingHost()` and `hasDistinctHosts()` match apex and `www.` bidirectionally without stripping double-`www.`; standardized default `VITE_MARKETING_URL` to `https://www.dataspeak.live` in `.github/workflows/ci-cd.yml` and `.env.example`; created reusable Python & TS SEO/GEO contract validators (`tests/test_seo_contracts.py`, `src/app/seo/seoContracts.ts`, `src/app/__tests__/seo_head_and_routes.test.tsx`) plus baseline defect probes for `SEO-I01`–`SEO-I04`.
+- **Exit criteria (MET):** `python -m pytest tests/test_seo_contracts.py tests/test_cloud_deployment_configs.py -q`: `23 passed` (`0.97s`); `npm.cmd run typecheck`: `0` errors; `npm.cmd test`: `59/59` files (`408/408` tests); `npm.cmd run build`: `0` errors (verified `dist/` free of dev/demo files); `package-lock.json` untouched; `trail.cmd check`: `0` real conflicts (`3` lexical false positives on GitHub Actions `VITE_MARKETING_URL` secret ref and `todo.md` prose).
+<!-- phase-seo-0-plan:end -->
 
 <!-- phase-ux-4-plan:start -->
 ### Phase UX-4 — Cross-Surface Hardening, Final Polish & Visual Regression Sign-Off (COMPLETED & VERIFIED — 8/8)
@@ -2511,3 +2594,9 @@ Historical completion claims are retained. The [current verification record](doc
 - [x] **UX-4.1-B-T02 — Re-run `detect`, 5-dimension `audit`, dual-agent `critique`, and Light/Dark screenshots** [Completed: 2026-12-18 | Antigravity AI Engineer | Persisted `.impeccable/audit/` (`19/20`) & `.impeccable/critique/` (`LandingPage` `27/32`, `DashboardOverview` `35/40`, `ChatPage` `35/40`, `DatabasesPage` `34/40`, `BusinessInsightsPage` `35/40`, `0` P0/P1) + live `1440×900` & `390×844` `impeccable shot` captures]
 - [x] **UX-4.1-B-T03 — Execute full regression gate and record design-system learning** [Completed: 2026-12-18 | Antigravity AI Engineer | `detect`: `[]`, `typecheck`: `0`, `vitest`: `58/58` (`402/402`), `vite build`: `0` (`WebGLRenderer` isolated in `HeroDataLattice3D-CFnVRXiH.js`), `build:widget`: `0`, recorded `.trail/learnings/2026-12-17-precision-data-instrument-tokens-and-lazy-phalwari.md`, `trail check` clean]
 - [x] **UX-4.1-B-T04 — Publish `docs/reports/ux_design_enhancement_signoff.md`** [Completed: 2026-12-18 | Antigravity AI Engineer | Published `docs/reports/ux_design_enhancement_signoff.md`, archived `UX-4` in `todo.md`, and updated `CHANGELOG.md`]
+- [x] **SEO-0.1-A-T01 — Add `tests/test_seo_contracts.py` SEO/GEO contract validators & baseline probes** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: None | Verified `public/` hygiene, `robots.txt` AI crawler & private-route checks, `llms.txt`, `sitemap.xml`, widget backlink, and `SEO-I01`–`SEO-I04` baseline probes; `python -m pytest tests/test_seo_contracts.py tests/test_cloud_deployment_configs.py -q`: `23 passed` in `0.97s`]
+- [x] **SEO-0.1-A-T02 — Add HTML/JSON-LD contract assertions rejecting banned `FAQPage`/`HowTo` commercial schemas** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-0.1-A-T01 | Verified title (`50–60`), description (`140–160`), single `<h1>`, canonical, OG/Twitter, JSON-LD `@context`/`@type`, and recursive rejection of `FAQPage`/`HowTo` in `tests/test_seo_contracts.py`]
+- [x] **SEO-0.1-A-T03 — Add `src/app/seo/seoContracts.ts` and `src/app/__tests__/seo_head_and_routes.test.tsx`** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-0.1-B-T02 | Tested bidirectional `domains.ts` matching, route meta uniqueness/bounds, JSON-LD rules, and `index.html` baseline probe; `npm.cmd test`: `59/59` files (`408/408` tests)]
+- [x] **SEO-0.1-B-T01 — Relocate internal/demo files out of `public/` into `docs/testing/`** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: None | `git mv` relocated `CSV_ANALYTICS_UNIT_TESTING.md`, `dashboards-5-domains.html`, and `external-website-demo.html`; `npm.cmd run build` confirmed zero leaked files in `dist/`]
+- [x] **SEO-0.1-B-T02 — Normalize apex/`www` host matching bidirectionally in `src/app/config/domains.ts`** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: None | Added `stripLeadingWww()` in `domains.ts` (`isMarketingHost`, `hasDistinctHosts`) and extended `domains.test.ts` (`5/5` passed, rejects `www.www.dataspeak.live`)]
+- [x] **SEO-0.1-B-T03 — Standardize canonical `VITE_MARKETING_URL` default (`https://www.dataspeak.live`)** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: None | Updated `.github/workflows/ci-cd.yml` (`deploy-frontend`) and `.env.example` (keeping local dev vars blank); `tests/test_cloud_deployment_configs.py` + `tests/test_seo_contracts.py`: `23 passed`]

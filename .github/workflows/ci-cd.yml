@@ -305,7 +305,7 @@ jobs:
         env:
           VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL || 'https://api.dataspeak.live' }}
           VITE_APP_URL: ${{ secrets.VITE_APP_URL || 'https://app.dataspeak.live' }}
-          VITE_MARKETING_URL: ${{ secrets.VITE_MARKETING_URL || 'https://dataspeak.live' }}
+          VITE_MARKETING_URL: ${{ secrets.VITE_MARKETING_URL || 'https://www.dataspeak.live' }}
         run: |
           npm run build
           npm run build:widget
