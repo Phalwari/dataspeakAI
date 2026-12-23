@@ -27,14 +27,18 @@ const HeroDataLattice3D = lazy(
 
 const NAV = [
   ['Platform', 'connect'],
-  ['AI insights', 'insights'],
+  ['Insights', 'insights'],
   ['AI chat', 'chat'],
-  ['For your website', 'widget'],
-  ['FAQ', 'faq'],
+  ['Widget', 'widget'],
+] as const;
+
+const NAV_ROUTES = [
+  ['Pricing', '/pricing'],
+  ['Free Tools', '/tools'],
+  ['Blog', '/blog'],
 ] as const;
 
 const SOURCE_TICKER = ['POSTGRESQL', 'MYSQL', 'SQLITE', 'MONGODB', 'FIREBASE', 'SHOPIFY', 'CSV', 'EXCEL', 'PDF'];
-const CAPABILITY_TICKER = ['PLAIN WORDS → SQL', 'DOCUMENT SEARCH', 'HYBRID ANSWERS', 'ERD MAPS', 'BUSINESS GLOSSARY', 'ALERTS', 'VOICE', 'WEBSITE WIDGET'];
 
 const EMBED_TEMPLATE = '<script src="https://[YOUR-HOST]/widget.js"\n  data-key="pk_live_[YOUR-KEY]"></script>';
 
@@ -49,12 +53,12 @@ const faqs = [
 const ICON = { fill: 'none', strokeWidth: 1.6, viewBox: '0 0 24 24', 'aria-hidden': true } as const;
 
 const FEATURES: { title: string; body: string; stroke: string; icon: ReactNode }[] = [
-  { title: 'Plain words to SQL', body: 'Ask naturally. Get a safe, read-only query with timeouts and preview limits built in.', stroke: '#38BDF8', icon: <><path d="M4 6h16M4 12h10M4 18h7" /><path d="M17 15l4 3-4 3" /></> },
-  { title: 'Documents that answer back', body: 'Upload PDFs and notes. Text, tables and even charts inside them become searchable.', stroke: '#7DD3FC', icon: <><path d="M6 3h9l4 4v14H6z" /><path d="M9 17v-3M12 17v-6M15 17v-4" /></> },
-  { title: 'Glossary & governed joins', body: 'Teach it what “revenue” means for your business, and which tables belong together.', stroke: '#38BDF8', icon: <><path d="M4 5h7v14H4zM13 5h7v14h-7z" /><path d="M11 12h2" /></> },
-  { title: 'Evidence for every answer', body: 'Inspect the query, the rows and the document passages behind each response.', stroke: '#7DD3FC', icon: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5M9 11l1.5 1.5L13 10" /></> },
-  { title: 'Alerts & monitoring', body: 'Get told when a number moves, and keep an eye on usage and answer quality.', stroke: '#38BDF8', icon: <path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4" /> },
-  { title: 'Voice support', body: 'Let customers ask out loud, answered from the same trusted sources.', stroke: '#7DD3FC', icon: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></> },
+  { title: 'Plain words to SQL', body: 'Ask naturally. Get a safe, read-only query with timeouts and preview limits built in.', stroke: 'var(--lx-cyan)', icon: <><path d="M4 6h16M4 12h10M4 18h7" /><path d="M17 15l4 3-4 3" /></> },
+  { title: 'Documents that answer back', body: 'Upload PDFs and notes. Text, tables and even charts inside them become searchable.', stroke: 'var(--lx-sky-soft)', icon: <><path d="M6 3h9l4 4v14H6z" /><path d="M9 17v-3M12 17v-6M15 17v-4" /></> },
+  { title: 'Glossary & governed joins', body: 'Teach it what “revenue” means for your business, and which tables belong together.', stroke: 'var(--lx-cyan)', icon: <><path d="M4 5h7v14H4zM13 5h7v14h-7z" /><path d="M11 12h2" /></> },
+  { title: 'Evidence for every answer', body: 'Inspect the query, the rows and the document passages behind each response.', stroke: 'var(--lx-sky-soft)', icon: <><circle cx="11" cy="11" r="6" /><path d="M20 20l-4.5-4.5M9 11l1.5 1.5L13 10" /></> },
+  { title: 'Alerts & monitoring', body: 'Get told when a number moves, and keep an eye on usage and answer quality.', stroke: 'var(--lx-cyan)', icon: <path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4" /> },
+  { title: 'Voice support', body: 'Let customers ask out loud, answered from the same trusted sources.', stroke: 'var(--lx-sky-soft)', icon: <><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0014 0M12 18v3" /></> },
 ];
 
 const TRUST = [
@@ -91,20 +95,6 @@ function AppNavLink({
     <Link className={className} to={to}>
       {children}
     </Link>
-  );
-}
-
-function Ticker({ items, star }: { items: string[]; star: string }) {
-  const loop = [...items, ...items];
-  return (
-    <div className="lx-ticker">
-      {loop.map((item, i) => (
-        <span key={i} style={{ display: 'contents' }}>
-          <span>{item}</span>
-          <span style={{ color: star }}>✦</span>
-        </span>
-      ))}
-    </div>
   );
 }
 
@@ -231,12 +221,27 @@ export function LandingPage() {
           <div className="lx-login-overlay" role="status"><Loader2 className="animate-spin" size={18} /> Completing secure login…</div>
         )}
 
-        <div aria-hidden="true">
-          <div className="lx-neb" style={{ left: -260, top: -200, width: 820, height: 620, background: 'radial-gradient(closest-side, rgba(11,114,133,.36), transparent)' }} />
-          <div className="lx-neb" style={{ right: -300, top: 380, width: 900, height: 700, background: 'radial-gradient(closest-side, rgba(56,189,248,.18), transparent)', animationDelay: '-9s' }} />
-          <div className="lx-neb" style={{ left: '20%', top: 2300, width: 1000, height: 700, background: 'radial-gradient(closest-side, rgba(15,23,42,.55), transparent)', animationDelay: '-15s' }} />
-          <div className="lx-neb" style={{ right: -200, top: 4200, width: 900, height: 700, background: 'radial-gradient(closest-side, rgba(11,114,133,.22), transparent)', animationDelay: '-4s' }} />
-        </div>
+        <header className={`lx-header${scrolled ? ' is-scrolled' : ''}${menu ? ' is-menu' : ''}`}>
+          <Link to="/" className="lx-brand" aria-label="DataSpeakAI home"><span className="lx-orb" aria-hidden="true" />DataSpeakAI</Link>
+          <nav id="landing-navigation" className={`lx-nav${menu ? ' is-open' : ''}`} aria-label="Main">
+            {NAV.map(([label, id]) => <a key={id} href={`#${id}`} onClick={() => setMenu(false)}>{label}</a>)}
+            {NAV_ROUTES.map(([label, to]) => <Link key={to} to={to} onClick={() => setMenu(false)}>{label}</Link>)}
+            <AppNavLink to="/signup" className="lx-nav-signup lx-mono">SIGN UP_</AppNavLink>
+          </nav>
+          <AppNavLink to="/login" className="lx-login">Log in</AppNavLink>
+          <AppNavLink to="/signup" className="lx-signup lx-mono">SIGN UP_</AppNavLink>
+          <button
+            id="landing-menu-toggle"
+            type="button"
+            className="lx-menu-btn"
+            aria-expanded={menu}
+            aria-controls="landing-navigation"
+            aria-label={menu ? 'Close navigation' : 'Open navigation'}
+            onClick={() => setMenu(!menu)}
+          >
+            {menu ? <X size={20} /> : <Menu size={20} />}
+          </button>
+        </header>
 
         <main id="main">
         <section className="lx-hero" onMouseMove={stopMotion ? undefined : onHeroMove}>
@@ -255,30 +260,8 @@ export function LandingPage() {
             )}
           </WebGLStageGuard>
 
-          <header className={`lx-header${scrolled ? ' is-scrolled' : ''}${menu ? ' is-menu' : ''}`}>
-            <Link to="/" className="lx-brand" aria-label="DataSpeakAI home"><span className="lx-orb" aria-hidden="true" />DataSpeakAI</Link>
-            <nav id="landing-navigation" className={`lx-nav${menu ? ' is-open' : ''}`} aria-label="Main">
-              {NAV.map(([label, id]) => <a key={id} href={`#${id}`} onClick={() => setMenu(false)}>{label}</a>)}
-              <AppNavLink to="/signup" className="lx-nav-signup lx-mono">SIGN UP_</AppNavLink>
-            </nav>
-            <AppNavLink to="/login" className="lx-login">Log in</AppNavLink>
-            <AppNavLink to="/signup" className="lx-signup lx-mono">SIGN UP_</AppNavLink>
-            <button
-              id="landing-menu-toggle"
-              type="button"
-              className="lx-menu-btn"
-              aria-expanded={menu}
-              aria-controls="landing-navigation"
-              aria-label={menu ? 'Close navigation' : 'Open navigation'}
-              onClick={() => setMenu(!menu)}
-            >
-              {menu ? <X size={20} /> : <Menu size={20} />}
-            </button>
-          </header>
-
           <div id="content" tabIndex={-1} style={{ outline: 'none' }}>
             <div className="lx-hero-copy">
-              <span className="lx-eyebrow lx-eyebrow-cyan">// INTELLIGENCE, IN YOUR ELEMENT</span>
               <h1 className="lx-hero-title">
                 <span>Your</span>{' '}
                 <span>data.</span>
@@ -298,14 +281,16 @@ export function LandingPage() {
 
         </section>
 
-        <div className="lx-tickers lx-mono" aria-hidden="true">
-          <Ticker items={SOURCE_TICKER} star="#38BDF8" />
-          <Ticker items={CAPABILITY_TICKER} star="#7DD3FC" />
-        </div>
+        <section aria-label="Supported data sources" className="lx-spec-strip">
+          <ul className="lx-spec-list lx-mono">
+            {SOURCE_TICKER.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </section>
 
         <section id="connect" className="lx-section lx-connect lx-reveal">
           <div className="lx-stack" style={{ alignItems: 'center', gap: 16 }}>
-            <span className="lx-eyebrow">// ALL YOUR SOURCES. ALL YOUR POSSIBILITIES.</span>
             <h2 className="lx-h2 lx-h2-xl">Everything connects.<br /><span className="lx-shim">Then everything clicks.</span></h2>
             <p className="lx-lead" style={{ maxWidth: 620 }}>From your first spreadsheet to your business database. Bring the knowledge — DataSpeakAI pulls it into one gravitational field and helps you find the answers.</p>
           </div>
@@ -315,7 +300,6 @@ export function LandingPage() {
 
         <section id="insights" className="lx-section lx-split lx-reveal" style={{ gap: 50 }}>
           <div className="lx-stack" style={{ flex: '1 1 400px', gap: 22 }}>
-            <span className="lx-eyebrow">// FROM CONNECTED DATA TO A COMPLETE PICTURE</span>
             <h2 className="lx-h2">The dashboard.<br /><span className="lx-shim">Already thought through.</span></h2>
             <p className="lx-lead">Pick a database and a few tables. DataSpeakAI finds the KPIs, trends and comparisons worth watching — and marks missing metrics as unavailable instead of inventing them.</p>
             <InsightKpis still={stopMotion} />
@@ -326,7 +310,6 @@ export function LandingPage() {
 
         <section id="chat" className="lx-section lx-split lx-reveal">
           <div className="lx-stack" style={{ flex: '1 1 400px' }}>
-            <span className="lx-eyebrow">// MEET YOUR DATA’S BETTER HALF</span>
             <h2 className="lx-h2">A conversation.<br /><span className="lx-shim">A world of answers.</span></h2>
             <p className="lx-lead">SQL mode queries your databases. Document mode searches your files. Hybrid brings both together. Switch modes to see how each answer is built.</p>
           </div>
@@ -336,7 +319,6 @@ export function LandingPage() {
         <section className="lx-section lx-features lx-reveal">
           <div className="lx-features-head">
             <div className="lx-stack" style={{ gap: 14, maxWidth: 640 }}>
-              <span className="lx-eyebrow">// ONE WORKSPACE. EVERY ANSWER.</span>
               <h2 className="lx-h2">Built for analysts.<br /><span className="lx-shim">Simple for everyone.</span></h2>
             </div>
             <ArchitectureStack3D still={stopMotion} />
@@ -364,7 +346,6 @@ export function LandingPage() {
 
         <section id="security" className="lx-section lx-split lx-reveal">
           <div className="lx-stack" style={{ flex: '1 1 460px' }}>
-            <span className="lx-eyebrow">// OPEN POSSIBILITIES. DEFINED BOUNDARIES.</span>
             <h2 className="lx-h2">Curiosity.<br /><span className="lx-shim">With confidence.</span></h2>
             <p className="lx-lead">Keep conversations within your organization’s data access. Control roles, database permissions and the sources your website visitors can reach.</p>
           </div>
@@ -373,7 +354,7 @@ export function LandingPage() {
               <div key={title} className="lx-trust">
                 <span className="lx-scanv" aria-hidden="true" />
                 <span className="lx-mono"><span className="lx-blink" aria-hidden="true">●</span> ACTIVE</span>
-                <b>{title}</b>
+                <h3>{title}</h3>
                 <p>{body}</p>
               </div>
             ))}
@@ -382,7 +363,6 @@ export function LandingPage() {
 
         <section className="lx-section lx-steps lx-reveal">
           <div className="lx-stack" style={{ gap: 14 }}>
-            <span className="lx-eyebrow lx-eyebrow-cyan">// THREE STEPS. ONE BIG LEAP.</span>
             <h2 className="lx-h2">Make your next move.</h2>
           </div>
           <div className="lx-track" aria-hidden="true"><span className="lx-pulse-run" /></div>
@@ -399,7 +379,6 @@ export function LandingPage() {
 
         <section id="faq" className="lx-section lx-faq lx-reveal">
           <div className="lx-stack" style={{ flex: '1 1 320px', gap: 14 }}>
-            <span className="lx-eyebrow">// A LITTLE MORE CLARITY</span>
             <h2 className="lx-h2">Good questions.</h2>
           </div>
           <div className="lx-faq-list">
@@ -414,10 +393,6 @@ export function LandingPage() {
 
         <section className="lx-final">
           <div className="lx-horizon" aria-hidden="true" />
-          <div className="lx-flare" aria-hidden="true" style={{ left: '50%', bottom: 150, width: 900, height: 160, marginLeft: -450, borderRadius: '50%', background: 'radial-gradient(closest-side, rgba(125,211,252,.32), rgba(56,189,248,.14) 45%, transparent)', opacity: 0.7 }} />
-          <span className="lx-flare" aria-hidden="true" style={{ left: '62%', bottom: 330, width: 60, height: 60, borderRadius: '50%', border: '1px solid rgba(125,211,252,.3)', opacity: 0.5 }} />
-          <span className="lx-flare" aria-hidden="true" style={{ left: '70%', bottom: 420, width: 22, height: 22, borderRadius: '50%', background: 'rgba(56,189,248,.22)', opacity: 0.5, animationDelay: '-2s' }} />
-          <span className="lx-eyebrow lx-eyebrow-cyan">// THE POSSIBILITIES ARE IN YOUR DATA</span>
           <h2 className="lx-final-title">Let’s find<br />what’s next.</h2>
           <AppNavLink to="/signup" className="lx-cta">Get started with DataSpeakAI<span className="lx-sheen" aria-hidden="true" /></AppNavLink>
         </section>
