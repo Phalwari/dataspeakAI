@@ -36,6 +36,18 @@ def _document_embeddings(model_name: str):
         return embeddings_model
     return _load_hf_embeddings(model_name)
 
+def _is_flat_vector_index_dir(dir_path: str) -> bool:
+    """Returns True for flat FAISS dirs (containing index.faiss) or empty stub dirs, False for non-FAISS dirs (e.g. bm25-only or inactive generation dirs)."""
+    if not os.path.isdir(dir_path):
+        return False
+    if os.path.isfile(os.path.join(dir_path, "index.faiss")):
+        return True
+    try:
+        return len(os.listdir(dir_path)) == 0
+    except OSError:
+        return False
+
+
 def resolve_tenant_vector_index_path(tenant_id: int, model_name: str = "all-MiniLM-L6-v2") -> Tuple[str, bool]:
     """
     Resolves the active FAISS vector store path for a tenant.
@@ -53,9 +65,9 @@ def resolve_tenant_vector_index_path(tenant_id: int, model_name: str = "all-Mini
     versioned_path = f"vector_store/tenant_{tenant_id}_{model_slug}"
     legacy_path = f"vector_store/tenant_{tenant_id}"
 
-    if os.path.isfile(os.path.join(versioned_path, "index.faiss")):
+    if _is_flat_vector_index_dir(versioned_path):
         return versioned_path, True
-    if os.path.isfile(os.path.join(legacy_path, "index.faiss")):
+    if _is_flat_vector_index_dir(legacy_path):
         return legacy_path, True
     return versioned_path, False
 
