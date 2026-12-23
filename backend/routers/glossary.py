@@ -166,3 +166,49 @@ def delete_glossary_term(
     db.delete(term)
     db.commit()
     return None
+
+
+@router.post("/{term_id}/preflight", response_model=schemas.PreflightCheckResponse)
+def preflight_glossary_term(
+    term_id: int,
+    payload: schemas.PreflightCheckRequest,
+    current_user: models.User = Depends(require_tenant_admin),
+    db: Session = Depends(get_db),
+):
+    """Run golden-query SQL EX regression preflight for a glossary term before publish (SI-1.2-A-T03)."""
+    term = _get_tenant_term(db, term_id, current_user.tenant_id)
+    dataset = (
+        db.query(models.EvaluationDataset)
+        .filter(
+            models.EvaluationDataset.id == payload.dataset_id,
+            models.EvaluationDataset.tenant_id == current_user.tenant_id,
+        )
+        .first()
+    )
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Evaluation dataset not found")
+    prompt = (
+        db.query(models.PromptVersion)
+        .filter(
+            models.PromptVersion.id == payload.prompt_version_id,
+            models.PromptVersion.tenant_id == current_user.tenant_id,
+        )
+        .first()
+    )
+    if prompt is None:
+        raise HTTPException(status_code=404, detail="Prompt version not found")
+
+    from services import evaluation_service
+
+    result = evaluation_service.run_glossary_preflight_check(
+        db,
+        tenant_id=current_user.tenant_id,
+        dataset=dataset,
+        prompt_version=prompt,
+        user_id=current_user.id,
+        baseline_run_id=payload.baseline_run_id,
+        candidate_model_name=payload.candidate_model_name,
+    )
+    if not result["passed"]:
+        result["message"] = f"Glossary term '{term.term}': {result['message']}"
+    return result

@@ -393,3 +393,252 @@ def run_evaluation_dataset(
     db.commit()
     db.refresh(run)
     return run
+
+
+def compare_sql_scalar_rows(
+    expected_rows: List[Dict[str, Any]],
+    actual_rows: List[Dict[str, Any]],
+    *,
+    tol: float = 1e-4,
+) -> bool:
+    """Compare SQL result rows with 1e-4 numeric float tolerance (SI-1.2-A-T02)."""
+    if len(expected_rows) != len(actual_rows):
+        return False
+    for exp_row, act_row in zip(expected_rows, actual_rows):
+        if len(exp_row) != len(act_row):
+            return False
+        for ev, av in zip(exp_row.values(), act_row.values()):
+            if isinstance(ev, (int, float)) and isinstance(av, (int, float)) and not isinstance(ev, bool) and not isinstance(av, bool):
+                if abs(float(ev) - float(av)) > tol:
+                    return False
+            elif ev != av:
+                return False
+    return True
+
+
+def _reconcile_candidate_usage(
+    db: Session,
+    *,
+    tenant_id: Optional[int],
+    model_name: str,
+) -> Dict[str, Any]:
+    """Reconcile token usage totals from LlmRequestUsage for a candidate model."""
+    if tenant_id is None:
+        return {"requests": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+    rows = (
+        db.query(models.LlmRequestUsage)
+        .filter(
+            models.LlmRequestUsage.tenant_id == tenant_id,
+            models.LlmRequestUsage.requested_model == model_name,
+        )
+        .all()
+    )
+    in_tok = sum(int(r.input_tokens or 0) for r in rows)
+    out_tok = sum(int(r.output_tokens or 0) for r in rows)
+    tot_tok = sum(int(r.total_tokens or 0) for r in rows)
+    return {
+        "requests": len(rows),
+        "input_tokens": in_tok,
+        "output_tokens": out_tok,
+        "total_tokens": tot_tok,
+    }
+
+
+def _compute_candidate_deltas(
+    baseline_metrics: Dict[str, Any],
+    candidate_metrics: Dict[str, Any],
+) -> Dict[str, Optional[float]]:
+    keys = (
+        "quality_score",
+        "sql_execution_accuracy",
+        "faithfulness",
+        "abstention_accuracy",
+        "p95_latency_ms",
+        "estimated_cost_usd",
+    )
+    deltas: Dict[str, Optional[float]] = {}
+    for k in keys:
+        bv = baseline_metrics.get(k)
+        cv = candidate_metrics.get(k)
+        if bv is None or cv is None:
+            deltas[k] = None
+        else:
+            digits = 6 if k == "estimated_cost_usd" else (2 if k == "p95_latency_ms" else 4)
+            deltas[k] = round(float(cv) - float(bv), digits)
+    return deltas
+
+
+def run_evaluation_matrix(
+    db: Session,
+    *,
+    tenant_id: int,
+    dataset: models.EvaluationDataset,
+    prompt_version: models.PromptVersion,
+    name: str,
+    candidates: List[Dict[str, Any]],
+    user_id: int,
+    baseline_run_id: Optional[int] = None,
+    execution_mode: str = "auto",
+) -> models.EvaluationMatrixRun:
+    """Execute a frozen dataset across 2-4 (provider, model, key_source) candidates."""
+    from services.llm_scope import clear_llm_scope, get_llm_scope, set_llm_scope
+
+    matrix = models.EvaluationMatrixRun(
+        tenant_id=tenant_id,
+        dataset_id=dataset.id,
+        prompt_version_id=prompt_version.id,
+        name=name.strip()[:160],
+        status="running",
+        baseline_run_id=baseline_run_id,
+        candidates_json=[],
+        created_by_user_id=user_id,
+    )
+    db.add(matrix)
+    db.commit()
+    db.refresh(matrix)
+
+    baseline_metrics: Dict[str, Any] = {}
+    if baseline_run_id is not None:
+        base_run = (
+            db.query(models.EvaluationRun)
+            .filter(
+                models.EvaluationRun.id == baseline_run_id,
+                models.EvaluationRun.tenant_id == tenant_id,
+            )
+            .first()
+        )
+        if base_run is not None:
+            baseline_metrics = dict(base_run.metrics_json or {})
+
+    results: List[Dict[str, Any]] = []
+    for cand in candidates:
+        provider = str(cand.get("provider") or "system")
+        model = str(cand.get("model") or "default")
+        key_source = str(cand.get("key_source") or "system")
+        prev_scope = get_llm_scope()
+        set_llm_scope(tenant_id, user_id)
+        try:
+            run = run_evaluation_dataset(
+                db,
+                dataset,
+                prompt_version,
+                f"{provider}:{model}" if ":" not in model else model,
+                user_id,
+                execution_mode=execution_mode,
+            )
+            metrics = dict(run.metrics_json or {})
+            if not baseline_metrics:
+                baseline_metrics = metrics
+                matrix.baseline_run_id = run.id
+            usage = _reconcile_candidate_usage(db, tenant_id=tenant_id, model_name=model)
+            results.append(
+                {
+                    "provider": provider,
+                    "model": model,
+                    "key_source": key_source,
+                    "status": "completed",
+                    "run_id": run.id,
+                    "metrics": metrics,
+                    "cost_usd": round(float(metrics.get("estimated_cost_usd") or 0.0), 6),
+                    "usage": usage,
+                    "delta": _compute_candidate_deltas(baseline_metrics, metrics),
+                    "error": None,
+                }
+            )
+        except Exception as exc:
+            results.append(
+                {
+                    "provider": provider,
+                    "model": model,
+                    "key_source": key_source,
+                    "status": "failed",
+                    "run_id": None,
+                    "metrics": {},
+                    "cost_usd": 0.0,
+                    "usage": {"requests": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0},
+                    "delta": {},
+                    "error": str(exc)[:500],
+                }
+            )
+        finally:
+            if prev_scope is not None:
+                set_llm_scope(prev_scope.tenant_id, prev_scope.user_id)
+            else:
+                clear_llm_scope()
+
+    matrix.candidates_json = results
+    matrix.status = "completed"
+    matrix.completed_at = utc_now()
+    db.commit()
+    db.refresh(matrix)
+    return matrix
+
+
+def run_glossary_preflight_check(
+    db: Session,
+    *,
+    tenant_id: int,
+    dataset: models.EvaluationDataset,
+    prompt_version: models.PromptVersion,
+    user_id: int,
+    baseline_run_id: Optional[int] = None,
+    candidate_model_name: str = "default",
+) -> Dict[str, Any]:
+    """Flag any GlossaryTerm or ApprovedJoin change that regresses golden SQL EX."""
+    base_run: Optional[models.EvaluationRun] = None
+    if baseline_run_id is not None:
+        base_run = (
+            db.query(models.EvaluationRun)
+            .filter(
+                models.EvaluationRun.id == baseline_run_id,
+                models.EvaluationRun.tenant_id == tenant_id,
+            )
+            .first()
+        )
+    if base_run is None:
+        base_run = (
+            db.query(models.EvaluationRun)
+            .filter(
+                models.EvaluationRun.dataset_id == dataset.id,
+                models.EvaluationRun.tenant_id == tenant_id,
+            )
+            .order_by(models.EvaluationRun.created_at.desc())
+            .first()
+        )
+
+    cand_run = run_evaluation_dataset(
+        db,
+        dataset,
+        prompt_version,
+        candidate_model_name,
+        user_id,
+    )
+    baseline_ex = float((base_run.metrics_json or {}).get("sql_execution_accuracy") or 0.0) if base_run else 0.0
+    candidate_ex = float((cand_run.metrics_json or {}).get("sql_execution_accuracy") or 0.0)
+
+    base_by_case = {
+        int(r["case_id"]): float(r.get("sql_execution_accuracy") or 0.0)
+        for r in (base_run.case_results_json or [])
+        if isinstance(r, dict) and r.get("case_id") is not None
+    } if base_run else {}
+    regressed_ids: List[int] = []
+    for r in (cand_run.case_results_json or []):
+        if not isinstance(r, dict) or r.get("case_id") is None:
+            continue
+        cid = int(r["case_id"])
+        cand_score = float(r.get("sql_execution_accuracy") or 0.0)
+        if cid in base_by_case and cand_score < base_by_case[cid] - 1e-4:
+            regressed_ids.append(cid)
+
+    passed = (len(regressed_ids) == 0) and (candidate_ex >= baseline_ex - 1e-4)
+    return {
+        "passed": passed,
+        "regressed_case_ids": sorted(regressed_ids),
+        "baseline_ex": round(baseline_ex, 4),
+        "candidate_ex": round(candidate_ex, 4),
+        "message": (
+            "Preflight passed with zero SQL regressions."
+            if passed
+            else f"Detected {len(regressed_ids)} regressed golden case(s)."
+        ),
+    }
