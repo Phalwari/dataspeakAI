@@ -19,16 +19,6 @@ import models
 import auth
 from database import get_db
 from dependencies import get_current_user
-from services.automl_service import (
-    _deterministic_chart_plan,
-    _deterministic_domain_strategy,
-    _list_available_targets,
-    compute_chart_data,
-    compute_kpis,
-    deep_profile,
-    detect_problem_type,
-    run_full_pipeline,
-)
 from services.redis_service import cache_get, cache_set, make_cache_key
 from services.storage import storage_service
 from services.tabular_reader import TabularReadError, read_tabular_file
@@ -219,6 +209,15 @@ async def get_quick_stats(
             chart_df = df.sample(10000, random_state=42)
             is_sampled = True
             sample_size = 10000
+
+        from services.automl_service import (
+            _deterministic_chart_plan,
+            _deterministic_domain_strategy,
+            _list_available_targets,
+            compute_chart_data,
+            compute_kpis,
+            deep_profile,
+        )
 
         profile = await asyncio.to_thread(deep_profile, df)
         strategy = _deterministic_domain_strategy(profile)

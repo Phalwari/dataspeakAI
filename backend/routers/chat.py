@@ -360,7 +360,9 @@ def retrieve_rag_chunks(
 
         validated_results.append(r)
 
-    return validated_results[:top_k]
+    from search.hybrid import expand_parent_context
+
+    return expand_parent_context(validated_results[:top_k], db=db)
 
 
 from services.guardrail_service import escape_xml_attr, sanitize_evidence_text, sanitize_structured_rows

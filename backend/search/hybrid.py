@@ -157,6 +157,79 @@ def cross_encoder_rerank(
     return sorted_candidates[:top_k]
 
 
+def expand_parent_context(
+    hits: List[Dict[str, Any]],
+    db: Any = None,
+    *,
+    max_tokens: int = 2400,
+) -> List[Dict[str, Any]]:
+    """Small-to-Big (parent-child) RAG context assembly (SI-1.3-B-T03).
+
+    Deduplicates matched hierarchy_level==1 child chunks sharing a parent_chunk_id
+    and expands them to the hierarchy_level==0 parent section/table, capping any
+    oversized parent at max_tokens words.
+    """
+    if not hits:
+        return []
+    enabled = (os.getenv("RAG_PARENT_CONTEXT_EXPANSION", "true") or "true").strip().lower()
+    if enabled not in {"1", "true", "yes", "on"} or db is None:
+        return list(hits)
+
+    import models
+
+    parent_ids: List[int] = []
+    for h in hits:
+        meta = h.get("metadata") or {}
+        pid = meta.get("parent_chunk_id")
+        if pid is not None:
+            try:
+                pid_int = int(pid)
+                if pid_int not in parent_ids:
+                    parent_ids.append(pid_int)
+            except (TypeError, ValueError):
+                pass
+
+    parent_map: Dict[int, Any] = {}
+    if parent_ids:
+        rows = (
+            db.query(models.DocumentChunk)
+            .filter(models.DocumentChunk.id.in_(parent_ids))
+            .all()
+        )
+        parent_map = {int(r.id): r for r in rows}
+
+    seen_parent_ids: set[int] = set()
+    expanded: List[Dict[str, Any]] = []
+    for h in hits:
+        meta = dict(h.get("metadata") or {})
+        pid_raw = meta.get("parent_chunk_id")
+        pid_int: Optional[int] = None
+        if pid_raw is not None:
+            try:
+                pid_int = int(pid_raw)
+            except (TypeError, ValueError):
+                pid_int = None
+
+        if pid_int is not None and pid_int in parent_map:
+            if pid_int in seen_parent_ids:
+                continue
+            seen_parent_ids.add(pid_int)
+            parent_row = parent_map[pid_int]
+            content = _truncate_words(str(parent_row.content or ""), max_tokens=max_tokens)
+            meta["expanded_from_parent_id"] = pid_int
+            merged = dict(h)
+            merged["content"] = content
+            merged["metadata"] = meta
+            expanded.append(merged)
+        else:
+            merged = dict(h)
+            merged["content"] = _truncate_words(str(h.get("content") or ""), max_tokens=max_tokens)
+            merged["metadata"] = meta
+            expanded.append(merged)
+
+    return expanded
+
+
 _ANAPHORA_RE = re.compile(
     r"(?:\b(?:it|its|they|them|their|theirs|this|these|those|former|latter)\b"
     r"|\bthat\s+(?:policy|tier|tiers|doc|document|plan|schedule|agreement|clause|rule|table|one|report|notice|playbook|sop)\b"

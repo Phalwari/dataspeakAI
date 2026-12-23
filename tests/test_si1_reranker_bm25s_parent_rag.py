@@ -89,3 +89,74 @@ def test_generation_manager_recognizes_bm25s_artifact(tmp_path: Path):
     (gen_dir / "bm25s").mkdir()
     (gen_dir / "bm25s" / "manifest.json").write_text("{}", encoding="utf-8")
     assert mgr._is_complete_generation_dir(str(gen_dir)) is True
+
+
+def test_expand_parent_context_dedupes_and_caps_tokens(monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from sqlalchemy.pool import StaticPool
+
+    import models
+    from database import Base
+    from search.hybrid import expand_parent_context
+
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    )
+    Base.metadata.create_all(bind=engine)
+    db = sessionmaker(autocommit=False, autoflush=False, bind=engine)()
+    try:
+        tenant = models.Tenant(id=1, name="CloudPulse", status="active")
+        doc = models.Document(id=1, tenant_id=1, name="pricing.md", file_type="md", status="Completed")
+        parent = models.DocumentChunk(
+            id=10,
+            document_id=1,
+            chunk_index=0,
+            hierarchy_level=0,
+            content="# Pricing > Enterprise\nClause 1. Clause 2. Clause 3. Clause 4.",
+        )
+        big_parent = models.DocumentChunk(
+            id=20,
+            document_id=1,
+            chunk_index=1,
+            hierarchy_level=0,
+            content=("oversized " * 400).strip(),
+        )
+        db.add_all([tenant, doc, parent, big_parent])
+        db.commit()
+
+        hits = [
+            {"content": "Clause 1", "score": 0.9, "metadata": {"chunk_id": 101, "parent_chunk_id": 10}},
+            {"content": "Clause 3", "score": 0.8, "metadata": {"chunk_id": 102, "parent_chunk_id": 10}},
+            {"content": "Child match snippet", "score": 0.7, "metadata": {"chunk_id": 201, "parent_chunk_id": 20}},
+        ]
+
+        monkeypatch.setenv("RAG_PARENT_CONTEXT_EXPANSION", "false")
+        unexpanded = expand_parent_context(hits, db=db, max_tokens=200)
+        assert len(unexpanded) == 3
+
+        monkeypatch.setenv("RAG_PARENT_CONTEXT_EXPANSION", "true")
+        expanded = expand_parent_context(hits, db=db, max_tokens=100)
+        assert len(expanded) == 2
+        assert "Clause 1" in expanded[0]["content"] and "Clause 4" in expanded[0]["content"]
+        assert expanded[0]["metadata"]["expanded_from_parent_id"] == 10
+        assert len(expanded[1]["content"].split()) <= 100
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_api_import_hygiene_excludes_heavy_ml_and_pdf_libs():
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; sys.path.insert(0, 'backend'); "
+        "import main; "
+        "bad = [m for m in ('torch', 'fitz', 'pdfplumber', 'sklearn') if m in sys.modules]; "
+        "assert not bad, f'Heavy modules loaded in api: {bad}'; "
+        "print('HYGIENE_OK')"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+    assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
+    assert "HYGIENE_OK" in proc.stdout
