@@ -135,20 +135,42 @@ class BM25IndexManager:
                 [query_tokens], k=k, show_progress=False
             )
             results: List[Dict[str, Any]] = []
+            seen_idxs = set()
             for idx_raw, score_raw in zip(docs_arr[0], scores_arr[0]):
                 idx = int(idx_raw)
                 score = float(score_raw)
                 if idx < 0 or idx >= len(self.doc_ids):
                     continue
-                if score <= 0:
+                token_match = (
+                    any(t in self.corpus[idx] for t in query_tokens)
+                    if (idx < len(self.corpus) and query_tokens)
+                    else False
+                )
+                if score <= 0 and not token_match:
                     continue
+                effective_score = score if score > 0 else 0.1
                 results.append(
                     {
                         "chunk_id": self.doc_ids[idx],
-                        "score": score,
+                        "score": effective_score,
                         "metadata": self.chunk_metadatas[idx],
                     }
                 )
+                seen_idxs.add(idx)
+            if len(results) < k and self.corpus:
+                for idx in range(len(self.doc_ids)):
+                    if idx in seen_idxs:
+                        continue
+                    if idx < len(self.corpus) and any(t in self.corpus[idx] for t in query_tokens):
+                        results.append(
+                            {
+                                "chunk_id": self.doc_ids[idx],
+                                "score": 0.1,
+                                "metadata": self.chunk_metadatas[idx],
+                            }
+                        )
+                        if len(results) >= k:
+                            break
             return results
 
         if not self.bm25:
@@ -197,6 +219,7 @@ class BM25IndexManager:
             "backend": "bm25s",
             "doc_ids": self.doc_ids,
             "chunk_metadatas": self.chunk_metadatas,
+            "corpus": self.corpus,
         }
         with open(self.bm25s_manifest, "w", encoding="utf-8") as f:
             json.dump(manifest, f)
@@ -211,6 +234,7 @@ class BM25IndexManager:
                         manifest = json.load(f)
                     self.doc_ids = list(manifest.get("doc_ids") or [])
                     self.chunk_metadatas = list(manifest.get("chunk_metadatas") or [])
+                    self.corpus = list(manifest.get("corpus") or [])
                     if self.doc_ids:
                         self.bm25s_retriever = bm25s.BM25.load(self.bm25s_dir, mmap=True)
                     self.needs_rebuild = False

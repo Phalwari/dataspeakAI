@@ -370,8 +370,10 @@ def test_f04_bm25_active_generation_isolation(tmp_path):
     chunks = [
         {"id": 101, "content": "Quarterly earnings revenue report", "metadata": {"source": "earnings.txt"}}
     ]
+    from search.bm25_index import has_lexical_index_artifacts
+
     mgr.build_index(chunks)
-    assert os.path.exists(os.path.join(custom_dir, "bm25.pkl"))
+    assert has_lexical_index_artifacts(custom_dir)
 
     # Search directly through custom_dir
     hits = mgr.search("revenue", top_k=5)

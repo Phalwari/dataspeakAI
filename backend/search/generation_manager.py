@@ -243,7 +243,7 @@ class IndexGenerationManager:
 
         if legacy_path is not None:
             parts = [os.path.basename(os.path.abspath(legacy_path))]
-            for fname in ("index.faiss", "index.pkl", "bm25.pkl"):
+            for fname in ("index.faiss", "index.pkl", "bm25.pkl", os.path.join("bm25s", "manifest.json")):
                 fpath = os.path.join(legacy_path, fname)
                 if os.path.exists(fpath):
                     try:

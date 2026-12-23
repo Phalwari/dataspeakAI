@@ -65,10 +65,13 @@ def test_s3_generation_publish_and_cold_api_hydration(tmp_path, monkeypatch):
 
     assert exists is True
     assert os.path.commonpath([os.path.abspath(str(api_cache)), os.path.abspath(active_path)]) == os.path.abspath(str(api_cache))
-    for fname in ("index.faiss", "index.pkl", "bm25.pkl", "manifest.json"):
+    from search.bm25_index import has_lexical_index_artifacts
+
+    for fname in ("index.faiss", "index.pkl", "manifest.json"):
         fpath = os.path.join(active_path, fname)
         assert os.path.isfile(fpath), f"Missing hydrated artifact: {fpath}"
         assert os.path.getsize(fpath) > 0
+    assert has_lexical_index_artifacts(active_path), f"Missing lexical artifact in {active_path}"
 
 
 def test_s3_generation_atomic_hydration_under_concurrency(tmp_path, monkeypatch):
@@ -93,10 +96,13 @@ def test_s3_generation_atomic_hydration_under_concurrency(tmp_path, monkeypatch)
         barrier.wait(timeout=10)
         path, exists = mgr.get_active_generation_path()
         assert exists is True
-        for fname in ("index.faiss", "index.pkl", "bm25.pkl", "manifest.json"):
+        from search.bm25_index import has_lexical_index_artifacts
+
+        for fname in ("index.faiss", "index.pkl", "manifest.json"):
             fpath = os.path.join(path, fname)
             assert os.path.isfile(fpath), f"Missing {fname} in {path}"
             assert os.path.getsize(fpath) > 0
+        assert has_lexical_index_artifacts(path), f"Missing lexical artifact in {path}"
         return path
 
     with ThreadPoolExecutor(max_workers=8) as pool:

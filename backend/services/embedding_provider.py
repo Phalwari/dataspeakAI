@@ -27,6 +27,10 @@ SUPPORTED_LOCAL_ONNX_MODELS = (
     "intfloat/multilingual-e5-small",
 )
 
+_FASTEMBED_MODEL_ALIASES = {
+    "all-MiniLM-L6-v2": "sentence-transformers/all-MiniLM-L6-v2",
+}
+
 _BGE_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
 _local_lock = threading.RLock()
@@ -91,7 +95,8 @@ class OnnxFastEmbedProvider(EmbeddingProvider):
                 if self._model is None:
                     from fastembed import TextEmbedding
 
-                    self._model = TextEmbedding(model_name=self.model_name)
+                    resolved_fe_model = _FASTEMBED_MODEL_ALIASES.get(self.model_name, self.model_name)
+                    self._model = TextEmbedding(model_name=resolved_fe_model)
         return self._model
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:

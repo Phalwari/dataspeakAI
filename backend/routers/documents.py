@@ -53,9 +53,9 @@ def resolve_tenant_vector_index_path(tenant_id: int, model_name: str = "all-Mini
     versioned_path = f"vector_store/tenant_{tenant_id}_{model_slug}"
     legacy_path = f"vector_store/tenant_{tenant_id}"
 
-    if os.path.exists(versioned_path):
+    if os.path.isfile(os.path.join(versioned_path, "index.faiss")):
         return versioned_path, True
-    if os.path.exists(legacy_path):
+    if os.path.isfile(os.path.join(legacy_path, "index.faiss")):
         return legacy_path, True
     return versioned_path, False
 
@@ -985,11 +985,15 @@ def search_documents(
             raise HTTPException(status_code=404, detail="Document not found")
         
     try:
-        from services.embedding_provider import get_active_embedding_model_name
+        from services.embedding_provider import LEGACY_LOCAL_MODEL, get_active_embedding_model_name
         active_model_name = get_active_embedding_model_name()
-        active_embeddings = _document_embeddings(active_model_name)
-
         index_path, exists = resolve_tenant_vector_index_path(current_user.tenant_id, active_model_name)
+        if not exists and active_model_name != LEGACY_LOCAL_MODEL:
+            legacy_path, legacy_exists = resolve_tenant_vector_index_path(current_user.tenant_id, LEGACY_LOCAL_MODEL)
+            if legacy_exists:
+                index_path, exists = legacy_path, True
+                active_model_name = LEGACY_LOCAL_MODEL
+        active_embeddings = _document_embeddings(active_model_name)
         if not exists:
              return {
                  "query": query.query,

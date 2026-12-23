@@ -222,6 +222,7 @@ def test_embedding_and_cross_encoder_constructor_caching_unit(monkeypatch):
 
     import services.embedding_provider as embedding_provider_mod
 
+    monkeypatch.setenv("EMBEDDING_RUNTIME_BACKEND", "torch")
     monkeypatch.setattr(chat_mod, "embeddings_model", None)
     # get_embeddings() shares the process-wide provider cache with retrieval;
     # start from an empty cache so models loaded by earlier tests don't count.
@@ -236,7 +237,7 @@ def test_embedding_and_cross_encoder_constructor_caching_unit(monkeypatch):
     # 2. Test CrossEncoder constructor count across 2 rerank calls
     ce_constructor_calls = []
     class FakeCrossEncoder:
-        def __init__(self, model_name):
+        def __init__(self, model_name, **kwargs):
             ce_constructor_calls.append(model_name)
         def predict(self, pairs):
             return [0.5] * len(pairs)
