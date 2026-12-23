@@ -74,7 +74,7 @@ export function WidgetPreview({ still, embedTemplate }: { still: boolean; embedT
   return (
     <div ref={rootRef} className="lx-wdemo" style={{ '--site-brand': current.color, '--site-tint': current.tint } as CSSProperties}>
       <div className="lx-wdemo-controls">
-        <span className="lx-wdemo-over">01 / MAKE IT YOURS</span>
+        <span className="lx-wdemo-over">Sample website preview</span>
         <div role="group" aria-label="Sample website brand">
           {BRANDS.map((b, index) => (
             <button key={b.name} type="button" aria-pressed={brand === index} onClick={() => { setUserInteracted(true); setBrand(index); setTurns([0]); }}>{b.name}</button>

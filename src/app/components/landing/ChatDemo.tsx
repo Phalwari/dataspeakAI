@@ -28,10 +28,10 @@ const CHATS: Record<Mode, { q: string; steps: string[]; a: string; cites: string
   },
 };
 
-const TICK_MS = 40;
-const CHARS_PER_TICK = 2;
-const THINK_TICKS = -28;
-const ROTATE_AFTER_TICKS = 150;
+const TICK_MS = 65;
+const CHARS_PER_TICK = 3;
+const THINK_TICKS = -18;
+const ROTATE_AFTER_TICKS = 92;
 const DONE = 9999;
 
 /**
