@@ -1169,3 +1169,59 @@ class HybridAgentOrchestrator:
             truncation_reason=truncation_reason,
             fallback_answer=fallback_answer,
         )
+
+    def list_external_mcp_tools(self, db: Session, tenant_id: int) -> List[Dict[str, Any]]:
+        """List tenant-approved external read-only MCP tools when MCP_CLIENT_TOOLS_ENABLED=true."""
+        import os
+
+        if os.getenv("MCP_CLIENT_TOOLS_ENABLED", "true").strip().lower() not in {"1", "true", "yes", "on"}:
+            return []
+        servers = (
+            db.query(models.McpExternalServer)
+            .filter(
+                models.McpExternalServer.tenant_id == tenant_id,
+                models.McpExternalServer.enabled.is_(True),
+            )
+            .order_by(models.McpExternalServer.id.asc())
+            .all()
+        )
+        out: List[Dict[str, Any]] = []
+        for srv in servers:
+            for tool_name in srv.allowed_tools_json or []:
+                out.append(
+                    {
+                        "server_id": srv.id,
+                        "server_name": srv.name,
+                        "tool_name": tool_name,
+                    }
+                )
+        return out
+
+    def call_external_mcp_tool(
+        self,
+        db: Session,
+        *,
+        tenant_id: int,
+        server_id: int,
+        tool_name: str,
+        arguments: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Dispatch a tenant-scoped external read-only MCP tool call with SSRF guards."""
+        import os
+
+        if os.getenv("MCP_CLIENT_TOOLS_ENABLED", "true").strip().lower() not in {"1", "true", "yes", "on"}:
+            return {"ok": False, "error": "External MCP client tools are disabled."}
+        srv = (
+            db.query(models.McpExternalServer)
+            .filter(
+                models.McpExternalServer.id == server_id,
+                models.McpExternalServer.tenant_id == tenant_id,
+                models.McpExternalServer.enabled.is_(True),
+            )
+            .first()
+        )
+        if srv is None:
+            return {"ok": False, "error": "Approved external MCP server not found for tenant."}
+        from services.mcp_client_service import McpClientService
+
+        return McpClientService.invoke_tool(srv, tool_name, arguments or {})
