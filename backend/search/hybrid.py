@@ -54,12 +54,54 @@ def reciprocal_rank_fusion(
     return fused_results
 
 _cached_cross_encoder = None
+_reranker_pool: Optional[concurrent.futures.ThreadPoolExecutor] = None
+_RERANKER_MAX_TOKENS = 512
+
+
+def get_reranker_pool() -> concurrent.futures.ThreadPoolExecutor:
+    """Persistent bounded worker pool for Cross-Encoder reranking (eliminates per-query thread leaks)."""
+    global _reranker_pool
+    if _reranker_pool is None:
+        _reranker_pool = concurrent.futures.ThreadPoolExecutor(
+            max_workers=2,
+            thread_name_prefix="si1-reranker",
+        )
+    return _reranker_pool
+
+
+def _truncate_words(text: str, max_tokens: int = _RERANKER_MAX_TOKENS) -> str:
+    words = (text or "").split()
+    if len(words) <= max_tokens:
+        return text or ""
+    return " ".join(words[:max_tokens])
+
+
+class _FastEmbedRerankerAdapter:
+    """Thin adapter exposing .predict(pairs) over fastembed ONNX INT8 TextCrossEncoder."""
+
+    def __init__(self, model_name: str = "Xenova/ms-marco-MiniLM-L-6-v2"):
+        from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+        self._model = TextCrossEncoder(model_name=model_name)
+
+    def predict(self, pairs: list) -> list[float]:
+        if not pairs:
+            return []
+        query = pairs[0][0]
+        docs = [p[1] for p in pairs]
+        return [float(s) for s in self._model.rerank(query, docs)]
+
 
 def get_cross_encoder():
     global _cached_cross_encoder
     if _cached_cross_encoder is None:
-        from sentence_transformers import CrossEncoder
-        _cached_cross_encoder = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+        runtime = (os.getenv("EMBEDDING_RUNTIME_BACKEND") or "onnx_int8").strip().lower()
+        if runtime != "torch":
+            model_name = (os.getenv("RAG_RERANKER_MODEL") or "Xenova/ms-marco-MiniLM-L-6-v2").strip()
+            _cached_cross_encoder = _FastEmbedRerankerAdapter(model_name=model_name)
+        else:
+            from sentence_transformers import CrossEncoder
+            _cached_cross_encoder = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2", max_length=_RERANKER_MAX_TOKENS)
     return _cached_cross_encoder
 
 
@@ -95,19 +137,18 @@ def cross_encoder_rerank(
     if not candidates:
         return []
     model = get_cross_encoder()
-    pairs = [(query, c["content"]) for c in candidates]
+    truncated_query = _truncate_words(query, _RERANKER_MAX_TOKENS)
+    pairs = [(truncated_query, _truncate_words(c["content"], _RERANKER_MAX_TOKENS)) for c in candidates]
     effective_timeout = get_rag_rerank_timeout_seconds() if timeout is None else float(timeout)
-    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    pool = get_reranker_pool()
+    future = pool.submit(model.predict, pairs)
     try:
-        future = executor.submit(model.predict, pairs)
         scores = future.result(timeout=effective_timeout)
     except concurrent.futures.TimeoutError as exc:
-        executor.shutdown(wait=False, cancel_futures=True)
+        future.cancel()
         raise TimeoutError(
             f"CrossEncoder rerank timed out after {effective_timeout:.2f}s"
         ) from exc
-    else:
-        executor.shutdown(wait=False)
     for i, c in enumerate(candidates):
         c["rerank_score"] = float(scores[i])
     sorted_candidates = sorted(candidates, key=lambda x: x["rerank_score"], reverse=True)

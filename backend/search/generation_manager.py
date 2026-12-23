@@ -142,10 +142,17 @@ class IndexGenerationManager:
         self.s3_pointer_key = f"{self.s3_prefix}/active_generation.json"
 
     def _is_complete_generation_dir(self, gen_path: str) -> bool:
-        return os.path.isdir(gen_path) and all(
+        if not os.path.isdir(gen_path):
+            return False
+        base_ok = all(
             os.path.isfile(os.path.join(gen_path, fname))
-            for fname in ("index.faiss", "index.pkl", "bm25.pkl", "manifest.json")
+            for fname in ("index.faiss", "index.pkl", "manifest.json")
         )
+        if not base_ok:
+            return False
+        has_bm25s = os.path.isfile(os.path.join(gen_path, "bm25s", "manifest.json"))
+        has_legacy = os.path.isfile(os.path.join(gen_path, "bm25.pkl"))
+        return has_bm25s or has_legacy
 
     def _resolve_safe_gen_path(self, gen_name: Any) -> str:
         if not isinstance(gen_name, str) or not re.fullmatch(r"gen_\d+_[a-f0-9]+", gen_name):

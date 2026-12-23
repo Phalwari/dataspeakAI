@@ -1,15 +1,17 @@
+"""SI-1.3-B-T02: Pickle-free bm25s mmap lexical index with legacy BM25Okapi rollback."""
+import json
+import math
 import os
 import pickle
-import math
 import re
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 
 try:
-
     from rank_bm25 import BM25Okapi  # type: ignore
 except ImportError:
     class BM25Okapi:
-        """Pure-Python standard BM25Okapi implementation fallback"""
+        """Pure-Python standard BM25Okapi implementation fallback."""
+
         def __init__(self, corpus, k1=1.5, b=0.75, epsilon=0.25):
             self.k1 = k1
             self.b = b
@@ -29,10 +31,8 @@ except ImportError:
                 for word in document:
                     frequencies[word] = frequencies.get(word, 0) + 1
                 self.doc_freqs.append(frequencies)
-
                 for word in frequencies.keys():
                     self.nd[word] = self.nd.get(word, 0) + 1
-
             for word, freq in self.nd.items():
                 idf = math.log((self.corpus_size - freq + 0.5) / (freq + 0.5) + 1)
                 self.idf[word] = idf
@@ -52,19 +52,28 @@ except ImportError:
             return score
 
 
+def get_lexical_index_backend() -> str:
+    raw = (os.getenv("LEXICAL_INDEX_BACKEND") or "bm25s").strip().lower()
+    return raw or "bm25s"
+
+
 class BM25IndexManager:
     def __init__(self, tenant_id: int, index_dir: Optional[str] = None):
         self.tenant_id = tenant_id
         self.index_dir = index_dir or f"vector_store/tenant_{tenant_id}"
+        self.backend = get_lexical_index_backend()
         self.index_file = os.path.join(self.index_dir, "bm25.pkl")
+        self.bm25s_dir = os.path.join(self.index_dir, "bm25s")
+        self.bm25s_manifest = os.path.join(self.bm25s_dir, "manifest.json")
         os.makedirs(self.index_dir, exist_ok=True)
-        
-        self.bm25: Optional[BM25Okapi] = None
-        self.doc_ids: List[int] = []
 
+        self.bm25: Optional[Any] = None
+        self.bm25s_retriever: Optional[Any] = None
+        self.doc_ids: List[int] = []
         self.chunk_metadatas: List[Dict[str, Any]] = []
         self.corpus: List[List[str]] = []
-        
+        self.needs_rebuild: bool = False
+
         self.load_index()
 
     @staticmethod
@@ -77,55 +86,134 @@ class BM25IndexManager:
         return tokens
 
     def build_index(self, chunks: List[Dict[str, Any]]):
-        """
-        chunks: List of dicts with keys: 'id' (db chunk id), 'content', 'metadata'
-        """
+        """chunks: List of dicts with keys 'id', 'content', 'metadata'."""
         self.doc_ids = []
         self.chunk_metadatas = []
         self.corpus = []
-        
+        self.needs_rebuild = False
+
         for c in chunks:
             tokens = self.tokenize(c.get("indexed_content") or c["content"])
             self.corpus.append(tokens)
             self.doc_ids.append(c["id"])
             self.chunk_metadatas.append(c.get("metadata", {}))
-            
-        self.bm25 = BM25Okapi(self.corpus) if any(self.corpus) else None
+
+        if self.backend == "legacy_bm25":
+            self.bm25 = BM25Okapi(self.corpus) if any(self.corpus) else None
+            self.bm25s_retriever = None
+        else:
+            self.bm25 = None
+            if any(self.corpus):
+                import bm25s
+
+                retriever = bm25s.BM25()
+                retriever.index(self.corpus, show_progress=False)
+                self.bm25s_retriever = retriever
+            else:
+                self.bm25s_retriever = None
         self.save_index()
 
     def search(self, query: str, top_k: int = 50) -> List[Dict[str, Any]]:
-        if not self.bm25 or not self.doc_ids:
+        if not self.doc_ids:
             return []
-            
         query_tokens = self.tokenize(query)
+        if not query_tokens:
+            return []
+
+        if self.bm25s_retriever is not None:
+            k = min(max(1, int(top_k)), len(self.doc_ids))
+            docs_arr, scores_arr = self.bm25s_retriever.retrieve(
+                [query_tokens], k=k, show_progress=False
+            )
+            results: List[Dict[str, Any]] = []
+            for idx_raw, score_raw in zip(docs_arr[0], scores_arr[0]):
+                idx = int(idx_raw)
+                score = float(score_raw)
+                if idx < 0 or idx >= len(self.doc_ids):
+                    continue
+                if score <= 0:
+                    continue
+                results.append(
+                    {
+                        "chunk_id": self.doc_ids[idx],
+                        "score": score,
+                        "metadata": self.chunk_metadatas[idx],
+                    }
+                )
+            return results
+
+        if not self.bm25:
+            return []
+
         scores = self.bm25.get_scores(query_tokens)
-        
         indexed_scores = list(enumerate(scores))
         indexed_scores.sort(key=lambda x: x[1], reverse=True)
-        
+
         results = []
         for idx, score in indexed_scores[:top_k]:
-            token_match = any(t in self.corpus[idx] for t in query_tokens) if (idx < len(self.corpus) and query_tokens) else False
+            token_match = (
+                any(t in self.corpus[idx] for t in query_tokens)
+                if (idx < len(self.corpus) and query_tokens)
+                else False
+            )
             if score <= 0 and not token_match:
                 continue
             effective_score = float(score) if score > 0 else 0.1
-            results.append({
-                "chunk_id": self.doc_ids[idx],
-                "score": effective_score,
-                "metadata": self.chunk_metadatas[idx]
-            })
-            
+            results.append(
+                {
+                    "chunk_id": self.doc_ids[idx],
+                    "score": effective_score,
+                    "metadata": self.chunk_metadatas[idx],
+                }
+            )
         return results
 
     def save_index(self):
-        with open(self.index_file, "wb") as f:
-            pickle.dump({
-                "doc_ids": self.doc_ids,
-                "chunk_metadatas": self.chunk_metadatas,
-                "corpus": self.corpus
-            }, f)
+        if self.backend == "legacy_bm25":
+            with open(self.index_file, "wb") as f:
+                pickle.dump(
+                    {
+                        "doc_ids": self.doc_ids,
+                        "chunk_metadatas": self.chunk_metadatas,
+                        "corpus": self.corpus,
+                    },
+                    f,
+                )
+            return
+
+        os.makedirs(self.bm25s_dir, exist_ok=True)
+        if self.bm25s_retriever is not None:
+            self.bm25s_retriever.save(self.bm25s_dir)
+        manifest = {
+            "backend": "bm25s",
+            "doc_ids": self.doc_ids,
+            "chunk_metadatas": self.chunk_metadatas,
+        }
+        with open(self.bm25s_manifest, "w", encoding="utf-8") as f:
+            json.dump(manifest, f)
 
     def load_index(self):
+        if self.backend != "legacy_bm25":
+            if os.path.isfile(self.bm25s_manifest):
+                try:
+                    import bm25s
+
+                    with open(self.bm25s_manifest, "r", encoding="utf-8") as f:
+                        manifest = json.load(f)
+                    self.doc_ids = list(manifest.get("doc_ids") or [])
+                    self.chunk_metadatas = list(manifest.get("chunk_metadatas") or [])
+                    if self.doc_ids:
+                        self.bm25s_retriever = bm25s.BM25.load(self.bm25s_dir, mmap=True)
+                    self.needs_rebuild = False
+                except Exception as e:
+                    print(f"Failed to load bm25s index for tenant {self.tenant_id}: {e}")
+                    self.needs_rebuild = True
+                return
+            if os.path.exists(self.index_file):
+                # Legacy bm25.pkl present under bm25s backend: signal clean rebuild without pickle.load
+                self.needs_rebuild = True
+            return
+
         if os.path.exists(self.index_file):
             try:
                 with open(self.index_file, "rb") as f:
