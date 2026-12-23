@@ -4,6 +4,7 @@
  */
 
 import { CANONICAL_ORIGIN, type SeoRouteMetaEntry } from "./seoContracts";
+import { BLOG_POSTS } from "../content/blog";
 
 export { CANONICAL_ORIGIN };
 export type { SeoRouteMetaEntry };
@@ -12,8 +13,7 @@ export const DEFAULT_OG_IMAGE = "/og/default.png";
 
 /**
  * Live public routes emitted during build-time prerendering.
- * Unbuilt SEO-4..SEO-5 routes (/tools/*, /blog/*) are intentionally omitted
- * until those phases ship so sitemap.xml never advertises dead URLs.
+ * Covers all SEO-0..SEO-5 indexable routes and auth noindex shells.
  */
 export const PUBLIC_ROUTE_META: readonly SeoRouteMetaEntry[] = [
   {
@@ -124,6 +124,67 @@ export const PUBLIC_ROUTE_META: readonly SeoRouteMetaEntry[] = [
     changefreq: "monthly",
     lastmod: "2026-12-21",
   },
+  {
+    path: "/tools",
+    title: "Free SQL Safety & ERD Developer Tools — DataSpeakAI",
+    description:
+      "Free no-signup developer tools from DataSpeakAI: validate read-only SQL queries with sqlglot AST checks and visualize CREATE TABLE DDL schemas as ERDs.",
+    canonicalPath: "/tools",
+    ogImage: DEFAULT_OG_IMAGE,
+    indexable: true,
+    priority: 0.8,
+    changefreq: "monthly",
+    lastmod: "2026-12-23",
+  },
+  {
+    path: "/tools/sql-safety-checker",
+    title: "Free SQL Read-Only Safety Checker (sqlglot) — DataSpeakAI",
+    description:
+      "Test PostgreSQL, MySQL, and SQLite queries for read-only safety using sqlglot AST validation. Detect DROP, DELETE, stacked statements, and risky patterns.",
+    canonicalPath: "/tools/sql-safety-checker",
+    ogImage: DEFAULT_OG_IMAGE,
+    indexable: true,
+    priority: 0.8,
+    changefreq: "monthly",
+    lastmod: "2026-12-23",
+  },
+  {
+    path: "/tools/sql-to-erd",
+    title: "Free SQL to ERD Diagram Visualizer — DataSpeakAI Tool",
+    description:
+      "Paste PostgreSQL, MySQL, or SQLite CREATE TABLE DDL to generate interactive, auto-laid-out Entity-Relationship Diagrams in your browser with PNG export.",
+    canonicalPath: "/tools/sql-to-erd",
+    ogImage: DEFAULT_OG_IMAGE,
+    indexable: true,
+    priority: 0.8,
+    changefreq: "monthly",
+    lastmod: "2026-12-23",
+  },
+  {
+    path: "/blog",
+    title: "DataSpeakAI Engineering Blog — SQL, RAG & BI Deep-Dives",
+    description:
+      "Code-grounded engineering deep-dives from DataSpeakAI covering sqlglot AST safety, Hybrid FAISS + BM25 RAG, lightweight widgets, and fail-closed citations.",
+    canonicalPath: "/blog",
+    ogImage: DEFAULT_OG_IMAGE,
+    indexable: true,
+    priority: 0.8,
+    changefreq: "weekly",
+    lastmod: "2026-12-23",
+  },
+  ...BLOG_POSTS.map(
+    (post): SeoRouteMetaEntry => ({
+      path: post.path,
+      title: post.metaTitle,
+      description: post.metaDescription,
+      canonicalPath: post.path,
+      ogImage: DEFAULT_OG_IMAGE,
+      indexable: true,
+      priority: 0.7,
+      changefreq: "monthly",
+      lastmod: post.updatedAt,
+    })
+  ),
   {
     path: "/login",
     title: "Sign In — DataSpeakAI",

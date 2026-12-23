@@ -22,12 +22,21 @@
 - [DataSpeakAI vs. BlazeSQL & Draxlr](https://www.dataspeak.live/alternatives/draxlr-blazesql): Unified structured SQL + unstructured PDF/DOCX Hybrid RAG compared to SQL-only AI tools.
 - [Chat with PostgreSQL & MySQL](https://www.dataspeak.live/chat-with-postgresql): Read-only AI SQL copilot with schema introspection, interactive ERDs, and governed joins.
 - [SQL & PDF Hybrid Chatbot](https://www.dataspeak.live/sql-and-pdf-chatbot): Unified query routing combining live SQL results with FAISS + BM25 + Cross-Encoder document citations.
+- [Free Developer Tools](https://www.dataspeak.live/tools): Hub for no-signup SQL safety validation and DDL-to-ERD diagram visualization tools.
+- [Free SQL Read-Only Safety Checker](https://www.dataspeak.live/tools/sql-safety-checker): Stateless `sqlglot` AST validator checking PostgreSQL, MySQL, and SQLite queries for destructive writes and risky patterns.
+- [Free SQL-to-ERD Diagram Visualizer](https://www.dataspeak.live/tools/sql-to-erd): 100% client-side `CREATE TABLE` DDL parser and interactive React Flow ERD visualizer with PNG export.
+- [Engineering Blog](https://www.dataspeak.live/blog): Code-grounded architectural deep-dives on NL-to-SQL safety, Hybrid RAG, widgets, and citation grounding.
+- [Stopping AI SQL Injection with sqlglot AST](https://www.dataspeak.live/blog/sqlglot-ast-sql-injection-prevention): Comment stripping, semicolon checks, and recursive AST validation in `backend/services/sql_engine.py`.
+- [Hybrid FAISS + BM25 RAG with RRF Reranking](https://www.dataspeak.live/blog/hybrid-faiss-bm25-rrf-cross-encoder-rag): Combining dense embeddings, per-tenant `BM25Okapi`, Reciprocal Rank Fusion (`k=60`), and Cross-Encoder reranking.
+- [Building a <30 KB AI Widget with HMAC Auth](https://www.dataspeak.live/blog/lightweight-embeddable-ai-chatbot-widget-origin-hmac): Preact IIFE bundling, publishable `pk_live_...` keys, strict Origin allowlisting, and sandboxed live previews.
+- [Fail-Closed Citation Grounding for SQL & RAG](https://www.dataspeak.live/blog/fail-closed-citation-grounding-sql-rag): Dual SQL/document provenance, Evidence Explorer, and KnowledgeGap FAQ loop.
 - [DataSpeakAI App Sign In](https://app.dataspeak.live/login): Workspace login for existing teams.
 - [Start Free Workspace](https://app.dataspeak.live/signup): Create a DataSpeakAI account.
 
 ## Machine-Readable Resources
 
 - [Sitemap](https://www.dataspeak.live/sitemap.xml): Canonical list of indexable public URLs.
+- [RSS Feed](https://www.dataspeak.live/rss.xml): RSS 2.0 feed for the DataSpeakAI Engineering Blog.
 - [Robots Policy](https://www.dataspeak.live/robots.txt): Search engine and AI crawler access rules.
 - [GitHub Repository](https://github.com/Phalwari/dataspeakAI): Source code and engineering documentation.
 

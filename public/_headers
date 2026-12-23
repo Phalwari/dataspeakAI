@@ -14,6 +14,9 @@
 /sitemap.xml
   Cache-Control: public, max-age=3600
   X-Content-Type-Options: nosniff
+/rss.xml
+  Cache-Control: public, max-age=3600
+  X-Content-Type-Options: nosniff
 /llms.txt
   Cache-Control: public, max-age=3600
   X-Content-Type-Options: nosniff
@@ -44,7 +47,15 @@
   Cache-Control: public, max-age=0, must-revalidate
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
+/tools
+  Cache-Control: public, max-age=0, must-revalidate
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
 /tools/*
+  Cache-Control: public, max-age=0, must-revalidate
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+/blog
   Cache-Control: public, max-age=0, must-revalidate
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin

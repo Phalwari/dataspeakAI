@@ -28,6 +28,10 @@ import { USE_CASE_PAGES } from "../content/useCases";
 import { PRICING_GEO_QA } from "../pages/marketing/PricingMarketingPage";
 import { SECURITY_GEO_QA } from "../pages/marketing/SecurityMarketingPage";
 import { ALTERNATIVES_HUB_GEO_QA } from "../pages/marketing/AlternativesHubPage";
+import { TOOLS_HUB_GEO_QA } from "../pages/marketing/ToolsHubPage";
+import { SQL_SAFETY_GEO_QA } from "../pages/marketing/SqlSafetyCheckerPage";
+import { SQL_TO_ERD_GEO_QA } from "../pages/marketing/SqlToErdToolPage";
+import { BLOG_INDEX_GEO_QA, BLOG_POSTS } from "../content/blog";
 
 const APP_URL = "https://app.dataspeak.live";
 const WWW_MARKETING_URL = "https://www.dataspeak.live";
@@ -165,6 +169,11 @@ describe("SEO-0.1-A-T03 domain normalization & SEO contract rules", () => {
       "/alternatives/draxlr-blazesql",
       "/chat-with-postgresql",
       "/sql-and-pdf-chatbot",
+      "/tools",
+      "/tools/sql-safety-checker",
+      "/tools/sql-to-erd",
+      "/blog",
+      ...BLOG_POSTS.map((p) => p.path),
     ];
     expect(getIndexableRoutes().map((r) => r.path)).toEqual(expectedIndexable);
     expect(getNoindexShellRoutes().map((r) => r.path)).toEqual([
@@ -219,6 +228,11 @@ describe("SEO-0.1-A-T03 domain normalization & SEO contract rules", () => {
       { label: "/pricing", blocks: PRICING_GEO_QA },
       { label: "/security", blocks: SECURITY_GEO_QA },
       { label: "/alternatives", blocks: ALTERNATIVES_HUB_GEO_QA },
+      { label: "/tools", blocks: TOOLS_HUB_GEO_QA },
+      { label: "/tools/sql-safety-checker", blocks: SQL_SAFETY_GEO_QA },
+      { label: "/tools/sql-to-erd", blocks: SQL_TO_ERD_GEO_QA },
+      { label: "/blog", blocks: BLOG_INDEX_GEO_QA },
+      ...BLOG_POSTS.map((p) => ({ label: p.path, blocks: p.geoQaBlocks })),
       ...COMPARISON_PAGES.map((p) => ({ label: p.path, blocks: p.geoQaBlocks })),
       ...USE_CASE_PAGES.map((p) => ({ label: p.path, blocks: p.geoQaBlocks })),
     ];

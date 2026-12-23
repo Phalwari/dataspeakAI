@@ -444,6 +444,8 @@ export function LandingPage() {
               <a href="#faq">FAQ</a>
               <Link to="/security">Security</Link>
               <Link to="/alternatives">Alternatives</Link>
+              <Link to="/tools">Free Tools</Link>
+              <Link to="/blog">Blog</Link>
             </nav>
             <nav className="lx-footer-col" aria-label="Account">
               <span className="lx-mono">ACCOUNT</span>

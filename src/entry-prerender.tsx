@@ -13,6 +13,12 @@ import {
   ChatWithPostgresqlPage,
   SqlAndPdfChatbotPage,
 } from "./app/pages/marketing/UseCasePage";
+import { ToolsHubPage } from "./app/pages/marketing/ToolsHubPage";
+import { SqlSafetyCheckerPage } from "./app/pages/marketing/SqlSafetyCheckerPage";
+import { SqlToErdToolPage } from "./app/pages/marketing/SqlToErdToolPage";
+import { BlogIndexPage } from "./app/pages/marketing/BlogIndexPage";
+import { BlogArticlePage } from "./app/pages/marketing/BlogArticlePage";
+import { BLOG_POSTS, type BlogPost } from "./app/content/blog";
 import {
   CANONICAL_ORIGIN,
   PUBLIC_ROUTE_META,
@@ -33,6 +39,10 @@ export {
   resolveCanonicalUrl,
   resolveOgImageUrl,
 };
+
+export function getBlogPostsForRss(): readonly BlogPost[] {
+  return BLOG_POSTS;
+}
 
 export interface PrerenderResult {
   html: string;
@@ -60,8 +70,21 @@ function renderElementForRoute(routePath: string) {
       return <ChatWithPostgresqlPage />;
     case "/sql-and-pdf-chatbot":
       return <SqlAndPdfChatbotPage />;
-    default:
+    case "/tools":
+      return <ToolsHubPage />;
+    case "/tools/sql-safety-checker":
+      return <SqlSafetyCheckerPage />;
+    case "/tools/sql-to-erd":
+      return <SqlToErdToolPage />;
+    case "/blog":
+      return <BlogIndexPage />;
+    default: {
+      const matchedPost = BLOG_POSTS.find((post) => post.path === routePath);
+      if (matchedPost) {
+        return <BlogArticlePage post={matchedPost} />;
+      }
       throw new Error(`No prerender component registered for indexable route: ${routePath}`);
+    }
   }
 }
 

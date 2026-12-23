@@ -55,7 +55,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [Feature Expansion Pathway (`FE1`–`FE3` / `FE-0`–`FE-5`)](docs/feature_expansion_pathway.md) — Officially closed (`docs/reports/fe_expansion_signoff.md`).
 - **Completed:** [Hardening Phase 2 Implementation Pathway (`HP2-R1`–`HP2-R3` / `HP2-0`–`HP2-5`)](docs/hardening_phase2_implementation_pathway.md) — Officially closed (`46/46` tasks, `docs/reports/hp2_hardening_signoff.md`).
 - **Completed:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Officially closed (`42/42` tasks across `UX-0` `8/8`, `UX-1` `8/8`, `UX-2` `9/9`, `UX-3` `9/9`, `UX-4` `8/8`; `docs/reports/ux_design_enhancement_signoff.md`).
-- **Active:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5`)](docs/seo_organic_growth_pathway.md) — **Releases `SEO-R1` (`24/24`: `SEO-0` `6/6`, `SEO-1` `13/13`, `SEO-2` `5/5`) and `SEO-R2` (`10/10`: `SEO-3` `10/10`) completed (`34/34` total); Phase `SEO-4` (`0/6`) mapped and ready for implementation.**
+- **Completed:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5`)](docs/seo_organic_growth_pathway.md) — **Officially closed (`50/50` tasks across `SEO-0` `6/6`, `SEO-1` `13/13`, `SEO-2` `5/5`, `SEO-3` `10/10`, `SEO-4` `6/6`, `SEO-5` `10/10`; weighted `/seo` score `95/100`; `docs/reports/seo_organic_growth_signoff.md`).**
 
 ### Planning session: map one whole phase
 
@@ -96,52 +96,36 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release `SEO-R3` — Product-Led Free Micro-Tools, Engineering Blog & 90-Day Loop / Phase `SEO-4` — Product-led SEO & free developer micro-tools (`0/6` tasks) |
-| Planning status | Ready for implementation |
-| Baseline revision / working directory | `cdfc1c7` (PR #124) + `SEO-3` (`10/10`) / `turbo_ray_warps_21h37` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations) |
+| Selected release / phase | Release `SEO-R3` — Product-Led Free Micro-Tools, Engineering Blog & 90-Day Loop / Phase `SEO-5` — Engineering content engine, syndication & 90-day loop (`10/10` completed) |
+| Planning status | **ALL `SEO-0`–`SEO-5` PHASES COMPLETED & SIGNED OFF (`50/50` tasks, `/seo` score `95/100`)** |
+| Baseline revision / working directory | `e6f16ff` (PR #125, `v1.10.1`) + `SEO-4` / `rebase_trail_onto_main` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `SEO-4.1-A-T01` |
-| Last update | 2026-12-21 — Completed & verified Phase `SEO-3` (`10/10`, closing Release `SEO-R2`; cumulative `SEO-0`–`SEO-3`: `34/34`) and mapped Phase `SEO-4` (`6` tasks across Sprints `SEO-4.1-A` and `SEO-4.1-B`). |
+| First ready task | None — execute operator items in `docs/seo/DOMAIN_AND_SEARCH_CONSOLE_RUNBOOK.md`, `docs/seo/DIRECTORY_AND_LAUNCH_KIT.md`, and `docs/seo/syndication/CHECKLIST.md` |
+| Last update | 2026-12-23 — Completed & signed off Phase `SEO-5` (`10/10`, closing Release `SEO-R3`; cumulative `SEO-0`–`SEO-5`: `50/50`). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
+<!-- phase-seo-5-plan:start -->
+### Phase SEO-5 — Engineering Content Engine, Syndication, and 90-Day Iteration Loop (COMPLETED & VERIFIED — 10/10)
+- **Release:** `SEO-R3` — Product-Led Free Micro-Tools, Engineering Blog & 90-Day Iteration Loop (cumulative `SEO-0`–`SEO-5`: `50/50` tasks)
+- **Source:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway — Section 11](docs/seo_organic_growth_pathway.md#phase-seo-5) (`SEO-5.1-A`, `SEO-5.1-B`, `SEO-5.2-A`)
+- **Design doc:** [docs/superpowers/specs/2026-12-23-phase-seo-5-design.md](docs/superpowers/specs/2026-12-23-phase-seo-5-design.md)
+- **Sign-off report:** [docs/reports/seo_organic_growth_signoff.md](docs/reports/seo_organic_growth_signoff.md) (Weighted `/seo` score: **`95/100`**)
+- **Baseline / Branch:** `e6f16ff` (PR #125, `v1.10.1`) + `SEO-4` / `rebase_trail_onto_main` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations)
+- **Progress summary:** `Milestone SEO-5.1`: `7/7` (`Sprint SEO-5.1-A`: `3/3`; `Sprint SEO-5.1-B`: `4/4`); `Milestone SEO-5.2`: `3/3` (`Sprint SEO-5.2-A`: `3/3`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- **Exit criteria (MET):** `npm.cmd run typecheck`: `0` errors; `npx.cmd vitest run src/app/__tests__/seo_head_and_routes.test.tsx`: `9/9` passed; `npm.cmd run export:syndication`: `12` drafts + `CHECKLIST.md`; `npm.cmd run build`: `0` errors (`17` indexable routes + `4` `noindex` auth shells + `dist/sitemap.xml` + `dist/rss.xml`); `python -m pytest tests/test_seo_contracts.py tests/test_cloud_deployment_configs.py -q`: `25 passed`; `validate_schema.py` across all 17 routes: `SCHEMA_FAILURES=0`.
+<!-- phase-seo-5-plan:end -->
+
 <!-- phase-seo-4-plan:start -->
-### Phase SEO-4 — Product-Led SEO & Free Developer Micro-Tools
-- **Release:** `SEO-R3` — Product-Led Free Micro-Tools, Engineering Blog & 90-Day Iteration Loop
+### Phase SEO-4 — Product-Led SEO & Free Developer Micro-Tools (COMPLETED & VERIFIED — 6/6)
+- **Release:** `SEO-R3` — Product-Led Free Micro-Tools, Engineering Blog & 90-Day Iteration Loop (cumulative `SEO-0`–`SEO-4`: `40/40` tasks)
 - **Source:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway — Section 10](docs/seo_organic_growth_pathway.md#phase-seo-4) (`SEO-4.1-A`, `SEO-4.1-B`)
-- **Baseline / Branch:** `cdfc1c7` (PR #124) + `SEO-3` (`10/10`) / `turbo_ray_warps_21h37` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations)
-- **Issues:** `SEO-I12`
-
-#### Milestone `SEO-4.1` — `/tools` hub, Free SQL Read-Only Safety Checker & Free SQL-to-ERD Visualizer
-
-##### Sprint `SEO-4.1-A` — Stateless `sqlglot` AST safety API & `/tools/sql-safety-checker`
-- [ ] **SEO-4.1-A-T01** (`P1` | Ready) — Create `backend/routers/public_tools.py` exposing `POST /api/public/tools/sql-safety-check` (`dialect` in `postgres`/`mysql`/`sqlite`, `<= 8,192` char payload cap, `20 req/min/IP` rate limit, **zero DB connections/execution**). Parse via `sqlglot` and reuse read-only rules from `backend/services/sql_engine.py`, returning `is_read_only`, `statement_types`, `referenced_tables`, `blocked_reasons`, and `warnings` (e.g. missing `LIMIT`, `SELECT *`, multi-statement, comment-injection patterns).
-  - **Depends on:** `SEO-3.1-A-T01` [Completed in `SEO-3`]
-  - **Owned files:** `backend/routers/public_tools.py`
-  - **Acceptance / verification:** Hardened, stateless AST validation API with zero DB connections and deterministic `429` past `20 req/min/IP`.
-- [ ] **SEO-4.1-A-T02** (`P1` | Blocked) — Register `public_tools` router in `backend/main.py` and add `tests/test_public_sql_safety_tool.py` covering safe `SELECT`, blocked `DROP`/`DELETE`/`INSERT`, stacked multi-statements, malformed SQL fail-closed, `> 8,192` char `413`/`422`, and `429` rate limit enforcement.
-  - **Depends on:** `SEO-4.1-A-T01`
-  - **Owned files:** `backend/main.py`, `tests/test_public_sql_safety_tool.py`
-  - **Acceptance / verification:** Full security & regression test coverage passes offline via `pytest`.
-- [ ] **SEO-4.1-A-T03** (`P1` | Blocked) — Build `/tools` hub (`ToolsHubPage.tsx`) and `/tools/sql-safety-checker` (`SqlSafetyCheckerPage.tsx`) UI with one-click safe/unsafe SQL examples, dialect selector, structured AST risk report card, `SoftwareApplication` + `BreadcrumbList` JSON-LD, `134–167` word educational GEO passages, and CTA: *"Connect your PostgreSQL or MySQL database safely with DataSpeakAI."* Add `/tools` link to `MarketingLayout.tsx` nav and `LandingPage.tsx` footer (deferred from `SEO-3`).
-  - **Depends on:** `SEO-4.1-A-T02`
-  - **Owned files:** `src/app/pages/marketing/ToolsHubPage.tsx`, `src/app/pages/marketing/SqlSafetyCheckerPage.tsx`, `src/app/components/marketing/MarketingLayout.tsx`, `src/app/pages/LandingPage.tsx`
-  - **Acceptance / verification:** Interactive no-signup SQL Safety Checker renders cleanly in SSR and browser; `/tools` link goes live with zero dead URLs.
-
-##### Sprint `SEO-4.1-B` — Client-side DDL parser & `/tools/sql-to-erd` visualizer
-- [ ] **SEO-4.1-B-T01** (`P1` | Blocked) — Implement pure TypeScript `src/app/utils/ddlToErdParser.ts` parsing `CREATE TABLE` blocks, column types, `PRIMARY KEY`, `NOT NULL`, `UNIQUE`, inline `REFERENCES`, and `ALTER TABLE ... ADD CONSTRAINT ... FOREIGN KEY` across PostgreSQL/MySQL/SQLite DDL syntax (handling quoted identifiers & comments).
-  - **Depends on:** `SEO-4.1-A-T03`
-  - **Owned files:** `src/app/utils/ddlToErdParser.ts`, `src/app/utils/__tests__/ddlToErdParser.test.ts`
-  - **Acceptance / verification:** Offline-capable DDL→graph parser passes Vitest unit suite across PostgreSQL, MySQL, and SQLite syntax.
-- [ ] **SEO-4.1-B-T02** (`P1` | Blocked) — Build `/tools/sql-to-erd` (`SqlToErdToolPage.tsx`) lazy-loading `@xyflow/react` + `@dagrejs/dagre` (reusing node styling tokens from `DatabaseErdPage.tsx`) with 3 sample schemas (SaaS Billing, E-Commerce, Healthcare), auto-layout toggle, PNG export, and zero backend dependency.
-  - **Depends on:** `SEO-4.1-B-T01`
-  - **Owned files:** `src/app/pages/marketing/SqlToErdToolPage.tsx`
-  - **Acceptance / verification:** Pasting a 10-table `CREATE TABLE` dump renders a clean, draggable ERD in `< 100ms` with zero network calls; `@xyflow/react` stays excluded from the landing page and main marketing chunks.
-- [ ] **SEO-4.1-B-T03** (`P1` | Blocked) — Add `SoftwareApplication` + `BreadcrumbList` JSON-LD, `134–167` word educational GEO passages, and CTA: *"Chat with this database in plain English using DataSpeakAI."* Register `/tools`, `/tools/sql-safety-checker`, and `/tools/sql-to-erd` in `routeMeta.ts`, `schemaBuilders.ts`, `routes.ts`, `entry-prerender.tsx`, `dist/sitemap.xml`, and `public/llms.txt`.
-  - **Depends on:** `SEO-4.1-B-T02`
-  - **Owned files:** `src/app/seo/routeMeta.ts`, `src/app/seo/schemaBuilders.ts`, `src/app/routes.ts`, `src/entry-prerender.tsx`, `public/llms.txt`
-  - **Acceptance / verification:** All 3 `/tools*` routes pre-render cleanly into `dist/`, pass `validate_schema.py`, appear in `dist/sitemap.xml` and `public/llms.txt`, and pass `tests/test_seo_contracts.py`.
+- **Design doc:** [docs/superpowers/specs/2026-12-23-phase-seo-4-design.md](docs/superpowers/specs/2026-12-23-phase-seo-4-design.md)
+- **Baseline / Branch:** `e6f16ff` (PR #125, `v1.10.1`) / `rebase_trail_onto_main` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations)
+- **Progress summary:** `Milestone SEO-4.1`: `6/6` (`Sprint SEO-4.1-A`: `3/3`; `Sprint SEO-4.1-B`: `3/3`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- **Implementation decisions:** Stateless FastAPI `POST /api/public/tools/sql-safety-check` (`backend/routers/public_tools.py`, `<= 8,192` chars, `20 req/min/IP` bounded in-memory sliding window, zero DB connections) wrapping `validate_read_only_sql()` + `sqlglot` AST inspection; pure TypeScript `src/app/utils/ddlToErdParser.ts` (type-only imports, zero `@xyflow/react` runtime dep) feeding lazy-loaded client-only `SqlToErdCanvas.tsx` with `TableNode`, `getLayoutedElements`, and `html-to-image` PNG export; `/tools` linked in `MarketingLayout.tsx` nav/footer and `LandingPage.tsx` footer while `/blog` remains omitted until `SEO-5`; `SoftwareApplication` / `ItemList` + `BreadcrumbList` JSON-LD with zero `FAQPage`/`HowTo`.
+- **Exit criteria (MET):** `python -m pytest tests/test_public_sql_safety_tool.py -q`: `16 passed`; `python -m pytest tests/test_seo_contracts.py tests/test_cloud_deployment_configs.py -q`: `25 passed`; `npm.cmd run typecheck`: `0` errors; `npx.cmd vitest run src/app/utils/__tests__/ddlToErdParser.test.ts src/app/__tests__/seo_head_and_routes.test.tsx`: `15/15` passed; `npm.cmd run build`: `0` errors (12 indexable routes + 4 `noindex` auth shells + `dist/sitemap.xml`; `SqlSafetyCheckerPage` `4.88 kB` gzipped, `SqlToErdToolPage` `7.14 kB` gzipped, `@xyflow/react` and `HeroDataLattice3D` isolated); `validate_schema.py` across all 3 `dist/tools*/index.html`: exit `0`.
 <!-- phase-seo-4-plan:end -->
 
 <!-- phase-seo-3-plan:start -->
@@ -2631,3 +2615,19 @@ Historical completion claims are retained. The [current verification record](doc
 - [x] **SEO-3.2-A-T01 — Publish `/chat-with-postgresql` use-case page** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-3.1-B-T04 | Added `useCases.ts` and `UseCasePage.tsx` (`ChatWithPostgresqlPage`) with `sqlglot` AST, schema introspection, ERD, governed joins, and 3 `134–167`-word GEO Q&A blocks; `validate_schema.py dist/chat-with-postgresql/index.html` exit `0`]
 - [x] **SEO-3.2-A-T02 — Publish `/sql-and-pdf-chatbot` use-case page** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-3.1-B-T04 | Added `SqlAndPdfChatbotPage` covering unified query router, FAISS + BM25 + Cross-Encoder RAG, and fail-closed citations; `validate_schema.py dist/sql-and-pdf-chatbot/index.html` exit `0`]
 - [x] **SEO-3.2-A-T03 — Wire `LandingPage.tsx` footer, `public/llms.txt`, `public/_headers`, `routeMeta.ts`, `schemaBuilders.ts`, `routes.ts`, and `entry-prerender.tsx`** [Completed: 2026-12-21 | Antigravity AI Engineer | Depends on: SEO-3.2-A-T01, SEO-3.2-A-T02 | Linked all live `SEO-R2` routes from homepage footer (`.lx` layout/header untouched); **intentionally omitted `/tools` and `/blog` until `SEO-4`/`SEO-5` ship (zero dead links)**; all 9 routes in `dist/sitemap.xml` and `public/llms.txt`; `npm.cmd test`: `59/59` files (`412/412`), `pytest`: `25 passed`]
+- [x] **SEO-4.1-A-T01 — Create stateless `backend/routers/public_tools.py` (`POST /api/public/tools/sql-safety-check`)** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-3.1-A-T01 | Hardened `sqlglot` AST check wrapping `validate_read_only_sql()` with `<= 8,192` char cap, bounded `20 req/min/IP` sliding window rate limiter, zero DB connections, and warnings for comments/`SELECT *`/missing `LIMIT`/stacked queries]
+- [x] **SEO-4.1-A-T02 — Register `public_tools.router` in `backend/main.py` and add `tests/test_public_sql_safety_tool.py`** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-4.1-A-T01 | Covered safe CTEs across `postgres`/`mysql`/`sqlite`, warnings, blocked DDL/DML writes, stacked statements, fail-closed malformed SQL, oversized `422`, `429` rate limit with `Retry-After`, and zero DB connections (`16 passed`)]
+- [x] **SEO-4.1-A-T03 — Build `/tools` hub (`ToolsHubPage.tsx`), `/tools/sql-safety-checker` (`SqlSafetyCheckerPage.tsx`), and wire `/tools` nav/footer links** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-4.1-A-T02 | Added 4 one-click presets with deterministic offline fallbacks, live char counter, AST Risk Report card, `134–167` word GEO Q&A blocks, and `/tools` links in `MarketingLayout.tsx` and `LandingPage.tsx` (keeping `/blog` omitted until `SEO-5`)]
+- [x] **SEO-4.1-B-T01 — Implement pure TypeScript `src/app/utils/ddlToErdParser.ts` + Vitest suite** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-4.1-A-T03 | Parses `CREATE TABLE`, column types (`DECIMAL(10, 2)`), `PRIMARY KEY`, `NOT NULL`, `UNIQUE`, inline `REFERENCES`, table-level `FOREIGN KEY`, and `ALTER TABLE` FKs across PostgreSQL/MySQL/SQLite; 3 sample schemas + 10-table `< 100ms` test (`6/6` passed in `9ms`)]
+- [x] **SEO-4.1-B-T02 — Build lazy client-only `SqlToErdCanvas.tsx` and SSR-safe `/tools/sql-to-erd` (`SqlToErdToolPage.tsx`)** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-4.1-B-T01 | Reuses `TableNode`, `transformErdDataToGraph`, and `getLayoutedElements` with `LR`/`TB` toggle, Fit View, and `html-to-image` PNG export; `@xyflow/react` stays excluded from SSR and non-ERD chunks]
+- [x] **SEO-4.1-B-T03 — Register `/tools*` in `routeMeta.ts`, `schemaBuilders.ts`, `routes.ts`, `entry-prerender.tsx`, `public/_headers`, `public/llms.txt`, and contract tests** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-4.1-B-T02 | All 12 indexable routes + 4 `noindex` auth shells + `dist/sitemap.xml` pre-rendered; `validate_schema.py` exit `0` on all 3 `/tools*` pages; `pytest`: `25 passed`]
+- [x] **SEO-5.1-A-T01 — Create typed `/blog` registry (`src/app/content/blog/`), `BlogIndexPage.tsx`, `BlogArticlePage.tsx`, and wire `/blog` links** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-3.1-A-T01 | Pre-rendered `/blog` + 4 `/blog/:slug` routes with TOC, syntax-styled code blocks, `BlogPosting`/`TechArticle`/`ItemList`/`BreadcrumbList` JSON-LD, and nav/footer links in `MarketingLayout.tsx` and `LandingPage.tsx`]
+- [x] **SEO-5.1-A-T02 — Extend `scripts/prerender-marketing.mjs` to emit `dist/rss.xml` and sync `sitemap.xml`, `public/_headers`, and `public/llms.txt`** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-5.1-A-T01 | Valid RSS 2.0 feed with 4 canonical items, `17` sitemap URLs, `/rss.xml` cache headers, and full `llms.txt` index]
+- [x] **SEO-5.1-A-T03 — Create `scripts/export-syndication.mjs` outputting Dev.to, Hashnode, and Medium drafts + checklist** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-5.1-A-T02 | Added `npm run export:syndication`; exported `12` drafts with `canonical_url` frontmatter + `docs/seo/syndication/CHECKLIST.md`]
+- [x] **SEO-5.1-B-T01 — Author deep-dive #1: `sqlglot` AST SQL injection prevention** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-5.1-A-T01 | `sqlglotAstSafety.ts` grounded in `backend/services/sql_engine.py` & `public_tools.py`, linking to `/tools/sql-safety-checker` and `/security`]
+- [x] **SEO-5.1-B-T02 — Author deep-dive #2: Hybrid FAISS + BM25 RAG with RRF & Cross-Encoder reranking** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-5.1-A-T01 | `hybridFaissBm25Rag.ts` grounded in `backend/search/hybrid.py` & `bm25_index.py`, linking to `/sql-and-pdf-chatbot`]
+- [x] **SEO-5.1-B-T03 — Author deep-dive #3: `<30 KB` gzipped embeddable widget with Origin HMAC auth** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-5.1-A-T01 | `lightweightWidgetHmac.ts` grounded in `WidgetApp.tsx`, `vite.widget.config.ts`, `is_session_origin_allowed()`, linking to `/alternatives/chatbase`]
+- [x] **SEO-5.1-B-T04 — Author deep-dive #4: Fail-closed citation grounding across SQL rows & documents** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-5.1-A-T01 | `failClosedCitationGrounding.ts` grounded in dual provenance, `EvidenceExplorerPage`, and KnowledgeGap FAQ loop, linking to `/security` and `/chat-with-postgresql`]
+- [x] **SEO-5.2-A-T01 — Verify `validate_schema.py`, `pytest`, `vitest`, `typecheck`, `build`, and bundle isolation across all 17 routes** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-4.1-B-T03, SEO-5.1-B-T04 | `SCHEMA_FAILURES=0`, `pytest`: `25 passed`, `vitest`: `9/9` SEO + `6/6` DDL parser, zero `WebGLRenderer`/`@xyflow/react` bleed]
+- [x] **SEO-5.2-A-T02 — Document bi-weekly GSC & AI-citation review loop** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-5.2-A-T01 | Published Days 1–14, Days 15–45, and Days 46–90 iteration playbook in `docs/reports/seo_organic_growth_signoff.md`]
+- [x] **SEO-5.2-A-T03 — Record final weighted `/seo` scorecard (`95/100`) and run `trail.cmd check`** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-5.2-A-T02 | Closed Release `SEO-R3` & Pathway `SEO-0`–`SEO-5` (`50/50` tasks)]
