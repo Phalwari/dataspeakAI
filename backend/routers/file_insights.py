@@ -23,6 +23,13 @@ from services.redis_service import cache_get, cache_set, make_cache_key
 from services.storage import storage_service
 from services.tabular_reader import TabularReadError, read_tabular_file
 
+
+def run_full_pipeline(*args, **kwargs):
+    """Lazy wrapper keeping scikit-learn out of steady-state API imports."""
+    from services.automl_service import run_full_pipeline as _run_full_pipeline
+
+    return _run_full_pipeline(*args, **kwargs)
+
 router = APIRouter(prefix="/api/file-insights", tags=["File Insights"])
 
 
