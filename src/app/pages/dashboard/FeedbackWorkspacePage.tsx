@@ -5,6 +5,7 @@ import { API_BASE_URL } from "../../config/api";
 import type { DashboardOutletContext } from "../../components/DashboardLayout";
 import { canManageSources, getStoredUser } from "../../utils/permissions";
 import { KnowledgeGapsPanel } from "./components/KnowledgeGapsPanel";
+import { FeedbackMatrixPanel } from "./FeedbackMatrixPanel";
 import { PageHeader, PageShell } from "../../components/shell/PageShell";
 import {
   MessageSquareWarning,
@@ -143,7 +144,7 @@ export function EvalComparisonGrid({ comparison }: { comparison: { deltas?: Reco
 export function FeedbackWorkspacePage() {
   const outletCtx = useOutletContext<DashboardOutletContext | undefined>();
   const currentUser = outletCtx?.currentUser ?? getStoredUser();
-  const [activeTab, setActiveTab] = useState<"queue" | "gaps" | "datasets" | "governance">("queue");
+  const [activeTab, setActiveTab] = useState<"queue" | "gaps" | "datasets" | "governance" | "matrix">("queue");
   const [feedbackList, setFeedbackList] = useState<FeedbackItem[]>([]);
   const [datasets, setDatasets] = useState<EvalDataset[]>([]);
   const [prompts, setPrompts] = useState<PromptVersion[]>([]);
@@ -339,7 +340,7 @@ export function FeedbackWorkspacePage() {
         icon={<MessageSquareWarning className="w-5 h-5" />}
         actions={
           <div className="flex flex-wrap gap-1.5 bg-muted/60 border border-border p-1 rounded-xl">
-            {(["queue", "gaps", "datasets", "governance"] as const).map((tab) => (
+            {(["queue", "gaps", "datasets", "governance", "matrix"] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -350,7 +351,7 @@ export function FeedbackWorkspacePage() {
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                {tab === "queue" ? "Reviewer Queue" : tab === "gaps" ? "Knowledge Gaps" : tab === "datasets" ? "Eval Datasets" : "Candidate & Governance"}
+                {tab === "queue" ? "Reviewer Queue" : tab === "gaps" ? "Knowledge Gaps" : tab === "datasets" ? "Eval Datasets" : tab === "matrix" ? "BYOK Matrix" : "Candidate & Governance"}
               </button>
             ))}
           </div>
@@ -358,6 +359,8 @@ export function FeedbackWorkspacePage() {
       />
 
       {activeTab === "gaps" && <KnowledgeGapsPanel canManage={canManageSources(currentUser)} />}
+
+      {activeTab === "matrix" && <FeedbackMatrixPanel datasets={datasets} prompts={prompts} />}
 
       {activeTab === "queue" && (
         <div className="space-y-4">
