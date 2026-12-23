@@ -250,3 +250,307 @@ def revoke_mcp_token(
         db.commit()
         db.refresh(existing)
     return existing
+
+
+MCP_TOOL_DEFINITIONS: List[Dict[str, Any]] = [
+    {
+        "name": "query_governed_sql",
+        "required_scope": "mcp:sql:read",
+        "description": "Execute a read-only governed SQL query against an authorized database connection.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "database_id": {"type": "integer"},
+                "sql": {"type": "string"},
+            },
+            "required": ["database_id", "sql"],
+        },
+    },
+    {
+        "name": "search_hybrid_rag",
+        "required_scope": "mcp:rag:read",
+        "description": "Search tenant knowledge base documents via Hybrid RAG with PII masking.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "top_k": {"type": "integer", "default": 5},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "list_business_glossary",
+        "required_scope": "mcp:glossary:read",
+        "description": "List approved business glossary terms and metric definitions.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"status": {"type": "string"}},
+        },
+    },
+    {
+        "name": "get_kpi_insights",
+        "required_scope": "mcp:insights:read",
+        "description": "Retrieve KPI definitions and summary metadata for authorized databases.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"database_id": {"type": "integer"}},
+        },
+    },
+]
+
+_TOOL_BY_NAME: Dict[str, Dict[str, Any]] = {t["name"]: t for t in MCP_TOOL_DEFINITIONS}
+
+
+def list_mcp_tools(scopes: List[str]) -> List[Dict[str, Any]]:
+    granted = set(scopes or [])
+    return [
+        {
+            "name": tool["name"],
+            "description": tool["description"],
+            "inputSchema": tool["inputSchema"],
+        }
+        for tool in MCP_TOOL_DEFINITIONS
+        if tool["required_scope"] in granted
+    ]
+
+
+def record_mcp_audit(
+    db: Session,
+    *,
+    tenant_id: int,
+    user_id: Optional[int],
+    action: str,
+    target_id: Optional[str] = None,
+    details: Optional[Dict[str, Any]] = None,
+) -> None:
+    try:
+        db.add(
+            models.AuditLog(
+                tenant_id=tenant_id,
+                user_id=user_id,
+                action=action,
+                target_type="mcp_tool",
+                target_id=target_id,
+                details=details or {},
+            )
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+
+
+def _mask_nested(obj: Any) -> Any:
+    """Recursively mask PII strings inside tool output payloads before MCP egress."""
+    from services import pii_service
+
+    if isinstance(obj, dict):
+        return pii_service.mask_for_llm_egress([obj], columns=list(obj.keys()))[0]
+    if isinstance(obj, list):
+        return [_mask_nested(item) for item in obj]
+    if isinstance(obj, str):
+        masked = pii_service.mask_for_llm_egress([{"text": obj}], columns=["text"])
+        return masked[0]["text"] if masked else obj
+    return obj
+
+
+def _check_database_access(db: Session, user: models.User, tenant_id: int, database_id: int) -> models.DatabaseConnection:
+    conn = (
+        db.query(models.DatabaseConnection)
+        .filter(
+            models.DatabaseConnection.id == database_id,
+            models.DatabaseConnection.tenant_id == tenant_id,
+        )
+        .first()
+    )
+    if conn is None:
+        raise HTTPException(status_code=403, detail="Database connection not found or unauthorized.")
+
+    role_lower = (user.role or "").strip().lower()
+    if role_lower not in {"admin", "owner", "business owner"}:
+        has_access = (
+            db.query(models.UserDatabaseAccess)
+            .filter(
+                models.UserDatabaseAccess.user_id == user.id,
+                models.UserDatabaseAccess.database_id == database_id,
+            )
+            .first()
+        )
+        if has_access is None:
+            raise HTTPException(status_code=403, detail="User lacks access to the requested database.")
+    return conn
+
+
+def execute_mcp_tool(
+    db: Session,
+    *,
+    token: models.McpAccessToken,
+    tool_name: str,
+    arguments: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Execute one governed read-only MCP tool with RBAC, quota, PII masking, and AuditLog."""
+    args = arguments or {}
+    tool_def = _TOOL_BY_NAME.get(tool_name)
+    if tool_def is None:
+        record_mcp_audit(
+            db,
+            tenant_id=token.tenant_id,
+            user_id=token.user_id,
+            action="mcp.tool.denied",
+            target_id=tool_name,
+            details={"reason": "unknown_tool"},
+        )
+        raise HTTPException(status_code=404, detail=f"Unknown MCP tool: {tool_name}")
+
+    tenant = db.query(models.Tenant).filter(models.Tenant.id == token.tenant_id).first()
+    if tenant is not None and (tenant.status or "").lower() == "suspended":
+        record_mcp_audit(
+            db,
+            tenant_id=token.tenant_id,
+            user_id=token.user_id,
+            action="mcp.tool.denied",
+            target_id=tool_name,
+            details={"reason": "tenant_suspended"},
+        )
+        raise HTTPException(status_code=403, detail="Tenant account is suspended.")
+
+    required_scope = tool_def["required_scope"]
+    if required_scope not in set(token.scopes_json or []):
+        record_mcp_audit(
+            db,
+            tenant_id=token.tenant_id,
+            user_id=token.user_id,
+            action="mcp.tool.denied",
+            target_id=tool_name,
+            details={"reason": "missing_scope", "required_scope": required_scope},
+        )
+        raise HTTPException(status_code=403, detail=f"Missing required MCP scope: {required_scope}")
+
+    user = db.query(models.User).filter(models.User.id == token.user_id).first()
+    if user is None or not user.is_active or user.tenant_id != token.tenant_id:
+        record_mcp_audit(
+            db,
+            tenant_id=token.tenant_id,
+            user_id=token.user_id,
+            action="mcp.tool.denied",
+            target_id=tool_name,
+            details={"reason": "invalid_user"},
+        )
+        raise HTTPException(status_code=403, detail="MCP token owner is inactive or unauthorized.")
+
+    # Reserve monthly quota before executing any tool work
+    from services import usage_ledger_service
+
+    request_id = f"mcp-{token.id}-{secrets.token_hex(8)}"
+    try:
+        usage_ledger_service.reserve_monthly_quota(
+            db,
+            token.tenant_id,
+            request_id,
+            units=1,
+            feature=f"mcp:{tool_name}",
+            user_id=token.user_id,
+        )
+    except usage_ledger_service.QuotaExceededError as exc:
+        record_mcp_audit(
+            db,
+            tenant_id=token.tenant_id,
+            user_id=token.user_id,
+            action="mcp.tool.denied",
+            target_id=tool_name,
+            details={"reason": "quota_exceeded"},
+        )
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+    if tool_name == "query_governed_sql":
+        sql = str(args.get("sql") or "").strip()
+        database_id = args.get("database_id")
+        if not sql or database_id is None:
+            raise HTTPException(status_code=400, detail="sql and database_id are required.")
+        from services import sql_engine
+
+        ok, err_msg = sql_engine.validate_read_only_sql(sql)
+        if not ok:
+            record_mcp_audit(
+                db,
+                tenant_id=token.tenant_id,
+                user_id=token.user_id,
+                action="mcp.tool.denied",
+                target_id=tool_name,
+                details={"reason": "write_sql_blocked"},
+            )
+            raise HTTPException(status_code=400, detail=err_msg or "Only read-only SQL is permitted.")
+
+        conn = _check_database_access(db, user, token.tenant_id, int(database_id))
+        result = sql_engine.execute_safe_sql(conn, sql, max_rows=100)
+        masked_rows = _mask_nested(result.get("rows") or [])
+        payload: Dict[str, Any] = {
+            "columns": result.get("columns") or [],
+            "rows": masked_rows,
+            "row_count": len(masked_rows),
+        }
+    elif tool_name == "search_hybrid_rag":
+        query = str(args.get("query") or "").strip()
+        if not query:
+            raise HTTPException(status_code=400, detail="query is required.")
+        top_k = max(1, min(int(args.get("top_k") or 5), 20))
+        from routers.chat import retrieve_rag_chunks
+
+        chunks = retrieve_rag_chunks(query=query, tenant_id=token.tenant_id, db=db, top_k=top_k) or []
+        try:
+            from search.hybrid import expand_parent_context
+
+            chunks = expand_parent_context(chunks, db=db)
+        except Exception:
+            pass
+        sanitized = [
+            {
+                "content": _mask_nested(ch.get("content") or ""),
+                "metadata": _mask_nested(ch.get("metadata") or {}),
+                "score": ch.get("score"),
+            }
+            for ch in chunks
+        ]
+        payload = {"chunks": sanitized, "count": len(sanitized)}
+    elif tool_name == "list_business_glossary":
+        q = db.query(models.GlossaryTerm).filter(models.GlossaryTerm.tenant_id == token.tenant_id)
+        status_filter = args.get("status")
+        if status_filter:
+            q = q.filter(models.GlossaryTerm.status == str(status_filter))
+        terms = q.order_by(models.GlossaryTerm.term.asc()).limit(200).all()
+        raw_terms = [
+            {
+                "id": t.id,
+                "term": t.term,
+                "definition": t.definition,
+                "status": t.status,
+            }
+            for t in terms
+        ]
+        payload = {"terms": _mask_nested(raw_terms), "count": len(raw_terms)}
+    else:  # get_kpi_insights
+        q = db.query(models.KpiDefinition).filter(models.KpiDefinition.tenant_id == token.tenant_id)
+        if args.get("database_id") is not None:
+            _check_database_access(db, user, token.tenant_id, int(args["database_id"]))
+            q = q.filter(models.KpiDefinition.connection_id == int(args["database_id"]))
+        kpis = q.limit(100).all()
+        raw_kpis = [
+            {
+                "id": k.id,
+                "kpi_title": getattr(k, "kpi_title", None),
+                "aggregation_function": getattr(k, "aggregation_function", None),
+                "table_name": getattr(k, "table_name", None),
+            }
+            for k in kpis
+        ]
+        payload = {"kpis": _mask_nested(raw_kpis), "count": len(raw_kpis)}
+
+    record_mcp_audit(
+        db,
+        tenant_id=token.tenant_id,
+        user_id=token.user_id,
+        action="mcp.tool.executed",
+        target_id=tool_name,
+        details={"scope": required_scope, "request_id": request_id},
+    )
+    return payload
