@@ -3656,3 +3656,115 @@ class SupportEscalationResponse(BaseModel):
     created_at: datetime
     resolved_at: Optional[datetime] = None
     messages: Optional[List[SupportEscalationMessageResponse]] = None
+
+
+# --- SI-1: OAuth MCP Server/Client & BYOK Evaluation Matrix ---
+
+McpScopeLiteral = Literal[
+    "mcp:sql:read",
+    "mcp:rag:read",
+    "mcp:glossary:read",
+    "mcp:insights:read",
+]
+
+
+class McpTokenCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    scopes: List[McpScopeLiteral] = Field(..., min_length=1)
+    expires_in_days: int = Field(default=30, ge=1, le=365)
+    code_challenge: Optional[str] = Field(default=None, max_length=128)
+    code_challenge_method: Optional[Literal["S256"]] = None
+
+
+class McpTokenResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    user_id: int
+    name: str
+    token_prefix: str
+    scopes_json: List[str] = Field(default_factory=list)
+    last_used_at: Optional[datetime] = None
+    expires_at: Optional[datetime] = None
+    revoked_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+
+
+class McpTokenIssuedResponse(McpTokenResponse):
+    token: str
+
+
+class McpExternalServerCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    endpoint_url: str = Field(..., min_length=8, max_length=500)
+    auth_header: Optional[str] = Field(default=None, max_length=2000)
+    allowed_tools: List[str] = Field(default_factory=list)
+    timeout_seconds: int = Field(default=10, ge=1, le=10)
+    enabled: bool = True
+
+
+class McpExternalServerResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    name: str
+    endpoint_url: str
+    has_auth_header: bool = False
+    enabled: bool = True
+    allowed_tools_json: Optional[List[str]] = None
+    timeout_seconds: int = 10
+    last_health_check_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class EvaluationMatrixCandidate(BaseModel):
+    provider: str = Field(..., min_length=1, max_length=64)
+    model: str = Field(..., min_length=1, max_length=128)
+    key_source: Literal["system", "own"] = "system"
+
+
+class EvaluationMatrixRunCreate(BaseModel):
+    dataset_id: int
+    prompt_version_id: int
+    name: str = Field(..., min_length=1, max_length=160)
+    candidates: List[EvaluationMatrixCandidate] = Field(..., min_length=2, max_length=4)
+    baseline_run_id: Optional[int] = None
+    execution_mode: str = "auto"
+
+
+class EvaluationMatrixRunResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    dataset_id: int
+    prompt_version_id: int
+    name: str
+    status: str
+    baseline_run_id: Optional[int] = None
+    candidates_json: Optional[List[Dict[str, Any]]] = None
+    created_by_user_id: Optional[int] = None
+    created_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+
+
+class PreflightCheckRequest(BaseModel):
+    dataset_id: int
+    prompt_version_id: int
+    term_name: Optional[str] = None
+    term_definition: Optional[str] = None
+    sql_expression: Optional[str] = None
+    join_expression: Optional[str] = None
+    baseline_run_id: Optional[int] = None
+    candidate_model_name: str = "default"
+
+
+class PreflightCheckResponse(BaseModel):
+    passed: bool
+    regressed_case_ids: List[int] = Field(default_factory=list)
+    baseline_ex: float = 0.0
+    candidate_ex: float = 0.0
+    message: str = ""
