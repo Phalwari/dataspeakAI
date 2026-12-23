@@ -47,3 +47,5 @@ alembic==1.20.1
 boto3==1.45.5
 
 edge-tts==7.4.2
+fastembed==0.10.0
+bm25s==0.3.17
