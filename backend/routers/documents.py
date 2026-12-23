@@ -1081,7 +1081,9 @@ def search_documents(
         if query.search_mode != "semantic":
             bm25_manager = cached_entry.bm25_manager
             if bm25_manager is None:
-                active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
+                from search.bm25_index import has_lexical_index_artifacts
+
+                active_bm25_dir = index_path if has_lexical_index_artifacts(index_path) else None
                 bm25_manager = BM25IndexManager(tenant_id=current_user.tenant_id, index_dir=active_bm25_dir)
             bm25_total = len(getattr(bm25_manager, "doc_ids", []) or [])
             if has_filters:

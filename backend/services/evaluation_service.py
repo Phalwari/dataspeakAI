@@ -546,6 +546,10 @@ def run_evaluation_matrix(
                 }
             )
         except Exception as exc:
+            try:
+                db.rollback()
+            except Exception:
+                pass
             results.append(
                 {
                     "provider": provider,

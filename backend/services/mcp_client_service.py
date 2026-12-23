@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any, Dict, List, Optional
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import httpx
 from fastapi import HTTPException
@@ -34,6 +35,11 @@ def _effective_timeout(server: models.McpExternalServer) -> float:
     return float(min(max(int(raw), 1), MAX_MCP_TIMEOUT_SECONDS))
 
 
+def _same_origin(url_a: str, url_b: str) -> bool:
+    pa, pb = urlparse(url_a), urlparse(url_b)
+    return (pa.scheme.lower(), pa.hostname, pa.port) == (pb.scheme.lower(), pb.hostname, pb.port)
+
+
 def _post_jsonrpc_safe(
     server: models.McpExternalServer,
     payload: Dict[str, Any],
@@ -41,10 +47,14 @@ def _post_jsonrpc_safe(
     url = oidc_service.validate_fetch_url(server.endpoint_url)
     headers = _build_headers(server)
     timeout = _effective_timeout(server)
+    deadline = time.monotonic() + timeout
 
     for _ in range(_MAX_REDIRECTS + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return {"ok": False, "error": f"External MCP request timeout after {timeout}s."}
         try:
-            with httpx.Client(timeout=timeout, follow_redirects=False) as client:
+            with httpx.Client(timeout=remaining, follow_redirects=False) as client:
                 with client.stream("POST", url, headers=headers, json=payload) as resp:
                     status = int(resp.status_code)
                     if status in (301, 302, 303, 307, 308):
@@ -52,15 +62,31 @@ def _post_jsonrpc_safe(
                         if not location:
                             return {"ok": False, "error": "External MCP server returned empty redirect."}
                         next_url = urljoin(url, location)
-                        url = oidc_service.validate_fetch_url(next_url)
+                        safe_next = oidc_service.validate_fetch_url(next_url)
+                        if not _same_origin(url, safe_next):
+                            headers.pop("Authorization", None)
+                        url = safe_next
                         continue
 
                     if status >= 400:
                         return {"ok": False, "error": f"External MCP server returned HTTP {status}."}
 
+                    content_len = resp.headers.get("content-length")
+                    if content_len:
+                        try:
+                            if int(content_len) > MAX_MCP_RESPONSE_BYTES:
+                                return {
+                                    "ok": False,
+                                    "error": f"External MCP response exceeded max size ({MAX_MCP_RESPONSE_BYTES} bytes).",
+                                }
+                        except ValueError:
+                            pass
+
                     chunks: List[bytes] = []
                     total = 0
                     for chunk in resp.iter_bytes():
+                        if time.monotonic() > deadline:
+                            return {"ok": False, "error": f"External MCP request timeout after {timeout}s."}
                         if not chunk:
                             continue
                         total += len(chunk)

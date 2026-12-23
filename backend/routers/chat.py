@@ -268,7 +268,9 @@ def retrieve_rag_chunks(
         try:
             bm25_manager = cached_entry.bm25_manager
             if bm25_manager is None:
-                active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
+                from search.bm25_index import has_lexical_index_artifacts
+
+                active_bm25_dir = index_path if has_lexical_index_artifacts(index_path) else None
                 bm25_manager = BM25IndexManager(tenant_id=tenant_id, index_dir=active_bm25_dir)
             bm25_total = len(getattr(bm25_manager, "doc_ids", []) or [])
             if allowed_document_ids is not None:
@@ -362,7 +364,7 @@ def retrieve_rag_chunks(
 
     from search.hybrid import expand_parent_context
 
-    return expand_parent_context(validated_results[:top_k], db=db)
+    return expand_parent_context(validated_results[:top_k], db=db, tenant_id=tenant_id)
 
 
 from services.guardrail_service import escape_xml_attr, sanitize_evidence_text, sanitize_structured_rows

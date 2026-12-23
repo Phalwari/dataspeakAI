@@ -320,6 +320,9 @@ def get_active_embedding_model_name(provider_name: Optional[str] = None) -> str:
         return DEFAULT_GEMINI_MODEL
     if prov == "openai":
         return DEFAULT_OPENAI_MODEL
+    local_override = (os.getenv("DEFAULT_LOCAL_EMBEDDING_MODEL") or "").strip()
+    if local_override:
+        return local_override
     return DEFAULT_LOCAL_MODEL
 
 

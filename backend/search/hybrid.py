@@ -161,13 +161,14 @@ def expand_parent_context(
     hits: List[Dict[str, Any]],
     db: Any = None,
     *,
+    tenant_id: Optional[int] = None,
     max_tokens: int = 2400,
 ) -> List[Dict[str, Any]]:
     """Small-to-Big (parent-child) RAG context assembly (SI-1.3-B-T03).
 
     Deduplicates matched hierarchy_level==1 child chunks sharing a parent_chunk_id
-    and expands them to the hierarchy_level==0 parent section/table, capping any
-    oversized parent at max_tokens words.
+    and expands them to the hierarchy_level==0 parent section/table, scoped to the
+    owning tenant's active non-deleted documents and capped at max_tokens total.
     """
     if not hits:
         return []
@@ -191,16 +192,26 @@ def expand_parent_context(
 
     parent_map: Dict[int, Any] = {}
     if parent_ids:
-        rows = (
+        q = (
             db.query(models.DocumentChunk)
-            .filter(models.DocumentChunk.id.in_(parent_ids))
-            .all()
+            .join(models.Document, models.DocumentChunk.document_id == models.Document.id)
+            .filter(
+                models.DocumentChunk.id.in_(parent_ids),
+                models.Document.status == "Completed",
+                models.Document.is_deleted.is_(False),
+            )
         )
+        if tenant_id is not None:
+            q = q.filter(models.Document.tenant_id == tenant_id)
+        rows = q.all()
         parent_map = {int(r.id): r for r in rows}
 
     seen_parent_ids: set[int] = set()
     expanded: List[Dict[str, Any]] = []
+    remaining_budget = max(1, int(max_tokens))
     for h in hits:
+        if remaining_budget <= 0:
+            break
         meta = dict(h.get("metadata") or {})
         pid_raw = meta.get("parent_chunk_id")
         pid_int: Optional[int] = None
@@ -215,17 +226,20 @@ def expand_parent_context(
                 continue
             seen_parent_ids.add(pid_int)
             parent_row = parent_map[pid_int]
-            content = _truncate_words(str(parent_row.content or ""), max_tokens=max_tokens)
+            content = _truncate_words(str(parent_row.content or ""), max_tokens=remaining_budget)
             meta["expanded_from_parent_id"] = pid_int
             merged = dict(h)
             merged["content"] = content
             merged["metadata"] = meta
             expanded.append(merged)
+            remaining_budget -= len(content.split())
         else:
+            content = _truncate_words(str(h.get("content") or ""), max_tokens=remaining_budget)
             merged = dict(h)
-            merged["content"] = _truncate_words(str(h.get("content") or ""), max_tokens=max_tokens)
+            merged["content"] = content
             merged["metadata"] = meta
             expanded.append(merged)
+            remaining_budget -= len(content.split())
 
     return expanded
 

@@ -221,6 +221,8 @@ export function AICredentialsPage() {
       <div className="flex gap-2 border-b border-border pb-2" role="tablist" aria-label="AI Credentials sections">
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === "credentials"}
           onClick={() => setActiveTab("credentials")}
           className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
             activeTab === "credentials"
@@ -232,6 +234,8 @@ export function AICredentialsPage() {
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={activeTab === "mcp"}
           onClick={() => setActiveTab("mcp")}
           className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
             activeTab === "mcp"
@@ -337,6 +341,7 @@ export function AICredentialsPage() {
         </Card>
       )}
 
+      {activeTab === "credentials" && (
       <Tabs defaultValue="keys" className="w-full">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <TabsList className="rounded-xl border border-border bg-muted/60 p-1">
@@ -626,6 +631,7 @@ export function AICredentialsPage() {
           )}
         </TabsContent>
       </Tabs>
+      )}
 
       {activeTab === "credentials" && (
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

@@ -87,7 +87,12 @@ def _reconcile_generation(db, tenant_id, model_name, dry_run):
             if not isinstance(name, str) or not re.fullmatch(r"gen_\d+_[a-f0-9]+", name):
                 raise ValueError("Invalid generation name")
             active = Path(manager.tenant_dir) / name
-        if not all((active / filename).is_file() for filename in ("index.faiss", "index.pkl", "bm25.pkl", "manifest.json")):
+        from search.bm25_index import has_lexical_index_artifacts
+
+        if (
+            not all((active / filename).is_file() for filename in ("index.faiss", "index.pkl", "manifest.json"))
+            or not has_lexical_index_artifacts(str(active))
+        ):
             raise ValueError("Incomplete generation")
         manifest = json.loads((active / "manifest.json").read_text(encoding="utf-8"))
         actual = {(m["chunk_id"], m["document_id"], m["version"], m["sha256"]) for m in manifest}

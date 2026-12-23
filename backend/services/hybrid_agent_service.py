@@ -1223,5 +1223,9 @@ class HybridAgentOrchestrator:
         if srv is None:
             return {"ok": False, "error": "Approved external MCP server not found for tenant."}
         from services.mcp_client_service import McpClientService
+        from fastapi import HTTPException
 
-        return McpClientService.invoke_tool(srv, tool_name, arguments or {})
+        try:
+            return McpClientService.invoke_tool(srv, tool_name, arguments or {})
+        except HTTPException as exc:
+            return {"ok": False, "error": str(exc.detail)}

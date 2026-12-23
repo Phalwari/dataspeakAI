@@ -57,6 +57,15 @@ def get_lexical_index_backend() -> str:
     return raw or "bm25s"
 
 
+def has_lexical_index_artifacts(index_dir: str) -> bool:
+    """Return True if index_dir contains either a bm25s/manifest.json or legacy bm25.pkl."""
+    if not index_dir or not os.path.isdir(index_dir):
+        return False
+    return os.path.isfile(os.path.join(index_dir, "bm25s", "manifest.json")) or os.path.isfile(
+        os.path.join(index_dir, "bm25.pkl")
+    )
+
+
 class BM25IndexManager:
     def __init__(self, tenant_id: int, index_dir: Optional[str] = None):
         self.tenant_id = tenant_id

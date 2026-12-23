@@ -116,7 +116,7 @@ describe("AICredentialsPage MCP Interoperability tab (SI-1.1-B-T03)", () => {
       </MemoryRouter>
     );
 
-    const mcpTab = await screen.findByRole("button", { name: /MCP Interoperability/i });
+    const mcpTab = await screen.findByRole("tab", { name: /MCP Interoperability/i });
     fireEvent.click(mcpTab);
 
     // Issue token

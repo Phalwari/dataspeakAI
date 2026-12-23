@@ -128,7 +128,19 @@ def exchange_pkce_code(
     if not hmac.compare_digest(computed, auth_row.code_challenge):
         raise HTTPException(status_code=401, detail="PKCE code_verifier mismatch.")
 
-    auth_row.code_used_at = now
+    # Atomic single-use CAS update prevents concurrent PKCE code replay races
+    updated = (
+        db.query(models.McpAccessToken)
+        .filter(
+            models.McpAccessToken.id == auth_row.id,
+            models.McpAccessToken.code_used_at.is_(None),
+            models.McpAccessToken.revoked_at.is_(None),
+        )
+        .update({"code_used_at": now}, synchronize_session=False)
+    )
+    if updated != 1:
+        db.rollback()
+        raise HTTPException(status_code=401, detail="Authorization code has already been exchanged.")
     raw, prefix, digest = _generate_raw_token()
     access_row = models.McpAccessToken(
         tenant_id=auth_row.tenant_id,
@@ -355,6 +367,8 @@ def _mask_nested(obj: Any) -> Any:
 
 
 def _check_database_access(db: Session, user: models.User, tenant_id: int, database_id: int) -> models.DatabaseConnection:
+    import auth
+
     conn = (
         db.query(models.DatabaseConnection)
         .filter(
@@ -366,8 +380,7 @@ def _check_database_access(db: Session, user: models.User, tenant_id: int, datab
     if conn is None:
         raise HTTPException(status_code=403, detail="Database connection not found or unauthorized.")
 
-    role_lower = (user.role or "").strip().lower()
-    if role_lower not in {"admin", "owner", "business owner"}:
+    if not auth._is_db_admin_user(user):
         has_access = (
             db.query(models.UserDatabaseAccess)
             .filter(
@@ -403,7 +416,7 @@ def execute_mcp_tool(
         raise HTTPException(status_code=404, detail=f"Unknown MCP tool: {tool_name}")
 
     tenant = db.query(models.Tenant).filter(models.Tenant.id == token.tenant_id).first()
-    if tenant is not None and (tenant.status or "").lower() == "suspended":
+    if tenant is None or (tenant.status or "").lower() == "suspended":
         record_mcp_audit(
             db,
             tenant_id=token.tenant_id,
@@ -467,6 +480,10 @@ def execute_mcp_tool(
         database_id = args.get("database_id")
         if not sql or database_id is None:
             raise HTTPException(status_code=400, detail="sql and database_id are required.")
+        try:
+            db_id_int = int(database_id)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="database_id must be an integer.") from exc
         from services import sql_engine
 
         ok, err_msg = sql_engine.validate_read_only_sql(sql)
@@ -481,8 +498,8 @@ def execute_mcp_tool(
             )
             raise HTTPException(status_code=400, detail=err_msg or "Only read-only SQL is permitted.")
 
-        conn = _check_database_access(db, user, token.tenant_id, int(database_id))
-        result = sql_engine.execute_safe_sql(conn, sql, max_rows=100)
+        conn = _check_database_access(db, user, token.tenant_id, db_id_int)
+        result = sql_engine.execute_safe_sql(conn, sql, max_rows=100, db_session=db)
         masked_rows = _mask_nested(result.get("rows") or [])
         payload: Dict[str, Any] = {
             "columns": result.get("columns") or [],
@@ -493,16 +510,13 @@ def execute_mcp_tool(
         query = str(args.get("query") or "").strip()
         if not query:
             raise HTTPException(status_code=400, detail="query is required.")
-        top_k = max(1, min(int(args.get("top_k") or 5), 20))
+        try:
+            top_k = max(1, min(int(args.get("top_k") or 5), 20))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="top_k must be an integer.") from exc
         from routers.chat import retrieve_rag_chunks
 
         chunks = retrieve_rag_chunks(query=query, tenant_id=token.tenant_id, db=db, top_k=top_k) or []
-        try:
-            from search.hybrid import expand_parent_context
-
-            chunks = expand_parent_context(chunks, db=db)
-        except Exception:
-            pass
         sanitized = [
             {
                 "content": _mask_nested(ch.get("content") or ""),

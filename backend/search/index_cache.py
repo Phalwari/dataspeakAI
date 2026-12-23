@@ -73,7 +73,9 @@ class TenantIndexCache:
             embeddings_model,
             allow_dangerous_deserialization=True,
         )
-        bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
+        from search.bm25_index import has_lexical_index_artifacts
+
+        bm25_dir = index_path if has_lexical_index_artifacts(index_path) else None
         bm25_manager = BM25IndexManager(tenant_id=tenant_id, index_dir=bm25_dir)
         return CachedTenantIndex(
             vectorstore=vectorstore,

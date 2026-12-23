@@ -83,10 +83,14 @@ async def mcp_jsonrpc_endpoint(
         body = await request.json()
     except Exception as exc:
         raise HTTPException(status_code=400, detail="Invalid JSON-RPC payload.") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="JSON-RPC payload must be an object.")
 
     req_id = body.get("id")
     method = str(body.get("method") or "")
     params = body.get("params") or {}
+    if not isinstance(params, dict):
+        raise HTTPException(status_code=400, detail="JSON-RPC params must be an object.")
 
     if method == "initialize":
         return {
@@ -109,6 +113,8 @@ async def mcp_jsonrpc_endpoint(
     if method == "tools/call":
         tool_name = str(params.get("name") or "")
         arguments = params.get("arguments") or {}
+        if not isinstance(arguments, dict):
+            raise HTTPException(status_code=400, detail="Tool arguments must be an object.")
         result = mcp_service.execute_mcp_tool(
             db,
             token=token,
@@ -296,4 +302,8 @@ def discover_mcp_server_tools(
     from services.mcp_client_service import McpClientService
 
     tools = McpClientService.discover_tools(row)
+    from datetime import datetime, timezone
+
+    row.last_health_check_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    db.commit()
     return {"server_id": row.id, "tools": tools}
