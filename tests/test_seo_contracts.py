@@ -584,20 +584,36 @@ SEO_3_INDEXABLE_ROUTES = (
 )
 
 
+SEO_4_INDEXABLE_ROUTES = (
+    "/tools",
+    "/tools/sql-safety-checker",
+    "/tools/sql-to-erd",
+)
+
+
+SEO_5_INDEXABLE_ROUTES = (
+    "/blog",
+    "/blog/sqlglot-ast-sql-injection-prevention",
+    "/blog/hybrid-faiss-bm25-rrf-cross-encoder-rag",
+    "/blog/lightweight-embeddable-ai-chatbot-widget-origin-hmac",
+    "/blog/fail-closed-citation-grounding-sql-rag",
+)
+
+
 def test_seo_3_llms_sitemap_and_prerendered_routes() -> None:
     llms_text = (REPO_ROOT / "public" / "llms.txt").read_text(encoding="utf-8")
-    for route in SEO_3_INDEXABLE_ROUTES:
+    for route in (*SEO_3_INDEXABLE_ROUTES, *SEO_4_INDEXABLE_ROUTES, *SEO_5_INDEXABLE_ROUTES):
         expected_url = f"{CANONICAL_ORIGIN}/" if route == "/" else f"{CANONICAL_ORIGIN}{route}"
-        assert expected_url in llms_text, f"public/llms.txt missing live SEO-3 URL: {expected_url}"
+        assert expected_url in llms_text, f"public/llms.txt missing live SEO URL: {expected_url}"
 
-    # Verify /tools and /blog are omitted from MarketingLayout and LandingPage until SEO-4/SEO-5
+    # Verify /tools (SEO-4) and /blog (SEO-5) are both linked in MarketingLayout and LandingPage
     marketing_layout = (REPO_ROOT / "src" / "app" / "components" / "marketing" / "MarketingLayout.tsx").read_text(
         encoding="utf-8"
     )
     landing_page = (REPO_ROOT / "src" / "app" / "pages" / "LandingPage.tsx").read_text(encoding="utf-8")
     for src, name in ((marketing_layout, "MarketingLayout.tsx"), (landing_page, "LandingPage.tsx")):
-        assert 'to="/tools"' not in src, f"{name} must omit /tools until SEO-4"
-        assert 'to="/blog"' not in src, f"{name} must omit /blog until SEO-5"
+        assert 'to="/tools"' in src, f"{name} must link to /tools in SEO-4"
+        assert 'to="/blog"' in src, f"{name} must link to /blog in SEO-5"
 
     # Zero Three.js / Recharts / dashboard imports in MarketingLayout
     for forbidden in ("three", "recharts", "DashboardLayout", "landing3d", "@xyflow/react"):
@@ -609,7 +625,7 @@ def test_seo_3_llms_sitemap_and_prerendered_routes() -> None:
 
     sitemap_text = (REPO_ROOT / "dist" / "sitemap.xml").read_text(encoding="utf-8")
     assert validate_sitemap_xml(sitemap_text) == []
-    for route in SEO_3_INDEXABLE_ROUTES:
+    for route in (*SEO_3_INDEXABLE_ROUTES, *SEO_4_INDEXABLE_ROUTES, *SEO_5_INDEXABLE_ROUTES):
         expected_url = f"{CANONICAL_ORIGIN}/" if route == "/" else f"{CANONICAL_ORIGIN}{route}"
         assert f"<loc>{expected_url}</loc>" in sitemap_text, f"dist/sitemap.xml missing {expected_url}"
 
@@ -623,7 +639,19 @@ def test_seo_3_llms_sitemap_and_prerendered_routes() -> None:
         violations = validate_html_head_and_jsonld(html_text, expected_canonical=expected_url)
         assert violations == [], f"SEO violations on {route}: {violations}"
 
+    # Verify RSS 2.0 feed contains all 4 blog articles with canonical URLs
+    rss_path = REPO_ROOT / "dist" / "rss.xml"
+    assert rss_path.is_file(), "dist/rss.xml missing"
+    rss_root = ET.fromstring(rss_path.read_text(encoding="utf-8"))
+    assert rss_root.tag == "rss"
+    rss_items = rss_root.findall("./channel/item")
+    assert len(rss_items) == 4
+    rss_links = {item.findtext("link") for item in rss_items}
+    for route in SEO_5_INDEXABLE_ROUTES[1:]:
+        assert f"{CANONICAL_ORIGIN}{route}" in rss_links
+
     # Verify non-landing marketing JS chunks carry zero WebGLRenderer bleed
+    # and non-ERD marketing chunks carry zero React Flow bleed.
     assets_dir = REPO_ROOT / "dist" / "assets"
     if assets_dir.is_dir():
         for chunk in assets_dir.glob("*.js"):
@@ -638,7 +666,13 @@ def test_seo_3_llms_sitemap_and_prerendered_routes() -> None:
                     "AlternativesHubPage-",
                     "ComparisonPage-",
                     "UseCasePage-",
+                    "ToolsHubPage-",
+                    "SqlSafetyCheckerPage-",
+                    "SqlToErdToolPage-",
+                    "BlogIndexPage-",
+                    "BlogArticlePage-",
                 )
             ):
                 content = chunk.read_text(encoding="utf-8", errors="ignore")
                 assert "WebGLRenderer" not in content, f"Three.js WebGLRenderer leaked into {chunk.name}"
+                assert "react-flow__renderer" not in content, f"@xyflow/react leaked into {chunk.name}"

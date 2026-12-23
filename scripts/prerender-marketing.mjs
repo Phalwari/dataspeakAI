@@ -98,6 +98,40 @@ function buildSitemapXml(indexableRoutes, resolveCanonicalUrl) {
   ].join("\n");
 }
 
+function buildRssXml(posts, resolveCanonicalUrl) {
+  const items = posts.map((post) => {
+    const link = escapeXml(resolveCanonicalUrl(post.path));
+    const pubDate = new Date(`${post.publishedAt}T00:00:00Z`).toUTCString();
+    return [
+      "    <item>",
+      `      <title>${escapeXml(post.title)}</title>`,
+      `      <link>${link}</link>`,
+      `      <guid isPermaLink="true">${link}</guid>`,
+      `      <description>${escapeXml(post.metaDescription)}</description>`,
+      `      <pubDate>${escapeXml(pubDate)}</pubDate>`,
+      `      <category>${escapeXml(post.category)}</category>`,
+      "    </item>",
+    ].join("\n");
+  });
+
+  const channelLink = escapeXml(resolveCanonicalUrl("/blog"));
+  const selfLink = escapeXml(resolveCanonicalUrl("/rss.xml"));
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">',
+    "  <channel>",
+    "    <title>DataSpeakAI Engineering Blog</title>",
+    `    <link>${channelLink}</link>`,
+    "    <description>Code-grounded engineering deep-dives on sqlglot AST safety, Hybrid FAISS + BM25 RAG, lightweight widgets, and fail-closed citations.</description>",
+    "    <language>en-us</language>",
+    `    <atom:link href="${selfLink}" rel="self" type="application/rss+xml" />`,
+    ...items,
+    "  </channel>",
+    "</rss>",
+    "",
+  ].join("\n");
+}
+
 async function main() {
   const baseIndexPath = path.join(DIST_DIR, "index.html");
   if (!fs.existsSync(baseIndexPath)) {
@@ -132,6 +166,7 @@ async function main() {
       renderMarketingRoute,
       getIndexableRoutes,
       getNoindexShellRoutes,
+      getBlogPostsForRss,
       resolveCanonicalUrl,
       resolveOgImageUrl,
     } = ssrModule;
@@ -178,6 +213,12 @@ async function main() {
     const sitemapPath = path.join(DIST_DIR, "sitemap.xml");
     fs.writeFileSync(sitemapPath, sitemapXml, "utf-8");
     console.log(`[prerender] sitemap.xml (${indexableRoutes.length} URL(s)) -> dist/sitemap.xml`);
+
+    const blogPosts = getBlogPostsForRss();
+    const rssXml = buildRssXml(blogPosts, resolveCanonicalUrl);
+    const rssPath = path.join(DIST_DIR, "rss.xml");
+    fs.writeFileSync(rssPath, rssXml, "utf-8");
+    console.log(`[prerender] rss.xml (${blogPosts.length} item(s)) -> dist/rss.xml`);
   } finally {
     fs.rmSync(SSR_OUT_DIR, { recursive: true, force: true });
   }

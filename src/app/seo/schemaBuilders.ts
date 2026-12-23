@@ -6,6 +6,7 @@
  */
 
 import { CANONICAL_ORIGIN, DEFAULT_OG_IMAGE, resolveCanonicalUrl, resolveOgImageUrl } from "./routeMeta";
+import { BLOG_POSTS } from "../content/blog";
 
 export interface JsonLdObject {
   "@context": "https://schema.org";
@@ -295,6 +296,105 @@ export function buildRouteJsonLd(path: string): JsonLdObject[] {
       buildBreadcrumbListSchema([
         { name: "Home", path: "/" },
         { name: useCaseLabels[normalized], path: normalized },
+      ]),
+    ];
+  }
+
+  if (normalized === "/tools") {
+    return [
+      buildItemListSchema("DataSpeakAI Free Developer Tools", [
+        { name: "Free SQL Read-Only Safety Checker", url: "/tools/sql-safety-checker", position: 1 },
+        { name: "Free SQL to ERD Visualizer", url: "/tools/sql-to-erd", position: 2 },
+      ]),
+      buildBreadcrumbListSchema([
+        { name: "Home", path: "/" },
+        { name: "Free Tools", path: "/tools" },
+      ]),
+    ];
+  }
+
+  const freeToolMeta: Record<string, { name: string; description: string }> = {
+    "/tools/sql-safety-checker": {
+      name: "Free SQL Read-Only Safety Checker",
+      description:
+        "Stateless sqlglot AST validator checking PostgreSQL, MySQL, and SQLite queries for read-only safety, destructive writes, and risky patterns.",
+    },
+    "/tools/sql-to-erd": {
+      name: "Free SQL to ERD Diagram Visualizer",
+      description:
+        "Client-side CREATE TABLE DDL parser and interactive React Flow ERD visualizer with Dagre auto-layout and PNG export.",
+    },
+  };
+  if (normalized in freeToolMeta) {
+    const tool = freeToolMeta[normalized];
+    return [
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        name: tool.name,
+        applicationCategory: "DeveloperApplication",
+        operatingSystem: "Web",
+        url: resolveCanonicalUrl(normalized),
+        description: tool.description,
+        publisher: {
+          "@id": `${CANONICAL_ORIGIN}/#organization`,
+        },
+        offers: [
+          {
+            "@type": "Offer",
+            name: "Free",
+            price: "0",
+            priceCurrency: "USD",
+            url: resolveCanonicalUrl(normalized),
+          },
+        ],
+      },
+      buildBreadcrumbListSchema([
+        { name: "Home", path: "/" },
+        { name: "Free Tools", path: "/tools" },
+        { name: tool.name, path: normalized },
+      ]),
+    ];
+  }
+
+  if (normalized === "/blog") {
+    return [
+      buildItemListSchema(
+        "DataSpeakAI Engineering Blog",
+        BLOG_POSTS.map((post, idx) => ({
+          name: post.title,
+          url: post.path,
+          position: idx + 1,
+        }))
+      ),
+      buildBreadcrumbListSchema([
+        { name: "Home", path: "/" },
+        { name: "Blog", path: "/blog" },
+      ]),
+    ];
+  }
+
+  const matchedPost = BLOG_POSTS.find((post) => post.path === normalized);
+  if (matchedPost) {
+    const articleInput: ArticleSchemaInput = {
+      headline: matchedPost.title,
+      description: matchedPost.metaDescription,
+      path: matchedPost.path,
+      datePublished: matchedPost.publishedAt,
+      dateModified: matchedPost.updatedAt,
+      author: {
+        name: matchedPost.author.name,
+        url: matchedPost.author.url,
+        sameAs: matchedPost.author.sameAs,
+      },
+    };
+    return [
+      buildBlogPostingSchema(articleInput),
+      buildTechArticleSchema(articleInput),
+      buildBreadcrumbListSchema([
+        { name: "Home", path: "/" },
+        { name: "Blog", path: "/blog" },
+        { name: matchedPost.shortTitle, path: matchedPost.path },
       ]),
     ];
   }

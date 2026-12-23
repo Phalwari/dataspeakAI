@@ -18,6 +18,8 @@ const TOP_NAV_LINKS = [
   { label: "Pricing", to: "/pricing" },
   { label: "Security", to: "/security" },
   { label: "Compare", to: "/alternatives" },
+  { label: "Free Tools", to: "/tools" },
+  { label: "Blog", to: "/blog" },
 ] as const;
 
 function AppAuthLink({
@@ -197,6 +199,21 @@ export function MarketingLayout({ breadcrumbs, children }: MarketingLayoutProps)
               <Link to="/security" className="text-[var(--foreground)] hover:text-[var(--primary)]">
                 Security Architecture
               </Link>
+              <Link to="/tools" className="text-[var(--foreground)] hover:text-[var(--primary)]">
+                Free Tools
+              </Link>
+              <Link to="/tools/sql-safety-checker" className="text-[var(--foreground)] hover:text-[var(--primary)]">
+                SQL Safety Checker
+              </Link>
+              <Link to="/tools/sql-to-erd" className="text-[var(--foreground)] hover:text-[var(--primary)]">
+                SQL-to-ERD Visualizer
+              </Link>
+              <Link to="/blog" className="text-[var(--foreground)] hover:text-[var(--primary)]">
+                Engineering Blog
+              </Link>
+              <a href="/rss.xml" className="text-[var(--foreground)] hover:text-[var(--primary)]">
+                RSS Feed
+              </a>
             </nav>
 
             <nav aria-label="Use Cases" className="flex flex-col gap-2 text-sm">
