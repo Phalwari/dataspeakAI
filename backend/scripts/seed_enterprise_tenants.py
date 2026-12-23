@@ -357,11 +357,16 @@ def _purge_tenant(db, tenant: models.Tenant, vector_store_dir: str) -> None:
     db.commit()
 
 
-def verify_enterprise_tenants(db, profile: str = "ci") -> Dict[str, Any]:
+def verify_enterprise_tenants(
+    db,
+    profile: str = "ci",
+    data_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
     """Verify all 3 tenants, 15 users, DB connections, PII columns, WidgetKeys, and profile artifacts."""
     resolved_profile = (profile or "ci").strip().lower()
     expected_docs = 8 if resolved_profile == "rich" else 6
     expected_published = 2 if resolved_profile == "rich" else 1
+    resolved_data_dir = Path(data_dir) if data_dir is not None else DEFAULT_DATA_DIR
 
     summary: Dict[str, Any] = {"profile": resolved_profile, "tenants": {}, "ok": True, "errors": []}
     for slug, spec in TENANT_SPECS.items():
@@ -501,6 +506,15 @@ def verify_enterprise_tenants(db, profile: str = "ci") -> Dict[str, Any]:
             if cnt < minimum:
                 summary["ok"] = False
                 summary["errors"].append(f"expansion: expected >= {minimum} {label}, got {cnt}")
+
+    if resolved_profile == "si-expansion":
+        from scripts.ce_demo_data.si_expansion_seed import verify_si_expansion_fixtures
+
+        si_check = verify_si_expansion_fixtures(resolved_data_dir)
+        summary["si_expansion"] = si_check
+        if not si_check.get("ok", False):
+            summary["ok"] = False
+            summary["errors"].extend(si_check.get("errors", []))
     return summary
 
 
@@ -522,8 +536,8 @@ def seed_enterprise_tenants(
         raise RuntimeError("Enterprise testbed seeding is strictly disabled when ENVIRONMENT=production.")
 
     resolved_profile = ("rich" if mode == "prod-cloud" else "ci") if profile is None else profile.strip().lower()
-    if resolved_profile not in ("ci", "rich"):
-        raise ValueError(f"Unsupported profile '{profile}'. Expected 'ci' or 'rich'.")
+    if resolved_profile not in ("ci", "rich", "si-expansion"):
+        raise ValueError(f"Unsupported profile '{profile}'. Expected 'ci', 'rich', or 'si-expansion'.")
 
     resolved_enable_vision = (
         (mode == "prod-cloud" and has_any_vision_key())
@@ -550,7 +564,7 @@ def seed_enterprise_tenants(
 
     try:
         if verify_only:
-            result = verify_enterprise_tenants(db, profile=resolved_profile)
+            result = verify_enterprise_tenants(db, profile=resolved_profile, data_dir=resolved_data_dir)
             result["elapsed_seconds"] = round(time.monotonic() - t0, 3)
             return result
 
@@ -1137,6 +1151,17 @@ def seed_enterprise_tenants(
             )
             db.commit()
 
+        si_expansion_summary: Optional[Dict[str, Any]] = None
+        if resolved_profile == "si-expansion":
+            from scripts.ce_demo_data.si_expansion_seed import seed_si_expansion_fixtures
+
+            if not tenants_by_slug:
+                for slug, spec in TENANT_SPECS.items():
+                    existing = db.query(models.Tenant).filter(models.Tenant.name == spec["name"]).first()
+                    if existing is not None:
+                        tenants_by_slug[slug] = existing
+            si_expansion_summary = seed_si_expansion_fixtures(resolved_data_dir, tenants_by_slug)
+
         out_payload: Dict[str, Any] = {
             "mode": mode,
             "profile": resolved_profile,
@@ -1146,6 +1171,8 @@ def seed_enterprise_tenants(
         }
         if expansion_summary is not None:
             out_payload["expansion"] = expansion_summary
+        if si_expansion_summary is not None:
+            out_payload["si_expansion"] = si_expansion_summary
         return out_payload
     finally:
         if temp_data_dir is not None and temp_data_dir.exists():
@@ -1163,9 +1190,9 @@ def main() -> int:
     parser.add_argument("--skip-embeddings", action="store_true", help="Skip FAISS/BM25 index generation.")
     parser.add_argument(
         "--profile",
-        choices=["ci", "rich"],
+        choices=["ci", "rich", "si-expansion"],
         default=None,
-        help="Seed profile ('ci' or 'rich'). Defaults to 'rich' for prod-cloud, 'ci' otherwise.",
+        help="Seed profile ('ci', 'rich', or 'si-expansion'). Defaults to 'rich' for prod-cloud, 'ci' otherwise.",
     )
     vision_group = parser.add_mutually_exclusive_group()
     vision_group.add_argument(
