@@ -56,6 +56,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [Hardening Phase 2 Implementation Pathway (`HP2-R1`–`HP2-R3` / `HP2-0`–`HP2-5`)](docs/hardening_phase2_implementation_pathway.md) — Officially closed (`46/46` tasks, `docs/reports/hp2_hardening_signoff.md`).
 - **Completed:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Officially closed (`42/42` tasks across `UX-0` `8/8`, `UX-1` `8/8`, `UX-2` `9/9`, `UX-3` `9/9`, `UX-4` `8/8`; `docs/reports/ux_design_enhancement_signoff.md`).
 - **Completed:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5`)](docs/seo_organic_growth_pathway.md) — **Officially closed (`50/50` tasks across `SEO-0` `6/6`, `SEO-1` `13/13`, `SEO-2` `5/5`, `SEO-3` `10/10`, `SEO-4` `6/6`, `SEO-5` `10/10`; weighted `/seo` score `95/100`; `docs/reports/seo_organic_growth_signoff.md`).**
+- **Active:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway (`SI-R1`–`SI-R4` / `SI-0`–`SI-6`)](docs/strategic_integrations_expansion_pathway.md) — **Active Pathway: Phase `SI-0` mapped & ready for implementation (`0/6` tasks across `SI-0.1-A` `0/3`, `SI-0.1-B` `0/3`; total pathway scope `SI-0`–`SI-6` + ONNX INT8 / `bm25s` retrieval modernization).**
 
 ### Planning session: map one whole phase
 
@@ -96,15 +97,80 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release `SEO-R3` — Product-Led Free Micro-Tools, Engineering Blog & 90-Day Loop / Phase `SEO-5` — Engineering content engine, syndication & 90-day loop (`10/10` completed) |
-| Planning status | **ALL `SEO-0`–`SEO-5` PHASES COMPLETED & SIGNED OFF (`50/50` tasks, `/seo` score `95/100`)** |
-| Baseline revision / working directory | `e6f16ff` (PR #125, `v1.10.1`) + `SEO-4` / `rebase_trail_onto_main` (Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations) |
+| Selected release / phase | Release `SI-R1` — Interoperability Foundation, OAuth MCP, BYOK Regression Bench & Retrieval Runtime / Phase `SI-0` — Post-`v1.10.3` Baseline Probes, `BaseConnector` v2 Contract & 3-Vertical Fixtures ([docs/strategic_integrations_expansion_pathway.md](docs/strategic_integrations_expansion_pathway.md#phase-si-0) §5); previous pathway officially closed: `SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5` (`50/50` completed, `/seo` score `95/100`, [docs/seo_organic_growth_pathway.md](docs/seo_organic_growth_pathway.md)) |
+| Planning status | **Ready for implementation** — SEO Organic Growth Pathway (`SEO-0`–`SEO-5`, `50/50` tasks) officially closed; Strategic Integrations Pathway (`SI-0`–`SI-6`) initialized and Phase `SI-0` mapped (`6` tasks: Sprint `SI-0.1-A` `0/3`, Sprint `SI-0.1-B` `0/3`) onto baseline `2190064` (`v1.10.3`, Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations in `SI-0`). |
+| Baseline revision / working directory | `2190064` (`v1.10.3`, PR #129) / `trail_main_branch_catch` (`C:\Users\Umer\.gemini\antigravity\worktrees\Dataspeak\trail_main_branch_catch`; Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | None — execute operator items in `docs/seo/DOMAIN_AND_SEARCH_CONSOLE_RUNBOOK.md`, `docs/seo/DIRECTORY_AND_LAUNCH_KIT.md`, and `docs/seo/syndication/CHECKLIST.md` |
-| Last update | 2026-12-23 — Completed & signed off Phase `SEO-5` (`10/10`, closing Release `SEO-R3`; cumulative `SEO-0`–`SEO-5`: `50/50`). |
+| First ready task | `SI-0.1-A-T01` — Add backward-compatible `BaseConnector` v2 protocol mixins in `backend/services/connectors/base.py` (parallelizable with `SI-0.1-A-T02`) |
+| Last update | 2026-12-23 — Officially closed `docs/seo_organic_growth_pathway.md` (`SEO-0`–`SEO-5`, `50/50` tasks, `95/100` sign-off), authored `docs/strategic_integrations_expansion_pathway.md` (`SI-0`–`SI-6`), and mapped Phase `SI-0` (`0/6` tasks) ready for implementation. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
+
+<!-- phase-si-0-plan:start -->
+### Phase SI-0 — Post-`v1.10.3` Baseline Probes, `BaseConnector` v2 Contract & 3-Vertical Fixtures (READY FOR IMPLEMENTATION — 0/6)
+- **Release:** `SI-R1` — Interoperability Foundation, OAuth MCP, BYOK Regression Bench & Retrieval Runtime
+- **Source:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway — Section 5](docs/strategic_integrations_expansion_pathway.md#phase-si-0) (`SI-0.1-A`, `SI-0.1-B`); baseline coverage for `SI-I01`–`SI-I19`.
+- **Pathway transition:** Marks the official closure of [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-0`–`SEO-5`, `50/50` tasks, `95/100` sign-off)](docs/seo_organic_growth_pathway.md) and starts active execution of the Strategic Integrations & Retrieval Runtime Modernization Pathway (`SI-0`–`SI-6`).
+- **Outcome:** Typed backward-compatible `BaseConnector` v2 protocol mixins (preserving `FE-3` `ShopifyConnector` unmodified), reproducible `< 5s` offline baseline gap probes (`SI-I01`–`SI-I19`), `--profile si-expansion` 3-vertical testbed fixtures (`CloudPulse` Track A, `NorthStar` Track B, `MedVista` Track C), and a validated **110-case** `si_expansion_benchmark_v1.json` ready for `SI-1`–`SI-6`.
+- **Baseline / Branch:** `2190064` (`v1.10.3`, PR #129; Alembic head `032_billing_sandbox_and_walkthrough`, zero DB migrations in `SI-0`).
+- **Progress summary:** `Milestone SI-0.1`: `0/6` (`Sprint SI-0.1-A`: `0/3`; `Sprint SI-0.1-B`: `0/3`).
+- **First ready task:** `SI-0.1-A-T01` (and `SI-0.1-A-T02` in parallel — disjoint owned files).
+
+#### Milestone SI-0.1 — Connector v2 Protocols & Expansion Testbed
+
+##### Sprint SI-0.1-A — `BaseConnector` v2 Protocol Mixins & Baseline Gap Probes (Owner: Release Integrator & QA Reviewer; Depends on: None)
+
+- [ ] **SI-0.1-A-T01 — Add backward-compatible `BaseConnector` v2 protocol mixins** · `P0` / `Ready`
+  - **Owner:** Unclaimed. **Depends on:** None (`2190064` / `v1.10.3` baseline). **Blocks:** `SI-0.1-A-T03`, `SI-0.1-B-T01`.
+  - **Issues addressed:** Foundation for `SI-I02`, `SI-I03`, `SI-I08`, `SI-I10`.
+  - **Owned files:** `backend/services/connectors/base.py`.
+  - **Steps:** Add optional `typing.Protocol` / runtime-checkable mixin interfaces (`ActionCapableConnector` with `list_action_specs()` & `execute_action()`, `KnowledgeSyncCapableConnector` with `sync_knowledge_delta()` & `list_acl_principals()`, and `WarehouseCostEstimator` with `estimate_query_cost()`) plus typed data structures (`ActionSpec`, `ActionExecutionOutcome`, `KnowledgeDeltaResult`, `CostEstimateResult`) in `backend/services/connectors/base.py` without altering existing abstract methods on `BaseConnector`.
+  - **Acceptance:** `ShopifyConnector` and `ConnectorRegistry` continue working with zero modifications; `tests/test_fe3_shopify_connector.py` passes `100%`.
+  - **Verification:** `python -m pytest tests/test_fe3_shopify_connector.py -q`.
+
+- [ ] **SI-0.1-A-T02 — Author `< 5s` offline baseline gap probes (`SI-I01`–`SI-I19`)** · `P1` / `Ready`
+  - **Owner:** Unclaimed. **Depends on:** None (`2190064` / `v1.10.3` baseline). **Blocks:** `SI-0.1-B-T02`.
+  - **Issues addressed:** Baseline evidence for `SI-I01`–`SI-I19`.
+  - **Owned files:** `tests/test_si0_baseline_probes.py` (new).
+  - **Steps:** Create deterministic offline pytest probes documenting current `v1.10.3` baseline state: absence of intra-tenant RLS AST predicate injection in `sql_engine.py`, absence of pre-flight warehouse `bytes_scanned` hook, absence of `/api/mcp` routes, absence of chunk-level `acl_principals_json` filtering, absence of action `idempotency_key` ledger, `256`-token truncation boundary on `all-MiniLM-L6-v2` config, `bm25.pkl` pickle serialization in `BM25IndexManager`, and Python post-filter ACL starvation simulation at `2%` selectivity.
+  - **Acceptance:** All probes execute offline in `< 5s` with zero external network or live LLM calls.
+  - **Verification:** `python -m pytest tests/test_si0_baseline_probes.py -q`.
+
+- [ ] **SI-0.1-A-T03 — Verify `ConnectorRegistry` & `BaseConnector` v2 contract compatibility** · `P1` / `Blocked` (on `SI-0.1-A-T01`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-0.1-A-T01`. **Blocks:** `SI-0.1-B-T01`.
+  - **Issues addressed:** Backward-compatibility gate for `FE-3` (`ShopifyConnector`) + `SI-3` / `SI-5` connectors.
+  - **Owned files:** `tests/test_si0_connector_v2_contract.py` (new).
+  - **Steps:** Add unit tests verifying `ConnectorRegistry` registers and runs unmodified `ShopifyConnector` (`isinstance` / non-action fallback checks) alongside mock connectors implementing `ActionCapableConnector`, `KnowledgeSyncCapableConnector`, and `WarehouseCostEstimator`.
+  - **Acceptance:** Both legacy v1 and v2 mixin connectors pass registration, health check, and capability-detection assertions cleanly.
+  - **Verification:** `python -m pytest tests/test_si0_connector_v2_contract.py tests/test_fe3_shopify_connector.py -q`.
+
+##### Sprint SI-0.1-B — 3-Vertical Seed Profile & `si_expansion_benchmark_v1.json` (Owner: Data / QA Reviewer; Depends on: `SI-0.1-A`)
+
+- [ ] **SI-0.1-B-T01 — Add `--profile si-expansion` 3-vertical fixtures to `seed_enterprise_tenants.py`** · `P1` / `Blocked` (on `SI-0.1-A-T01`, `SI-0.1-A-T03`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-0.1-A-T01`, `SI-0.1-A-T03`. **Blocks:** `SI-0.1-B-T03`.
+  - **Issues addressed:** Multi-vertical testbed foundation for Track A (`CloudPulse`), Track B (`NorthStar`), and Track C (`MedVista`).
+  - **Owned files:** `backend/scripts/seed_enterprise_tenants.py`, `backend/scripts/ce_demo_data/` (additive fixture helper module if needed).
+  - **Steps:** Extend `seed_enterprise_tenants.py` (`load_dotenv("backend/.env")` preserved before crypto imports) with `--profile si-expansion` seeding deterministic local/SQLite fixtures in `< 15s`: RLS subject metadata (`region` on `CloudPulse`, `clinic_id` on `MedVista`), mock warehouse `EXPLAIN` cost plans, 250-table abbreviated Snowflake catalog fixture, Zendesk/Jira/HubSpot mock payloads, Drive/Notion `2%`-selectivity ACL document metadata, and B2B2C `EmbedAnalyticsKey` sample fixture metadata (without requiring new DB migrations in `SI-0`).
+  - **Acceptance:** `python backend/scripts/seed_enterprise_tenants.py --mode local --profile si-expansion --reset` runs idempotently in `< 15s` without breaking `--mode local` or `--profile rich`.
+  - **Verification:** `python backend/scripts/seed_enterprise_tenants.py --mode local --profile si-expansion --reset`.
+
+- [ ] **SI-0.1-B-T02 — Author 110-case `tests/fixtures/si_expansion_benchmark_v1.json`** · `P1` / `Blocked` (on `SI-0.1-A-T02`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-0.1-A-T02`. **Blocks:** `SI-0.1-B-T03`.
+  - **Issues addressed:** Golden evaluation benchmark for `SI-R1`–`SI-R4` (`SI-I01`–`SI-I19`).
+  - **Owned files:** `tests/fixtures/si_expansion_benchmark_v1.json` (new).
+  - **Steps:** Author **110 versioned golden cases** across `CloudPulse`, `NorthStar`, and `MedVista`: `15` MCP OAuth/scope/RBAC cases, `15` warehouse cost-guard cases, `20` adversarial RLS/CLS AST bypass cases (nested CTEs, `UNION`, joins, subqueries, `SELECT *`), `15` HITL/idempotency action cases, `10` Slack/Teams/WhatsApp HMAC/replay cases, `15` source-ACL RAG cases (including `2%`-selectivity filter-starvation assertions), `10` `512`-token parent-child markdown-table RAG cases, and `10` 250-table abbreviated warehouse `SchemaLinker` cases.
+  - **Acceptance:** Valid JSON schema with unique case IDs, tenant slugs, category tags, and deterministic expected outcomes across all 110 cases.
+  - **Verification:** `python -c "import json; d=json.load(open('tests/fixtures/si_expansion_benchmark_v1.json', encoding='utf-8')); assert len(d['cases']) == 110"`.
+
+- [ ] **SI-0.1-B-T03 — Add `tests/test_si0_seed_profile.py` verifying seed idempotency & benchmark schema** · `P1` / `Blocked` (on `SI-0.1-B-T01`, `SI-0.1-B-T02`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-0.1-B-T01`, `SI-0.1-B-T02`. **Blocks:** Phase `SI-1`–`SI-6` benchmark gates.
+  - **Issues addressed:** Phase `SI-0` exit verification gate.
+  - **Owned files:** `tests/test_si0_seed_profile.py` (new).
+  - **Steps:** Add automated tests verifying `--profile si-expansion` idempotency, strict 3-tenant isolation, backward compatibility of default/rich seed profiles, and 110-case `si_expansion_benchmark_v1.json` category distribution and schema integrity.
+  - **Acceptance:** `tests/test_si0_seed_profile.py` passes `100%` offline with zero regressions to existing `test_ce0_enterprise_seed.py` or `test_fe5_expansion_seeding.py`.
+  - **Verification:** `python -m pytest tests/test_si0_seed_profile.py tests/test_si0_baseline_probes.py tests/test_si0_connector_v2_contract.py -q`.
+<!-- phase-si-0-plan:end -->
 
 <!-- phase-seo-5-plan:start -->
 ### Phase SEO-5 — Engineering Content Engine, Syndication, and 90-Day Iteration Loop (COMPLETED & VERIFIED — 10/10)
