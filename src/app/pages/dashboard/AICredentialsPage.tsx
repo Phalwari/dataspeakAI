@@ -18,6 +18,7 @@ import {
   User,
 } from "lucide-react";
 import { AreaChart, Area, XAxis, YAxis, ResponsiveContainer, Tooltip, CartesianGrid } from "recharts";
+import { McpInteroperabilityTab } from "./McpInteroperabilityTab";
 import { API_BASE_URL } from "../../config/api";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/card";
@@ -97,6 +98,7 @@ export function AICredentialsPage() {
   const [deleteTarget, setDeleteTarget] = useState<AICredential | null>(null);
   const [form, setForm] = useState({ provider: "groq" as ByokProvider, apiKey: "", label: "", baseUrl: "", model: "", makeDefault: false });
   const [adding, setAdding] = useState(false);
+  const [activeTab, setActiveTab] = useState<"credentials" | "mcp">("credentials");
 
   const canManageOrg = Boolean(config?.can_manage_org);
 
@@ -216,7 +218,38 @@ export function AICredentialsPage() {
         }
       />
 
-      {config && (
+      <div className="flex gap-2 border-b border-border pb-2" role="tablist" aria-label="AI Credentials sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "credentials"}
+          onClick={() => setActiveTab("credentials")}
+          className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+            activeTab === "credentials"
+              ? "bg-primary/10 text-primary"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          AI Credentials
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "mcp"}
+          onClick={() => setActiveTab("mcp")}
+          className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+            activeTab === "mcp"
+              ? "bg-primary/10 text-primary"
+              : "text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          MCP Interoperability
+        </button>
+      </div>
+
+      {activeTab === "mcp" && <McpInteroperabilityTab />}
+
+      {activeTab === "credentials" && config && (
         <Card className="border-border bg-card shadow-xs" data-testid="key-source-card">
           <CardHeader className="pb-3">
             <CardTitle className="flex items-center gap-2 text-base font-semibold text-foreground">
@@ -308,6 +341,7 @@ export function AICredentialsPage() {
         </Card>
       )}
 
+      {activeTab === "credentials" && (
       <Tabs defaultValue="keys" className="w-full">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <TabsList className="rounded-xl border border-border bg-muted/60 p-1">
@@ -597,7 +631,9 @@ export function AICredentialsPage() {
           )}
         </TabsContent>
       </Tabs>
+      )}
 
+      {activeTab === "credentials" && (
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
@@ -666,6 +702,7 @@ export function AICredentialsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      )}
 
       <ConfirmActionDialog
         open={deleteTarget !== null}

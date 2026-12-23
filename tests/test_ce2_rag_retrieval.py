@@ -199,14 +199,27 @@ def test_table_headers_single_oversized_row_no_drop():
 # ---------------------------------------------------------------------------
 
 def test_embedding_provider_default_local_minilm(monkeypatch):
-    from services.embedding_provider import get_embedding_provider, LocalMiniLMProvider
+    from services.embedding_provider import (
+        LocalMiniLMProvider,
+        OnnxFastEmbedProvider,
+        get_embedding_provider,
+    )
 
     monkeypatch.delenv("EMBEDDING_PROVIDER", raising=False)
     monkeypatch.delenv("EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("DEFAULT_LOCAL_EMBEDDING_MODEL", raising=False)
+    monkeypatch.delenv("EMBEDDING_RUNTIME_BACKEND", raising=False)
     provider = get_embedding_provider()
-    assert isinstance(provider, LocalMiniLMProvider)
-    assert provider.provider_name == "local_minilm"
-    assert provider.model_name == "all-MiniLM-L6-v2"
+    assert isinstance(provider, OnnxFastEmbedProvider)
+    assert provider.provider_name == "onnx_int8"
+    assert provider.model_name == "BAAI/bge-small-en-v1.5"
+
+    monkeypatch.setenv("EMBEDDING_RUNTIME_BACKEND", "torch")
+    monkeypatch.setenv("DEFAULT_LOCAL_EMBEDDING_MODEL", "all-MiniLM-L6-v2")
+    torch_provider = get_embedding_provider(force_reload=True)
+    assert isinstance(torch_provider, LocalMiniLMProvider)
+    assert torch_provider.provider_name == "local_minilm"
+    assert torch_provider.model_name == "all-MiniLM-L6-v2"
 
 
 def test_embedding_provider_cloud_fail_closed_without_key(monkeypatch):
@@ -904,6 +917,7 @@ def test_minor_legacy_fingerprint_stats_bm25_and_widget_trace_records_abstention
     import routers.chat as chat_router
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("LEXICAL_INDEX_BACKEND", "legacy_bm25")
     get_tenant_index_cache().clear()
     emb = DeterministicTestEmbeddings()
 

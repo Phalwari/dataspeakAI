@@ -50,31 +50,27 @@ def test_si0_probe_i04_no_chunk_acl_principals_column():
     assert "acl_principals_json" not in chunk_cols
 
 
-def test_si0_probe_i05_no_mcp_server_routes():
-    """SI-I05: No /api/mcp router file or mount exists yet in backend/."""
-    assert not (REPO_ROOT / "backend" / "routers" / "mcp_server.py").exists()
+def test_si0_probe_i05_mcp_server_routes_present_after_si1():
+    """SI-I05 (closed in SI-1.1-A): /api/mcp router file and mount exist in backend/."""
+    assert (REPO_ROOT / "backend" / "routers" / "mcp_server.py").exists()
     main_source = (REPO_ROOT / "backend" / "main.py").read_text(encoding="utf-8")
-    assert "mcp_server" not in main_source
+    assert "mcp_server" in main_source
 
 
-def test_si0_probe_i15_bm25_uses_pickle_serialization(tmp_path: Path):
-    """SI-I15: BM25IndexManager persists lexical index as bm25.pkl via pickle."""
-    source = inspect.getsource(BM25IndexManager)
-    assert "bm25.pkl" in source
-    assert "pickle.dump" in source
-    assert "pickle.load" in source
-
+def test_si0_probe_i15_bm25s_pickle_free_after_si1(tmp_path: Path, monkeypatch):
+    """SI-I15 (closed in SI-1.3-B): BM25IndexManager uses pickle-free bm25s mmap by default."""
+    monkeypatch.setenv("LEXICAL_INDEX_BACKEND", "bm25s")
     mgr = BM25IndexManager(tenant_id=9999, index_dir=str(tmp_path))
     mgr.build_index([{"id": 1, "content": "enterprise billing invoice ledger", "metadata": {}}])
-    assert (tmp_path / "bm25.pkl").is_file()
+    assert not (tmp_path / "bm25.pkl").exists()
+    assert (tmp_path / "bm25s" / "manifest.json").is_file()
 
 
-def test_si0_probe_i16_local_minilm_default_256_token_boundary():
-    """SI-I16: Default local/Gemini embedding models are all-MiniLM-L6-v2 and text-embedding-004."""
-    assert embedding_provider.DEFAULT_LOCAL_MODEL == "all-MiniLM-L6-v2"
-    assert embedding_provider.DEFAULT_GEMINI_MODEL == "text-embedding-004"
+def test_si0_probe_i16_onnx_bge_small_and_gemini_001_after_si1():
+    """SI-I16 (closed in SI-1.3-A): Default local/Gemini embedding models upgraded in SI-1."""
+    assert embedding_provider.DEFAULT_LOCAL_MODEL == "BAAI/bge-small-en-v1.5"
+    assert embedding_provider.DEFAULT_GEMINI_MODEL == "gemini-embedding-001"
 
-    # Breadcrumb-prefixed markdown table exceeding the 256-token local MiniLM cap (>300 words)
     rows = [f"| row_{i} | region_{i % 3} | metric_{i * 17} | status_active |" for i in range(90)]
     long_table_chunk = "# Q4 Financial Table\n| id | region | value | status |\n" + "\n".join(rows)
     approx_words = len(long_table_chunk.split())

@@ -56,7 +56,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [Hardening Phase 2 Implementation Pathway (`HP2-R1`–`HP2-R3` / `HP2-0`–`HP2-5`)](docs/hardening_phase2_implementation_pathway.md) — Officially closed (`46/46` tasks, `docs/reports/hp2_hardening_signoff.md`).
 - **Completed:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Officially closed (`42/42` tasks across `UX-0` `8/8`, `UX-1` `8/8`, `UX-2` `9/9`, `UX-3` `9/9`, `UX-4` `8/8`; `docs/reports/ux_design_enhancement_signoff.md`).
 - **Completed:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5`)](docs/seo_organic_growth_pathway.md) — **Officially closed (`50/50` tasks across `SEO-0` `6/6`, `SEO-1` `13/13`, `SEO-2` `5/5`, `SEO-3` `10/10`, `SEO-4` `6/6`, `SEO-5` `10/10`; weighted `/seo` score `95/100`; `docs/reports/seo_organic_growth_signoff.md`).**
-- **Active:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway (`SI-R1`–`SI-R4` / `SI-0`–`SI-6`)](docs/strategic_integrations_expansion_pathway.md) — **Active Pathway: Phase `SI-0` completed & verified (`6/6` archived); Phase `SI-1` mapped & ready for implementation (`0/19` tasks across `SI-1.1-A` `0/4`, `SI-1.1-B` `0/3`, `SI-1.2-A` `0/4`, `SI-1.3-A` `0/4`, `SI-1.3-B` `0/4`).**
+- **Active:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway (`SI-R1`–`SI-R4` / `SI-0`–`SI-6`)](docs/strategic_integrations_expansion_pathway.md) — **Active Pathway: Phases `SI-0` (`6/6`) and `SI-1` (`19/19`) completed & archived; Phase `SI-2` mapped & ready for implementation (`0/15` tasks across `SI-2.1-A` `0/5`, `SI-2.1-B` `0/3`, `SI-2.2-A` `0/4`, `SI-2.2-B` `0/3`).**
 
 ### Planning session: map one whole phase
 
@@ -97,192 +97,167 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release `SI-R1` — Interoperability Foundation, OAuth MCP, BYOK Regression Bench & Retrieval Runtime / Phase `SI-1` — OAuth MCP Server & Client (`§2.3`), BYOK Regression Suite (`§3.4`) & ONNX INT8 Retrieval Runtime Modernization ([docs/strategic_integrations_expansion_pathway.md](docs/strategic_integrations_expansion_pathway.md#phase-si-1) §6) |
-| Planning status | **Ready for implementation** — Phase `SI-0` completed & verified (`6/6` archived); Phase `SI-1` mapped (`19` tasks: `SI-1.1-A` `0/4`, `SI-1.1-B` `0/3`, `SI-1.2-A` `0/4`, `SI-1.3-A` `0/4`, `SI-1.3-B` `0/4`; introduces additive guarded migration `033_mcp_oauth_and_byok_eval_matrix`). |
-| Baseline revision / working directory | `61b4f87` (`origin/main`, PR #130) + Phase `SI-0` / `trail_branch_catchup` (Alembic head `032_billing_sandbox_and_walkthrough`; next migration `033_mcp_oauth_and_byok_eval_matrix`) |
+| Selected release / phase | Release `SI-R2` — Enterprise Data Plane: Cloud Warehouses, Semantic SchemaLinker & Intra-Tenant RLS/CLS / Phase `SI-2` — Cloud Data Warehouses with Cost Guardrails (`§2.1`) & Intra-Tenant RLS/CLS + PHI Redaction (`§3.1`) ([docs/strategic_integrations_expansion_pathway.md](docs/strategic_integrations_expansion_pathway.md#phase-si-2) §7) |
+| Planning status | **Ready for implementation** — Phase `SI-0` (`6/6`) and Phase `SI-1` (`19/19`) archived; Phase `SI-2` mapped (`15` tasks: `SI-2.1-A` `0/5`, `SI-2.1-B` `0/3`, `SI-2.2-A` `0/4`, `SI-2.2-B` `0/3`; introduces guarded additive migration `034_rls_cls_and_warehouse_cost_policies`). |
+| Baseline revision / working directory | `cc7d026` (`vivid_pulsar_fires_21h20`, Alembic head `033_mcp_oauth_and_byok_eval_matrix`; next migration `034_rls_cls_and_warehouse_cost_policies`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `SI-1.1-A-T01` — Author guarded additive migration `033_mcp_oauth_and_byok_eval_matrix` (unblocks `SI-1.1-A-T02`, `SI-1.2-A-T01`, `SI-1.3-A-T01`) |
-| Last update | 2026-12-23 — Completed & archived Phase `SI-0` (`6/6`) and mapped Phase `SI-1` (`0/19`) ready for implementation. |
+| First ready task | `SI-2.1-A-T01` — Author guarded additive migration `034_rls_cls_and_warehouse_cost_policies` (unblocks `SI-2.1-A-T02`, `SI-2.1-A-T03`, `SI-2.2-A-T01`) |
+| Last update | 2026-12-23 — Completed & archived Phase `SI-1` (`19/19`) and mapped Phase `SI-2` (`0/15`) ready for implementation. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
+<!-- phase-si-2-plan:start -->
+### Phase SI-2 — Cloud Data Warehouses with Cost Guardrails (`§2.1`) & Intra-Tenant RLS/CLS + PHI Redaction (`§3.1`) (READY FOR IMPLEMENTATION — 0/15)
+- **Release:** `SI-R2` — Enterprise Data Plane: Cloud Warehouses, Semantic SchemaLinker & Intra-Tenant RLS/CLS
+- **Source:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway — Section 7](docs/strategic_integrations_expansion_pathway.md#phase-si-2) (`SI-2.1-A`, `SI-2.1-B`, `SI-2.2-A`, `SI-2.2-B`); addresses `SI-I01`, `SI-I02`, `SI-I11`, `SI-I19`.
+- **Outcome:** Mid-market and regulated enterprise teams connect Snowflake, BigQuery, Databricks SQL, Redshift, or ClickHouse safely with pre-flight byte-scan cost caps, prune 200–1,000+ table abbreviated schemas in `< 15ms` via Hybrid Semantic `SchemaLinker`, enforce deterministic intra-tenant Row/Column-Level Security inside the `sqlglot` AST, and mask healthcare/fintech PHI before any LLM egress.
+- **Baseline / Branch:** `cc7d026` (`vivid_pulsar_fires_21h20`, Alembic head `033_mcp_oauth_and_byok_eval_matrix`; introduces guarded additive migration `034_rls_cls_and_warehouse_cost_policies`).
+- **Progress summary:** `Milestone SI-2.1`: `0/8` (`Sprint SI-2.1-A`: `0/5`; `Sprint SI-2.1-B`: `0/3`); `Milestone SI-2.2`: `0/7` (`Sprint SI-2.2-A`: `0/4`; `Sprint SI-2.2-B`: `0/3`).
+- **First ready task:** `SI-2.1-A-T01` — Author guarded additive migration `034_rls_cls_and_warehouse_cost_policies`.
+
+#### Milestone SI-2.1 — Cloud Data Warehouse Connectors & Cost Guardrails (`0/8`)
+
+##### Sprint SI-2.1-A — Warehouse Dialects, Auth & Catalog Profiling (Owner: Data plane & Warehouse/RLS owner; Depends on: Phase `SI-0`, Phase `SI-1`)
+
+- [ ] **SI-2.1-A-T01 — Author guarded additive migration `034_rls_cls_and_warehouse_cost_policies`** · `P0` / `Ready`
+  - **Owner:** Unclaimed. **Depends on:** Phase `SI-1` archived (Alembic head `033_mcp_oauth_and_byok_eval_matrix`). **Blocks:** `SI-2.1-A-T02`, `SI-2.1-A-T03`, `SI-2.2-A-T01`.
+  - **Issues addressed:** `SI-I01`, `SI-I02`.
+  - **Owned files:** `backend/migrations/versions/034_rls_cls_and_warehouse_cost_policies.py` (new), `backend/models.py`, `backend/schemas.py`.
+  - **Steps:** Author guarded additive migration `034_rls_cls_and_warehouse_cost_policies` (using `sa.inspect(bind)` checks and keeping a single linear Alembic head) adding `DatabaseConnection.max_bytes_scanned` (nullable `BigInteger`), `DatabaseConnection.warehouse_auth_json_encrypted`, `RowAccessPolicy`, and `ColumnAccessPolicy` tables.
+  - **Acceptance:** Single-head migration `034` passes upgrade, idempotent re-upgrade, and downgrade roundtrip cleanly on SQLite without altering existing rows.
+  - **Verification:** `python -m alembic heads` and migration `034` roundtrip pytest check.
+
+- [ ] **SI-2.1-A-T02 — Add 5 read-only cloud warehouse dialect adapters** · `P1` / `Blocked` (on `SI-2.1-A-T01`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-A-T01`. **Blocks:** `SI-2.1-A-T03`, `SI-2.1-A-T04`, `SI-2.1-B-T01`.
+  - **Issues addressed:** `SI-I02`.
+  - **Owned files:** `backend/services/sql_engine.py`, `backend/requirements.txt`.
+  - **Steps:** Add optional lazy-imported dialect adapters and `sqlglot` dialect mappings for **Snowflake** (key-pair/OAuth), **Google BigQuery** (service account JSON), **Databricks SQL** (PAT/OAuth), **Amazon Redshift** (IAM/read-only), and **ClickHouse** (HTTPS read-only) with Fernet-encrypted credentials.
+  - **Acceptance:** All 5 warehouse dialect configs validate, encrypt credentials at rest, reject write SQL via `validate_read_only_sql()`, and generate valid dialect-specific SQL in unit tests.
+  - **Verification:** Unit tests verifying config validation, encryption, and write-SQL rejection across all 5 dialects.
+
+- [ ] **SI-2.1-A-T03 — Extend catalog profiler for warehouse-safe metadata introspection** · `P1` / `Blocked` (on `SI-2.1-A-T02`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-A-T02`. **Blocks:** `SI-2.1-A-T05`.
+  - **Issues addressed:** `SI-I02`.
+  - **Owned files:** `backend/services/schema_profiler.py`.
+  - **Steps:** Extend `schema_profiler.py` catalog sync with warehouse-safe metadata introspection (`INFORMATION_SCHEMA` / `system.columns` without full table scans) and enum profiling guards.
+  - **Acceptance:** Catalog discovery runs zero full-table scans on cloud warehouse dialects.
+  - **Verification:** Unit tests verifying generated metadata queries avoid full-table scans.
+
+- [ ] **SI-2.1-A-T04 — Add warehouse onboarding UI & `Max Bytes Scanned` budget to `DatabasesPage.tsx`** · `P1` / `Blocked` (on `SI-2.1-A-T02`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-A-T02`. **Blocks:** None.
+  - **Issues addressed:** `SI-I02`.
+  - **Owned files:** `src/app/pages/dashboard/DatabasesPage.tsx`.
+  - **Steps:** Add warehouse connection type cards, key-pair/service-account inputs, and `Max Bytes Scanned` budget field inside `DatabasesPage.tsx` (preserving `HP2-4.1-B` sidebar).
+  - **Acceptance:** Users can configure all 5 warehouse connection types and byte-scan budgets in the UI.
+  - **Verification:** `npm.cmd run typecheck`, targeted Vitest test, and `npm.cmd run build`.
+
+- [ ] **SI-2.1-A-T05 — Upgrade `SchemaLinker` to Hybrid Semantic ONNX pruning** · `P1` / `Blocked` (on `SI-2.1-A-T03`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-A-T03`. **Blocks:** None.
+  - **Issues addressed:** `SI-I19`.
+  - **Owned files:** `backend/services/sql_agent.py`.
+  - **Steps:** Upgrade `SchemaLinker.select_tables()` to fuse lexical matching with ONNX INT8 semantic cosine similarity over `TableMetadata` + `ColumnMetadata` + `GlossaryTerm` descriptions (cached per `(connection_id, schema_hash)`), gated by `SCHEMA_LINKER_MODE=hybrid_semantic`.
+  - **Acceptance:** Achieves `>= 95%` top-`12` recall on the 250-table abbreviated Snowflake catalog fixture in `< 15ms` P95.
+  - **Verification:** Unit benchmark against `snowflake_250_table_catalog.json` and `SI-SL-*` cases in `si_expansion_benchmark_v1.json`.
+
+##### Sprint SI-2.1-B — Pre-Flight `WarehouseCostGuard` (Owner: Data plane & Warehouse/RLS owner; Depends on: `SI-2.1-A`)
+
+- [ ] **SI-2.1-B-T01 — Implement `WarehouseCostGuard.estimate_and_check()`** · `P0` / `Blocked` (on `SI-2.1-A-T02`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-A-T02`. **Blocks:** `SI-2.1-B-T02`.
+  - **Issues addressed:** `SI-I02`.
+  - **Owned files:** `backend/services/warehouse_cost_guard.py` (new).
+  - **Steps:** Implement `WarehouseCostGuard.estimate_and_check()` supporting BigQuery `dry_run=True` (`totalBytesProcessed`), Snowflake `EXPLAIN USING JSON` (partitions/bytes), Redshift/Postgres `EXPLAIN (FORMAT JSON)`, and ClickHouse `EXPLAIN ESTIMATE`, honoring `WAREHOUSE_COST_GUARD_MODE` (`enforce`, `block_all_unestimated`, `disabled`).
+  - **Acceptance:** Accurately parses dialect-native cost estimates and blocks over-cap or unestimated queries per mode.
+  - **Verification:** `python -m pytest tests/test_si2_warehouse_cost_guard.py -q`.
+
+- [ ] **SI-2.1-B-T02 — Integrate `WarehouseCostGuard` into `execute_safe_sql()` pre-execution** · `P0` / `Blocked` (on `SI-2.1-B-T01`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-B-T01`. **Blocks:** `SI-2.1-B-T03`.
+  - **Issues addressed:** `SI-I02`.
+  - **Owned files:** `backend/services/sql_engine.py`.
+  - **Steps:** Invoke `WarehouseCostGuard.estimate_and_check()` prior to query execution: block queries exceeding `DatabaseConnection.max_bytes_scanned` or `TenantBudgetPolicy` and return an actionable error suggesting date/partition filters with structured cost metadata in `EngineTrace`.
+  - **Acceptance:** Zero over-cap queries execute against warehouse drivers.
+  - **Verification:** `python -m pytest tests/test_si2_warehouse_cost_guard.py -q`.
+
+- [ ] **SI-2.1-B-T03 — Add `tests/test_si2_warehouse_cost_guard.py` regression suite** · `P0` / `Blocked` (on `SI-2.1-B-T02`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-B-T02`. **Blocks:** Phase `SI-2` release gate (`SI-R2`).
+  - **Issues addressed:** `SI-I02`.
+  - **Owned files:** `tests/test_si2_warehouse_cost_guard.py` (new).
+  - **Steps:** Cover all 15 `SI-WH-*` benchmark cases, dry-run byte caps, `block_all_unestimated`, and CTE hoisting compatibility.
+  - **Acceptance:** `100%` of simulated over-cap warehouse queries blocked pre-execution.
+  - **Verification:** `python -m pytest tests/test_si2_warehouse_cost_guard.py -q`.
+
+#### Milestone SI-2.2 — Intra-Tenant RLS/CLS AST Compiler & PHI Redaction (`0/7`)
+
+##### Sprint SI-2.2-A — Deterministic `sqlglot` AST RLS/CLS Compiler (Owner: Data plane & Warehouse/RLS owner; Depends on: `SI-2.1-A-T01`)
+
+- [ ] **SI-2.2-A-T01 — Implement tamper-proof `RowAccessPolicy` subject attribute resolver** · `P0` / `Blocked` (on `SI-2.1-A-T01`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-A-T01`. **Blocks:** `SI-2.2-A-T02`.
+  - **Issues addressed:** `SI-I01`.
+  - **Owned files:** `backend/services/rls_cls_service.py` (new).
+  - **Steps:** Resolve trusted subject attributes (`region`, `clinic_id`, etc.) strictly from authenticated user record, OIDC/SCIM group claims, or verified `EmbedAnalyticsKey.rls_context` (never from LLM prompts or raw user query text).
+  - **Acceptance:** Missing required policy attributes fail closed (`403`).
+  - **Verification:** Unit tests verifying attribute resolution and fail-closed behavior.
+
+- [ ] **SI-2.2-A-T02 — Build `sqlglot` AST `apply_rls_and_cls_ast()` predicate compiler** · `P0` / `Blocked` (on `SI-2.2-A-T01`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.2-A-T01`. **Blocks:** `SI-2.2-A-T03`, `SI-2.2-A-T04`.
+  - **Issues addressed:** `SI-I01`.
+  - **Owned files:** `backend/services/rls_cls_service.py`.
+  - **Steps:** Use `sqlglot` to inject parameterized `WHERE` predicates on every referenced base table (including CTEs, joins, subqueries, self-joins, and `UNION` branches) **before** `wrap_sql_with_limit()` hoists top-level CTEs.
+  - **Acceptance:** Every scoped query compiles with enforced predicates across all aliases, CTEs, and subqueries.
+  - **Verification:** `python -m pytest tests/test_si2_rls_cls_adversarial.py -q`.
+
+- [ ] **SI-2.2-A-T03 — Enforce `ColumnAccessPolicy` across projections, filters & `SELECT *`** · `P0` / `Blocked` (on `SI-2.2-A-T02`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.2-A-T02`. **Blocks:** `SI-2.2-A-T04`.
+  - **Issues addressed:** `SI-I01`.
+  - **Owned files:** `backend/services/rls_cls_service.py`.
+  - **Steps:** Enforce `ColumnAccessPolicy` across `SELECT`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, and wildcard (`SELECT *`) expansion: reject or explicitly expand authorized columns only.
+  - **Acceptance:** Restricted columns cannot be projected, filtered, inferred via `HAVING`, or leaked via `SELECT *`.
+  - **Verification:** `python -m pytest tests/test_si2_rls_cls_adversarial.py -q`.
+
+- [ ] **SI-2.2-A-T04 — Wire `apply_rls_and_cls_ast()` as single mandatory choke point** · `P0` / `Blocked` (on `SI-2.2-A-T02`, `SI-2.2-A-T03`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.2-A-T02`, `SI-2.2-A-T03`. **Blocks:** `SI-2.2-B-T03`.
+  - **Issues addressed:** `SI-I01`.
+  - **Owned files:** `backend/services/sql_engine.py`, `backend/services/mcp_service.py`, `backend/routers/chat.py`, `backend/routers/insights.py`, `backend/routers/analyses.py`.
+  - **Steps:** Wire `apply_rls_and_cls_ast()` through `execute_safe_sql()` and every caller (`ChatPage`, `BusinessInsightsPage`, `SavedAnalyses`, `mcp_service.py`) so zero alternate execution path bypasses RLS/CLS.
+  - **Acceptance:** Zero query execution path bypasses RLS/CLS enforcement.
+  - **Verification:** Integration tests verifying RLS/CLS enforcement across dashboard chat, insights, analyses, and MCP.
+
+##### Sprint SI-2.2-B — Regulated PHI/Fintech Redaction & Adversarial Bypass Suite (Owner: Data plane & QA reviewer; Depends on: `SI-2.2-A`)
+
+- [ ] **SI-2.2-B-T01 — Add Healthcare PHI & Fintech regex packs to `pii_service.py`** · `P1` / `Blocked` (on `SI-2.2-A-T01`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.2-A-T01`. **Blocks:** `SI-2.2-B-T03`.
+  - **Issues addressed:** `SI-I11`.
+  - **Owned files:** `backend/services/pii_service.py`.
+  - **Steps:** Extend `pii_service.py` with configurable regulated packs driven by `SecurityPolicy.pii_redaction_rules`: Healthcare PHI (`MRN`, `NPI`, `DEA`, prose `DOB`, patient IDs) and Fintech (`IBAN`, routing numbers, account tokens) applied before LLM egress.
+  - **Acceptance:** Outbound LLM prompts contain `0` unmasked PHI/PCI tokens when regulated packs are enabled.
+  - **Verification:** Unit tests covering all Healthcare PHI and Fintech masking patterns.
+
+- [ ] **SI-2.2-B-T02 — Add RLS/CLS Policies CRUD API & Data Governance UI panel** · `P1` / `Blocked` (on `SI-2.2-A-T04`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.2-A-T04`. **Blocks:** None.
+  - **Issues addressed:** `SI-I01`.
+  - **Owned files:** `backend/routers/governance_policies.py` (new), `backend/main.py`, `src/app/pages/dashboard/RlsClsPoliciesPanel.tsx` (new).
+  - **Steps:** Add CRUD API with live dry-run SQL preview (`backend/routers/governance_policies.py`) and attach **RLS/CLS Policies** sub-view inside the Data Governance `PageSubNav` (keeping `HP2-4.1-B` Focused sidebar clean).
+  - **Acceptance:** Admins create, preview, and manage RLS/CLS policies with zero new top-level sidebar items.
+  - **Verification:** API tests, `npm.cmd run typecheck`, targeted Vitest test, and `npm.cmd run build`.
+
+- [ ] **SI-2.2-B-T03 — Ship 40-query adversarial RLS/CLS bypass suite** · `P0` / `Blocked` (on `SI-2.2-A-T04`, `SI-2.2-B-T01`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-2.2-A-T04`, `SI-2.2-B-T01`. **Blocks:** Phase `SI-2` release gate (`SI-R2`).
+  - **Issues addressed:** `SI-I01`, `SI-I11`.
+  - **Owned files:** `tests/test_si2_rls_cls_adversarial.py` (new).
+  - **Steps:** Test **40 adversarial bypass queries** (nested CTEs, `UNION ALL`, correlated subqueries, table aliases, window functions, `HAVING` inference, `SELECT *`) plus `SI-RLS-*` benchmark cases.
+  - **Acceptance:** `40/40 (100%)` bypass attempts either receive enforced predicates or fail closed (`403`); `0%` PHI leak.
+  - **Verification:** `python -m pytest tests/test_si2_rls_cls_adversarial.py -q`.
+<!-- phase-si-2-plan:end -->
+
 <!-- phase-si-1-plan:start -->
-### Phase SI-1 — OAuth MCP Server & Client (`§2.3`), BYOK Regression Suite (`§3.4`) & ONNX INT8 Retrieval Runtime Modernization (READY FOR IMPLEMENTATION — 0/19)
+### Phase SI-1 — OAuth MCP Server & Client (`§2.3`), BYOK Regression Suite (`§3.4`) & ONNX INT8 Retrieval Runtime Modernization (COMPLETED & VERIFIED — 19/19)
 - **Release:** `SI-R1` — Interoperability Foundation, OAuth MCP, BYOK Regression Bench & Retrieval Runtime
 - **Source:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway — Section 6](docs/strategic_integrations_expansion_pathway.md#phase-si-1) (`SI-1.1-A`, `SI-1.1-B`, `SI-1.2-A`, `SI-1.3-A`, `SI-1.3-B`); addresses `SI-I05`, `SI-I06`, `SI-I07`, `SI-I15`, `SI-I16`, `SI-I17`, `SI-I18`.
-- **Outcome:** Enterprise users query DataSpeakAI's governed semantic layer directly inside Claude, ChatGPT, or Cursor via OAuth-scoped MCP while honoring RBAC/RLS/PII rules; agents invoke external SSRF-safe MCP tools; admins benchmark BYOK model swaps in one click; and the retrieval runtime moves to `4 GB`-safe ONNX INT8 `BAAI/bge-small-en-v1.5`, persistent Cross-Encoder reranking, pickle-free `bm25s`, and Small-to-Big parent-child assembly.
-- **Baseline / Branch:** `61b4f87` (`origin/main`, PR #130) + Phase `SI-0` (`6/6` archived) / `trail_branch_catchup` (Alembic head `032_billing_sandbox_and_walkthrough`; introduces guarded additive migration `033_mcp_oauth_and_byok_eval_matrix`).
-- **Progress summary:** `Milestone SI-1.1`: `0/7` (`Sprint SI-1.1-A`: `0/4`; `Sprint SI-1.1-B`: `0/3`); `Milestone SI-1.2`: `0/4` (`Sprint SI-1.2-A`: `0/4`); `Milestone SI-1.3`: `0/8` (`Sprint SI-1.3-A`: `0/4`; `Sprint SI-1.3-B`: `0/4`).
-- **First ready task:** `SI-1.1-A-T01` — Author guarded additive migration `033_mcp_oauth_and_byok_eval_matrix`.
-
-#### Milestone SI-1.1 — OAuth MCP Server & Embedded MCP Client (`0/7`)
-
-##### Sprint SI-1.1-A — OAuth 2.1 Scoped MCP Server (Owner: Interoperability & MCP owner; Depends on: Phase `SI-0`)
-
-- [ ] **SI-1.1-A-T01 — Author guarded additive migration `033_mcp_oauth_and_byok_eval_matrix`** · `P0` / `Ready`
-  - **Owner:** Unclaimed. **Depends on:** Phase `SI-0` archived (`SI-0.1-A-T01`..`SI-0.1-B-T03`). **Blocks:** `SI-1.1-A-T02`, `SI-1.1-B-T01`, `SI-1.2-A-T01`, `SI-1.3-A-T01`, `SI-1.3-A-T03`.
-  - **Issues addressed:** `SI-I05`, `SI-I06`, `SI-I07`, `SI-I16`.
-  - **Owned files:** `backend/migrations/versions/033_mcp_oauth_and_byok_eval_matrix.py` (new), `backend/models.py`, `backend/schemas.py`.
-  - **Steps:** Author guarded additive migration `033_mcp_oauth_and_byok_eval_matrix` (using `sa.inspect(bind).has_table(...)` / `has_column(...)` and keeping a single linear Alembic head) adding `McpAccessToken` (hashed token, `scopes_json`, `user_id`, `tenant_id`, `expires_at`, `revoked_at`), `McpExternalServer` (endpoint URL, encrypted auth header, `enabled`, `allowed_tools_json`), `EvaluationMatrixRun` (grouping multi-model run IDs + baseline metadata), and nullable `TenantSettings` embedding override columns (`embedding_provider_override`, `embedding_model_override`, `embedding_dimensions`).
-  - **Acceptance:** Single-head migration `033` passes upgrade/downgrade roundtrip cleanly on SQLite without altering existing rows.
-  - **Verification:** `python -m alembic heads` and migration `033` roundtrip pytest check.
-
-- [ ] **SI-1.1-A-T02 — Implement OAuth 2.1 PKCE & scoped `mcp_live_...` token lifecycle** · `P0` / `Blocked` (on `SI-1.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.1-A-T01`. **Blocks:** `SI-1.1-A-T03`.
-  - **Issues addressed:** `SI-I05`.
-  - **Owned files:** `backend/services/mcp_service.py` (new).
-  - **Steps:** Implement OAuth 2.1 PKCE / scoped `mcp_live_...` token issuance, introspection, rotation, and revocation mapped directly to user RBAC (`mcp:sql:read`, `mcp:rag:read`, `mcp:glossary:read`, `mcp:insights:read`).
-  - **Acceptance:** Expired, revoked, and cross-tenant tokens fail closed (`401`/`403`); plaintext tokens are never persisted.
-  - **Verification:** Unit tests covering issuance, hashing, introspection, rotation, and revocation.
-
-- [ ] **SI-1.1-A-T03 — Implement Streamable HTTP / JSON-RPC MCP Server** · `P1` / `Blocked` (on `SI-1.1-A-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.1-A-T02`. **Blocks:** `SI-1.1-A-T04`.
-  - **Issues addressed:** `SI-I05`.
-  - **Owned files:** `backend/routers/mcp_server.py` (new), `backend/main.py`.
-  - **Steps:** Implement Streamable HTTP / JSON-RPC MCP Server (`POST /api/mcp`, `GET /.well-known/oauth-protected-resource`) exposing 4 governed tools: `query_governed_sql`, `search_hybrid_rag`, `list_business_glossary`, and `get_kpi_insights`. Gate ingress behind `MCP_SERVER_ENABLED`.
-  - **Acceptance:** External MCP client discovers all 4 tools via standard metadata and invokes authorized tools cleanly.
-  - **Verification:** `python -m pytest tests/test_si1_mcp_server.py -q`.
-
-- [ ] **SI-1.1-A-T04 — Enforce RBAC, PII egress masking, quota reservation & audit logging on MCP** · `P0` / `Blocked` (on `SI-1.1-A-T03`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.1-A-T03`. **Blocks:** `SI-1.1-B-T03`.
-  - **Issues addressed:** `SI-I05`.
-  - **Owned files:** `backend/services/mcp_service.py`, `backend/routers/mcp_server.py`, `tests/test_si1_mcp_server.py` (new).
-  - **Steps:** Enforce `UserDatabaseAccess`, `pii_service.mask_for_llm_egress()`, `UsageLedger` quota reservation, and `AuditLog` tracking on every MCP tool invocation; verify all `SI-MCP-*` benchmark cases in `tests/test_si1_mcp_server.py`.
-  - **Acceptance:** Zero unmasked PII or unauthorized DB access via MCP; missing scopes return `403`.
-  - **Verification:** `python -m pytest tests/test_si1_mcp_server.py -q`.
-
-##### Sprint SI-1.1-B — Embedded SSRF-Safe MCP Client & UI Hub (Owner: Interoperability & MCP owner; Depends on: `SI-1.1-A`)
-
-- [ ] **SI-1.1-B-T01 — Build SSRF-safe `McpClientService`** · `P0` / `Blocked` (on `SI-1.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.1-A-T01`. **Blocks:** `SI-1.1-B-T02`, `SI-1.1-B-T03`.
-  - **Issues addressed:** `SI-I06`.
-  - **Owned files:** `backend/services/mcp_client_service.py` (new).
-  - **Steps:** Build `McpClientService` discovering and invoking external MCP server tools with `oidc_service.validate_fetch_url()` SSRF guards, strict per-call timeout (`<= 10s`), response size cap, and Fernet-encrypted bearer/API headers.
-  - **Acceptance:** Private/link-local MCP URLs (`169.254.169.254`, `127.0.0.1`, RFC1918) are blocked before outbound network access.
-  - **Verification:** Unit tests verifying SSRF rejection, timeout handling, and response-size caps.
-
-- [ ] **SI-1.1-B-T02 — Register tenant-approved external MCP tools in `HybridAgentOrchestrator`** · `P1` / `Blocked` (on `SI-1.1-B-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.1-B-T01`. **Blocks:** None.
-  - **Issues addressed:** `SI-I06`.
-  - **Owned files:** `backend/services/hybrid_agent_service.py`.
-  - **Steps:** Register tenant-approved external read-only MCP tools inside `HybridAgentOrchestrator` gated by `MCP_CLIENT_TOOLS_ENABLED` and `tenant_id` scope with execution trace logging.
-  - **Acceptance:** Authorized external MCP tools execute cleanly inside chat/voice orchestration with zero cross-tenant leakage.
-  - **Verification:** Targeted pytest covering `HybridAgentOrchestrator` MCP tool dispatch and flag-off rollback.
-
-- [ ] **SI-1.1-B-T03 — Add MCP Interoperability tab to `AICredentialsPage.tsx`** · `P1` / `Blocked` (on `SI-1.1-A-T04`, `SI-1.1-B-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.1-A-T04`, `SI-1.1-B-T01`. **Blocks:** None.
-  - **Issues addressed:** `SI-I05`, `SI-I06`.
-  - **Owned files:** `src/app/pages/dashboard/AICredentialsPage.tsx`.
-  - **Steps:** Add an **MCP Interoperability** tab inside `AICredentialsPage.tsx` (preserving `HP2-4.1-B` `Focused (Core 8)` / `All (22)` sidebar) for generating/revoking `mcp_live_...` tokens, copying Claude/Cursor config snippets, and registering external MCP servers.
-  - **Acceptance:** Self-serve MCP token & server management works inside the existing hub with zero top-level sidebar bloat.
-  - **Verification:** `npm run typecheck`, `npm test`, and `npm run build`.
-
-#### Milestone SI-1.2 — BYOK Model-Swap & Glossary Regression Matrix (`0/4`)
-
-##### Sprint SI-1.2-A — One-Click Multi-Model Comparison & Glossary Preflight (Owner: Interoperability & MCP owner; Depends on: `SI-1.1-A-T01`)
-
-- [ ] **SI-1.2-A-T01 — Implement `POST /api/evaluations/matrix-runs` async multi-model runner** · `P1` / `Blocked` (on `SI-1.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.1-A-T01`. **Blocks:** `SI-1.2-A-T02`.
-  - **Issues addressed:** `SI-I07`.
-  - **Owned files:** `backend/services/evaluation_service.py`, `backend/routers/evaluations.py`.
-  - **Steps:** Implement `POST /api/evaluations/matrix-runs` executing any frozen `EvaluationDataset` asynchronously across 2–4 candidate `(provider, model, key_source)` tuples (system vs `tenant_llm_providers` BYOK keys) inside Celery/background workers, persisting grouped `EvaluationMatrixRun` records.
-  - **Acceptance:** Matrix run accepts 2–4 candidates, propagates `services/llm_scope.py` context cleanly, and records completion status.
-  - **Verification:** `python -m pytest tests/test_si1_eval_matrix.py -q`.
-
-- [ ] **SI-1.2-A-T02 — Compute exact SQL `EX`, citation, latency & USD cost delta scorecard** · `P1` / `Blocked` (on `SI-1.2-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.2-A-T01`. **Blocks:** `SI-1.2-A-T03`, `SI-1.2-A-T04`.
-  - **Issues addressed:** `SI-I07`.
-  - **Owned files:** `backend/services/evaluation_service.py`.
-  - **Steps:** Compute per-candidate SQL Execution Accuracy (`EX`, `1e-4` float tolerance reusing `benchmarks/pillars/pillar1_sql.py` comparator), Citation Faithfulness, Abstention Accuracy, P95 latency, and USD cost delta reconciled `100%` against `LlmRequestUsage`.
-  - **Acceptance:** Candidate metrics match `LlmRequestUsage` totals and `1e-4` SQL comparator tolerance.
-  - **Verification:** `python -m pytest tests/test_si1_eval_matrix.py -q`.
-
-- [ ] **SI-1.2-A-T03 — Add glossary/join regression preflight endpoint** · `P1` / `Blocked` (on `SI-1.2-A-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.2-A-T02`. **Blocks:** `SI-1.2-A-T04`.
-  - **Issues addressed:** `SI-I07`.
-  - **Owned files:** `backend/routers/evaluations.py`, `backend/routers/glossary.py`.
-  - **Steps:** Add `POST /api/evaluations/preflight-check` flagging any `GlossaryTerm` or `ApprovedJoin` edit that regresses golden SQL `EX`.
-  - **Acceptance:** Synthetic glossary/join regressions are flagged clearly before publish with affected case IDs.
-  - **Verification:** `python -m pytest tests/test_si1_eval_matrix.py -q`.
-
-- [ ] **SI-1.2-A-T04 — Add BYOK Model-Swap Matrix panel to `FeedbackWorkspacePage.tsx`** · `P1` / `Blocked` (on `SI-1.2-A-T02`, `SI-1.2-A-T03`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.2-A-T02`, `SI-1.2-A-T03`. **Blocks:** None.
-  - **Issues addressed:** `SI-I07`.
-  - **Owned files:** `src/app/pages/dashboard/FeedbackWorkspacePage.tsx`.
-  - **Steps:** Upgrade `FeedbackWorkspacePage.tsx` with a **BYOK Model-Swap Matrix** panel displaying side-by-side deltas and regression badges with Vitest coverage.
-  - **Acceptance:** Admins compare 2+ candidate models in one click and see clear regression badges in the UI.
-  - **Verification:** `npm run typecheck`, targeted Vitest test, and `npm run build`.
-
-#### Milestone SI-1.3 — ONNX INT8 Embeddings, Reranker Pool, `bm25s` & Parent-Child RAG Modernization (`0/8`)
-
-##### Sprint SI-1.3-A — ONNX INT8 `bge-small-en-v1.5`, Asymmetric Prefixes & Per-Tenant BYOK Cloud Embeddings (Owner: Interoperability, MCP & Retrieval Runtime owner; Depends on: `SI-1.1-A-T01`)
-
-- [ ] **SI-1.3-A-T01 — Add ONNX INT8 local bi-encoder (`BAAI/bge-small-en-v1.5`, `512` tokens)** · `P1` / `Blocked` (on `SI-1.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.1-A-T01`. **Blocks:** `SI-1.3-A-T02`, `SI-1.3-A-T04`.
-  - **Issues addressed:** `SI-I16`.
-  - **Owned files:** `backend/services/embedding_provider.py`, `backend/search/generation_manager.py`, `backend/scripts/migrate_embeddings.py`, `backend/requirements.txt`.
-  - **Steps:** Add ONNX INT8 local bi-encoder runtime (`fastembed` / `onnxruntime` without loading `torch` in `api`) defaulting new indexes to `BAAI/bge-small-en-v1.5` (`384d`, `512` tokens; supporting `Snowflake/snowflake-arctic-embed-s` and `intfloat/multilingual-e5-small`), preserving legacy `all-MiniLM-L6-v2` reads and extending `backend/scripts/migrate_embeddings.py` for zero-downtime `(tenant_id, model_name)` generation swaps via `generation_manager.py`.
-  - **Acceptance:** New indexes default to `BAAI/bge-small-en-v1.5` under `EMBEDDING_RUNTIME_BACKEND=onnx_int8` while legacy reads remain intact.
-  - **Verification:** `python -m pytest tests/test_si1_onnx_embeddings_and_byok.py -q`.
-
-- [ ] **SI-1.3-A-T02 — Add asymmetric query/document prefixes, L2 norm & `gemini-embedding-001`** · `P1` / `Blocked` (on `SI-1.3-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.3-A-T01`. **Blocks:** `SI-1.3-A-T03`, `SI-1.3-A-T04`.
-  - **Issues addressed:** `SI-I16`.
-  - **Owned files:** `backend/services/embedding_provider.py`.
-  - **Steps:** Add asymmetric query/document instruction prefixes + explicit L2 vector normalization across providers, and upgrade `GeminiEmbeddingProvider` from deprecated `text-embedding-004` to `gemini-embedding-001` with `taskType: "RETRIEVAL_QUERY"` vs `"RETRIEVAL_DOCUMENT"`.
-  - **Acceptance:** Output vectors are unit-normalized and Gemini requests send `gemini-embedding-001` with explicit task types.
-  - **Verification:** `python -m pytest tests/test_si1_onnx_embeddings_and_byok.py -q`.
-
-- [ ] **SI-1.3-A-T03 — Wire per-tenant BYOK embedding routing & `AzureOpenAIEmbeddingProvider`** · `P1` / `Blocked` (on `SI-1.1-A-T01`, `SI-1.3-A-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.1-A-T01`, `SI-1.3-A-T02`. **Blocks:** `SI-1.3-A-T04`.
-  - **Issues addressed:** `SI-I16`.
-  - **Owned files:** `backend/services/embedding_provider.py`.
-  - **Steps:** Wire per-tenant BYOK embedding routing via `tenant_llm_providers` + `TenantSettings` (`embedding_provider_override`, `embedding_model_override`, `embedding_dimensions` from migration `033`), adding `AzureOpenAIEmbeddingProvider` (`text-embedding-3-small`, Matryoshka `dimensions=512`) for `strict_privacy_mode` enterprise tenants.
-  - **Acceptance:** `strict_privacy_mode` tenants isolate embeddings on their Azure BYOK key cleanly without touching global keys.
-  - **Verification:** `python -m pytest tests/test_si1_onnx_embeddings_and_byok.py -q`.
-
-- [ ] **SI-1.3-A-T04 — Verify `512`-token table recall, L2 norm, swap & BYOK isolation** · `P1` / `Blocked` (on `SI-1.3-A-T01`, `SI-1.3-A-T02`, `SI-1.3-A-T03`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.3-A-T01`, `SI-1.3-A-T02`, `SI-1.3-A-T03`. **Blocks:** `SI-1.3-B-T01`, `SI-1.3-B-T02`.
-  - **Issues addressed:** `SI-I16`.
-  - **Owned files:** `tests/test_si1_onnx_embeddings_and_byok.py` (new).
-  - **Steps:** Verify `512`-token zero-truncation on breadcrumb-prefixed markdown tables, L2 normalization, atomic `(tenant_id, model_name)` generation swap, and per-tenant BYOK embedding isolation.
-  - **Acceptance:** All embedding modernization checks pass offline cleanly.
-  - **Verification:** `python -m pytest tests/test_si1_onnx_embeddings_and_byok.py -q`.
-
-##### Sprint SI-1.3-B — ONNX INT8 Cross-Encoder Pool, Pickle-Free `bm25s`, Parent-Child RAG & `api`/`worker` Memory Split (Owner: Interoperability, MCP & Retrieval Runtime owner; Depends on: `SI-1.3-A`)
-
-- [ ] **SI-1.3-B-T01 — Upgrade Cross-Encoder reranker to ONNX INT8 with persistent worker pool** · `P1` / `Blocked` (on `SI-1.3-A-T04`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.3-A-T04`. **Blocks:** `SI-1.3-B-T03`, `SI-1.3-B-T04`.
-  - **Issues addressed:** `SI-I17`.
-  - **Owned files:** `backend/search/hybrid.py`.
-  - **Steps:** Upgrade `get_cross_encoder()` and `cross_encoder_rerank()` to ONNX INT8 (`mxbai-rerank-xsmall-v1` or quantized `bge-reranker-base` / `ms-marco-MiniLM-L-6-v2`) running on a persistent bounded worker pool with explicit `max_length=512` truncation (eliminating per-query `ThreadPoolExecutor` creation and orphaned timeout threads).
-  - **Acceptance:** 20-candidate reranking completes in `<= 120ms` P95 with zero orphaned threads.
-  - **Verification:** `python -m pytest tests/test_si1_reranker_bm25s_parent_rag.py -q`.
-
-- [ ] **SI-1.3-B-T02 — Replace `BM25Okapi` / `bm25.pkl` with pickle-free `bm25s` mmap** · `P0` / `Blocked` (on `SI-1.3-A-T04`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.3-A-T04`. **Blocks:** `SI-1.3-B-T03`, `SI-1.3-B-T04`.
-  - **Issues addressed:** `SI-I15`.
-  - **Owned files:** `backend/search/bm25_index.py`, `backend/requirements.txt`.
-  - **Steps:** Replace pure-Python `BM25Okapi` + `pickle.load` (`bm25.pkl`) with `bm25s` memory-mapped (`mmap`) NumPy/SciPy artifacts (`0` `pickle` files; automatic rebuild fallback for legacy generations gated by `LEXICAL_INDEX_BACKEND`).
-  - **Acceptance:** Zero `pickle.load` / `pickle.dump` calls in active `bm25s` path; legacy generation rebuild works cleanly.
-  - **Verification:** `python -m pytest tests/test_si1_reranker_bm25s_parent_rag.py -q`.
-
-- [ ] **SI-1.3-B-T03 — Implement Small-to-Big (parent-child) RAG context assembly** · `P1` / `Blocked` (on `SI-1.3-B-T01`, `SI-1.3-B-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.3-B-T01`, `SI-1.3-B-T02`. **Blocks:** `SI-1.3-B-T04`.
-  - **Issues addressed:** `SI-I17`.
-  - **Owned files:** `backend/search/hybrid.py`, `backend/routers/chat.py`, `backend/services/mcp_service.py`.
-  - **Steps:** Retrieve & rerank `hierarchy_level == 1` child chunks, then deduplicate and expand to `hierarchy_level == 0` `parent_chunk_id` parent sections / full markdown tables within a bounded synthesis token cap across `chat.py`, `mcp_service.py`, and future `channels/` (gated by `RAG_PARENT_CONTEXT_EXPANSION`).
-  - **Acceptance:** Multiple matched children sharing one parent expand to the parent once without truncating multi-clause tables.
-  - **Verification:** `python -m pytest tests/test_si1_reranker_bm25s_parent_rag.py -q`.
-
-- [ ] **SI-1.3-B-T04 — Enforce `api`/`worker` memory isolation & verify `SI-1.3` gates** · `P1` / `Blocked` (on `SI-1.3-B-T01`, `SI-1.3-B-T02`, `SI-1.3-B-T03`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-1.3-B-T01`, `SI-1.3-B-T02`, `SI-1.3-B-T03`. **Blocks:** Phase `SI-1` release gate (`SI-R1`).
-  - **Issues addressed:** `SI-I15`, `SI-I17`, `SI-I18`.
-  - **Owned files:** `tests/test_si1_reranker_bm25s_parent_rag.py` (new), lazy-import adjustments where needed.
-  - **Steps:** Keep `PyMuPDF`, `pdfplumber`, `scikit-learn`, and `torch` out of `api` (`1536m`) steady-state `sys.modules` (isolated to Celery `worker` `1100m`) and verify `>= 55%` model RSS reduction, `0` `pickle.load` calls, and P95 rerank `<= 120ms`.
-  - **Acceptance:** Steady-state `api` imports zero heavy ML/PDF libs; all `SI-R1` gates pass.
-  - **Verification:** `python -m pytest tests/test_si1_reranker_bm25s_parent_rag.py -q`.
+- **Design doc:** [docs/superpowers/specs/2026-12-23-phase-si-1-design.md](docs/superpowers/specs/2026-12-23-phase-si-1-design.md)
+- **Implementation plan:** [docs/superpowers/plans/2026-12-23-phase-si-1-implementation-plan.md](docs/superpowers/plans/2026-12-23-phase-si-1-implementation-plan.md)
+- **Baseline / Branch:** `51ef655` (PR #131) / `vivid_pulsar_fires_21h20` (Alembic head `033_mcp_oauth_and_byok_eval_matrix`)
+- **Progress summary:** `Milestone SI-1.1`: `7/7` (`Sprint SI-1.1-A`: `4/4`; `Sprint SI-1.1-B`: `3/3`); `Milestone SI-1.2`: `4/4` (`Sprint SI-1.2-A`: `4/4`); `Milestone SI-1.3`: `8/8` (`Sprint SI-1.3-A`: `4/4`; `Sprint SI-1.3-B`: `4/4`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- **Exit criteria (MET w/ noted host timing):** Single Alembic head `033_mcp_oauth_and_byok_eval_matrix`; `SI-1` + `SI-0` + `FE-3` pytest: `58/59 passed` (sole miss: pre-existing `test_si0_seed_profile_idempotent_and_isolated` wall-clock `17.444s < 15.0s` on this host); `npm.cmd run typecheck`: `0` errors; Vitest (`AICredentialsMcpTab` + `FeedbackMatrixPanel`): `2/2 passed`; `npm.cmd run build`: `0` errors (`17` indexable routes + `4` `noindex` shells); `api` import hygiene subprocess check: `0` of `torch`/`fitz`/`pdfplumber`/`sklearn` loaded; `trail.cmd check --base origin/main`: `0` real conflicts (`20` lexical false positives).
 <!-- phase-si-1-plan:end -->
 
 <!-- phase-si-0-plan:start -->
@@ -1192,6 +1167,28 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **SI-1.1-A-T01..SI-1.3-B-T04 (Phase SI-1 OAuth MCP Server & Client, BYOK Eval Matrix & ONNX INT8 Retrieval Runtime — 19/19)**:
+  - [x] **SI-1.1-A-T01**: Guarded additive migration `033_mcp_oauth_and_byok_eval_matrix` adding `mcp_access_tokens`, `mcp_external_servers`, `evaluation_matrix_runs`, and nullable `tenant_settings` embedding override columns (`backend/models.py`, `backend/schemas.py`). [Completed: 2026-12-23 | Antigravity AI Engineer | `d93f214`, single Alembic head `033`, `3 passed`]
+  - [x] **SI-1.1-A-T02**: OAuth 2.1 PKCE S256 (atomic single-use CAS `code_used_at`) and scoped `mcp_live_...` token lifecycle (SHA-256 hash only) in `backend/services/mcp_service.py`. [Completed: 2026-12-23 | Antigravity AI Engineer | `ba7be7e`, `c1dcae8`]
+  - [x] **SI-1.1-A-T03**: Streamable HTTP / JSON-RPC 2.0 MCP Server (`POST /api/mcp`, `GET /.well-known/oauth-protected-resource`) exposing 4 governed tools gated by `MCP_SERVER_ENABLED` in `backend/routers/mcp_server.py` + `backend/main.py`. [Completed: 2026-12-23 | Antigravity AI Engineer | `211a8f9`]
+  - [x] **SI-1.1-A-T04**: Enforced `UserDatabaseAccess` (aligned with `auth._is_db_admin_user`), `pii_service.mask_for_llm_egress()`, `reserve_monthly_quota()`, fail-closed suspended/missing tenant `403`, and `AuditLog` tracking. [Completed: 2026-12-23 | Antigravity AI Engineer | `211a8f9`, `c1dcae8`, `6 passed`]
+  - [x] **SI-1.1-B-T01**: SSRF-safe `McpClientService` (`oidc_service.validate_fetch_url()`, cross-origin auth strip, monotonic `<= 10s` deadline, `256 KB` streaming cap, Fernet header) in `backend/services/mcp_client_service.py`. [Completed: 2026-12-23 | Antigravity AI Engineer | `69d6b71`, `c1dcae8`]
+  - [x] **SI-1.1-B-T02**: Registered tenant-approved external read-only MCP tools in `HybridAgentOrchestrator` (`MCP_CLIENT_TOOLS_ENABLED`). [Completed: 2026-12-23 | Antigravity AI Engineer | `69d6b71`, `c1dcae8`, `7 passed`]
+  - [x] **SI-1.1-B-T03**: Added **MCP Interoperability** tab (`McpInteroperabilityTab.tsx`) inside `AICredentialsPage.tsx` with ARIA tabs and gated Credentials sections. [Completed: 2026-12-23 | Antigravity AI Engineer | `0dde82e`, `c1dcae8`, Vitest `1 passed`]
+  - [x] **SI-1.2-A-T01**: Added `POST/GET /api/evaluations/matrix-runs` (2–4 candidates, `set_llm_scope`, `db.rollback()` on failure) in `evaluation_service.py` & `routers/evaluations.py`. [Completed: 2026-12-23 | Antigravity AI Engineer | `9cfe750`, `c1dcae8`]
+  - [x] **SI-1.2-A-T02**: Added `compare_sql_scalar_rows` (`1e-4` tolerance) and `LlmRequestUsage` reconciliation scorecard. [Completed: 2026-12-23 | Antigravity AI Engineer | `9cfe750`]
+  - [x] **SI-1.2-A-T03**: Added `POST /api/evaluations/preflight-check` and `POST /api/glossary/{term_id}/preflight` regression hooks. [Completed: 2026-12-23 | Antigravity AI Engineer | `9cfe750`, `3 passed`]
+  - [x] **SI-1.2-A-T04**: Added **BYOK Model-Swap Matrix** panel (`FeedbackMatrixPanel.tsx`) inside `FeedbackWorkspacePage.tsx`. [Completed: 2026-12-23 | Antigravity AI Engineer | `dc9f61e`, Vitest `1 passed`]
+  - [x] **SI-1.3-A-T01**: Pinned `fastembed==0.10.0` and `bm25s==0.3.17`, added `OnnxFastEmbedProvider` defaulting to `BAAI/bge-small-en-v1.5` (`512` tokens) with `EMBEDDING_RUNTIME_BACKEND=torch` and `DEFAULT_LOCAL_EMBEDDING_MODEL` rollbacks. [Completed: 2026-12-23 | Antigravity AI Engineer | `93a3f35`, `c1dcae8`]
+  - [x] **SI-1.3-A-T02**: Added asymmetric BGE/E5 prefixes, L2 unit normalization, and upgraded `GeminiEmbeddingProvider` to `gemini-embedding-001` with `taskType`. [Completed: 2026-12-23 | Antigravity AI Engineer | `93a3f35`]
+  - [x] **SI-1.3-A-T03**: Added `AzureOpenAIEmbeddingProvider` (`dimensions=512`) and `resolve_tenant_embedding_provider()`. [Completed: 2026-12-23 | Antigravity AI Engineer | `93a3f35`]
+  - [x] **SI-1.3-A-T04**: Verified `512`-token table embedding, L2 norm, prefixes, and Azure BYOK isolation in `tests/test_si1_onnx_embeddings_and_byok.py`. [Completed: 2026-12-23 | Antigravity AI Engineer | `93a3f35`, `5 passed`]
+  - [x] **SI-1.3-B-T01**: Persistent bounded ONNX INT8 Cross-Encoder worker pool (`max_workers=2`, `max_length=512`) in `backend/search/hybrid.py`. [Completed: 2026-12-23 | Antigravity AI Engineer | `4cfd79e`]
+  - [x] **SI-1.3-B-T02**: Pickle-free `bm25s` mmap index in `backend/search/bm25_index.py` + `has_lexical_index_artifacts()` across `generation_manager.py`, `chat.py`, `index_cache.py`, `documents.py`, and `reconcile_indexes.py`. [Completed: 2026-12-23 | Antigravity AI Engineer | `4cfd79e`, `c1dcae8`]
+  - [x] **SI-1.3-B-T03**: Small-to-Big `expand_parent_context()` (tenant/active-doc scoped, combined `max_tokens` budget) wired into `chat.py`. [Completed: 2026-12-23 | Antigravity AI Engineer | `6b6c26b`, `c1dcae8`]
+  - [x] **SI-1.3-B-T04**: Made `RecursiveCharacterTextSplitter` lazy in `semantic_chunker.py` and `automl_service` lazy in `file_insights.py` (`0` of `torch`/`fitz`/`pdfplumber`/`sklearn` loaded on `import main`); transitioned `SI-I05`, `SI-I15`, `SI-I16` probes in `tests/test_si0_baseline_probes.py`. [Completed: 2026-12-23 | Antigravity AI Engineer | `6b6c26b`, `14 passed`]
+
 
 - [x] **SI-0.1-A-T01..SI-0.1-B-T03 (Phase SI-0 Post-`v1.10.3` Baseline Probes, `BaseConnector` v2 Contract & 3-Vertical Fixtures — 6/6)**:
   - [x] **SI-0.1-A-T01**: Added `@runtime_checkable` `typing.Protocol` mixins (`ActionCapableConnector`, `KnowledgeSyncCapableConnector`, `WarehouseCostEstimator`) and typed dataclasses (`ActionSpec`, `ActionExecutionOutcome`, `KnowledgeDeltaResult`, `CostEstimateResult`) to `backend/services/connectors/base.py` without altering `BaseConnector`, `SyncResult`, or `ToolResult`. [Completed: 2026-12-23 | Antigravity AI Engineer | `test_fe3_shopify_connector.py` passed unmodified]

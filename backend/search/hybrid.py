@@ -54,12 +54,54 @@ def reciprocal_rank_fusion(
     return fused_results
 
 _cached_cross_encoder = None
+_reranker_pool: Optional[concurrent.futures.ThreadPoolExecutor] = None
+_RERANKER_MAX_TOKENS = 512
+
+
+def get_reranker_pool() -> concurrent.futures.ThreadPoolExecutor:
+    """Persistent bounded worker pool for Cross-Encoder reranking (eliminates per-query thread leaks)."""
+    global _reranker_pool
+    if _reranker_pool is None:
+        _reranker_pool = concurrent.futures.ThreadPoolExecutor(
+            max_workers=2,
+            thread_name_prefix="si1-reranker",
+        )
+    return _reranker_pool
+
+
+def _truncate_words(text: str, max_tokens: int = _RERANKER_MAX_TOKENS) -> str:
+    words = (text or "").split()
+    if len(words) <= max_tokens:
+        return text or ""
+    return " ".join(words[:max_tokens])
+
+
+class _FastEmbedRerankerAdapter:
+    """Thin adapter exposing .predict(pairs) over fastembed ONNX INT8 TextCrossEncoder."""
+
+    def __init__(self, model_name: str = "Xenova/ms-marco-MiniLM-L-6-v2"):
+        from fastembed.rerank.cross_encoder import TextCrossEncoder
+
+        self._model = TextCrossEncoder(model_name=model_name)
+
+    def predict(self, pairs: list) -> list[float]:
+        if not pairs:
+            return []
+        query = pairs[0][0]
+        docs = [p[1] for p in pairs]
+        return [float(s) for s in self._model.rerank(query, docs)]
+
 
 def get_cross_encoder():
     global _cached_cross_encoder
     if _cached_cross_encoder is None:
-        from sentence_transformers import CrossEncoder
-        _cached_cross_encoder = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2")
+        runtime = (os.getenv("EMBEDDING_RUNTIME_BACKEND") or "onnx_int8").strip().lower()
+        if runtime != "torch":
+            model_name = (os.getenv("RAG_RERANKER_MODEL") or "Xenova/ms-marco-MiniLM-L-6-v2").strip()
+            _cached_cross_encoder = _FastEmbedRerankerAdapter(model_name=model_name)
+        else:
+            from sentence_transformers import CrossEncoder
+            _cached_cross_encoder = CrossEncoder("cross-encoder/ms-marco-MiniLM-L-6-v2", max_length=_RERANKER_MAX_TOKENS)
     return _cached_cross_encoder
 
 
@@ -95,25 +137,111 @@ def cross_encoder_rerank(
     if not candidates:
         return []
     model = get_cross_encoder()
-    pairs = [(query, c["content"]) for c in candidates]
+    truncated_query = _truncate_words(query, _RERANKER_MAX_TOKENS)
+    pairs = [(truncated_query, _truncate_words(c["content"], _RERANKER_MAX_TOKENS)) for c in candidates]
     effective_timeout = get_rag_rerank_timeout_seconds() if timeout is None else float(timeout)
-    executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    pool = get_reranker_pool()
+    future = pool.submit(model.predict, pairs)
     try:
-        future = executor.submit(model.predict, pairs)
         scores = future.result(timeout=effective_timeout)
     except concurrent.futures.TimeoutError as exc:
-        executor.shutdown(wait=False, cancel_futures=True)
+        future.cancel()
         raise TimeoutError(
             f"CrossEncoder rerank timed out after {effective_timeout:.2f}s"
         ) from exc
-    else:
-        executor.shutdown(wait=False)
     for i, c in enumerate(candidates):
         c["rerank_score"] = float(scores[i])
     sorted_candidates = sorted(candidates, key=lambda x: x["rerank_score"], reverse=True)
     if min_score is not None:
         sorted_candidates = [c for c in sorted_candidates if c["rerank_score"] >= min_score]
     return sorted_candidates[:top_k]
+
+
+def expand_parent_context(
+    hits: List[Dict[str, Any]],
+    db: Any = None,
+    *,
+    tenant_id: Optional[int] = None,
+    max_tokens: int = 2400,
+) -> List[Dict[str, Any]]:
+    """Small-to-Big (parent-child) RAG context assembly (SI-1.3-B-T03).
+
+    Deduplicates matched hierarchy_level==1 child chunks sharing a parent_chunk_id
+    and expands them to the hierarchy_level==0 parent section/table, scoped to the
+    owning tenant's active non-deleted documents and capped at max_tokens total.
+    """
+    if not hits:
+        return []
+    enabled = (os.getenv("RAG_PARENT_CONTEXT_EXPANSION", "true") or "true").strip().lower()
+    if enabled not in {"1", "true", "yes", "on"} or db is None:
+        return list(hits)
+
+    import models
+
+    parent_ids: List[int] = []
+    for h in hits:
+        meta = h.get("metadata") or {}
+        pid = meta.get("parent_chunk_id")
+        if pid is not None:
+            try:
+                pid_int = int(pid)
+                if pid_int not in parent_ids:
+                    parent_ids.append(pid_int)
+            except (TypeError, ValueError):
+                pass
+
+    parent_map: Dict[int, Any] = {}
+    if parent_ids:
+        q = (
+            db.query(models.DocumentChunk)
+            .join(models.Document, models.DocumentChunk.document_id == models.Document.id)
+            .filter(
+                models.DocumentChunk.id.in_(parent_ids),
+                models.Document.status == "Completed",
+                models.Document.is_deleted.is_(False),
+            )
+        )
+        if tenant_id is not None:
+            q = q.filter(models.Document.tenant_id == tenant_id)
+        rows = q.all()
+        parent_map = {int(r.id): r for r in rows}
+
+    seen_parent_ids: set[int] = set()
+    expanded: List[Dict[str, Any]] = []
+    remaining_budget = max(1, int(max_tokens))
+    for h in hits:
+        if remaining_budget <= 0:
+            break
+        meta = dict(h.get("metadata") or {})
+        pid_raw = meta.get("parent_chunk_id")
+        pid_int: Optional[int] = None
+        if pid_raw is not None:
+            try:
+                pid_int = int(pid_raw)
+            except (TypeError, ValueError):
+                pid_int = None
+
+        if pid_int is not None and pid_int in parent_map:
+            if pid_int in seen_parent_ids:
+                continue
+            seen_parent_ids.add(pid_int)
+            parent_row = parent_map[pid_int]
+            content = _truncate_words(str(parent_row.content or ""), max_tokens=remaining_budget)
+            meta["expanded_from_parent_id"] = pid_int
+            merged = dict(h)
+            merged["content"] = content
+            merged["metadata"] = meta
+            expanded.append(merged)
+            remaining_budget -= len(content.split())
+        else:
+            content = _truncate_words(str(h.get("content") or ""), max_tokens=remaining_budget)
+            merged = dict(h)
+            merged["content"] = content
+            merged["metadata"] = meta
+            expanded.append(merged)
+            remaining_budget -= len(content.split())
+
+    return expanded
 
 
 _ANAPHORA_RE = re.compile(

@@ -53,6 +53,9 @@ class TenantSettings(Base):
     # Which keys power this organization's AI: "system" (platform-managed, default)
     # or "own" (the organization's BYOK keys in tenant_llm_providers with user_id NULL).
     llm_key_mode = Column(String(20), default="system", nullable=False, server_default="system")
+    embedding_provider_override = Column(String(64), nullable=True)
+    embedding_model_override = Column(String(128), nullable=True)
+    embedding_dimensions = Column(Integer, nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
     tenant = relationship("Tenant", back_populates="settings")
@@ -1721,3 +1724,71 @@ class SupportEscalationMessage(Base):
     escalation = relationship("SupportEscalation", back_populates="messages")
     tenant = relationship("Tenant")
     sender_user = relationship("User")
+
+
+# --- SI-1: OAuth MCP Server/Client & BYOK Evaluation Matrix (033) ---
+
+class McpAccessToken(Base):
+    """Scoped hashed mcp_live_... access token & single-use PKCE auth code (SI-1.1-A)."""
+    __tablename__ = "mcp_access_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    token_prefix = Column(String(24), nullable=False)
+    token_hash = Column(String(64), nullable=False, unique=True, index=True)
+    scopes_json = Column(JSON, nullable=False, default=list)
+    code_challenge = Column(String(128), nullable=True)
+    code_challenge_method = Column(String(16), nullable=True)
+    code_used_at = Column(DateTime, nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+    revoked_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+    tenant = relationship("Tenant")
+    user = relationship("User")
+
+
+class McpExternalServer(Base):
+    """Tenant-approved external read-only MCP tool server (SI-1.1-B)."""
+    __tablename__ = "mcp_external_servers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    endpoint_url = Column(String(500), nullable=False)
+    auth_header_encrypted = Column(Text, nullable=True)
+    enabled = Column(Boolean, default=True, nullable=False)
+    allowed_tools_json = Column(JSON, nullable=True)
+    timeout_seconds = Column(Integer, default=10, nullable=False)
+    last_health_check_at = Column(DateTime, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant")
+    created_by = relationship("User")
+
+
+class EvaluationMatrixRun(Base):
+    """Grouped multi-model BYOK evaluation matrix run (SI-1.2-A)."""
+    __tablename__ = "evaluation_matrix_runs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    dataset_id = Column(Integer, ForeignKey("evaluation_datasets.id", ondelete="CASCADE"), nullable=False, index=True)
+    prompt_version_id = Column(Integer, ForeignKey("prompt_versions.id", ondelete="CASCADE"), nullable=False)
+    name = Column(String(160), nullable=False)
+    status = Column(String(24), default="queued", nullable=False, index=True)
+    baseline_run_id = Column(Integer, ForeignKey("evaluation_runs.id", ondelete="SET NULL"), nullable=True)
+    candidates_json = Column(JSON, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    completed_at = Column(DateTime, nullable=True)
+
+    tenant = relationship("Tenant")
+    dataset = relationship("EvaluationDataset")
+    prompt_version = relationship("PromptVersion")
+    baseline_run = relationship("EvaluationRun")

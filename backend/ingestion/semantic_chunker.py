@@ -9,7 +9,6 @@ Splits document text into a two-level hierarchical representation:
 import re
 from dataclasses import dataclass, field
 from typing import List, Dict, Any, Optional, Tuple
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 
 _CONTEXTUAL_HEADER_RE = re.compile(r"^\[Document:\s*[^\n]+\]\r?\n")
@@ -102,6 +101,8 @@ class SemanticHierarchicalChunker:
     """
 
     def __init__(self, target_chunk_size: int = 512, chunk_overlap: int = 50):
+        from langchain_text_splitters import RecursiveCharacterTextSplitter
+
         self.chunk_size = target_chunk_size
         self.chunk_overlap = chunk_overlap
         self.child_splitter = RecursiveCharacterTextSplitter(

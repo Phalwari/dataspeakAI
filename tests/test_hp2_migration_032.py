@@ -71,7 +71,9 @@ def test_migration_032_upgrade_downgrade_idempotent_and_preflight(tmp_path):
     cfg.set_main_option("sqlalchemy.url", db_url)
 
     script = ScriptDirectory.from_config(cfg)
-    assert script.get_heads() == ["032_billing_sandbox_and_walkthrough"]
+    heads = script.get_heads()
+    assert len(heads) == 1
+    assert any(r.revision == "032_billing_sandbox_and_walkthrough" for r in script.walk_revisions())
     rev = script.get_revision("032_billing_sandbox_and_walkthrough")
     assert rev is not None
     assert rev.down_revision == "031_ai_insights_decision_hub"

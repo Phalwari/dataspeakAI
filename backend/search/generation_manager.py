@@ -142,10 +142,17 @@ class IndexGenerationManager:
         self.s3_pointer_key = f"{self.s3_prefix}/active_generation.json"
 
     def _is_complete_generation_dir(self, gen_path: str) -> bool:
-        return os.path.isdir(gen_path) and all(
+        if not os.path.isdir(gen_path):
+            return False
+        base_ok = all(
             os.path.isfile(os.path.join(gen_path, fname))
-            for fname in ("index.faiss", "index.pkl", "bm25.pkl", "manifest.json")
+            for fname in ("index.faiss", "index.pkl", "manifest.json")
         )
+        if not base_ok:
+            return False
+        has_bm25s = os.path.isfile(os.path.join(gen_path, "bm25s", "manifest.json"))
+        has_legacy = os.path.isfile(os.path.join(gen_path, "bm25.pkl"))
+        return has_bm25s or has_legacy
 
     def _resolve_safe_gen_path(self, gen_name: Any) -> str:
         if not isinstance(gen_name, str) or not re.fullmatch(r"gen_\d+_[a-f0-9]+", gen_name):
@@ -236,7 +243,7 @@ class IndexGenerationManager:
 
         if legacy_path is not None:
             parts = [os.path.basename(os.path.abspath(legacy_path))]
-            for fname in ("index.faiss", "index.pkl", "bm25.pkl"):
+            for fname in ("index.faiss", "index.pkl", "bm25.pkl", os.path.join("bm25s", "manifest.json")):
                 fpath = os.path.join(legacy_path, fname)
                 if os.path.exists(fpath):
                     try:
@@ -373,8 +380,10 @@ class IndexGenerationManager:
                     probe_store.similarity_search("healthcheck", k=1)
                 if not os.path.exists(os.path.join(staging_gen_dir, "index.faiss")):
                     raise RuntimeError("Integrity probe failed: index.faiss not created in staging")
-                if not os.path.exists(bm25_path):
-                    raise RuntimeError("Integrity probe failed: bm25.pkl not created in staging")
+                from search.bm25_index import has_lexical_index_artifacts
+
+                if not has_lexical_index_artifacts(staging_gen_dir):
+                    raise RuntimeError("Integrity probe failed: lexical index (bm25s/manifest.json or bm25.pkl) not created in staging")
 
                 # 4. Atomic Publication
                 shutil.move(staging_gen_dir, target_gen_dir)
@@ -406,6 +415,13 @@ class IndexGenerationManager:
                     dst_f = os.path.join(self.tenant_dir, fname)
                     if os.path.exists(src_f):
                         shutil.copy2(src_f, dst_f)
+
+                src_bm25s_dir = os.path.join(target_gen_dir, "bm25s")
+                dst_bm25s_dir = os.path.join(self.tenant_dir, "bm25s")
+                if os.path.isdir(src_bm25s_dir):
+                    if os.path.isdir(dst_bm25s_dir):
+                        shutil.rmtree(dst_bm25s_dir, ignore_errors=True)
+                    shutil.copytree(src_bm25s_dir, dst_bm25s_dir)
 
                 # Also sync bm25.pkl to legacy_dir for non-slugged backwards compatibility
                 legacy_bm25 = os.path.join(self.legacy_dir, "bm25.pkl")

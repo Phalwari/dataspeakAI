@@ -181,7 +181,7 @@ def retrieve_rag_chunks(
         return []
 
     emb_model = get_embeddings()
-    from services.embedding_provider import get_active_embedding_model_name
+    from services.embedding_provider import LEGACY_LOCAL_MODEL, get_active_embedding_model_name
     raw_model = getattr(emb_model, "model_name", None)
     active_model_name = (
         raw_model.strip()
@@ -193,6 +193,14 @@ def retrieve_rag_chunks(
     from search.index_cache import get_tenant_index_cache
 
     index_path, active_gen_id, exists = IndexGenerationManager(tenant_id, active_model_name).get_active_generation()
+    if (not exists or not os.path.exists(index_path)) and active_model_name != LEGACY_LOCAL_MODEL:
+        # Preserve reads for legacy all-MiniLM-L6-v2 indexes during zero-downtime migration (SI-1.3-A-T01)
+        legacy_path, legacy_gen_id, legacy_exists = IndexGenerationManager(
+            tenant_id, LEGACY_LOCAL_MODEL
+        ).get_active_generation()
+        if legacy_exists and os.path.exists(legacy_path):
+            index_path, active_gen_id, exists = legacy_path, legacy_gen_id, True
+            active_model_name = LEGACY_LOCAL_MODEL
     if not exists or not os.path.exists(index_path):
         return []
     try:
@@ -268,7 +276,9 @@ def retrieve_rag_chunks(
         try:
             bm25_manager = cached_entry.bm25_manager
             if bm25_manager is None:
-                active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
+                from search.bm25_index import has_lexical_index_artifacts
+
+                active_bm25_dir = index_path if has_lexical_index_artifacts(index_path) else None
                 bm25_manager = BM25IndexManager(tenant_id=tenant_id, index_dir=active_bm25_dir)
             bm25_total = len(getattr(bm25_manager, "doc_ids", []) or [])
             if allowed_document_ids is not None:
@@ -360,7 +370,9 @@ def retrieve_rag_chunks(
 
         validated_results.append(r)
 
-    return validated_results[:top_k]
+    from search.hybrid import expand_parent_context
+
+    return expand_parent_context(validated_results[:top_k], db=db, tenant_id=tenant_id)
 
 
 from services.guardrail_service import escape_xml_attr, sanitize_evidence_text, sanitize_structured_rows

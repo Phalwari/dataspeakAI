@@ -36,6 +36,18 @@ def _document_embeddings(model_name: str):
         return embeddings_model
     return _load_hf_embeddings(model_name)
 
+def _is_flat_vector_index_dir(dir_path: str) -> bool:
+    """Returns True for flat FAISS dirs (containing index.faiss) or empty stub dirs, False for non-FAISS dirs (e.g. bm25-only or inactive generation dirs)."""
+    if not os.path.isdir(dir_path):
+        return False
+    if os.path.isfile(os.path.join(dir_path, "index.faiss")):
+        return True
+    try:
+        return len(os.listdir(dir_path)) == 0
+    except OSError:
+        return False
+
+
 def resolve_tenant_vector_index_path(tenant_id: int, model_name: str = "all-MiniLM-L6-v2") -> Tuple[str, bool]:
     """
     Resolves the active FAISS vector store path for a tenant.
@@ -53,9 +65,9 @@ def resolve_tenant_vector_index_path(tenant_id: int, model_name: str = "all-Mini
     versioned_path = f"vector_store/tenant_{tenant_id}_{model_slug}"
     legacy_path = f"vector_store/tenant_{tenant_id}"
 
-    if os.path.exists(versioned_path):
+    if _is_flat_vector_index_dir(versioned_path):
         return versioned_path, True
-    if os.path.exists(legacy_path):
+    if _is_flat_vector_index_dir(legacy_path):
         return legacy_path, True
     return versioned_path, False
 
@@ -985,11 +997,15 @@ def search_documents(
             raise HTTPException(status_code=404, detail="Document not found")
         
     try:
-        from services.embedding_provider import get_active_embedding_model_name
+        from services.embedding_provider import LEGACY_LOCAL_MODEL, get_active_embedding_model_name
         active_model_name = get_active_embedding_model_name()
-        active_embeddings = _document_embeddings(active_model_name)
-
         index_path, exists = resolve_tenant_vector_index_path(current_user.tenant_id, active_model_name)
+        if not exists and active_model_name != LEGACY_LOCAL_MODEL:
+            legacy_path, legacy_exists = resolve_tenant_vector_index_path(current_user.tenant_id, LEGACY_LOCAL_MODEL)
+            if legacy_exists:
+                index_path, exists = legacy_path, True
+                active_model_name = LEGACY_LOCAL_MODEL
+        active_embeddings = _document_embeddings(active_model_name)
         if not exists:
              return {
                  "query": query.query,
@@ -1081,7 +1097,9 @@ def search_documents(
         if query.search_mode != "semantic":
             bm25_manager = cached_entry.bm25_manager
             if bm25_manager is None:
-                active_bm25_dir = index_path if os.path.exists(os.path.join(index_path, "bm25.pkl")) else None
+                from search.bm25_index import has_lexical_index_artifacts
+
+                active_bm25_dir = index_path if has_lexical_index_artifacts(index_path) else None
                 bm25_manager = BM25IndexManager(tenant_id=current_user.tenant_id, index_dir=active_bm25_dir)
             bm25_total = len(getattr(bm25_manager, "doc_ids", []) or [])
             if has_filters:

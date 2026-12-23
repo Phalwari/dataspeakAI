@@ -371,3 +371,123 @@ def compare_evaluation_runs(
             "p95_latency_ms": _opt_delta("p95_latency_ms", digits=2),
         },
     }
+
+
+@router.get("/matrix-runs", response_model=List[schemas.EvaluationMatrixRunResponse])
+def list_evaluation_matrix_runs(
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    tenant_id = _require_tenant(current_user)
+    return (
+        db.query(models.EvaluationMatrixRun)
+        .filter(models.EvaluationMatrixRun.tenant_id == tenant_id)
+        .order_by(models.EvaluationMatrixRun.created_at.desc())
+        .all()
+    )
+
+
+@router.get("/matrix-runs/{matrix_id}", response_model=schemas.EvaluationMatrixRunResponse)
+def get_evaluation_matrix_run(
+    matrix_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    tenant_id = _require_tenant(current_user)
+    row = (
+        db.query(models.EvaluationMatrixRun)
+        .filter(
+            models.EvaluationMatrixRun.id == matrix_id,
+            models.EvaluationMatrixRun.tenant_id == tenant_id,
+        )
+        .first()
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Evaluation matrix run not found")
+    return row
+
+
+@router.post("/matrix-runs", response_model=schemas.EvaluationMatrixRunResponse)
+def execute_evaluation_matrix_run(
+    payload: schemas.EvaluationMatrixRunCreate,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Run a frozen dataset across 2-4 BYOK/system candidate models (SI-1.2-A-T01)."""
+    tenant_id = _require_tenant(current_user)
+    dataset = (
+        db.query(models.EvaluationDataset)
+        .filter(
+            models.EvaluationDataset.id == payload.dataset_id,
+            models.EvaluationDataset.tenant_id == tenant_id,
+        )
+        .first()
+    )
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Evaluation dataset not found")
+    prompt = (
+        db.query(models.PromptVersion)
+        .filter(
+            models.PromptVersion.id == payload.prompt_version_id,
+            models.PromptVersion.tenant_id == tenant_id,
+        )
+        .first()
+    )
+    if prompt is None:
+        raise HTTPException(status_code=404, detail="Prompt version not found")
+
+    from services import evaluation_service
+
+    return evaluation_service.run_evaluation_matrix(
+        db,
+        tenant_id=tenant_id,
+        dataset=dataset,
+        prompt_version=prompt,
+        name=payload.name,
+        candidates=[c.model_dump() for c in payload.candidates],
+        user_id=current_user.id,
+        baseline_run_id=payload.baseline_run_id,
+        execution_mode=payload.execution_mode,
+    )
+
+
+@router.post("/preflight-check", response_model=schemas.PreflightCheckResponse)
+def glossary_preflight_check(
+    payload: schemas.PreflightCheckRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Check whether a proposed glossary/join edit regresses golden SQL EX (SI-1.2-A-T03)."""
+    tenant_id = _require_tenant(current_user)
+    dataset = (
+        db.query(models.EvaluationDataset)
+        .filter(
+            models.EvaluationDataset.id == payload.dataset_id,
+            models.EvaluationDataset.tenant_id == tenant_id,
+        )
+        .first()
+    )
+    if dataset is None:
+        raise HTTPException(status_code=404, detail="Evaluation dataset not found")
+    prompt = (
+        db.query(models.PromptVersion)
+        .filter(
+            models.PromptVersion.id == payload.prompt_version_id,
+            models.PromptVersion.tenant_id == tenant_id,
+        )
+        .first()
+    )
+    if prompt is None:
+        raise HTTPException(status_code=404, detail="Prompt version not found")
+
+    from services import evaluation_service
+
+    return evaluation_service.run_glossary_preflight_check(
+        db,
+        tenant_id=tenant_id,
+        dataset=dataset,
+        prompt_version=prompt,
+        user_id=current_user.id,
+        baseline_run_id=payload.baseline_run_id,
+        candidate_model_name=payload.candidate_model_name,
+    )

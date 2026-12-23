@@ -317,15 +317,19 @@ def _retrieve_workspace_doc_names_bm25(
     if vector_dir is not None:
         vdir = Path(vector_dir)
         candidate_dirs: List[Path] = []
+        from search.bm25_index import has_lexical_index_artifacts
+
         legacy_dir = vdir / f"tenant_{tenant_id}"
-        if (legacy_dir / "bm25.pkl").exists():
+        if has_lexical_index_artifacts(str(legacy_dir)):
             candidate_dirs.append(legacy_dir)
-        for bm25_path in sorted(vdir.glob(f"tenant_{tenant_id}_*/**/bm25.pkl")):
-            if bm25_path.parent not in candidate_dirs:
-                candidate_dirs.append(bm25_path.parent)
+        for pattern in (f"tenant_{tenant_id}_*/**/bm25s/manifest.json", f"tenant_{tenant_id}_*/**/bm25.pkl"):
+            for marker_path in sorted(vdir.glob(pattern)):
+                cdir = marker_path.parent.parent if marker_path.name == "manifest.json" else marker_path.parent
+                if cdir not in candidate_dirs:
+                    candidate_dirs.append(cdir)
         for candidate_dir in candidate_dirs:
             mgr = BM25IndexManager(tenant_id, index_dir=str(candidate_dir))
-            if mgr.bm25 is not None:
+            if mgr.bm25 is not None or mgr.bm25s_retriever is not None:
                 hits = mgr.search(question, top_k=top_k)
                 names: List[str] = []
                 for hit in hits:
