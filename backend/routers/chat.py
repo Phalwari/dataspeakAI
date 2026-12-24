@@ -2083,10 +2083,12 @@ def chat_endpoint(
                     )
 
                     # Synthesize natural response from table results (unconditional PII egress shield)
+                    from services.pii_service import get_tenant_pii_redaction_rules
                     egress_rows = mask_for_llm_egress(
                         exec_res["rows"][:15],
                         exec_res.get("columns"),
                         pii_columns=pii_cols,
+                        pii_redaction_rules=get_tenant_pii_redaction_rules(db, tenant_id),
                     )
                     sanitized_rows = sanitize_structured_rows(egress_rows)
                     structured_evidence.append(

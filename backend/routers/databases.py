@@ -309,7 +309,7 @@ def get_table_data(
             raise HTTPException(status_code=400, detail="Invalid table name")
 
         safe_query = f'SELECT * FROM "{table_name}"'
-        res = execute_safe_sql(db_conn, safe_query, max_rows=100)
+        res = execute_safe_sql(db_conn, safe_query, max_rows=100, db_session=db, current_user=current_user)
         return mask_for_display(
             res["rows"],
             columns=res.get("columns"),
