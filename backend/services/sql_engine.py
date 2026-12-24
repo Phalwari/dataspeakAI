@@ -840,33 +840,30 @@ def execute_safe_sql(
     clean_sql = actual_query.strip().rstrip(';').strip()
 
     # Deterministic AST RLS/CLS enforcement (SI-2.2-A-T04) — before CTE hoisting & execution
+    extra_masked_cols: set[str] = set()
     tenant_id = getattr(db_conn, "tenant_id", None)
     db_id = getattr(db_conn, "id", None)
-    if db_session is not None and tenant_id and db_id:
+    rls_session = db_session
+    if rls_session is None:
+        try:
+            from sqlalchemy.orm import object_session
+            rls_session = object_session(db_conn)
+        except Exception:
+            rls_session = None
+    if rls_session is not None and tenant_id and db_id:
         from services.rls_cls_service import (
             apply_rls_and_cls_ast,
+            load_known_schema,
             load_policies_for_database,
             resolve_subject_attributes,
         )
         rls_policies, cls_policies = load_policies_for_database(
-            db_session, tenant_id=int(tenant_id), database_id=int(db_id)
+            rls_session, tenant_id=int(tenant_id), database_id=int(db_id)
         )
         if rls_policies or cls_policies:
             subj_attrs = resolve_subject_attributes(user=current_user, rls_context=rls_context)
             resolved_role = subject_role or (getattr(current_user, "role", None) if current_user is not None else None)
-            schema_map = known_schema
-            if schema_map is None:
-                try:
-                    cached = db_session.query(models.DatabaseSchema).filter(
-                        models.DatabaseSchema.connection_id == int(db_id)
-                    ).first()
-                    if cached and cached.tables:
-                        schema_map = {
-                            t.table_name: [c.column_name for c in t.columns]
-                            for t in cached.tables
-                        }
-                except Exception:
-                    schema_map = None
+            schema_map = known_schema if known_schema is not None else load_known_schema(rls_session, int(db_id))
             rewrite_res = apply_rls_and_cls_ast(
                 clean_sql,
                 policies_rls=rls_policies,
@@ -877,6 +874,7 @@ def execute_safe_sql(
                 known_schema=schema_map,
             )
             clean_sql = rewrite_res.sql
+            extra_masked_cols = {c.lower() for c in (rewrite_res.masked_columns or []) if c}
 
     # Pre-flight warehouse byte-scan cost guard (SI-2.1-B-T02) — before CTE hoisting / execution
     if str(dialect_val or "").strip().lower() in CLOUD_WAREHOUSE_DIALECTS:
@@ -946,6 +944,10 @@ def execute_safe_sql(
                 except Exception as var_err:
                     logger.warning("Could not apply MySQL ANSI_QUOTES mode (%s)", type(var_err).__name__)
                 _apply_optional_mysql_statement_timeout(conn_handle)
+            elif db_type in CLOUD_WAREHOUSE_DIALECTS:
+                # Read-only enforcement for cloud warehouses is guaranteed by AST validate_read_only_sql()
+                # and pre-flight WarehouseCostGuard; session setup is driver-specific.
+                pass
             else:
                 raise RuntimeError("Unsupported database dialect for read-only execution")
         except Exception as err:
@@ -1008,7 +1010,7 @@ def execute_safe_sql(
                     known_pii_columns=known_pii,
                     dialect=dialect_val,
                 )
-                combined_pii = known_pii | lineage_pii
+                combined_pii = known_pii | lineage_pii | extra_masked_cols
                 rows = _unified_mask_pii_rows(
                     columns,
                     rows,
@@ -1101,6 +1103,9 @@ def execute_sql_with_zero_row_repair(
     max_rows: int = 100,
     timeout_ceiling: float = 12.0,
     executor=None,
+    current_user: Any = None,
+    rls_context: Optional[Dict[str, Any]] = None,
+    subject_role: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """
     Execute SQL via execute_safe_sql (or injected executor) and, if 0 rows (or 0 scalar aggregate) return due to
@@ -1109,7 +1114,13 @@ def execute_sql_with_zero_row_repair(
     """
     exec_fn = executor or execute_safe_sql
     gen_sql = nl_res.get("sql", "")
-    exec_res = exec_fn(db_conn, gen_sql, max_rows=max_rows, timeout_ceiling=timeout_ceiling)
+    exec_kwargs: Dict[str, Any] = {"max_rows": max_rows, "timeout_ceiling": timeout_ceiling}
+    if exec_fn is execute_safe_sql:
+        exec_kwargs["db_session"] = db_session
+        exec_kwargs["current_user"] = current_user
+        exec_kwargs["rls_context"] = rls_context
+        exec_kwargs["subject_role"] = subject_role
+    exec_res = exec_fn(db_conn, gen_sql, **exec_kwargs)
     if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
         return exec_res, nl_res
     if not _is_effectively_empty_result(exec_res) and not _is_zero_scalar_result(exec_res):
@@ -1148,7 +1159,7 @@ def execute_sql_with_zero_row_repair(
         if not is_valid:
             raise ValueError(f"Widget SQL Guardrail Violation: {err}")
 
-    repaired_exec = exec_fn(db_conn, repaired_sql, max_rows=max_rows, timeout_ceiling=timeout_ceiling)
+    repaired_exec = exec_fn(db_conn, repaired_sql, **exec_kwargs)
     updated_nl = dict(nl_res)
     updated_nl["sql"] = repaired_sql
     updated_nl["explanation"] = repaired_res.get("explanation") or nl_res.get("explanation", "")

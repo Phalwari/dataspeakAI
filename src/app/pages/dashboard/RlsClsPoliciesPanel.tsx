@@ -67,27 +67,46 @@ export function RlsClsPoliciesPanel() {
   }, []);
 
   const savePiiRules = async (nextPhi: boolean, nextFintech: boolean) => {
+    const prevPhi = healthcarePhi;
+    const prevFintech = fintechPack;
     setHealthcarePhi(nextPhi);
     setFintechPack(nextFintech);
-    await fetch(`${API_BASE_URL}/api/governance/pii-redaction-rules`, {
-      method: "PUT",
-      headers: authHeaders(),
-      body: JSON.stringify({ healthcare_phi: nextPhi, fintech: nextFintech }),
-    });
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/governance/pii-redaction-rules`, {
+        method: "PUT",
+        headers: authHeaders(),
+        body: JSON.stringify({ healthcare_phi: nextPhi, fintech: nextFintech }),
+      });
+      if (!res.ok) {
+        setHealthcarePhi(prevPhi);
+        setFintechPack(prevFintech);
+      }
+    } catch {
+      setHealthcarePhi(prevPhi);
+      setFintechPack(prevFintech);
+    }
   };
 
   const runPreview = async () => {
-    const res = await fetch(`${API_BASE_URL}/api/governance/policies/preview`, {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify({
-        database_id: Number(previewDbId) || 1,
-        sql: previewSql,
-        subject_role: previewRole,
-      }),
-    });
-    const data = await res.json();
-    setPreviewResult(data.allowed ? data.rewritten_sql || "" : `BLOCKED: ${data.error}`);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/governance/policies/preview`, {
+        method: "POST",
+        headers: authHeaders(),
+        body: JSON.stringify({
+          database_id: Number(previewDbId) || 1,
+          sql: previewSql,
+          subject_role: previewRole,
+        }),
+      });
+      if (!res.ok) {
+        setPreviewResult(`ERROR: HTTP ${res.status}`);
+        return;
+      }
+      const data = await res.json();
+      setPreviewResult(data.allowed ? data.rewritten_sql || "" : `BLOCKED: ${data.error}`);
+    } catch {
+      setPreviewResult("ERROR: Network request failed");
+    }
   };
 
   return (

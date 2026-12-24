@@ -1197,6 +1197,7 @@ def process_widget_chat(
                                                 allowed_tables=effective_allowed_tables,
                                                 max_rows=50,
                                                 executor=execute_safe_sql,
+                                                current_user=None,
                                             )
                                         except Exception as first_sql_err:
                                             if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":

@@ -406,6 +406,7 @@ def execute_prepared_sql_plan(
                             role = getattr(current_user, "role", None) if current_user is not None else None
                             compiled_sql = getattr(compiled, "sql", None)
                             if compiled_sql:
+                                from dataclasses import replace as _dc_replace
                                 rw = apply_rls_and_cls_ast(
                                     compiled_sql,
                                     policies_rls=rls_pols,
@@ -414,7 +415,7 @@ def execute_prepared_sql_plan(
                                     subject_role=role,
                                     dialect=getattr(db_conn, "db_type", None),
                                 )
-                                compiled.sql = rw.sql
+                                compiled = _dc_replace(compiled, sql=rw.sql)
                     if str(getattr(db_conn, "db_type", "") or "").lower() in CLOUD_WAREHOUSE_DIALECTS:
                         WarehouseCostGuard.estimate_and_check(db_conn, getattr(compiled, "sql", "") or "")
                 result = execute_metric(connection, compiled, deadline=deadline)

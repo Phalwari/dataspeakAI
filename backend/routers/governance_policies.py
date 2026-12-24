@@ -15,6 +15,7 @@ from services.rls_cls_service import (
     ClsPolicyViolation,
     RlsPolicyViolation,
     apply_rls_and_cls_ast,
+    load_known_schema,
     load_policies_for_database,
 )
 
@@ -224,6 +225,7 @@ def preview_policies(
             subject_attributes=payload.subject_attributes,
             subject_role=payload.subject_role,
             dialect=payload.dialect or conn.db_type,
+            known_schema=load_known_schema(db, conn.id),
         )
         return schemas.PolicyDryRunPreviewResponse(
             allowed=True,

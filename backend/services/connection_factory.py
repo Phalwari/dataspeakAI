@@ -412,6 +412,9 @@ class DatabaseConnectionFactory:
         db_type = _get_attr("db_type")
         if not db_type:
             return None
+
+        if str(db_type).strip().lower() in CLOUD_WAREHOUSE_DIALECTS:
+            return build_warehouse_connection_url(db_conn)
         
         try:
             url = cls.build_connection_url(

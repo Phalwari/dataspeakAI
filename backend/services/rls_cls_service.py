@@ -145,19 +145,55 @@ def load_policies_for_database(
     return list(rls_rows), list(cls_rows)
 
 
+def _unwrap_table_ref(src: Any) -> Optional[exp.Table]:
+    """Unwrap exp.Subquery / exp.Paren wrappers around a base table reference."""
+    curr = src
+    seen_alias: Optional[exp.TableAlias] = None
+    while isinstance(curr, (exp.Subquery, exp.Paren)):
+        if isinstance(curr, exp.Subquery) and curr.args.get("alias") is not None and seen_alias is None:
+            seen_alias = curr.args.get("alias")
+        curr = curr.this
+    if isinstance(curr, exp.Table):
+        if seen_alias is not None and curr.args.get("alias") is None:
+            curr.set("alias", seen_alias.copy())
+        return curr
+    return None
+
+
 def _direct_tables_for_select(select_node: exp.Select) -> List[exp.Table]:
-    """Collect exp.Table nodes belonging directly to this SELECT's FROM/JOIN clauses (not nested subqueries)."""
+    """Collect exp.Table nodes belonging directly to this SELECT's FROM/JOIN clauses (including parenthesized tables)."""
     direct: List[exp.Table] = []
     from_clause = select_node.args.get("from_")
     if from_clause is not None:
-        src = from_clause.this
-        if isinstance(src, exp.Table):
-            direct.append(src)
+        tbl = _unwrap_table_ref(from_clause.this)
+        if tbl is not None:
+            direct.append(tbl)
     for join_node in select_node.args.get("joins") or []:
-        src = join_node.this
-        if isinstance(src, exp.Table):
-            direct.append(src)
+        tbl = _unwrap_table_ref(join_node.this)
+        if tbl is not None:
+            direct.append(tbl)
     return direct
+
+
+def load_known_schema(db_session: Any, database_id: int) -> Optional[Dict[str, List[str]]]:
+    """Load table -> column list map from persistent DatabaseSchema catalog."""
+    if db_session is None or not database_id:
+        return None
+    import models
+    try:
+        cached = (
+            db_session.query(models.DatabaseSchema)
+            .filter(models.DatabaseSchema.connection_id == int(database_id))
+            .first()
+        )
+        if cached and cached.tables:
+            return {
+                t.table_name: [c.column_name for c in t.columns]
+                for t in cached.tables
+            }
+    except Exception:
+        return None
+    return None
 
 
 def _build_predicate_ast(
@@ -285,22 +321,14 @@ def apply_rls_and_cls_ast(
             curr = curr.parent
         return False
 
+    # Pass 1: inject RLS predicates onto every real base table (note: _and_where copies
+    # nested WHERE subqueries, so scope maps for CLS are collected in Pass 2 AFTER mutations).
     for select_node in list(root.find_all(exp.Select)):
-        direct_tables = _direct_tables_for_select(select_node)
-        alias_to_table: Dict[str, str] = {}
-        active_table_keys: Set[str] = set()
-
-        for tbl_node in direct_tables:
+        for tbl_node in _direct_tables_for_select(select_node):
             t_key = str(tbl_node.name or "").strip().lower()
-            alias_key = str(tbl_node.alias_or_name or t_key).strip().lower()
             is_real_base_table = (t_key not in cte_nodes_by_name) or _is_cte_definition_self_ref(tbl_node, t_key)
             if not is_real_base_table:
                 continue
-
-            active_table_keys.add(t_key)
-            alias_to_table[alias_key] = t_key
-
-            # 1. Inject RLS predicates
             for policy in rls_by_table.get(t_key, []):
                 bypass_roles = _normalize_role_set(getattr(policy, "bypass_roles_json", None))
                 if role_norm and role_norm in bypass_roles:
@@ -320,7 +348,36 @@ def apply_rls_and_cls_ast(
                 _and_where(select_node, pred_ast)
                 injected_predicates.append(pred_ast.sql(dialect=glot_dialect))
 
-        # 2. Enforce CLS across wildcards (SELECT * / alias.*)
+    # Pass 2: collect fresh per-SELECT scope info after all _and_where() mutations
+    all_selects = list(root.find_all(exp.Select))
+    select_scopes: Dict[int, Tuple[Dict[str, str], Set[str], List[Tuple[exp.Table, str, str]]]] = {}
+    for select_node in all_selects:
+        alias_to_table: Dict[str, str] = {}
+        active_table_keys: Set[str] = set()
+        base_table_entries: List[Tuple[exp.Table, str, str]] = []
+        for tbl_node in _direct_tables_for_select(select_node):
+            t_key = str(tbl_node.name or "").strip().lower()
+            alias_key = str(tbl_node.alias_or_name or t_key).strip().lower()
+            is_real_base_table = (t_key not in cte_nodes_by_name) or _is_cte_definition_self_ref(tbl_node, t_key)
+            if not is_real_base_table:
+                continue
+            active_table_keys.add(t_key)
+            alias_to_table[alias_key] = t_key
+            base_table_entries.append((tbl_node, t_key, alias_key))
+        select_scopes[id(select_node)] = (alias_to_table, active_table_keys, base_table_entries)
+
+    # Pass 3: enforce CLS wildcards & correlated-aware column checks
+    for select_node in all_selects:
+        alias_to_table, active_table_keys, base_table_entries = select_scopes[id(select_node)]
+
+        # Collect enclosing scopes for correlated subquery column resolution
+        enclosing_alias_maps: List[Dict[str, str]] = [alias_to_table]
+        anc = select_node.parent
+        while anc is not None:
+            if isinstance(anc, exp.Select) and id(anc) in select_scopes:
+                enclosing_alias_maps.append(select_scopes[id(anc)][0])
+            anc = anc.parent
+
         restricted_in_select: Set[str] = set()
         masked_in_select: Set[str] = set()
         for t_key in active_table_keys:
@@ -332,6 +389,7 @@ def apply_rls_and_cls_ast(
                 if col_name not in masked_columns:
                     masked_columns.append(col_name)
 
+        # 2. Enforce CLS across wildcards (SELECT * / alias.*), preserving aliases and self-joins
         if restricted_in_select:
             new_expressions: List[exp.Expression] = []
             modified_select = False
@@ -339,13 +397,14 @@ def apply_rls_and_cls_ast(
                 is_bare_star = isinstance(proj, exp.Star)
                 is_table_star = isinstance(proj, exp.Column) and isinstance(proj.this, exp.Star)
                 if is_bare_star or is_table_star:
-                    target_tables = (
-                        [alias_to_table[str(proj.table).strip().lower()]]
-                        if is_table_star and str(proj.table).strip().lower() in alias_to_table
-                        else sorted(active_table_keys)
+                    star_alias = str(proj.table).strip().lower() if is_table_star else ""
+                    targets = (
+                        [e for e in base_table_entries if e[2] == star_alias]
+                        if is_table_star and star_alias in alias_to_table
+                        else list(base_table_entries)
                     )
                     expanded_any = False
-                    for t_key in target_tables:
+                    for tbl_node, t_key, alias_key in targets:
                         cols = schema_norm.get(t_key)
                         if not cols:
                             raise ClsPolicyViolation(
@@ -357,9 +416,10 @@ def apply_rls_and_cls_ast(
                             raise ClsPolicyViolation(
                                 f"No authorized columns remain for SELECT * on table '{t_key}'."
                             )
+                        qual = tbl_node.alias_or_name if len(targets) > 1 or is_table_star else None
                         for col_name in allowed_cols:
-                            new_expressions.append(exp.column(col_name, table=t_key if len(target_tables) > 1 else None))
-                        expanded_wildcards.append(f"{t_key}.* -> {', '.join(allowed_cols)}")
+                            new_expressions.append(exp.column(col_name, table=qual))
+                        expanded_wildcards.append(f"{alias_key}.* -> {', '.join(allowed_cols)}")
                         expanded_any = True
                     if expanded_any:
                         modified_select = True
@@ -368,24 +428,28 @@ def apply_rls_and_cls_ast(
             if modified_select:
                 select_node.set("expressions", new_expressions)
 
-            # 3. Block restricted columns referenced anywhere inside this SELECT's clauses
+        # 3. Block restricted columns referenced anywhere inside this SELECT's clauses (including correlated outer refs)
+        has_any_deny = bool(deny_cls_by_table)
+        if has_any_deny:
             for col_node in select_node.find_all(exp.Column):
                 c_name = str(col_node.name or "").strip().lower()
                 if not c_name or c_name == "*":
                     continue
-                # Stop checking columns belonging to nested subqueries (they get checked on their own SELECT pass)
                 parent_sel = col_node.find_ancestor(exp.Select)
                 if parent_sel is not None and parent_sel is not select_node:
                     continue
                 t_qual = str(col_node.table or "").strip().lower()
-                if t_qual and t_qual in alias_to_table:
-                    resolved_t = alias_to_table[t_qual]
-                    if c_name in deny_cls_by_table.get(resolved_t, set()):
-                        blocked_columns.append(c_name)
-                        raise ClsPolicyViolation(
-                            f"Access denied to restricted column '{resolved_t}.{c_name}'."
-                        )
-                elif not t_qual and c_name in restricted_in_select:
+                if t_qual:
+                    for amap in enclosing_alias_maps:
+                        if t_qual in amap:
+                            resolved_t = amap[t_qual]
+                            if c_name in deny_cls_by_table.get(resolved_t, set()):
+                                blocked_columns.append(c_name)
+                                raise ClsPolicyViolation(
+                                    f"Access denied to restricted column '{resolved_t}.{c_name}'."
+                                )
+                            break
+                elif c_name in restricted_in_select:
                     blocked_columns.append(c_name)
                     raise ClsPolicyViolation(
                         f"Access denied to restricted column '{c_name}'."

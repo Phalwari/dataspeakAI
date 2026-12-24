@@ -146,7 +146,7 @@ def _try_get_local_onnx_embedder():
             return None
         with embedding_provider._local_lock:
             for inst in embedding_provider._local_instances.values():
-                if hasattr(inst, "embed_query") and hasattr(inst, "embed_documents"):
+                if isinstance(inst, embedding_provider.OnnxFastEmbedProvider):
                     return inst
     except Exception:
         pass

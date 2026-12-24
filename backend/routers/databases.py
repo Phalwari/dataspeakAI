@@ -151,6 +151,8 @@ def add_database(
         logger.error("Database target validation failed (%s)", type(exc).__name__)
         raise HTTPException(status_code=400, detail="Database target is invalid or unavailable") from None
     
+    from services.connection_factory import encrypt_warehouse_auth
+    enc_wh_auth = encrypt_warehouse_auth(db_conn.warehouse_auth) if getattr(db_conn, "warehouse_auth", None) else None
     new_db = models.DatabaseConnection(
         tenant_id=current_user.tenant_id,
         name=db_conn.name,
@@ -162,6 +164,8 @@ def add_database(
         database=db_conn.database,
         connection_string=encrypt_password(conn_str) if conn_str else None,
         description=db_conn.description,
+        max_bytes_scanned=getattr(db_conn, "max_bytes_scanned", None),
+        warehouse_auth_json_encrypted=enc_wh_auth,
         status="connected"
     )
     db.add(new_db)
@@ -417,7 +421,7 @@ def get_database_stats(
         tables_info = []
         for t in table_names[:50]:
             try:
-                c_res = execute_safe_sql(db_conn, f'SELECT COUNT(*) AS cnt FROM "{t}"', max_rows=1)
+                c_res = execute_safe_sql(db_conn, f'SELECT COUNT(*) AS cnt FROM "{t}"', max_rows=1, db_session=db, current_user=current_user)
                 r_cnt = list(c_res["rows"][0].values())[0] if c_res.get("rows") else 0
             except Exception:
                 r_cnt = 0
@@ -477,11 +481,11 @@ def get_table_stats(
             columns = inspector.get_columns(table_name)
             col_count = len(columns)
         except Exception:
-            empty_res = execute_safe_sql(db_conn, f'SELECT * FROM "{table_name}" LIMIT 0', max_rows=0)
+            empty_res = execute_safe_sql(db_conn, f'SELECT * FROM "{table_name}" LIMIT 0', max_rows=0, db_session=db, current_user=current_user)
             col_count = len(empty_res.get("columns", []))
             
         try:
-            count_res = execute_safe_sql(db_conn, f'SELECT COUNT(*) AS cnt FROM "{table_name}"', max_rows=1)
+            count_res = execute_safe_sql(db_conn, f'SELECT COUNT(*) AS cnt FROM "{table_name}"', max_rows=1, db_session=db, current_user=current_user)
             row_count = list(count_res["rows"][0].values())[0] if count_res.get("rows") else 0
         except Exception:
             row_count = 0
