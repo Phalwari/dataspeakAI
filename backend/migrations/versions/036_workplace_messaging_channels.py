@@ -122,14 +122,15 @@ def upgrade() -> None:
         op.create_index("ix_channel_webhook_events_tenant_id", "channel_webhook_events", ["tenant_id"])
 
     if _has_table("support_escalations") and not _has_column("support_escalations", "external_thread_id"):
-        with op.batch_alter_table("support_escalations") as batch_op:
-            batch_op.add_column(sa.Column("external_thread_id", sa.String(length=191), nullable=True))
+        op.add_column(
+            "support_escalations",
+            sa.Column("external_thread_id", sa.String(length=191), nullable=True),
+        )
 
 
 def downgrade() -> None:
     if _has_table("support_escalations") and _has_column("support_escalations", "external_thread_id"):
-        with op.batch_alter_table("support_escalations") as batch_op:
-            batch_op.drop_column("external_thread_id")
+        op.drop_column("support_escalations", "external_thread_id")
 
     if _has_table("channel_webhook_events"):
         op.drop_table("channel_webhook_events")
