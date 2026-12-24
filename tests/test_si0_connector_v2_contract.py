@@ -128,7 +128,7 @@ def test_shopify_remains_legacy_v1_in_global_registry():
     assert issubclass(shopify_cls, BaseConnector)
 
     instance = ShopifyConnector.__new__(ShopifyConnector)
-    assert not isinstance(instance, ActionCapableConnector)
+    assert isinstance(instance, ActionCapableConnector)
     assert not isinstance(instance, KnowledgeSyncCapableConnector)
     assert not isinstance(instance, WarehouseCostEstimator)
 

@@ -9,6 +9,7 @@ import { Plus, CheckCircle, XCircle, Trash2, Database, Table, Search, Loader2, S
 import { Button } from "../../components/ui/button";
 import { QueryChatPanel } from "../../components/QueryChatPanel";
 import { ShopifyConnectorCard } from "./shopifyConnector";
+import { CrmTicketingConnectorsCard } from "./CrmTicketingConnectorsCard";
 import { PlanLimitBanner } from "../../components/PlanLimitBanner";
 import { DATA_GOVERNANCE_TABS, PageHeader, PageShell, PageSubNav } from "../../components/shell/PageShell";
 
@@ -686,6 +687,11 @@ export function DatabasesPage() {
             ),
           )
         }
+      />
+
+      <CrmTicketingConnectorsCard
+        canManageSources={userCanManageSources}
+        onSynced={fetchDatabases}
       />
 
       {/* Database List */}

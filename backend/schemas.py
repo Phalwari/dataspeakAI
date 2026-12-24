@@ -3875,3 +3875,107 @@ class PiiRedactionRulesUpdate(BaseModel):
 class PiiRedactionRulesOut(BaseModel):
     healthcare_phi: bool = False
     fintech: bool = False
+
+
+# ============================================================
+# SI-3: Governed Action Engine, HITL Approvals & CRM Connectors
+# ============================================================
+
+ActionMode = Literal["auto_execute", "require_human_approval", "deny"]
+ApprovalStatus = Literal["pending", "approved", "rejected", "expired"]
+
+
+class ActionPolicyBase(BaseModel):
+    provider: str = Field(..., min_length=1, max_length=64)
+    mode: ActionMode = "require_human_approval"
+    max_auto_amount: Optional[float] = Field(default=None, ge=0.0)
+    min_confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    allowed_channels_json: Optional[List[str]] = None
+    webhook_url: Optional[str] = Field(default=None, max_length=1024)
+    enabled: bool = True
+
+
+class ActionPolicyCreate(ActionPolicyBase):
+    action_name: str = Field(..., min_length=1, max_length=128)
+    webhook_secret: Optional[str] = Field(default=None, max_length=512)
+
+
+class ActionPolicyUpdate(ActionPolicyBase):
+    webhook_secret: Optional[str] = Field(default=None, max_length=512)
+
+
+class ActionPolicyOut(ActionPolicyBase):
+    id: int
+    tenant_id: int
+    action_name: str
+    has_webhook_secret: bool = False
+    created_by_user_id: Optional[int] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ActionExecuteRequest(BaseModel):
+    action_name: str = Field(..., min_length=1, max_length=128)
+    arguments: Dict[str, Any] = Field(default_factory=dict)
+    idempotency_key: str = Field(..., min_length=1, max_length=255)
+    installation_id: Optional[int] = None
+    confidence_score: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    transcript_excerpt: Optional[str] = Field(default=None, max_length=8000)
+    conversation_id: Optional[int] = None
+    escalation_id: Optional[int] = None
+    target: Optional[str] = Field(default=None, max_length=128)
+
+
+class ActionExecuteResponse(BaseModel):
+    ok: bool
+    status: str
+    action_name: str
+    provider: str
+    idempotency_key: str
+    replayed_cached: bool = False
+    external_reference: Optional[str] = None
+    approval_request_id: Optional[int] = None
+    ledger_id: Optional[int] = None
+    data: Dict[str, Any] = Field(default_factory=dict)
+    message: str = ""
+
+
+class ActionApprovalRequestOut(BaseModel):
+    id: int
+    tenant_id: int
+    ledger_id: int
+    installation_id: Optional[int] = None
+    action_name: str
+    provider: str
+    arguments_json: Dict[str, Any]
+    amount_usd: Optional[float] = None
+    confidence_score: Optional[float] = None
+    channel: Optional[str] = None
+    transcript_excerpt: Optional[str] = None
+    conversation_id: Optional[int] = None
+    escalation_id: Optional[int] = None
+    status: str
+    ledger_status: Optional[str] = None
+    approver_id: Optional[int] = None
+    decision_reason: Optional[str] = None
+    expires_at: Optional[datetime] = None
+    decided_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ActionApprovalDecisionRequest(BaseModel):
+    decision_reason: Optional[str] = Field(default=None, max_length=1000)
+
+
+class GenericConnectorConnectRequest(BaseModel):
+    account_identifier: str = Field(..., min_length=1, max_length=255)
+    access_token: str = Field(..., min_length=1, max_length=2048)
+    email: Optional[str] = Field(default=None, max_length=255)
+    instance_url: Optional[str] = Field(default=None, max_length=1024)
+    webhook_secret: Optional[str] = Field(default=None, max_length=512)
+    display_name: Optional[str] = Field(default=None, max_length=255)

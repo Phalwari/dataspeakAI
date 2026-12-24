@@ -33,11 +33,11 @@ def test_si0_probe_i02_warehouse_cost_guard_present_after_si2():
     assert "bigquery" in sql_engine.CLOUD_WAREHOUSE_DIALECTS
 
 
-def test_si0_probe_i03_no_action_idempotency_ledger_model():
-    """SI-I03: No governed action execution / HITL approval models; ShopifyConnector is read-only."""
-    assert not hasattr(models, "GovernedActionExecution")
-    assert not hasattr(models, "ActionApprovalRequest")
-    assert not issubclass(ShopifyConnector, ActionCapableConnector)
+def test_si0_probe_i03_action_engine_present_after_si3():
+    """SI-I03 (closed in SI-3.1): Governed action ledger, HITL approval models, and ShopifyConnector ActionCapableConnector exist."""
+    assert hasattr(models, "ActionExecutionLedger")
+    assert hasattr(models, "ActionApprovalRequest")
+    assert issubclass(ShopifyConnector, ActionCapableConnector)
 
 
 def test_si0_probe_i04_no_chunk_acl_principals_column():

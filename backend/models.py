@@ -1838,3 +1838,93 @@ class ColumnAccessPolicy(Base):
     tenant = relationship("Tenant")
     database = relationship("DatabaseConnection")
     created_by = relationship("User")
+
+
+class ActionPolicy(Base):
+    """Per-tenant governed action policy rules (SI-3.1-A-T01)."""
+    __tablename__ = "action_policies"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "action_name", name="uq_action_policies_tenant_action"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    action_name = Column(String(128), nullable=False, index=True)
+    provider = Column(String(64), nullable=False)
+    mode = Column(String(32), nullable=False, default="require_human_approval", server_default="require_human_approval")
+    max_auto_amount = Column(Float, nullable=True)
+    min_confidence = Column(Float, nullable=True)
+    allowed_channels_json = Column(JSON, nullable=True)
+    webhook_url = Column(String(1024), nullable=True)
+    encrypted_webhook_secret = Column(Text, nullable=True)
+    enabled = Column(Boolean, nullable=False, default=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant")
+    created_by = relationship("User")
+
+
+class ActionExecutionLedger(Base):
+    """Idempotency deduplication and outcome ledger for governed write actions (SI-3.1-A-T01)."""
+    __tablename__ = "action_execution_ledger"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "idempotency_key", name="uq_action_ledger_tenant_idem_key"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    installation_id = Column(Integer, ForeignKey("connector_installations.id", ondelete="SET NULL"), nullable=True, index=True)
+    idempotency_key = Column(String(255), nullable=False)
+    action_name = Column(String(128), nullable=False, index=True)
+    provider = Column(String(64), nullable=False)
+    payload_hash = Column(String(64), nullable=False)
+    status = Column(String(32), nullable=False, index=True)  # pending_approval | executed | failed | rejected | denied
+    external_reference = Column(String(255), nullable=True)
+    result_json = Column(JSON, nullable=True)
+    channel = Column(String(32), nullable=True)
+    actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True)
+    escalation_id = Column(Integer, ForeignKey("support_escalations.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant")
+    installation = relationship("ConnectorInstallation")
+    actor = relationship("User")
+    conversation = relationship("Conversation")
+    escalation = relationship("SupportEscalation")
+
+
+class ActionApprovalRequest(Base):
+    """Human-in-the-loop approval queue entry for policy-paused actions (SI-3.1-A-T01)."""
+    __tablename__ = "action_approval_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    ledger_id = Column(Integer, ForeignKey("action_execution_ledger.id", ondelete="CASCADE"), nullable=False, index=True)
+    installation_id = Column(Integer, ForeignKey("connector_installations.id", ondelete="SET NULL"), nullable=True, index=True)
+    action_name = Column(String(128), nullable=False)
+    provider = Column(String(64), nullable=False)
+    arguments_json = Column(JSON, nullable=False)
+    amount_usd = Column(Float, nullable=True)
+    confidence_score = Column(Float, nullable=True)
+    channel = Column(String(32), nullable=True)
+    transcript_excerpt = Column(Text, nullable=True)
+    conversation_id = Column(Integer, ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True)
+    escalation_id = Column(Integer, ForeignKey("support_escalations.id", ondelete="SET NULL"), nullable=True)
+    status = Column(String(32), nullable=False, default="pending", server_default="pending", index=True)  # pending | approved | rejected | expired
+    approver_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    decision_reason = Column(Text, nullable=True)
+    expires_at = Column(DateTime, nullable=True)
+    decided_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant")
+    ledger = relationship("ActionExecutionLedger")
+    installation = relationship("ConnectorInstallation")
+    approver = relationship("User")
+    conversation = relationship("Conversation")
+    escalation = relationship("SupportEscalation")

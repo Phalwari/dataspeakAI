@@ -129,9 +129,10 @@ class ConnectorWarehouseManager:
             raw = self.storage.get_bytes(self.storage_key(tenant_id, installation_id))
             if raw:
                 path.write_bytes(raw)
-        with closing(sqlite3.connect(path)) as conn:
-            conn.executescript(WAREHOUSE_DDL)
-            conn.commit()
+        if (provider or "shopify").strip().lower() == "shopify":
+            with closing(sqlite3.connect(path)) as conn:
+                conn.executescript(WAREHOUSE_DDL)
+                conn.commit()
         return path
 
     def snapshot_warehouse(
@@ -347,6 +348,297 @@ class ConnectorWarehouseManager:
             conn.commit()
         return count
 
+    def upsert_provider_bundle(
+        self,
+        provider: str,
+        path: Path,
+        bundle: Dict[str, list[Dict[str, Any]]],
+    ) -> int:
+        """Create provider-specific SQLite tables and upsert normalized records (SI-3.1-B)."""
+        prov = (provider or "").strip().lower()
+        if prov == "shopify":
+            return self.upsert_bundle(path, bundle)
+
+        count = 0
+        with sqlite3.connect(str(path)) as conn:
+            if prov == "zendesk":
+                conn.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS tickets (
+                        id TEXT PRIMARY KEY,
+                        subject TEXT,
+                        status TEXT,
+                        priority TEXT,
+                        requester_id TEXT,
+                        organization_id TEXT,
+                        created_at TEXT,
+                        updated_at TEXT
+                    );
+                    CREATE TABLE IF NOT EXISTS users (
+                        id TEXT PRIMARY KEY,
+                        name TEXT,
+                        email TEXT,
+                        phone TEXT,
+                        role TEXT,
+                        organization_id TEXT
+                    );
+                    CREATE TABLE IF NOT EXISTS organizations (
+                        id TEXT PRIMARY KEY,
+                        name TEXT,
+                        domain TEXT
+                    );
+                    """
+                )
+                count += self._upsert_rows(
+                    conn,
+                    "INSERT OR REPLACE INTO tickets (id, subject, status, priority, requester_id, organization_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            str(r.get("id")),
+                            r.get("subject"),
+                            r.get("status"),
+                            r.get("priority"),
+                            str(r.get("requester_id") or ""),
+                            str(r.get("organization_id") or ""),
+                            r.get("created_at"),
+                            r.get("updated_at"),
+                        )
+                        for r in (bundle.get("tickets") or [])
+                    ],
+                )
+                count += self._upsert_rows(
+                    conn,
+                    "INSERT OR REPLACE INTO users (id, name, email, phone, role, organization_id) VALUES (?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            str(r.get("id")),
+                            r.get("name"),
+                            r.get("email"),
+                            r.get("phone"),
+                            r.get("role"),
+                            str(r.get("organization_id") or ""),
+                        )
+                        for r in (bundle.get("users") or [])
+                    ],
+                )
+                count += self._upsert_rows(
+                    conn,
+                    "INSERT OR REPLACE INTO organizations (id, name, domain) VALUES (?, ?, ?)",
+                    [
+                        (str(r.get("id")), r.get("name"), r.get("domain"))
+                        for r in (bundle.get("organizations") or [])
+                    ],
+                )
+            elif prov == "jira":
+                conn.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS issues (
+                        id TEXT PRIMARY KEY,
+                        issue_key TEXT,
+                        project_key TEXT,
+                        summary TEXT,
+                        status TEXT,
+                        issue_type TEXT,
+                        assignee TEXT,
+                        created_at TEXT,
+                        updated_at TEXT
+                    );
+                    CREATE TABLE IF NOT EXISTS projects (
+                        id TEXT PRIMARY KEY,
+                        project_key TEXT,
+                        name TEXT
+                    );
+                    """
+                )
+                count += self._upsert_rows(
+                    conn,
+                    "INSERT OR REPLACE INTO issues (id, issue_key, project_key, summary, status, issue_type, assignee, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            str(r.get("id") or r.get("key")),
+                            r.get("key") or r.get("issue_key"),
+                            r.get("project_key") or r.get("project"),
+                            r.get("summary"),
+                            r.get("status"),
+                            r.get("issue_type"),
+                            r.get("assignee"),
+                            r.get("created_at"),
+                            r.get("updated_at"),
+                        )
+                        for r in (bundle.get("issues") or [])
+                    ],
+                )
+                count += self._upsert_rows(
+                    conn,
+                    "INSERT OR REPLACE INTO projects (id, project_key, name) VALUES (?, ?, ?)",
+                    [
+                        (str(r.get("id") or r.get("key")), r.get("key") or r.get("project_key"), r.get("name"))
+                        for r in (bundle.get("projects") or [])
+                    ],
+                )
+            elif prov == "hubspot":
+                conn.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS contacts (
+                        id TEXT PRIMARY KEY,
+                        first_name TEXT,
+                        last_name TEXT,
+                        email TEXT,
+                        phone TEXT,
+                        company_id TEXT
+                    );
+                    CREATE TABLE IF NOT EXISTS companies (
+                        id TEXT PRIMARY KEY,
+                        name TEXT,
+                        domain TEXT,
+                        industry TEXT
+                    );
+                    CREATE TABLE IF NOT EXISTS deals (
+                        id TEXT PRIMARY KEY,
+                        deal_name TEXT,
+                        stage TEXT,
+                        amount REAL,
+                        company_id TEXT,
+                        close_date TEXT
+                    );
+                    """
+                )
+                count += self._upsert_rows(
+                    conn,
+                    "INSERT OR REPLACE INTO contacts (id, first_name, last_name, email, phone, company_id) VALUES (?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            str(r.get("id")),
+                            r.get("first_name"),
+                            r.get("last_name"),
+                            r.get("email"),
+                            r.get("phone"),
+                            str(r.get("company_id") or ""),
+                        )
+                        for r in (bundle.get("contacts") or [])
+                    ],
+                )
+                count += self._upsert_rows(
+                    conn,
+                    "INSERT OR REPLACE INTO companies (id, name, domain, industry) VALUES (?, ?, ?, ?)",
+                    [
+                        (str(r.get("id")), r.get("name"), r.get("domain"), r.get("industry"))
+                        for r in (bundle.get("companies") or [])
+                    ],
+                )
+                count += self._upsert_rows(
+                    conn,
+                    "INSERT OR REPLACE INTO deals (id, deal_name, stage, amount, company_id, close_date) VALUES (?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            str(r.get("id")),
+                            r.get("deal_name") or r.get("name"),
+                            r.get("stage"),
+                            float(r.get("amount") or 0.0),
+                            str(r.get("company_id") or ""),
+                            r.get("close_date"),
+                        )
+                        for r in (bundle.get("deals") or [])
+                    ],
+                )
+            elif prov == "salesforce":
+                conn.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS accounts (
+                        id TEXT PRIMARY KEY,
+                        name TEXT,
+                        domain TEXT,
+                        industry TEXT,
+                        annual_revenue REAL
+                    );
+                    CREATE TABLE IF NOT EXISTS contacts (
+                        id TEXT PRIMARY KEY,
+                        name TEXT,
+                        email TEXT,
+                        phone TEXT,
+                        mobile_phone TEXT,
+                        account_id TEXT
+                    );
+                    CREATE TABLE IF NOT EXISTS opportunities (
+                        id TEXT PRIMARY KEY,
+                        name TEXT,
+                        stage TEXT,
+                        amount REAL,
+                        account_id TEXT,
+                        close_date TEXT
+                    );
+                    CREATE TABLE IF NOT EXISTS cases (
+                        id TEXT PRIMARY KEY,
+                        case_number TEXT,
+                        subject TEXT,
+                        status TEXT,
+                        account_id TEXT
+                    );
+                    """
+                )
+                count += self._upsert_rows(
+                    conn,
+                    "INSERT OR REPLACE INTO accounts (id, name, domain, industry, annual_revenue) VALUES (?, ?, ?, ?, ?)",
+                    [
+                        (
+                            str(r.get("id")),
+                            r.get("name"),
+                            r.get("domain"),
+                            r.get("industry"),
+                            float(r.get("annual_revenue") or 0.0),
+                        )
+                        for r in (bundle.get("accounts") or [])
+                    ],
+                )
+                count += self._upsert_rows(
+                    conn,
+                    "INSERT OR REPLACE INTO contacts (id, name, email, phone, mobile_phone, account_id) VALUES (?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            str(r.get("id")),
+                            r.get("name"),
+                            r.get("email"),
+                            r.get("phone"),
+                            r.get("mobile_phone"),
+                            str(r.get("account_id") or ""),
+                        )
+                        for r in (bundle.get("contacts") or [])
+                    ],
+                )
+                count += self._upsert_rows(
+                    conn,
+                    "INSERT OR REPLACE INTO opportunities (id, name, stage, amount, account_id, close_date) VALUES (?, ?, ?, ?, ?, ?)",
+                    [
+                        (
+                            str(r.get("id")),
+                            r.get("name"),
+                            r.get("stage"),
+                            float(r.get("amount") or 0.0),
+                            str(r.get("account_id") or ""),
+                            r.get("close_date"),
+                        )
+                        for r in (bundle.get("opportunities") or [])
+                    ],
+                )
+                count += self._upsert_rows(
+                    conn,
+                    "INSERT OR REPLACE INTO cases (id, case_number, subject, status, account_id) VALUES (?, ?, ?, ?, ?)",
+                    [
+                        (
+                            str(r.get("id")),
+                            r.get("case_number"),
+                            r.get("subject"),
+                            r.get("status"),
+                            str(r.get("account_id") or ""),
+                        )
+                        for r in (bundle.get("cases") or [])
+                    ],
+                )
+            else:
+                raise ValueError(f"Unsupported connector warehouse provider: '{provider}'")
+            conn.commit()
+        return count
+
     def register_database_connection(
         self,
         db: Session,
@@ -354,12 +646,14 @@ class ConnectorWarehouseManager:
         tenant_id: int,
         installation: models.ConnectorInstallation,
         shop_domain: str,
+        display_label: Optional[str] = None,
     ) -> models.DatabaseConnection:
         """Register or refresh the isolated SQLite warehouse as a DatabaseConnection with ERD, joins, and PII."""
+        provider = (installation.provider or "shopify").strip().lower()
         wh_path = self.ensure_local_warehouse(
             tenant_id=tenant_id,
             installation_id=installation.id,
-            provider=installation.provider or "shopify",
+            provider=provider,
         )
         db_conn = None
         if installation.database_connection_id:
@@ -373,9 +667,10 @@ class ConnectorWarehouseManager:
             )
         if db_conn is None:
             assert_database_capacity(db, tenant_id)
+            label = display_label or f"{provider.capitalize()} ({shop_domain})"
             db_conn = models.DatabaseConnection(
                 tenant_id=tenant_id,
-                name=f"Shopify ({shop_domain})",
+                name=label,
                 db_type="sqlite",
                 database=str(wh_path),
             )
@@ -409,19 +704,27 @@ class ConnectorWarehouseManager:
         profile_database_schema(db_conn, db)
         sync_joins_from_catalog(db, connection_id=db_conn.id, tenant_id=tenant_id)
 
-        # Force PII flags on sensitive customer columns
-        pii_targets = {"email", "phone", "shipping_address"}
-        cols = (
-            db.query(models.ColumnMetadata)
-            .join(models.TableMetadata, models.ColumnMetadata.table_id == models.TableMetadata.id)
-            .filter(
-                models.TableMetadata.schema_id == db_schema.id,
-                models.TableMetadata.table_name == "customers",
-                models.ColumnMetadata.column_name.in_(pii_targets),
+        # Force PII flags on sensitive customer/contact/user columns across all providers
+        pii_tables_by_provider = {
+            "shopify": ("customers",),
+            "zendesk": ("users",),
+            "hubspot": ("contacts",),
+            "salesforce": ("contacts",),
+        }
+        pii_tables = pii_tables_by_provider.get(provider, ())
+        pii_targets = {"email", "phone", "mobile_phone", "shipping_address", "ssn"}
+        if pii_tables:
+            cols = (
+                db.query(models.ColumnMetadata)
+                .join(models.TableMetadata, models.ColumnMetadata.table_id == models.TableMetadata.id)
+                .filter(
+                    models.TableMetadata.schema_id == db_schema.id,
+                    models.TableMetadata.table_name.in_(pii_tables),
+                    models.ColumnMetadata.column_name.in_(pii_targets),
+                )
+                .all()
             )
-            .all()
-        )
-        for col in cols:
-            col.is_pii = True
+            for col in cols:
+                col.is_pii = True
         db.commit()
         return db_conn

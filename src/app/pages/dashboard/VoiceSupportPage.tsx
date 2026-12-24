@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { PhoneCall, RefreshCw, ShieldCheck, MessageSquare, CheckCircle2, Sparkles, AlertTriangle } from "lucide-react";
+import { PhoneCall, RefreshCw, ShieldCheck, MessageSquare, CheckCircle2, Sparkles, AlertTriangle, XCircle } from "lucide-react";
+import { API_BASE_URL } from "../../config/api";
 import { toast } from "sonner";
 import { Button } from "../../components/ui/button";
 import { PlanLimitBanner } from "../../components/PlanLimitBanner";
@@ -18,8 +19,24 @@ import {
   sendTurnToKnowledgeGaps,
 } from "./voiceSupport";
 
+interface ActionApprovalRequestItem {
+  id: number;
+  tenant_id: number;
+  ledger_id: number;
+  action_name: string;
+  provider: string;
+  arguments_json: Record<string, unknown>;
+  amount_usd?: number | null;
+  confidence_score?: number | null;
+  channel?: string | null;
+  transcript_excerpt?: string | null;
+  status: string;
+  ledger_status?: string | null;
+  decision_reason?: string | null;
+}
+
 export function VoiceSupportPage() {
-  const [activeTab, setActiveTab] = useState<"sessions" | "escalations">("sessions");
+  const [activeTab, setActiveTab] = useState<"sessions" | "escalations" | "approvals">("sessions");
   const [sessions, setSessions] = useState<VoiceCallSession[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null);
   const [sessionDetail, setSessionDetail] = useState<VoiceCallSession | null>(null);
@@ -27,8 +44,72 @@ export function VoiceSupportPage() {
   const [escalations, setEscalations] = useState<SupportEscalation[]>([]);
   const [selectedEscId, setSelectedEscId] = useState<number | null>(null);
   const [replyText, setReplyText] = useState("");
+  const [approvals, setApprovals] = useState<ActionApprovalRequestItem[]>([]);
+  const [approvalsError, setApprovalsError] = useState<string | null>(null);
+  const [approvalReasons, setApprovalReasons] = useState<Record<number, string>>({});
+  const [actingApprovalId, setActingApprovalId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [inspectorData, setInspectorData] = useState<EvidenceInspectorData | null>(null);
+
+  const loadApprovals = useCallback(async () => {
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/actions/approvals`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.status === 403) {
+        setApprovalsError("Tenant Admin privileges are required to view and decide Action Approvals.");
+        setApprovals([]);
+        return;
+      }
+      if (!res.ok) {
+        throw new Error("Failed to load action approvals");
+      }
+      const data = await res.json();
+      setApprovalsError(null);
+      setApprovals(Array.isArray(data) ? data : []);
+    } catch (err) {
+      setApprovalsError(err instanceof Error ? err.message : "Failed to load action approvals");
+    }
+  }, []);
+
+  const handleApprovalDecision = async (id: number, decision: "approve" | "reject" | "retry") => {
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    setActingApprovalId(id);
+    try {
+      const url = `${API_BASE_URL}/api/actions/approvals/${id}/${decision}`;
+      const body = decision === "retry" ? undefined : JSON.stringify({ decision_reason: approvalReasons[id] || undefined });
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        },
+        body,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data?.detail?.message || data?.detail || `Failed to ${decision} request`);
+        return;
+      }
+      if (!data.ok || data.status === "failed") {
+        toast.error(data.message || `Action execution failed (${data.status})`);
+      } else {
+        toast.success(
+          decision === "reject"
+            ? "Action request rejected"
+            : `Action executed${data.external_reference ? ` (${data.external_reference})` : ""}`
+        );
+      }
+      await loadApprovals();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : `Failed to ${decision} request`);
+    } finally {
+      setActingApprovalId(null);
+    }
+  };
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -51,7 +132,14 @@ export function VoiceSupportPage() {
 
   useEffect(() => {
     loadAll();
+    loadApprovals();
   }, []);
+
+  useEffect(() => {
+    if (activeTab === "approvals") {
+      loadApprovals();
+    }
+  }, [activeTab, loadApprovals]);
 
   useEffect(() => {
     if (selectedSessionId === null) {
@@ -150,6 +238,13 @@ export function VoiceSupportPage() {
             >
               Escalations ({escalations.filter((e) => e.status !== "resolved").length})
             </Button>
+            <Button
+              variant={activeTab === "approvals" ? "default" : "outline"}
+              size="sm"
+              onClick={() => setActiveTab("approvals")}
+            >
+              Action Approvals ({approvals.filter((a) => a.status === "pending").length})
+            </Button>
             <Button variant="outline" size="sm" onClick={loadAll} disabled={loading} aria-label="Refresh voice support">
               <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin" : ""}`} />
             </Button>
@@ -157,7 +252,99 @@ export function VoiceSupportPage() {
         }
       />
 
-      {activeTab === "sessions" ? (
+      {activeTab === "approvals" ? (
+        <section className="rounded-xl border border-border bg-card text-card-foreground p-4 space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold">Governed Action Approvals (HITL)</h2>
+            <Button variant="outline" size="sm" onClick={loadApprovals}>
+              <RefreshCw className="w-3.5 h-3.5 mr-1" />
+              Refresh Approvals
+            </Button>
+          </div>
+          {approvalsError ? (
+            <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+              {approvalsError}
+            </div>
+          ) : approvals.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No governed action approval requests found.</p>
+          ) : (
+            <div className="space-y-3">
+              {approvals.map((item) => (
+                <div key={item.id} className="rounded-lg border border-border bg-background p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-sm font-semibold">{item.action_name}</span>
+                      <span className="text-xs px-2 py-0.5 rounded bg-muted text-muted-foreground uppercase">
+                        {item.provider}
+                      </span>
+                      <span className="text-xs px-2 py-0.5 rounded bg-primary/10 text-primary uppercase">
+                        {item.status}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 text-xs text-muted-foreground tabular-nums">
+                      {typeof item.amount_usd === "number" && <span>Amount: ${item.amount_usd.toFixed(2)}</span>}
+                      {typeof item.confidence_score === "number" && (
+                        <span>Confidence: {(item.confidence_score * 100).toFixed(0)}%</span>
+                      )}
+                      {item.channel && <span className="uppercase">{item.channel}</span>}
+                    </div>
+                  </div>
+                  {item.transcript_excerpt && (
+                    <div className="text-xs rounded border border-border bg-muted/40 p-2 text-foreground">
+                      <span className="font-semibold text-muted-foreground mr-1">Transcript:</span>
+                      {item.transcript_excerpt}
+                    </div>
+                  )}
+                  <pre className="text-xs font-mono rounded border border-border bg-muted/30 p-2 overflow-x-auto">
+                    {JSON.stringify(item.arguments_json, null, 2)}
+                  </pre>
+                  {item.status === "pending" && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={approvalReasons[item.id] || ""}
+                        onChange={(e) => setApprovalReasons((prev) => ({ ...prev, [item.id]: e.target.value }))}
+                        placeholder="Optional decision reason..."
+                        className="flex-1 min-w-[200px] rounded-md border border-border bg-background px-3 py-1.5 text-xs text-foreground"
+                      />
+                      <Button
+                        size="sm"
+                        disabled={actingApprovalId === item.id}
+                        onClick={() => handleApprovalDecision(item.id, "approve")}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 mr-1" />
+                        Approve
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={actingApprovalId === item.id}
+                        onClick={() => handleApprovalDecision(item.id, "reject")}
+                      >
+                        <XCircle className="w-3.5 h-3.5 mr-1" />
+                        Reject
+                      </Button>
+                    </div>
+                  )}
+                  {item.status === "approved" && item.ledger_status === "failed" && (
+                    <div className="flex items-center justify-between gap-2 rounded border border-amber-500/30 bg-amber-500/10 p-2">
+                      <span className="text-xs text-foreground">Approved, but upstream execution failed.</span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={actingApprovalId === item.id}
+                        onClick={() => handleApprovalDecision(item.id, "retry")}
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      ) : activeTab === "sessions" ? (
         <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
           <section className="lg:col-span-2 rounded-xl border border-border bg-card text-card-foreground overflow-hidden">
             <header className="px-4 py-3 border-b border-border text-sm font-semibold">Recent Calls</header>
