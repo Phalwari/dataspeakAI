@@ -32,6 +32,7 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.pool import NullPool
 from sqlalchemy.exc import SQLAlchemyError
 from services.db_pool import get_engine as _db_pool_get_engine, evict_connection_engines
+from services.warehouse_cost_guard import WarehouseCostGuard, WarehouseCostLimitExceeded
 
 
 def get_pooled_engine(
@@ -828,6 +829,10 @@ def execute_safe_sql(
         raise ValueError(f"SQL Guardrail Violation: {reason}")
 
     clean_sql = actual_query.strip().rstrip(';').strip()
+
+    # Pre-flight warehouse byte-scan cost guard (SI-2.1-B-T02) — before CTE hoisting / execution
+    if str(dialect_val or "").strip().lower() in CLOUD_WAREHOUSE_DIALECTS:
+        WarehouseCostGuard.estimate_and_check(db_conn, clean_sql, dialect=dialect_val)
 
     # Outer LIMIT bounding (Task NR-1.2-B-T05, Defect I-08)
     fetch_limit = max_rows + 1
