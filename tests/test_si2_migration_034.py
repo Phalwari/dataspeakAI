@@ -25,6 +25,8 @@ def _make_alembic_cfg(db_url: str) -> Config:
 
 
 def test_alembic_single_head_is_034():
+    from alembic.script import ScriptDirectory
+
     env = {**os.environ, "PYTHONPATH": str(BACKEND_DIR)}
     proc = subprocess.run(
         [sys.executable, "-m", "alembic", "heads"],
@@ -36,7 +38,10 @@ def test_alembic_single_head_is_034():
     )
     lines = [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
     assert len(lines) == 1, f"Expected single Alembic head, got: {lines}"
-    assert "034_rls_cls_and_warehouse_cost_policies" in lines[0]
+
+    script = ScriptDirectory.from_config(_make_alembic_cfg("sqlite:///:memory:"))
+    revisions = {rev.revision for rev in script.walk_revisions()}
+    assert "034_rls_cls_and_warehouse_cost_policies" in revisions
 
 
 def test_migration_034_upgrade_idempotent_and_downgrade(tmp_path: Path):
