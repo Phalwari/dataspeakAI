@@ -499,7 +499,7 @@ def execute_mcp_tool(
             raise HTTPException(status_code=400, detail=err_msg or "Only read-only SQL is permitted.")
 
         conn = _check_database_access(db, user, token.tenant_id, db_id_int)
-        result = sql_engine.execute_safe_sql(conn, sql, max_rows=100, db_session=db)
+        result = sql_engine.execute_safe_sql(conn, sql, max_rows=100, db_session=db, current_user=user)
         masked_rows = _mask_nested(result.get("rows") or [])
         payload: Dict[str, Any] = {
             "columns": result.get("columns") or [],

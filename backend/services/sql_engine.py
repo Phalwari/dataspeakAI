@@ -68,6 +68,8 @@ class SafeExecutionRequest(BaseModel):
     timeout_ceiling: float = 12.0
     statement_timeout_ms: int = 10000
     read_only: bool = True
+    rls_context: Optional[Dict[str, Any]] = None
+    subject_role: Optional[str] = None
 
 
 class SafeExecutionResult(BaseModel):
@@ -801,10 +803,15 @@ def execute_safe_sql(
     timeout_ceiling: float = 12.0,
     return_error_class: bool = False,
     db_session=None,
+    current_user: Any = None,
+    rls_context: Optional[Dict[str, Any]] = None,
+    subject_role: Optional[str] = None,
+    known_schema: Optional[Dict[str, List[str]]] = None,
 ) -> Dict[str, Any]:
     """
-    Validates, caps with outer LIMIT wrapper, and safely executes a read-only SQL query
-    against the target database. Enforces statement timeout, read-only mode, and PII masking.
+    Validates, applies RLS/CLS AST policies, runs WarehouseCostGuard, caps with outer
+    LIMIT wrapper, and safely executes a read-only SQL query against the target database.
+    Enforces statement timeout, read-only mode, and PII masking.
     Returns structured columns, rows, count, is_truncated flag, and execution time.
 
     ``return_error_class=True`` (internal callers only) raises ``SafeSqlExecutionError``
@@ -816,6 +823,8 @@ def execute_safe_sql(
         max_rows = req.max_rows
         timeout_ceiling = req.timeout_ceiling
         effective_statement_timeout_ms = max(1000, int(getattr(req, "statement_timeout_ms", 10000) or 10000))
+        rls_context = req.rls_context if rls_context is None else rls_context
+        subject_role = req.subject_role if subject_role is None else subject_role
     else:
         actual_query = sql_query
         effective_statement_timeout_ms = 10000
@@ -829,6 +838,45 @@ def execute_safe_sql(
         raise ValueError(f"SQL Guardrail Violation: {reason}")
 
     clean_sql = actual_query.strip().rstrip(';').strip()
+
+    # Deterministic AST RLS/CLS enforcement (SI-2.2-A-T04) — before CTE hoisting & execution
+    tenant_id = getattr(db_conn, "tenant_id", None)
+    db_id = getattr(db_conn, "id", None)
+    if db_session is not None and tenant_id and db_id:
+        from services.rls_cls_service import (
+            apply_rls_and_cls_ast,
+            load_policies_for_database,
+            resolve_subject_attributes,
+        )
+        rls_policies, cls_policies = load_policies_for_database(
+            db_session, tenant_id=int(tenant_id), database_id=int(db_id)
+        )
+        if rls_policies or cls_policies:
+            subj_attrs = resolve_subject_attributes(user=current_user, rls_context=rls_context)
+            resolved_role = subject_role or (getattr(current_user, "role", None) if current_user is not None else None)
+            schema_map = known_schema
+            if schema_map is None:
+                try:
+                    cached = db_session.query(models.DatabaseSchema).filter(
+                        models.DatabaseSchema.connection_id == int(db_id)
+                    ).first()
+                    if cached and cached.tables:
+                        schema_map = {
+                            t.table_name: [c.column_name for c in t.columns]
+                            for t in cached.tables
+                        }
+                except Exception:
+                    schema_map = None
+            rewrite_res = apply_rls_and_cls_ast(
+                clean_sql,
+                policies_rls=rls_policies,
+                policies_cls=cls_policies,
+                subject_attributes=subj_attrs,
+                subject_role=resolved_role,
+                dialect=dialect_val,
+                known_schema=schema_map,
+            )
+            clean_sql = rewrite_res.sql
 
     # Pre-flight warehouse byte-scan cost guard (SI-2.1-B-T02) — before CTE hoisting / execution
     if str(dialect_val or "").strip().lower() in CLOUD_WAREHOUSE_DIALECTS:

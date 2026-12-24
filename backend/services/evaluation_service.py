@@ -222,7 +222,10 @@ def evaluate_case(
                         pass
                 if sql_to_run:
                     try:
-                        sql_res = execute_safe_sql(db_conn, sql_to_run, max_rows=100)
+                        eval_rls_ctx = assertions.get("rls_context") if isinstance(assertions, dict) else None
+                        sql_res = execute_safe_sql(
+                            db_conn, sql_to_run, max_rows=100, db_session=db, rls_context=eval_rls_ctx
+                        )
                         rows = sql_res.get("rows") or []
                         structured_evidence.append({"query": sql_to_run, "rows": rows})
                         if "expected_rows" in assertions and assertions["expected_rows"] is not None:

@@ -2048,7 +2048,7 @@ def chat_endpoint(
                         nl_res["explanation"] = repaired.get("explanation") or nl_res.get("explanation", "")
                         nl_res["attempts"] = int(nl_res.get("attempts", 1)) + 1
                         nl_res["corrections_made"] = True
-                        exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=100)
+                        exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=100, db_session=db, current_user=current_user)
                     gen_sql = nl_res["sql"]
                     msg_metadata["sql_agent"] = {
                         "attempts": nl_res.get("attempts", 1),

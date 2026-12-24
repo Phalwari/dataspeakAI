@@ -1226,7 +1226,9 @@ def process_widget_chat(
                                             nl_res["attempts"] = int(nl_res.get("attempts", 1)) + 1
                                             nl_res["corrections_made"] = True
                                             gen_sql = repaired_sql
-                                            exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=50)
+                                            exec_res = execute_safe_sql(
+                                                db_conn, repaired_sql, max_rows=50, db_session=db, current_user=None
+                                            )
                                     sql_executed = True
                                     route_type = "sql"
 

@@ -351,6 +351,10 @@ def execute_prepared_sql_plan(
     filter_column: str | None = None,
     filter_value: str | None = None,
     extra_filters: tuple[tuple[str, Any], ...] = (),
+    db_session: Any = None,
+    db_conn: Any = None,
+    current_user: Any = None,
+    rls_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute a prepared plan; headline KPIs and charts run before detail metrics.
 
@@ -382,6 +386,37 @@ def execute_prepared_sql_plan(
                     filter_joins=_all_filter_joins(metric, filter_columns, relationships),
                     extra_filters=tuple(extra_filters),
                 )
+                # SI-2.2-A-T04: Enforce RLS/CLS & WarehouseCostGuard directly before execute_metric()
+                if db_session is not None and db_conn is not None:
+                    from services.connection_factory import CLOUD_WAREHOUSE_DIALECTS
+                    from services.rls_cls_service import (
+                        apply_rls_and_cls_ast,
+                        load_policies_for_database,
+                        resolve_subject_attributes,
+                    )
+                    from services.warehouse_cost_guard import WarehouseCostGuard
+                    t_id = getattr(db_conn, "tenant_id", None)
+                    c_id = getattr(db_conn, "id", None)
+                    if t_id and c_id:
+                        rls_pols, cls_pols = load_policies_for_database(
+                            db_session, tenant_id=int(t_id), database_id=int(c_id)
+                        )
+                        if rls_pols or cls_pols:
+                            subj_attrs = resolve_subject_attributes(user=current_user, rls_context=rls_context)
+                            role = getattr(current_user, "role", None) if current_user is not None else None
+                            compiled_sql = getattr(compiled, "sql", None)
+                            if compiled_sql:
+                                rw = apply_rls_and_cls_ast(
+                                    compiled_sql,
+                                    policies_rls=rls_pols,
+                                    policies_cls=cls_pols,
+                                    subject_attributes=subj_attrs,
+                                    subject_role=role,
+                                    dialect=getattr(db_conn, "db_type", None),
+                                )
+                                compiled.sql = rw.sql
+                    if str(getattr(db_conn, "db_type", "") or "").lower() in CLOUD_WAREHOUSE_DIALECTS:
+                        WarehouseCostGuard.estimate_and_check(db_conn, getattr(compiled, "sql", "") or "")
                 result = execute_metric(connection, compiled, deadline=deadline)
             except UnsupportedDialectError:
                 logger.warning("Insights metric dialect is unsupported")

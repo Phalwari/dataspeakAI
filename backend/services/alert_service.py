@@ -127,7 +127,11 @@ def _evaluate_live_metric(db: Session, rule: models.AlertRule) -> Dict[str, Any]
             return {"reason_code": "guardrail"}
 
     try:
-        res = execute_safe_sql(conn, sql_expr, max_rows=5, return_error_class=True)
+        owner_user = None
+        owner_id = getattr(rule, "created_by", None) or getattr(rule, "user_id", None)
+        if owner_id and db is not None:
+            owner_user = db.query(models.User).filter(models.User.id == owner_id).first()
+        res = execute_safe_sql(conn, sql_expr, max_rows=5, return_error_class=True, db_session=db, current_user=owner_user)
     except Exception as exc:
         code = _classify_exec_error(exc)
         error_class = getattr(exc, "error_class", None) or type(exc).__name__
