@@ -20,6 +20,7 @@ export const DATA_GOVERNANCE_TABS: SubNavTab[] = [
   { label: "Business Glossary", href: "/dashboard/glossary", end: true },
   { label: "Governed Joins", href: "/dashboard/joins", end: true },
   { label: "Monitoring", href: "/dashboard/monitoring", end: true },
+  { label: "Policies", href: "/dashboard/governance-policies", end: true },
 ];
 
 export interface PageShellProps {
