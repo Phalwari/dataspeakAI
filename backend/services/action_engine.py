@@ -717,12 +717,12 @@ class GovernedActionEngine:
             record_audit_event(
                 db,
                 tenant_id=tenant_id,
-                actor_user_id=approver.id,
-                actor_email=approver.email,
-                action="action_retry_failed",
-                target_type="action_approval_request",
-                target_id=str(approval.id),
-                details={"action_name": approval.action_name, "error": str(exc)},
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                action="action_execution_failed",
+                target_type="action_execution_ledger",
+                target_id=str(ledger.id),
+                details={"action_name": action_name, "error": str(exc)},
                 commit=False,
             )
             db.commit()
