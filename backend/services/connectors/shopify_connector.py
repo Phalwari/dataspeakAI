@@ -14,7 +14,7 @@ import httpx
 from sqlalchemy.orm import Session
 
 import models
-from services.connectors.base import BaseConnector, SyncResult, ToolResult
+from services.connectors.base import ActionExecutionOutcome, ActionSpec, BaseConnector, SyncResult, ToolResult
 from services.connectors.registry import default_registry
 from services.connectors.warehouse import ConnectorWarehouseManager
 from services.crypto_service import decrypt_secret
@@ -609,6 +609,72 @@ class ShopifyConnector(BaseConnector):
             return ToolResult(ok=True, data={"matches": matches}, message=summary)
 
         return {"lookup_order": lookup_order, "check_product_stock": check_product_stock}
+
+    @classmethod
+    def static_action_specs(cls) -> list[ActionSpec]:
+        return [
+            ActionSpec(
+                name="initiate_shopify_return",
+                description="Initiate a Shopify order return (auto under $50, HITL approval at/above $50).",
+                input_schema={
+                    "type": "object",
+                    "required": ["order_number", "amount_usd"],
+                    "properties": {
+                        "order_number": {"type": "string"},
+                        "amount_usd": {"type": "number"},
+                        "reason": {"type": "string"},
+                    },
+                },
+                requires_approval=True,
+                max_auto_amount_usd=50.0,
+                category="write",
+            )
+        ]
+
+    def list_action_specs(self) -> list[ActionSpec]:
+        return self.static_action_specs()
+
+    def execute_action(
+        self,
+        action_name: str,
+        arguments: Dict[str, Any],
+        *,
+        idempotency_key: str,
+        action_transport: Optional[Callable[[str, Dict[str, Any]], Dict[str, Any]]] = None,
+        **kwargs: Any,
+    ) -> ActionExecutionOutcome:
+        if action_name != "initiate_shopify_return":
+            return ActionExecutionOutcome(
+                ok=False,
+                action_name=action_name,
+                idempotency_key=idempotency_key,
+                status="failed",
+                error_code="unsupported_action",
+                message=f"Unsupported Shopify action: '{action_name}'.",
+            )
+        order_number = str(arguments.get("order_number") or "").lstrip("#")
+        amount_usd = float(arguments.get("amount_usd") or 0.0)
+        reason = str(arguments.get("reason") or "customer_request")
+        payload = {
+            "order_number": order_number,
+            "amount_usd": amount_usd,
+            "reason": reason,
+            "idempotency_key": idempotency_key,
+        }
+        if action_transport is not None:
+            resp = action_transport(action_name, payload)
+        else:
+            resp = {"return_id": f"RET-{order_number}-{idempotency_key[-6:]}"}
+        ref = str(resp.get("return_id") or f"RET-{order_number}")
+        return ActionExecutionOutcome(
+            ok=True,
+            action_name=action_name,
+            idempotency_key=idempotency_key,
+            status="executed",
+            external_reference=ref,
+            data={"return_id": ref, "order_number": order_number, "amount_usd": amount_usd, "reason": reason},
+            message=f"Initiated Shopify return {ref} for order #{order_number} (${amount_usd:.2f}).",
+        )
 
     def health_check(self) -> Dict[str, Any]:
         return {"provider": self.provider_name, "shop_domain": self.shop_domain, "configured": bool(self.access_token)}

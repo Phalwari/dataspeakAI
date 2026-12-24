@@ -114,6 +114,18 @@ def get_builtin_action_specs() -> List[Dict[str, Any]]:
 
 def list_all_action_specs() -> List[Dict[str, Any]]:
     """Collect declarative action specs from registered ActionCapableConnectors and built-ins."""
+    # Ensure all built-in connector modules are imported in a fresh process
+    try:
+        from services.connectors import (  # noqa: F401
+            hubspot_connector,
+            jira_connector,
+            salesforce_connector,
+            shopify_connector,
+            zendesk_connector,
+        )
+    except Exception:
+        pass
+
     items: List[Dict[str, Any]] = []
     seen = set()
 

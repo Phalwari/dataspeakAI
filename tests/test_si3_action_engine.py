@@ -601,3 +601,101 @@ def test_clinic_reschedule_hitl_and_hmac_signed_delivery(monkeypatch):
     finally:
         db.close()
 
+
+def test_e2e_approve_75_return_notifies_conversation_and_escalation():
+    from routers import actions as actions_router
+    from services.action_engine import GovernedActionEngine, clear_resolution_hooks, register_resolution_hook
+
+    db = SessionLocal()
+    try:
+        tenant, users = _make_tenant_and_users(db, slug_prefix="si3e2e")
+        conv = models.Conversation(tenant_id=tenant.id, user_id=users["Admin"].id, title="Widget return thread")
+        db.add(conv)
+        db.flush()
+
+        esc = models.SupportEscalation(
+            tenant_id=tenant.id,
+            channel="web_voice",
+            status="open",
+            summary_text="Customer wants a $75 return on order #3001",
+            widget_session_id=f"ws-{uuid.uuid4().hex[:8]}",
+        )
+        db.add(esc)
+        db.flush()
+
+        db.add(
+            models.ActionPolicy(
+                tenant_id=tenant.id,
+                action_name="initiate_shopify_return",
+                provider="shopify",
+                mode="auto_execute",
+                max_auto_amount=50.0,
+                enabled=True,
+            )
+        )
+        db.commit()
+
+        hook_events: List[Dict[str, Any]] = []
+        clear_resolution_hooks()
+        register_resolution_hook(hook_events.append)
+
+        fake = _FakeActionConnector()
+        engine = GovernedActionEngine(connector_factory=lambda inst, _db: fake)
+        engine.register_action_spec(fake.list_action_specs()[0], provider="shopify")
+
+        app.dependency_overrides[actions_router.get_action_engine] = lambda: engine
+        try:
+            client = TestClient(app)
+            hdr = _auth_headers(users["Admin"])
+
+            # Step 1: Execute $75 return -> paused for HITL (202)
+            r_exec = client.post(
+                "/api/actions/execute",
+                headers=hdr,
+                json={
+                    "action_name": "initiate_shopify_return",
+                    "arguments": {"order_number": "3001", "amount_usd": 75.0, "reason": "wrong size"},
+                    "idempotency_key": f"idem-e2e-{uuid.uuid4().hex[:6]}",
+                    "conversation_id": conv.id,
+                    "escalation_id": esc.id,
+                    "transcript_excerpt": "Order #3001 arrived in the wrong size.",
+                },
+            )
+            assert r_exec.status_code == 202
+            approval_id = r_exec.json()["approval_request_id"]
+            assert len(fake.calls) == 0
+
+            # Step 2: Approve as Tenant Admin -> executes once & notifies both threads
+            r_app1 = client.post(
+                f"/api/actions/approvals/{approval_id}/approve",
+                headers=hdr,
+                json={"decision_reason": "Verified receipt"},
+            )
+            assert r_app1.status_code == 200
+            assert r_app1.json()["status"] == "executed"
+            assert len(fake.calls) == 1
+
+            # Step 3: Re-approve -> cached, zero extra upstream call
+            r_app2 = client.post(
+                f"/api/actions/approvals/{approval_id}/approve",
+                headers=hdr,
+                json={"decision_reason": "Duplicate click"},
+            )
+            assert r_app2.status_code == 200
+            assert r_app2.json()["replayed_cached"] is True
+            assert len(fake.calls) == 1
+
+            # Step 4: Verify Option A dual-append & resolution hook
+            conv_msgs = db.query(models.Message).filter_by(conversation_id=conv.id).all()
+            esc_msgs = db.query(models.SupportEscalationMessage).filter_by(escalation_id=esc.id).all()
+            assert len(conv_msgs) == 1 and conv_msgs[0].sender_role == "assistant"
+            assert "RET-001" in conv_msgs[0].content
+            assert len(esc_msgs) == 1 and esc_msgs[0].sender_role == "system"
+            assert "RET-001" in esc_msgs[0].content_masked
+            assert len(hook_events) == 1 and hook_events[0]["decision"] == "approved"
+        finally:
+            app.dependency_overrides.pop(actions_router.get_action_engine, None)
+            clear_resolution_hooks()
+    finally:
+        db.close()
+

@@ -320,9 +320,49 @@ def disconnect_connector(
 
 def _run_sync_in_fresh_session(installation_id: int, sync_type: str) -> None:
     from database import SessionLocal
+    from services.connectors.registry import default_registry
+    from services.crypto_service import decrypt_secret
+
     session = SessionLocal()
     try:
-        sync_connector_installation(session, installation_id, sync_type=sync_type)
+        inst = session.query(models.ConnectorInstallation).filter_by(id=installation_id).first()
+        if inst is None:
+            return
+        if (inst.provider or "").lower() == "shopify":
+            sync_connector_installation(session, installation_id, sync_type=sync_type)
+            return
+        _ensure_si3_providers_registered()
+        cls = default_registry.get(inst.provider)
+        creds = {}
+        if inst.encrypted_credentials:
+            try:
+                creds = json.loads(decrypt_secret(inst.encrypted_credentials))
+            except Exception:
+                creds = {}
+        connector = cls(
+            tenant_id=inst.tenant_id,
+            installation_id=inst.id,
+            account_identifier=inst.external_account_id or "",
+            credentials=creds,
+        )
+        run = models.ConnectorSyncRun(
+            installation_id=inst.id,
+            tenant_id=inst.tenant_id,
+            sync_type=sync_type,
+            status="running",
+        )
+        session.add(run)
+        session.commit()
+        try:
+            res = connector.sync_initial() if sync_type == "initial" else connector.sync_incremental()
+            run.status = "completed"
+            run.records_synced = res.records_synced
+        except Exception as exc:
+            run.status = "failed"
+            run.error_detail = str(exc)[:500]
+        from datetime import datetime, timezone
+        run.finished_at = datetime.now(timezone.utc)
+        session.commit()
     finally:
         session.close()
 
@@ -346,7 +386,6 @@ def trigger_connector_sync(
     current_user: models.User = Depends(require_source_manager),
     db: Session = Depends(get_db),
 ):
-    _require_shopify_enabled()
     inst = (
         db.query(models.ConnectorInstallation)
         .filter(
@@ -357,6 +396,8 @@ def trigger_connector_sync(
     )
     if inst is None:
         raise HTTPException(status_code=404, detail="Connector installation not found.")
+    if (inst.provider or "").lower() == "shopify":
+        _require_shopify_enabled()
     if inst.status != "active":
         raise HTTPException(status_code=400, detail="Connector installation is not active.")
     _dispatch_sync(background_tasks, inst.id, sync_type)
@@ -467,4 +508,156 @@ async def shopify_webhooks(
         if db_conn:
             db_conn.insights_cache_version = int(db_conn.insights_cache_version or 0) + 1
             db.commit()
+    return {"status": "processed", **result}
+
+
+# ============================================================
+# SI-3.1-B: Generalized CRM / Ticketing Connect & Webhook Routes
+# ============================================================
+
+_SI3_PROVIDERS = ("zendesk", "jira", "hubspot", "salesforce")
+
+
+def _ensure_si3_providers_registered() -> None:
+    from services.connectors import hubspot_connector, jira_connector, salesforce_connector, zendesk_connector  # noqa: F401
+
+
+@router.post("/{provider}/connect", response_model=schemas.ConnectorInstallationResponse)
+def connect_generic_provider(
+    provider: str,
+    req: schemas.GenericConnectorConnectRequest,
+    current_user: models.User = Depends(require_source_manager),
+    db: Session = Depends(get_db),
+):
+    prov = (provider or "").strip().lower()
+    if prov not in _SI3_PROVIDERS:
+        raise HTTPException(status_code=404, detail=f"Unsupported connector provider: '{provider}'.")
+
+    _ensure_si3_providers_registered()
+    from services.crypto_service import encrypt_secret
+
+    account_id = req.account_identifier.strip()
+    cred_payload = {
+        "access_token": req.access_token.strip(),
+        "email": (req.email or "").strip() or None,
+        "instance_url": (req.instance_url or "").strip() or None,
+        "display_name": (req.display_name or "").strip() or None,
+    }
+    inst = (
+        db.query(models.ConnectorInstallation)
+        .filter(
+            models.ConnectorInstallation.tenant_id == current_user.tenant_id,
+            models.ConnectorInstallation.provider == prov,
+            models.ConnectorInstallation.external_account_id == account_id,
+        )
+        .first()
+    )
+    if inst is None:
+        inst = models.ConnectorInstallation(
+            tenant_id=current_user.tenant_id,
+            provider=prov,
+            external_account_id=account_id,
+            status="active",
+        )
+        db.add(inst)
+
+    inst.encrypted_credentials = encrypt_secret(json.dumps(cred_payload))
+    if req.webhook_secret is not None and req.webhook_secret.strip():
+        inst.encrypted_webhook_secret = encrypt_secret(req.webhook_secret.strip())
+    inst.status = "active"
+    db.commit()
+    db.refresh(inst)
+    return _serialize_installation(db, inst)
+
+
+@router.post("/{provider}/webhooks")
+async def generic_provider_webhooks(
+    provider: str,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    prov = (provider or "").strip().lower()
+    if prov not in _SI3_PROVIDERS:
+        raise HTTPException(status_code=404, detail=f"Unsupported webhook provider: '{provider}'.")
+
+    _ensure_si3_providers_registered()
+    from services.connectors.hubspot_connector import verify_hubspot_hmac
+    from services.connectors.jira_connector import verify_jira_hmac
+    from services.connectors.registry import default_registry
+    from services.connectors.salesforce_connector import verify_salesforce_hmac
+    from services.connectors.zendesk_connector import verify_zendesk_hmac
+    from services.crypto_service import decrypt_secret
+
+    raw_body = await request.body()
+    account_id = (
+        request.headers.get("X-DataSpeak-Account-Id")
+        or request.headers.get("X-Zendesk-Account")
+        or request.headers.get("X-HubSpot-Portal-Id")
+        or ""
+    ).strip()
+    event_id = (
+        request.headers.get("X-DataSpeak-Event-Id")
+        or request.headers.get("X-Webhook-Id")
+        or request.headers.get("X-Zendesk-Webhook-Invocation-Id")
+        or ""
+    ).strip()
+    topic = (request.headers.get("X-DataSpeak-Topic") or request.headers.get("X-Event-Topic") or "event").strip()
+    sig = (
+        request.headers.get("X-DataSpeak-Signature-256")
+        or request.headers.get("X-Zendesk-Webhook-Signature")
+        or request.headers.get("X-Hub-Signature-256")
+        or ""
+    ).strip()
+
+    if not account_id or not event_id:
+        raise HTTPException(status_code=400, detail="Missing account or webhook event ID header.")
+
+    inst = (
+        db.query(models.ConnectorInstallation)
+        .filter(
+            models.ConnectorInstallation.provider == prov,
+            models.ConnectorInstallation.external_account_id == account_id,
+            models.ConnectorInstallation.status == "active",
+        )
+        .first()
+    )
+    if inst is None:
+        raise HTTPException(status_code=404, detail=f"No active '{prov}' installation found for account.")
+
+    secret = decrypt_secret(inst.encrypted_webhook_secret) if inst.encrypted_webhook_secret else None
+    verifiers = {
+        "zendesk": verify_zendesk_hmac,
+        "jira": verify_jira_hmac,
+        "hubspot": verify_hubspot_hmac,
+        "salesforce": verify_salesforce_hmac,
+    }
+    if not verifiers[prov](raw_body, sig, secret):
+        raise HTTPException(status_code=401, detail=f"Invalid {prov} webhook HMAC signature.")
+
+    evt = models.ConnectorWebhookEvent(
+        provider=prov,
+        external_event_id=event_id,
+        topic=topic,
+        installation_id=inst.id,
+        status="processed",
+    )
+    db.add(evt)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return {"status": "duplicate_ignored", "event_id": event_id}
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8") or "{}")
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid JSON webhook payload.") from exc
+
+    cls = default_registry.get(prov)
+    connector = cls(
+        tenant_id=inst.tenant_id,
+        installation_id=inst.id,
+        account_identifier=inst.external_account_id,
+    )
+    result = connector.handle_webhook(topic, payload)
     return {"status": "processed", **result}
