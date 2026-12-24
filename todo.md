@@ -56,7 +56,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [Hardening Phase 2 Implementation Pathway (`HP2-R1`–`HP2-R3` / `HP2-0`–`HP2-5`)](docs/hardening_phase2_implementation_pathway.md) — Officially closed (`46/46` tasks, `docs/reports/hp2_hardening_signoff.md`).
 - **Completed:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Officially closed (`42/42` tasks across `UX-0` `8/8`, `UX-1` `8/8`, `UX-2` `9/9`, `UX-3` `9/9`, `UX-4` `8/8`; `docs/reports/ux_design_enhancement_signoff.md`).
 - **Completed:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5`)](docs/seo_organic_growth_pathway.md) — **Officially closed (`50/50` tasks across `SEO-0` `6/6`, `SEO-1` `13/13`, `SEO-2` `5/5`, `SEO-3` `10/10`, `SEO-4` `6/6`, `SEO-5` `10/10`; weighted `/seo` score `95/100`; `docs/reports/seo_organic_growth_signoff.md`).**
-- **Active:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway (`SI-R1`–`SI-R4` / `SI-0`–`SI-6`)](docs/strategic_integrations_expansion_pathway.md) — **Active Pathway: Phases `SI-0` (`6/6`), `SI-1` (`19/19`), `SI-2` (`15/15`), and `SI-3` (`11/11`) completed & archived; Phase `SI-4` mapped & ready for implementation (`0/10` tasks across `SI-4.1-A` `0/4`, `SI-4.1-B` `0/3`, `SI-4.1-C` `0/3`).**
+- **Active:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway (`SI-R1`–`SI-R4` / `SI-0`–`SI-6`)](docs/strategic_integrations_expansion_pathway.md) — **Active Pathway: Phases `SI-0` (`6/6`), `SI-1` (`19/19`), `SI-2` (`15/15`), `SI-3` (`11/11`), and `SI-4` (`10/10`, `SI-R3` closed) completed & archived; Phase `SI-5` mapped & ready for implementation (`0/9` tasks across `SI-5.1-A` `0/4`, `SI-5.1-B` `0/5`).**
 
 ### Planning session: map one whole phase
 
@@ -97,112 +97,113 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release `SI-R3` — Governed Action Engine, CRM/Ticketing & Workplace Messaging / Phase `SI-4` — Workplace & Messaging Channels: Slack, Microsoft Teams & WhatsApp Business (`§2.4`) ([docs/strategic_integrations_expansion_pathway.md](docs/strategic_integrations_expansion_pathway.md#phase-si-4) §9) |
-| Planning status | **Ready for implementation** — Phases `SI-0` (`6/6`), `SI-1` (`19/19`), `SI-2` (`15/15`), and `SI-3` (`11/11`) archived; Phase `SI-4` mapped (`10` tasks: `SI-4.1-A` `0/4`, `SI-4.1-B` `0/3`, `SI-4.1-C` `0/3`; introduces guarded additive migration `036_workplace_messaging_channels`). |
-| Baseline revision / working directory | `a5d5334` (`trail_branch_main_catchup`, Alembic head `035_governed_action_engine_and_hitl`; next migration `036_workplace_messaging_channels`) |
+| Selected release / phase | Release `SI-R4` — Zero-Upload ACL RAG (`IDSelectorBatch` / `SQ8`), Embeddable BI SDK & Sovereign VPC/Helm Portability / Phase `SI-5` — Live Knowledge Sync (Zero-Upload RAG) & Source ACL Mirroring (`§2.2`) ([docs/strategic_integrations_expansion_pathway.md](docs/strategic_integrations_expansion_pathway.md#phase-si-5) §10) |
+| Planning status | **Ready for implementation** — Phases `SI-0` (`6/6`), `SI-1` (`19/19`), `SI-2` (`15/15`), `SI-3` (`11/11`), and `SI-4` (`10/10`) archived; Phase `SI-5` mapped (`9` tasks: `SI-5.1-A` `0/4`, `SI-5.1-B` `0/5`; introduces guarded additive migration `037_live_knowledge_sync_and_chunk_acls`). |
+| Baseline revision / working directory | `roving_ray_launches_20h03` (base `09392f5`, Alembic head `036_workplace_messaging_channels`; next migration `037_live_knowledge_sync_and_chunk_acls`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `SI-4.1-A-T01` — Author guarded additive migration `036_workplace_messaging_channels` (unblocks `SI-4.1-A-T02`, `SI-4.1-B-T01`, `SI-4.1-C-T01`) |
-| Last update | 2026-12-24 — Completed & archived Phase `SI-3` (`11/11`) and mapped Phase `SI-4` (`0/10`) ready for implementation. |
+| First ready task | `SI-5.1-A-T01` — Author guarded additive migration `037_live_knowledge_sync_and_chunk_acls` (unblocks `SI-5.1-A-T02`, `SI-5.1-B-T01`) |
+| Last update | 2026-12-24 — Completed & archived Phase `SI-4` (`10/10`, `SI-R3` complete) and mapped Phase `SI-5` (`0/9`) ready for implementation. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
+<!-- phase-si-5-plan:start -->
+### Phase SI-5 — Live Knowledge Sync (Zero-Upload RAG) & Source ACL Mirroring (`§2.2`) (READY FOR IMPLEMENTATION — 0/9)
+- **Release:** `SI-R4` — Zero-Upload ACL RAG (`IDSelectorBatch` / `SQ8`), Embeddable BI SDK & Sovereign VPC/Helm Portability
+- **Source:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway — Section 10](docs/strategic_integrations_expansion_pathway.md#phase-si-5) (`SI-5.1-A`, `SI-5.1-B`); addresses `SI-I04`, `SI-I10`, `SI-I18`.
+- **Outcome:** Enterprise knowledge bases stay continuously fresh via delta/webhook sync from SharePoint/OneDrive, Google Drive, Notion, Confluence, and S3—and employees only retrieve chunks they are authorized to view in the source system without ACL filter starvation.
+- **Baseline / Branch:** `roving_ray_launches_20h03` (Alembic head `036_workplace_messaging_channels`; introduces guarded additive migration `037_live_knowledge_sync_and_chunk_acls`).
+- **Progress summary:** `Milestone SI-5.1`: `0/9` (`Sprint SI-5.1-A`: `0/4`; `Sprint SI-5.1-B`: `0/5`).
+- **First ready task:** `SI-5.1-A-T01` — Author guarded additive migration `037_live_knowledge_sync_and_chunk_acls`.
+
+#### Milestone SI-5.1 — Delta Sync Engine & Query-Time Source ACL Enforcement (`0/9`)
+
+##### Sprint SI-5.1-A — `KnowledgeSyncOrchestrator` & 5 Source Connectors (Owner: Live Knowledge Sync & ACL owner; Depends on: `SI-0.1-A`)
+
+- [ ] **SI-5.1-A-T01 — Author guarded additive migration `037_live_knowledge_sync_and_chunk_acls`** · `P0` / `Ready`
+  - **Owner:** Unclaimed. **Depends on:** Phase `SI-4` archived (Alembic head `036_workplace_messaging_channels`). **Blocks:** `SI-5.1-A-T02`, `SI-5.1-B-T01`.
+  - **Issues addressed:** `SI-I04`, `SI-I10`.
+  - **Owned files:** `backend/migrations/versions/037_live_knowledge_sync_and_chunk_acls.py` (new), `backend/models.py`, `backend/schemas.py`.
+  - **Steps:** Author guarded additive migration `037_live_knowledge_sync_and_chunk_acls` (using `sa.inspect(bind)` checks and `sa.true()` defaults) adding `KnowledgeSourceConnection` (`provider`, encrypted OAuth refresh tokens, `delta_cursor`, `last_synced_at`, `sync_status`), plus nullable `Document.external_source_id`, `Document.external_version`, `Document.acl_principals_json`, and `DocumentChunk.acl_principals_json`.
+  - **Acceptance:** Single linear Alembic head `037` passes upgrade, idempotent re-upgrade, and downgrade roundtrip on SQLite.
+  - **Verification:** `Push-Location backend; python -m alembic heads; Pop-Location` and migration `037` roundtrip pytest check.
+
+- [ ] **SI-5.1-A-T02 — Build `KnowledgeSyncOrchestrator` & Celery Beat scheduling** · `P1` / `Blocked` (on `SI-5.1-A-T01`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-5.1-A-T01`. **Blocks:** `SI-5.1-A-T03`, `SI-5.1-A-T04`.
+  - **Issues addressed:** `SI-I10`.
+  - **Owned files:** `backend/services/knowledge_sync/orchestrator.py` (new), `backend/routers/knowledge_sync.py` (new), `backend/main.py`, `backend/celery_app.py`.
+  - **Steps:** Build `KnowledgeSyncOrchestrator` coordinating incremental delta sync, webhook invalidation, and existing multi-modal ingestion (`documents._process_document()`), plus periodic Celery Beat scheduling (skipping suspended tenants and respecting `KNOWLEDGE_SYNC_WORKERS_ENABLED`).
+  - **Acceptance:** Delta runs process changed files idempotently without re-ingesting unchanged versions.
+  - **Verification:** `python -m pytest tests/test_si5_knowledge_sync_and_acls.py -q`.
+
+- [ ] **SI-5.1-A-T03 — Implement 5 `KnowledgeSyncCapableConnector` source adapters** · `P1` / `Blocked` (on `SI-5.1-A-T02`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-5.1-A-T02`. **Blocks:** `SI-5.1-A-T04`.
+  - **Issues addressed:** `SI-I10`.
+  - **Owned files:** `backend/services/knowledge_sync/` (Google Drive, SharePoint/OneDrive, Notion, Confluence, S3 adapters).
+  - **Steps:** Implement `KnowledgeSyncCapableConnector` adapters for **Google Drive** (`changes.list`), **Microsoft SharePoint / OneDrive** (Graph `delta`), **Notion** (`last_edited_time` blocks), **Confluence** (page versions), and **Amazon S3** (prefix ETag/event notifications) with encrypted refresh tokens and SSRF checks.
+  - **Acceptance:** All 5 adapters return typed delta batches + source ACL principal lists in offline mocked tests.
+  - **Verification:** `python -m pytest tests/test_si5_knowledge_sync_and_acls.py -q`.
+
+- [ ] **SI-5.1-A-T04 — Implement deletion & unshare reconciliation + `doc_epoch` bump** · `P0` / `Blocked` (on `SI-5.1-A-T03`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-5.1-A-T03`. **Blocks:** `SI-5.1-B-T02`, `SI-5.1-B-T05`.
+  - **Issues addressed:** `SI-I04`, `SI-I10`.
+  - **Owned files:** `backend/services/knowledge_sync/orchestrator.py`, `backend/search/generation_manager.py`.
+  - **Steps:** Removed or revoked upstream files purge `Document`/`DocumentChunk` rows, trigger atomic FAISS/`bm25s` generation swap, and bump Redis `doc_epoch` immediately so `TenantIndexCache` never serves ghost chunks.
+  - **Acceptance:** Deleting a mocked Drive/SharePoint file purges chunks within 1 delta cycle and invalidates `TenantIndexCache`.
+  - **Verification:** `python -m pytest tests/test_si5_knowledge_sync_and_acls.py -q`.
+
+##### Sprint SI-5.1-B — Mandatory Chunk-Level Source ACL Filtering, `IDSelectorBatch` / `SQ8` & UI (Owner: Live Knowledge Sync & ACL owner; Depends on: `SI-5.1-A`)
+
+- [ ] **SI-5.1-B-T01 — Normalize canonical source ACL principal strings** · `P0` / `Blocked` (on `SI-5.1-A-T01`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-5.1-A-T01`. **Blocks:** `SI-5.1-B-T02`.
+  - **Issues addressed:** `SI-I04`.
+  - **Owned files:** `backend/services/knowledge_sync/acl.py` (new), `backend/models.py`.
+  - **Steps:** Normalize source ACLs into canonical principal strings (`user:<email>`, `group:<oidc_or_scim_group>`, `tenant:all`, `widget:public`) stored on both `Document` and `DocumentChunk`. Default empty/unknown ACLs on synced documents to fail-closed (never `tenant:all`).
+  - **Acceptance:** Unknown/empty synced ACLs grant zero unauthorized retrieval access.
+  - **Verification:** `python -m pytest tests/test_si5_knowledge_sync_and_acls.py -q`.
+
+- [ ] **SI-5.1-B-T02 — Enforce pre-rerank/pre-synthesis ACL filtering (`faiss.IDSelectorBatch` + masked `bm25s` + optional `pgvector`)** · `P0` / `Blocked` (on `SI-5.1-B-T01`, `SI-5.1-A-T04`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-5.1-B-T01`, `SI-5.1-A-T04`. **Blocks:** `SI-5.1-B-T03`, `SI-5.1-B-T05`.
+  - **Issues addressed:** `SI-I04`, `SI-I18`.
+  - **Owned files:** `backend/search/hybrid.py`, `backend/routers/documents.py`, `backend/routers/chat.py`, `backend/services/mcp_service.py`, `backend/services/channels/base.py`.
+  - **Steps:** Pass a `faiss.IDSelectorBatch` bitmap of authorized chunk IDs directly *into* `index.search()` (and masked `bm25s` scoring) rather than Python post-filtering top-40 hits—eliminating ACL filter starvation at `< 2–5%` user selectivity—plus optional `pgvector` HNSW SQL `WHERE` filtering for external-Postgres VPC deployments.
+  - **Acceptance:** `0%` unauthorized chunk exposure across Dashboard Chat, Search, MCP, and Slack/Teams; `Recall@5 >= 0.85` at `2%` ACL selectivity.
+  - **Verification:** `python -m pytest tests/test_si5_knowledge_sync_and_acls.py -q`.
+
+- [ ] **SI-5.1-B-T03 — Auto-quantize FAISS indexes `> 50,000` vectors with `IndexScalarQuantizer` (`SQ8`)** · `P1` / `Blocked` (on `SI-5.1-B-T02`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-5.1-B-T02`. **Blocks:** `SI-5.1-B-T05`.
+  - **Issues addressed:** `SI-I18`.
+  - **Owned files:** `backend/search/generation_manager.py`, `backend/search/index_cache.py`.
+  - **Steps:** Auto-quantize FAISS indexes exceeding `FAISS_SQ8_THRESHOLD_VECTORS` (default `50000`, `0` disables) with `faiss.IndexScalarQuantizer` (`QT_8bit` / `SQ8`, ~4× lower vector RAM) inside `generation_manager.py` and `TenantIndexCache`.
+  - **Acceptance:** `SQ8` serialized/memory footprint is `<= 30%` of `IndexFlatL2`.
+  - **Verification:** `python -m pytest tests/test_si5_knowledge_sync_and_acls.py -q`.
+
+- [ ] **SI-5.1-B-T04 — Add Live Sources sync panel and ACL badges/inspector UI** · `P1` / `Blocked` (on `SI-5.1-A-T02`, `SI-5.1-B-T01`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-5.1-A-T02`, `SI-5.1-B-T01`. **Blocks:** `SI-5.1-B-T05`.
+  - **Issues addressed:** `SI-I04`, `SI-I10`.
+  - **Owned files:** `src/app/pages/dashboard/UploadDocumentsPage.tsx`, `src/app/pages/dashboard/KnowledgeBasePage.tsx`.
+  - **Steps:** Add a **Live Sources** sync panel (Connect, Sync Now, cursor lag, last error) in `UploadDocumentsPage.tsx` and ACL principal badges/inspector in `KnowledgeBasePage.tsx` with zero new top-level sidebar items (preserving `HP2-4.1-B` Focused/All toggle).
+  - **Acceptance:** UI renders sync state and ACL badges cleanly with Vitest coverage.
+  - **Verification:** `npm.cmd run typecheck`, Vitest, `npm.cmd run build`.
+
+- [ ] **SI-5.1-B-T05 — Ship `tests/test_si5_knowledge_sync_and_acls.py` & close `SI-I04`/`SI-I18` probes** · `P0` / `Blocked` (on `SI-5.1-B-T02`, `SI-5.1-B-T03`, `SI-5.1-B-T04`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-5.1-B-T02`, `SI-5.1-B-T03`, `SI-5.1-B-T04`. **Blocks:** Phase `SI-5` release gate (`SI-R4`).
+  - **Issues addressed:** `SI-I04`, `SI-I10`, `SI-I18`.
+  - **Owned files:** `tests/test_si5_knowledge_sync_and_acls.py` (new), `tests/test_si0_baseline_probes.py`.
+  - **Steps:** Verify delta updates, upstream deletion purge, mid-session permission revocation, `2%`-selectivity `IDSelectorBatch` recall (`>= 0.85`), `SQ8` RAM ratio (`<= 30%`), and cross-principal FAISS/`bm25s` isolation; flip `SI-I04` & `SI-I18` probes in `tests/test_si0_baseline_probes.py` to assert closed state.
+  - **Acceptance:** All SI-5 acceptance criteria pass offline in `$0` CI.
+  - **Verification:** `python -m pytest tests/test_si5_knowledge_sync_and_acls.py tests/test_si0_baseline_probes.py -q`.
+<!-- phase-si-5-plan:end -->
+
 <!-- phase-si-4-plan:start -->
-### Phase SI-4 — Workplace & Messaging Channels: Slack, Microsoft Teams & WhatsApp Business (`§2.4`) (READY FOR IMPLEMENTATION — 0/10)
+### Phase SI-4 — Workplace & Messaging Channels: Slack, Microsoft Teams & WhatsApp Business (`§2.4`) (COMPLETED & VERIFIED — 10/10)
 - **Release:** `SI-R3` — Governed Action Engine, CRM/Ticketing & Workplace Messaging
 - **Source:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway — Section 9](docs/strategic_integrations_expansion_pathway.md#phase-si-4) (`SI-4.1-A`, `SI-4.1-B`, `SI-4.1-C`); addresses `SI-I09`.
-- **Outcome:** Teams consume conversational BI, scheduled digests, KPI anomaly alerts, and interactive HITL approvals directly inside Slack and Microsoft Teams, while customers get mobile-first cited support + order/action flows on WhatsApp Business.
-- **Baseline / Branch:** `a5d5334` (`trail_branch_main_catchup`, Alembic head `035_governed_action_engine_and_hitl`; introduces guarded additive migration `036_workplace_messaging_channels`).
-- **Progress summary:** `Milestone SI-4.1`: `0/10` (`Sprint SI-4.1-A`: `0/4`; `Sprint SI-4.1-B`: `0/3`; `Sprint SI-4.1-C`: `0/3`).
-- **First ready task:** `SI-4.1-A-T01` — Author guarded additive migration `036_workplace_messaging_channels`.
-
-#### Milestone SI-4.1 — Signed Multi-Channel Adapters (`0/10`)
-
-##### Sprint SI-4.1-A — Slack App Adapter (BI, Digests, Alerts & Interactive HITL) (Owner: Governed Actions & Channels owner; Depends on: `SI-2.2-A`, `SI-3.1-A`)
-
-- [ ] **SI-4.1-A-T01 — Author guarded additive migration `036_workplace_messaging_channels`** · `P1` / `Ready`
-  - **Owner:** Unclaimed. **Depends on:** Phase `SI-3` archived (Alembic head `035_governed_action_engine_and_hitl`). **Blocks:** `SI-4.1-A-T02`, `SI-4.1-B-T01`, `SI-4.1-C-T01`.
-  - **Issues addressed:** `SI-I09`.
-  - **Owned files:** `backend/migrations/versions/036_workplace_messaging_channels.py` (new), `backend/models.py`, `backend/schemas.py`.
-  - **Steps:** Author guarded additive migration `036_workplace_messaging_channels` (using `sa.inspect(bind)` checks and `sa.true()` defaults) adding `ChannelInstallation` (provider [`slack`/`teams`/`whatsapp`], encrypted bot token/signing secret, workspace/phone ID, default `widget_key_id`) and `ChannelUserBinding` (`external_user_id` ↔ internal `user_id` for RBAC/RLS inheritance).
-  - **Acceptance:** Single linear Alembic head `036` passes upgrade, idempotent re-upgrade, and downgrade roundtrip on SQLite.
-  - **Verification:** `Push-Location backend; python -m alembic heads; Pop-Location` and migration `036` roundtrip pytest check.
-
-- [ ] **SI-4.1-A-T02 — Implement replay-safe Slack webhook receiver (`POST /api/channels/slack/{events|interactions}`)** · `P1` / `Blocked` (on `SI-4.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-4.1-A-T01`. **Blocks:** `SI-4.1-A-T03`, `SI-4.1-A-T04`.
-  - **Issues addressed:** `SI-I09`.
-  - **Owned files:** `backend/services/channels/slack_adapter.py` (new), `backend/routers/channels.py` (new), `backend/main.py`.
-  - **Steps:** Implement constant-time `X-Slack-Signature` HMAC-SHA256 verification and `<= 300s` timestamp replay rejection, dispatching turns asynchronously via Celery (`< 3s` Slack ack) with synchronous test fallback.
-  - **Acceptance:** Spoofed or stale Slack requests return `401`; valid events ack in `< 3s`.
-  - **Verification:** `python -m pytest tests/test_si4_channels_security.py -q`.
-
-- [ ] **SI-4.1-A-T03 — Bind Slack user identity to internal RBAC/RLS for `/dataspeak` BI answers** · `P1` / `Blocked` (on `SI-4.1-A-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-4.1-A-T02`, `SI-2.2-A`. **Blocks:** `SI-4.1-A-T04`.
-  - **Issues addressed:** `SI-I09`.
-  - **Owned files:** `backend/services/channels/slack_adapter.py`, `backend/routers/channels.py`.
-  - **Steps:** Bind Slack user email/ID to `ChannelUserBinding` / internal `User` so `/dataspeak` Block Kit BI answers enforce exact `UserDatabaseAccess`, RLS/CLS, and `pii_service` masking.
-  - **Acceptance:** Unbound/unauthorized Slack users fail closed; authorized users receive cited Block Kit summaries honoring RLS/CLS.
-  - **Verification:** `python -m pytest tests/test_si4_channels_security.py -q`.
-
-- [ ] **SI-4.1-A-T04 — Wire Slack digests, KPI alerts & interactive HITL buttons** · `P1` / `Blocked` (on `SI-4.1-A-T03`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-4.1-A-T03`, `SI-3.1-A`. **Blocks:** Phase `SI-4` release gate (`SI-R3`).
-  - **Issues addressed:** `SI-I09`.
-  - **Owned files:** `backend/services/channels/slack_adapter.py`, `backend/services/action_engine.py`.
-  - **Steps:** Wire Celery Beat delivery of `SavedAnalysis` digests, `AlertRule` anomalies, and interactive **Approve / Reject / Claim Escalation** buttons for `ActionApprovalRequest` & `SupportEscalation` via `register_resolution_hook`.
-  - **Acceptance:** Clicking Approve in Slack resolves `ActionApprovalRequest` idempotently.
-  - **Verification:** `python -m pytest tests/test_si4_channels_security.py -q`.
-
-##### Sprint SI-4.1-B — Microsoft Teams Bot Adapter (Owner: Governed Actions & Channels owner; Depends on: `SI-4.1-A-T01`)
-
-- [ ] **SI-4.1-B-T01 — Implement Bot Framework JWKS verification on `POST /api/channels/teams/messages`** · `P1` / `Blocked` (on `SI-4.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-4.1-A-T01`. **Blocks:** `SI-4.1-B-T02`.
-  - **Issues addressed:** `SI-I09`.
-  - **Owned files:** `backend/services/channels/teams_adapter.py` (new), `backend/routers/channels.py`.
-  - **Steps:** Verify Bot Framework JWKS Bearer tokens and tenant/app-id claims on `POST /api/channels/teams/messages` (with injectable JWKS loader for offline CI).
-  - **Acceptance:** Invalid JWTs return `401`.
-  - **Verification:** `python -m pytest tests/test_si4_teams_adapter.py -q`.
-
-- [ ] **SI-4.1-B-T02 — Format Teams Adaptive Cards with citations and RBAC/RLS parity** · `P1` / `Blocked` (on `SI-4.1-B-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-4.1-B-T01`, `SI-2.2-A`. **Blocks:** `SI-4.1-B-T03`.
-  - **Issues addressed:** `SI-I09`.
-  - **Owned files:** `backend/services/channels/teams_adapter.py`.
-  - **Steps:** Format conversational BI, `SavedAnalysis` digests, and `AlertRule` payloads as Microsoft Teams Adaptive Cards with source citations and `ChannelUserBinding` RBAC/RLS enforcement.
-  - **Acceptance:** Valid Teams messages execute governed queries with Adaptive Card responses.
-  - **Verification:** `python -m pytest tests/test_si4_teams_adapter.py -q`.
-
-- [ ] **SI-4.1-B-T03 — Support Teams Adaptive Card Invoke actions for HITL & escalations** · `P1` / `Blocked` (on `SI-4.1-B-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-4.1-B-T02`, `SI-3.1-A`. **Blocks:** Phase `SI-4` release gate (`SI-R3`).
-  - **Issues addressed:** `SI-I09`.
-  - **Owned files:** `backend/services/channels/teams_adapter.py`, `tests/test_si4_teams_adapter.py` (new).
-  - **Steps:** Wire Adaptive Card Invoke actions for `ActionApprovalRequest` approve/reject and `SupportEscalation` replies; verify via `tests/test_si4_teams_adapter.py`.
-  - **Acceptance:** Invalid JWTs return `401`; Invoke actions resolve approvals idempotently.
-  - **Verification:** `python -m pytest tests/test_si4_teams_adapter.py -q`.
-
-##### Sprint SI-4.1-C — WhatsApp Business Cloud API Adapter (Owner: Governed Actions & Channels owner; Depends on: `SI-4.1-A-T01`, `SI-3.1-A`)
-
-- [ ] **SI-4.1-C-T01 — Implement Meta verification & `X-Hub-Signature-256` webhook with dedup** · `P1` / `Blocked` (on `SI-4.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-4.1-A-T01`. **Blocks:** `SI-4.1-C-T02`.
-  - **Issues addressed:** `SI-I09`.
-  - **Owned files:** `backend/services/channels/whatsapp_adapter.py` (new), `backend/routers/channels.py`.
-  - **Steps:** Implement Meta challenge verification (`GET`) and constant-time `X-Hub-Signature-256` HMAC-SHA256 verification (`POST /api/channels/whatsapp/webhook`) with message-ID deduplication.
-  - **Acceptance:** Invalid HMAC returns `401`; duplicate message IDs are deduplicated safely.
-  - **Verification:** `python -m pytest tests/test_si4_channels_security.py -q`.
-
-- [ ] **SI-4.1-C-T02 — Route inbound WhatsApp messages through public `WidgetKey` policy** · `P1` / `Blocked` (on `SI-4.1-C-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-4.1-C-T01`, `SI-3.1-A`. **Blocks:** `SI-4.1-C-T03`.
-  - **Issues addressed:** `SI-I09`.
-  - **Owned files:** `backend/services/channels/whatsapp_adapter.py`.
-  - **Steps:** Route inbound customer messages through the tenant's public `WidgetKey` policy (`publish_to_widgets` docs only, mobile-concise formatting, dual-factor `lookup_order`, and `GovernedActionEngine` tools).
-  - **Acceptance:** Unpublished internal docs never leak over WhatsApp.
-  - **Verification:** `python -m pytest tests/test_si4_channels_security.py -q`.
-
-- [ ] **SI-4.1-C-T03 — Wire 2-way human replies from `VoiceSupportPage.tsx` back to WhatsApp threads** · `P1` / `Blocked` (on `SI-4.1-C-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-4.1-C-T02`. **Blocks:** Phase `SI-4` release gate (`SI-R3`).
-  - **Issues addressed:** `SI-I09`.
-  - **Owned files:** `backend/services/channels/whatsapp_adapter.py`, `src/app/pages/dashboard/VoiceSupportPage.tsx`, `tests/test_si4_channels_security.py` (new).
-  - **Steps:** Deliver Escalation Inbox replies from `VoiceSupportPage.tsx` back to WhatsApp Business threads and verify webhook security, dedup, doc isolation, and reply routing in `tests/test_si4_channels_security.py`.
-  - **Acceptance:** Human escalation replies deliver cleanly; `100%` spoofed/replayed webhooks rejected (`401`).
-  - **Verification:** `python -m pytest tests/test_si4_channels_security.py -q`, `npm.cmd run typecheck`, `npm.cmd run build`.
+- **Design doc:** [docs/superpowers/specs/2026-12-24-phase-si-4-design.md](docs/superpowers/specs/2026-12-24-phase-si-4-design.md)
+- **Implementation plan:** [docs/superpowers/plans/2026-12-24-phase-si-4-implementation-plan.md](docs/superpowers/plans/2026-12-24-phase-si-4-implementation-plan.md)
+- **Baseline / Branch:** `09392f5` (`origin/main`, PR #134) / `roving_ray_launches_20h03` (Alembic head `036_workplace_messaging_channels`)
+- **Progress summary:** `Milestone SI-4.1`: `10/10` (`Sprint SI-4.1-A`: `4/4`; `Sprint SI-4.1-B`: `3/3`; `Sprint SI-4.1-C`: `3/3`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- **Exit criteria (MET):** Single linear Alembic head `036_workplace_messaging_channels`; `pytest` (`test_si4_migration_036.py`, `test_si4_channels_security.py`, `test_si4_teams_adapter.py`, `test_si3_migration_035.py`): `10 passed, 0 failed`; regression (`test_si0_baseline_probes.py`, `test_si3_action_engine.py`, `test_fe4_voice_agent.py`): `51 passed, 0 failed`; Vitest (`VoiceSupportApprovalsTab.test.tsx`): `3 passed, 0 failed`; `npm.cmd run typecheck`: `0` errors; `npm.cmd run build`: `0` errors (`17` prerendered routes + `4` `noindex` shells).
 <!-- phase-si-4-plan:end -->
 
 <!-- phase-si-3-plan:start -->
@@ -1145,6 +1146,18 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **SI-4.1-A-T01..SI-4.1-C-T03 (Phase SI-4 Workplace & Messaging Channels: Slack, Microsoft Teams & WhatsApp Business — 10/10)**:
+  - [x] **SI-4.1-A-T01**: Guarded additive migration `036_workplace_messaging_channels` (`channel_installations`, `channel_user_bindings`, `channel_webhook_events`, `support_escalations.external_thread_id`), ORM models, and Pydantic schemas (never exposing plaintext secrets). [Completed: 2026-12-24 | Antigravity AI Engineer | single Alembic head `036`, `tests/test_si4_migration_036.py`: `1 passed`]
+  - [x] **SI-4.1-A-T02**: Replay-safe Slack Events/Interactions webhook receiver (`backend/services/channels/slack_adapter.py`, `backend/routers/channels.py`, `backend/main.py`) with constant-time `X-Slack-Signature` HMAC-SHA256, `<= 300s` replay window, and async dispatcher hook. [Completed: 2026-12-24 | Antigravity AI Engineer | `SI-CH-01..03` verified]
+  - [x] **SI-4.1-A-T03**: Shared `backend/services/channels/base.py` identity resolver (explicit `ChannelUserBinding` + verified-email auto-binding, fail-closed `403` otherwise) and governed BI execution (`UserDatabaseAccess`, `execute_safe_sql` + RLS/CLS AST, `pii_service` masking). [Completed: 2026-12-24 | Antigravity AI Engineer | `SI-CH-09` RLS parity verified]
+  - [x] **SI-4.1-A-T04**: Best-effort Slack `SavedAnalysis` digest (`analysis_scheduler.py`) and `AlertRule` anomaly (`alert_service.py`) delivery plus interactive Block Kit Approve/Reject/Claim Escalation buttons wired via `register_resolution_hook`. [Completed: 2026-12-24 | Antigravity AI Engineer | `tests/test_si4_channels_security.py`: idempotent HITL + non-admin `403` passed]
+  - [x] **SI-4.1-B-T01**: Bot Framework JWKS Bearer JWT verification on `POST /api/channels/teams/messages` (`backend/services/channels/teams_adapter.py`) with injectable `jwks_loader` verifying signature, `exp`, `aud == bot_app_id`, and trusted issuer. [Completed: 2026-12-24 | Antigravity AI Engineer | `SI-CH-04..05` verified]
+  - [x] **SI-4.1-B-T02**: Teams Adaptive Card v1.5 formatters for BI answers with citations, digests, alerts, and `ChannelUserBinding` / verified-email RBAC/RLS parity. [Completed: 2026-12-24 | Antigravity AI Engineer | `tests/test_si4_teams_adapter.py` passed]
+  - [x] **SI-4.1-B-T03**: Teams Adaptive Card Invoke actions (`approve_action`, `reject_action`, `claim_escalation`, `reply_escalation`) verified offline (`tests/test_si4_teams_adapter.py`: `3 passed`). [Completed: 2026-12-24 | Antigravity AI Engineer]
+  - [x] **SI-4.1-C-T01**: Meta webhook `GET` challenge verification and constant-time `X-Hub-Signature-256` HMAC-SHA256 `POST /api/channels/whatsapp/webhook` with restart-safe `channel_webhook_events` `wamid` deduplication. [Completed: 2026-12-24 | Antigravity AI Engineer | `SI-CH-06..08`, `SI-CH-10` verified]
+  - [x] **SI-4.1-C-T02**: WhatsApp inbound routing strictly isolated to `WidgetKeyDocument` allowlisted public documents (`is_deleted == False`, never internal docs), mobile-concise PII-masked replies, and `GovernedActionEngine` tool support (`channel="whatsapp"`). [Completed: 2026-12-24 | Antigravity AI Engineer]
+  - [x] **SI-4.1-C-T03**: 2-way human replies from `VoiceSupportPage.tsx` via `POST /api/voice/escalations/{id}/reply` dispatching outbound WhatsApp messages with `delivery_status`, WhatsApp badge, and toast feedback (`VoiceSupportApprovalsTab.test.tsx`: `3 passed`, `typecheck` & `build` `0` errors). [Completed: 2026-12-24 | Antigravity AI Engineer]
 
 - [x] **SI-3.1-A-T01..SI-3.1-C-T03 (Phase SI-3 Governed Action Engine with HITL & CRM / Ticketing Connectors — 11/11)**:
   - [x] **SI-3.1-A-T01**: Guarded additive migration `035_governed_action_engine_and_hitl`, `ActionPolicy`/`ActionExecutionLedger`/`ActionApprovalRequest` ORM models (with `installation_id` FK), and Pydantic schemas. [Completed: 2026-12-24 | Antigravity | `b007845`, `tests/test_si3_migration_035.py` PASSED, single head `035`]

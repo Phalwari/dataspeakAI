@@ -94,4 +94,42 @@ describe("VoiceSupportPage Action Approvals tab (SI-3.1-C-T01)", () => {
 
     expect(await screen.findByText(/admin/i)).toBeTruthy();
   });
+
+  it("renders WhatsApp badge and sends 2-way escalation reply (SI-4.1-C-T03)", async () => {
+    const voiceSupport = await import("../pages/dashboard/voiceSupport");
+    vi.mocked(voiceSupport.fetchEscalations).mockResolvedValueOnce([
+      {
+        id: 77,
+        tenant_id: 1,
+        channel: "whatsapp",
+        external_thread_id: "wa:5:15551234567",
+        status: "open",
+        summary_text: "Customer asked for human agent on WhatsApp",
+        created_at: new Date().toISOString(),
+        messages: [],
+      },
+    ]);
+    vi.mocked(voiceSupport.replyToEscalation).mockResolvedValueOnce({
+      id: 99,
+      escalation_id: 77,
+      tenant_id: 1,
+      sender_role: "agent",
+      content_masked: "On it!",
+      created_at: new Date().toISOString(),
+      delivery_status: "delivered",
+    });
+
+    render(<VoiceSupportPage />);
+    const escTab = await screen.findByRole("button", { name: /escalations/i });
+    fireEvent.click(escTab);
+
+    expect((await screen.findAllByText(/whatsapp/i)).length).toBeGreaterThanOrEqual(1);
+    const input = screen.getByPlaceholderText(/reply to visitor/i);
+    fireEvent.change(input, { target: { value: "On it!" } });
+    fireEvent.click(screen.getByRole("button", { name: /send reply/i }));
+
+    await waitFor(() => {
+      expect(voiceSupport.replyToEscalation).toHaveBeenCalledWith(77, "On it!");
+    });
+  });
 });

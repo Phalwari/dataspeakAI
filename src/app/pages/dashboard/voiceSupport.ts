@@ -48,6 +48,7 @@ export interface SupportEscalationMessage {
   sender_user_id?: number | null;
   content_masked: string;
   created_at: string;
+  delivery_status?: string | null;
 }
 
 export interface SupportEscalation {
@@ -55,6 +56,7 @@ export interface SupportEscalation {
   tenant_id: number;
   voice_session_id?: number | null;
   widget_session_id?: string | null;
+  external_thread_id?: string | null;
   channel: string;
   status: string;
   summary_text: string;

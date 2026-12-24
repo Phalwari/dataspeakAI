@@ -1660,7 +1660,8 @@ class VoiceCallSession(Base):
     id = Column(Integer, primary_key=True, index=True)
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
     widget_key_id = Column(Integer, ForeignKey("widget_keys.id", ondelete="SET NULL"), nullable=True, index=True)
-    channel = Column(String(16), nullable=False)  # web | twilio
+    channel = Column(String(16), nullable=False)  # web | twilio | whatsapp | slack | teams
+    external_thread_id = Column(String(191), nullable=True)
     provider_engine = Column(String(32), nullable=False)  # gemini_live | cascaded_zero_cost
     external_call_sid = Column(String(128), nullable=True, index=True)
     caller_identifier_masked = Column(String(128), nullable=True)
@@ -1699,7 +1700,8 @@ class SupportEscalation(Base):
     tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
     voice_session_id = Column(Integer, ForeignKey("voice_call_sessions.id", ondelete="SET NULL"), nullable=True, index=True)
     widget_session_id = Column(String(128), nullable=True, index=True)
-    channel = Column(String(16), nullable=False)  # web | twilio
+    channel = Column(String(16), nullable=False)  # web | twilio | whatsapp | slack | teams
+    external_thread_id = Column(String(191), nullable=True)
     status = Column(String(32), default="open", nullable=False)  # open | in_progress | resolved
     summary_text = Column(Text, nullable=False)
     assigned_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -1928,3 +1930,94 @@ class ActionApprovalRequest(Base):
     approver = relationship("User")
     conversation = relationship("Conversation")
     escalation = relationship("SupportEscalation")
+
+
+class ChannelInstallation(Base):
+    """Per-tenant workplace/messaging channel installation (SI-4.1-A-T01)."""
+    __tablename__ = "channel_installations"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "provider",
+            "workspace_id",
+            name="uq_channel_installations_tenant_provider_ws",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(32), nullable=False, index=True)  # slack | teams | whatsapp
+    display_name = Column(String(128), nullable=True)
+    workspace_id = Column(String(128), nullable=True, index=True)
+    bot_app_id = Column(String(128), nullable=True)
+    encrypted_bot_token = Column(Text, nullable=True)
+    encrypted_signing_secret = Column(Text, nullable=True)
+    verify_token = Column(String(255), nullable=True)
+    default_channel_id = Column(String(128), nullable=True)
+    default_widget_key_id = Column(Integer, ForeignKey("widget_keys.id", ondelete="SET NULL"), nullable=True)
+    service_url = Column(String(512), nullable=True)
+    config_json = Column(JSON, nullable=True)
+    enabled = Column(Boolean, nullable=False, default=True, server_default="1")
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant")
+    default_widget_key = relationship("WidgetKey")
+    created_by = relationship("User")
+
+
+class ChannelUserBinding(Base):
+    """Maps an external Slack/Teams/WhatsApp user ID to an internal User for RBAC/RLS parity (SI-4.1-A-T01)."""
+    __tablename__ = "channel_user_bindings"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "provider",
+            "external_user_id",
+            name="uq_channel_user_bindings_tenant_provider_ext",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    installation_id = Column(
+        Integer,
+        ForeignKey("channel_installations.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    provider = Column(String(32), nullable=False)
+    external_user_id = Column(String(128), nullable=False, index=True)
+    external_email = Column(String(255), nullable=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    verified_via = Column(String(32), nullable=False, default="admin", server_default="admin")  # admin | verified_email | oauth
+    is_active = Column(Boolean, nullable=False, default=True, server_default="1")
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant")
+    installation = relationship("ChannelInstallation")
+    user = relationship("User")
+
+
+class ChannelWebhookEvent(Base):
+    """Restart-safe deduplication ledger for channel webhook events/messages (SI-4.1-A-T01)."""
+    __tablename__ = "channel_webhook_events"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "provider",
+            "external_event_id",
+            name="uq_channel_webhook_events_dedup",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(32), nullable=False)
+    external_event_id = Column(String(191), nullable=False)
+    status = Column(String(32), nullable=False, default="processed", server_default="processed")
+    created_at = Column(DateTime, default=utc_now)
+
+    tenant = relationship("Tenant")

@@ -1041,7 +1041,19 @@ def reply_escalation(
     db.add(msg)
     db.commit()
     db.refresh(msg)
-    return msg
+    # SI-4.1-C-T03: Best-effort 2-way delivery to WhatsApp Business threads.
+    delivery_status = None
+    if esc.channel == "whatsapp":
+        try:
+            from services.channels import whatsapp_adapter
+
+            delivery = whatsapp_adapter.deliver_escalation_reply(db, esc, msg)
+            delivery_status = "delivered" if delivery.get("delivered") else "failed"
+        except Exception:
+            delivery_status = "failed"
+    resp = schemas.SupportEscalationMessageResponse.model_validate(msg)
+    resp.delivery_status = delivery_status
+    return resp
 
 
 @router.post("/escalations/{escalation_id}/resolve", response_model=schemas.SupportEscalationResponse)
