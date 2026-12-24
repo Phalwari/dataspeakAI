@@ -58,7 +58,9 @@ def test_migration_033_single_alembic_head():
     cfg.set_main_option("script_location", str(REPO_ROOT / "backend" / "migrations"))
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["033_mcp_oauth_and_byok_eval_matrix"], f"Unexpected heads: {heads}"
+    assert len(heads) == 1, f"Expected single linear Alembic head, got: {heads}"
+    rev = script.get_revision("033_mcp_oauth_and_byok_eval_matrix")
+    assert rev is not None and rev.down_revision == "032_billing_sandbox_and_walkthrough"
 
 
 def test_migration_033_upgrade_idempotent_and_downgrade():

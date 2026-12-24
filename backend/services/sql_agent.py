@@ -322,7 +322,9 @@ class SchemaLinker:
                 for t in tables
             ]
             schema_hash = hashlib.sha1("\n".join(sig_parts).encode("utf-8")).hexdigest()[:16]
-            cache_key = (conn_id, schema_hash)
+            embedder = _try_get_local_onnx_embedder()
+            embedder_id = id(embedder) if embedder is not None else 0
+            cache_key = (conn_id, f"{schema_hash}:{embedder_id}")
             cached = _SCHEMA_LINKER_CACHE.get(cache_key)
             if cached is None:
                 t_names = [t.table_name for t in tables]
@@ -336,7 +338,6 @@ class SchemaLinker:
                 ]
                 sparse_vecs = [_build_sparse_unit_vec(_expand_schema_tokens(dt)) for dt in doc_texts]
                 dense_vecs: Optional[List[List[float]]] = None
-                embedder = _try_get_local_onnx_embedder()
                 if embedder is not None:
                     try:
                         dense_vecs = embedder.embed_documents(doc_texts)
@@ -350,18 +351,19 @@ class SchemaLinker:
             for idx, name in enumerate(t_names):
                 semantic_scores[name] = _cosine_sparse(q_sparse, sparse_vecs[idx])
 
-            if dense_vecs is not None:
-                embedder = _try_get_local_onnx_embedder()
-                if embedder is not None:
-                    try:
-                        q_dense = embedder.embed_query(text_blob)
-                        for idx, name in enumerate(t_names):
-                            dv = dense_vecs[idx]
-                            dot = sum(a * b for a, b in zip(q_dense, dv))
-                            if dot > 0:
-                                semantic_scores[name] = max(semantic_scores.get(name, 0.0), dot)
-                    except Exception:
-                        pass
+            if dense_vecs is not None and embedder is not None:
+                try:
+                    q_dense = embedder.embed_query(text_blob)
+                    dots = [sum(a * b for a, b in zip(q_dense, dv)) for dv in dense_vecs]
+                    if dots:
+                        min_dot, max_dot = min(dots), max(dots)
+                        spread = max_dot - min_dot
+                        if spread > 1e-3:
+                            for idx, name in enumerate(t_names):
+                                norm_dot = (dots[idx] - min_dot) / spread
+                                semantic_scores[name] = semantic_scores.get(name, 0.0) + 0.35 * norm_dot
+                except Exception:
+                    pass
 
         scored: list[tuple[float, str]] = []
         for tbl in tables:
