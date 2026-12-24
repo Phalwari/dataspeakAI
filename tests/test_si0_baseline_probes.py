@@ -17,22 +17,20 @@ from services.connectors.shopify_connector import ShopifyConnector
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_si0_probe_i01_no_rls_ast_injection_in_sql_engine():
-    """SI-I01: execute_safe_sql lacks intra-tenant rls_context / RowAccessPolicy AST injection."""
+def test_si0_probe_i01_rls_ast_injection_present_after_si2():
+    """SI-I01 (closed in SI-2.2-A): execute_safe_sql supports rls_context and RowAccessPolicy/ColumnAccessPolicy exist."""
     sig = inspect.signature(sql_engine.execute_safe_sql)
-    assert "rls_context" not in sig.parameters
-    assert not hasattr(sql_engine, "apply_rls_cls_policies")
-    assert not hasattr(models, "RowAccessPolicy")
-    assert not hasattr(models, "ColumnAccessPolicy")
+    assert "rls_context" in sig.parameters
+    assert "current_user" in sig.parameters
+    assert hasattr(models, "RowAccessPolicy")
+    assert hasattr(models, "ColumnAccessPolicy")
 
 
-def test_si0_probe_i02_no_warehouse_cost_guard_hook():
-    """SI-I02: sql_engine has no pre-flight WarehouseCostGuard or Snowflake/BigQuery estimator."""
-    assert not hasattr(sql_engine, "estimate_query_cost")
-    assert not hasattr(sql_engine, "WarehouseCostGuard")
-    source = inspect.getsource(sql_engine)
-    assert "snowflake" not in source.lower()
-    assert "bigquery" not in source.lower()
+def test_si0_probe_i02_warehouse_cost_guard_present_after_si2():
+    """SI-I02 (closed in SI-2.1-B): sql_engine wires WarehouseCostGuard and cloud warehouse dialects."""
+    assert hasattr(sql_engine, "WarehouseCostGuard")
+    assert "snowflake" in sql_engine.CLOUD_WAREHOUSE_DIALECTS
+    assert "bigquery" in sql_engine.CLOUD_WAREHOUSE_DIALECTS
 
 
 def test_si0_probe_i03_no_action_idempotency_ledger_model():

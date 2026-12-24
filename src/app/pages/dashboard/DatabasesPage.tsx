@@ -84,6 +84,20 @@ export function DatabasesPage() {
   const [database, setDatabase] = useState("");
   const [connectionString, setConnectionString] = useState("");
   const [useConnectionString, setUseConnectionString] = useState(false);
+  const [maxBytesScannedGb, setMaxBytesScannedGb] = useState("1");
+  const [warehouseAuthJson, setWarehouseAuthJson] = useState("");
+  const [warehouseAccount, setWarehouseAccount] = useState("");
+  const [warehouseName, setWarehouseName] = useState("");
+  const [warehouseHttpPath, setWarehouseHttpPath] = useState("");
+
+  const WAREHOUSE_TYPES = [
+    { id: "snowflake", label: "Snowflake", desc: "Key-pair / OAuth read-only" },
+    { id: "bigquery", label: "BigQuery", desc: "Service account JSON + dry-run cap" },
+    { id: "databricks", label: "Databricks SQL", desc: "PAT / OAuth warehouse" },
+    { id: "redshift", label: "Amazon Redshift", desc: "IAM / read-only Postgres wire" },
+    { id: "clickhouse", label: "ClickHouse", desc: "HTTPS read-only token" },
+  ] as const;
+  const isWarehouseType = WAREHOUSE_TYPES.some((w) => w.id === dbType);
   
   const [testStatus, setTestStatus] = useState<"idle" | "testing" | "success" | "error">("idle");
   const [testMessage, setTestMessage] = useState("");
@@ -218,6 +232,34 @@ export function DatabasesPage() {
       const payload: any = { name: name.trim(), db_type: dbType, host, username, password, database };
       if (useConnectionString || connectionString) {
         payload.connection_string = connectionString;
+      }
+      if (isWarehouseType) {
+        const gbNum = Number(maxBytesScannedGb);
+        if (Number.isFinite(gbNum) && gbNum > 0) {
+          payload.max_bytes_scanned = Math.round(gbNum * 1024 * 1024 * 1024);
+        }
+        const auth: Record<string, any> = {};
+        if (dbType === "bigquery" && warehouseAuthJson.trim()) {
+          try {
+            Object.assign(auth, JSON.parse(warehouseAuthJson));
+          } catch {
+            toast.error("Service Account JSON must be valid JSON");
+            setIsSubmitting(false);
+            return;
+          }
+        } else if (dbType === "snowflake") {
+          if (warehouseAccount.trim()) auth.account = warehouseAccount.trim();
+          if (warehouseName.trim()) auth.warehouse = warehouseName.trim();
+          if (warehouseAuthJson.trim()) auth.private_key = warehouseAuthJson.trim();
+        } else if (dbType === "databricks") {
+          if (warehouseHttpPath.trim()) auth.http_path = warehouseHttpPath.trim();
+          if (password) auth.token = password;
+        } else if (warehouseAuthJson.trim()) {
+          auth.token = warehouseAuthJson.trim();
+        }
+        if (Object.keys(auth).length > 0) {
+          payload.warehouse_auth = auth;
+        }
       }
 
       const response = await fetch(`${API_BASE_URL}/api/databases`, {
@@ -438,6 +480,11 @@ export function DatabasesPage() {
                     <SelectItem value="mongodb">MongoDB</SelectItem>
                     <SelectItem value="mariadb">MariaDB</SelectItem>
                     <SelectItem value="sqlite">SQLite</SelectItem>
+                    <SelectItem value="snowflake">Snowflake</SelectItem>
+                    <SelectItem value="bigquery">BigQuery</SelectItem>
+                    <SelectItem value="databricks">Databricks SQL</SelectItem>
+                    <SelectItem value="redshift">Amazon Redshift</SelectItem>
+                    <SelectItem value="clickhouse">ClickHouse</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
@@ -503,6 +550,73 @@ export function DatabasesPage() {
               )}
 
 
+              {isWarehouseType && (
+                <div className="space-y-3 rounded-lg border border-border bg-muted/40 p-3">
+                  <div className="space-y-1">
+                    <Label htmlFor="db-max-bytes-gb">Max Bytes Scanned Budget (GB)</Label>
+                    <Input
+                      id="db-max-bytes-gb"
+                      type="number"
+                      min="0.1"
+                      step="0.1"
+                      value={maxBytesScannedGb}
+                      onChange={(e) => setMaxBytesScannedGb(e.target.value)}
+                      placeholder="1"
+                    />
+                    <p className="text-[11px] text-muted-foreground">
+                      Pre-flight cost guard blocks queries estimated above this cap before execution.
+                    </p>
+                  </div>
+                  {dbType === "snowflake" && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <Label htmlFor="wh-sf-account">Snowflake Account</Label>
+                        <Input id="wh-sf-account" placeholder="xy12345.us-east-1" value={warehouseAccount} onChange={(e) => setWarehouseAccount(e.target.value)} />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="wh-sf-name">Warehouse Name</Label>
+                        <Input id="wh-sf-name" placeholder="COMPUTE_WH" value={warehouseName} onChange={(e) => setWarehouseName(e.target.value)} />
+                      </div>
+                    </div>
+                  )}
+                  {dbType === "databricks" && (
+                    <div className="space-y-1">
+                      <Label htmlFor="wh-dbx-http-path">SQL Warehouse HTTP Path</Label>
+                      <Input id="wh-dbx-http-path" placeholder="/sql/1.0/warehouses/..." value={warehouseHttpPath} onChange={(e) => setWarehouseHttpPath(e.target.value)} />
+                    </div>
+                  )}
+                  {(dbType === "bigquery" || dbType === "snowflake" || dbType === "redshift" || dbType === "clickhouse") && (
+                    <div className="space-y-1">
+                      <Label htmlFor="wh-auth-json">
+                        {dbType === "bigquery"
+                          ? "Service Account JSON"
+                          : dbType === "snowflake"
+                          ? "Private Key (PEM) or OAuth Token"
+                          : "IAM / Auth Token (optional)"}
+                      </Label>
+                      {dbType === "bigquery" || dbType === "snowflake" ? (
+                        <textarea
+                          id="wh-auth-json"
+                          rows={3}
+                          className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs font-mono"
+                          placeholder={dbType === "bigquery" ? '{"type":"service_account",...}' : "-----BEGIN PRIVATE KEY-----"}
+                          value={warehouseAuthJson}
+                          onChange={(e) => setWarehouseAuthJson(e.target.value)}
+                        />
+                      ) : (
+                        <Input
+                          id="wh-auth-json"
+                          type="password"
+                          placeholder="Encrypted at rest via Fernet"
+                          value={warehouseAuthJson}
+                          onChange={(e) => setWarehouseAuthJson(e.target.value)}
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {testMessage && (
                 <div className={`p-3 rounded text-sm ${testStatus === 'success' ? 'bg-green-100 text-green-700 dark:bg-emerald-500/15 dark:text-emerald-300' : 'bg-red-100 text-red-700 dark:bg-destructive/15 dark:text-red-300'}`}>
                   {testMessage}
@@ -525,6 +639,39 @@ export function DatabasesPage() {
         </Dialog>
       )}
 
+
+      {/* Cloud Data Warehouses Quick Onboarding (SI-2.1-A-T04) */}
+      {userCanManageSources && (
+        <Card className="border-border/80">
+          <CardContent className="p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground">Cloud Data Warehouses</h3>
+                <p className="text-xs text-muted-foreground">
+                  Connect read-only warehouses with pre-flight byte-scan cost guardrails and metadata-only profiling.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+              {WAREHOUSE_TYPES.map((wh) => (
+                <button
+                  key={wh.id}
+                  type="button"
+                  onClick={() => {
+                    setDbType(wh.id);
+                    setUseConnectionString(false);
+                    setIsDialogOpen(true);
+                  }}
+                  className="text-left rounded-lg border border-border bg-card hover:bg-muted/60 px-3 py-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <div className="text-xs font-medium text-foreground">{wh.label}</div>
+                  <div className="text-[11px] text-muted-foreground truncate">{wh.desc}</div>
+                </button>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <ShopifyConnectorCard
         canManageSources={userCanManageSources}

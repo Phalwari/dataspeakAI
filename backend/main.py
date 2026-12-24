@@ -24,7 +24,7 @@ from routers import (
     users, tenants, databases, api_keys, chatbot_config, documents,
     query, chat, analytics, connections, insights, files, file_insights,
     widget, erd, glossary, evidence, analyses, feedback, evaluations, alerts, joins, monitoring,
-    enterprise_identity, usage, billing, admin, knowledge_gaps, ai_credentials, connectors, voice, public_tools, mcp_server,
+    enterprise_identity, usage, billing, admin, knowledge_gaps, ai_credentials, connectors, voice, public_tools, mcp_server, governance_policies,
 )
 from dotenv import load_dotenv
 
@@ -251,6 +251,7 @@ app.include_router(connectors.router)  # FE-3: pluggable connectors & Shopify
 app.include_router(voice.router)  # FE-4: dual-channel AI voice support & escalations
 app.include_router(public_tools.router)  # SEO-4: stateless public micro-tool endpoints
 app.include_router(mcp_server.router)  # SI-1.1: OAuth MCP server & external server management
+app.include_router(governance_policies.router)  # SI-2.2: RLS/CLS policies & PHI pack toggles
 
 
 @app.get("/")

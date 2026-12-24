@@ -5,11 +5,37 @@ from typing import List, Optional, Any
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 import models
+from services.connection_factory import CLOUD_WAREHOUSE_DIALECTS
 from services.db_utils import get_connection_url
 from services.db_pool import get_engine
 from services.query_builder import quote_ident
 
 logger = logging.getLogger(__name__)
+
+
+def is_cloud_warehouse_dialect(db_type: Optional[str]) -> bool:
+    """Return True when db_type is a metered cloud warehouse dialect."""
+    return str(db_type or "").strip().lower() in CLOUD_WAREHOUSE_DIALECTS
+
+
+def build_warehouse_metadata_query(dialect: str, schema_name: Optional[str] = None) -> str:
+    """Return a metadata-only catalog discovery SQL query that performs zero full-table scans."""
+    norm = str(dialect or "").strip().lower()
+    safe_schema = re.sub(r"[^A-Za-z0-9_.-]", "", str(schema_name or "public")) or "public"
+    if norm == "clickhouse":
+        return (
+            "SELECT table AS table_name, name AS column_name, type AS data_type "
+            f"FROM system.columns WHERE database = '{safe_schema}' ORDER BY table, position"
+        )
+    if norm == "bigquery":
+        return (
+            f"SELECT table_name, column_name, data_type FROM `{safe_schema}`.INFORMATION_SCHEMA.COLUMNS "
+            "ORDER BY table_name, ordinal_position"
+        )
+    return (
+        "SELECT table_name, column_name, data_type FROM INFORMATION_SCHEMA.COLUMNS "
+        f"WHERE LOWER(table_schema) = LOWER('{safe_schema}') ORDER BY table_name, ordinal_position"
+    )
 
 @dataclass
 class ColumnProfile:
@@ -210,22 +236,24 @@ def profile_database_schema(db_conn: models.DatabaseConnection, db: Session) -> 
                     is_dim = not is_measure and not is_time and not is_id and not is_json_blob
 
                     min_val, max_val, mean_val, null_pct, cardinality = None, None, None, 0.0, None
+                    skip_table_scans = is_cloud_warehouse_dialect(db_type)
 
-                    # Universal null percentage calculation
-                    try:
-                        null_q = text(f"SELECT COUNT(*) - COUNT({col_q}), COUNT(*) FROM {t_q}")
-                        nrow = conn.execute(null_q).fetchone()
-                        if nrow and nrow[1] > 0:
-                            null_pct = round((nrow[0] / nrow[1]) * 100, 2)
-                            if null_pct >= 99.9:
-                                # 100% NULL column cannot be a measure or dimension
-                                is_measure = False
-                                is_dim = False
-                    except Exception as ex:
-                        logger.warning(f"Could not compute null pct for {table}.{col_name}: {ex}")
+                    # Universal null percentage calculation (skipped on metered cloud warehouses)
+                    if not skip_table_scans:
+                        try:
+                            null_q = text(f"SELECT COUNT(*) - COUNT({col_q}), COUNT(*) FROM {t_q}")
+                            nrow = conn.execute(null_q).fetchone()
+                            if nrow and nrow[1] > 0:
+                                null_pct = round((nrow[0] / nrow[1]) * 100, 2)
+                                if null_pct >= 99.9:
+                                    # 100% NULL column cannot be a measure or dimension
+                                    is_measure = False
+                                    is_dim = False
+                        except Exception as ex:
+                            logger.warning(f"Could not compute null pct for {table}.{col_name}: {ex}")
 
-                    # 1. Compute stats for numeric measures
-                    if is_measure:
+                    # 1. Compute stats for numeric measures (skipped on metered cloud warehouses)
+                    if is_measure and not skip_table_scans:
                         try:
                             query = text(f"""
                                 SELECT 
@@ -242,8 +270,8 @@ def profile_database_schema(db_conn: models.DatabaseConnection, db: Session) -> 
                         except Exception as ex:
                             logger.warning(f"Could not compute stats for {table}.{col_name}: {ex}")
 
-                    # 2. Compute cardinality and apply threshold for dimensions
-                    if is_dim:
+                    # 2. Compute cardinality and apply threshold for dimensions (skipped on metered cloud warehouses)
+                    if is_dim and not skip_table_scans:
                         try:
                             card_query = text(f"SELECT COUNT(DISTINCT {col_q}), COUNT(*) FROM {t_q}")
                             card_row = conn.execute(card_query).fetchone()

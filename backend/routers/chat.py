@@ -2024,7 +2024,7 @@ def chat_endpoint(
                     from services.sql_engine import execute_sql_with_zero_row_repair
                     try:
                         exec_res, nl_res = execute_sql_with_zero_row_repair(
-                            db_conn, nl_res, user_query, db_session=db, max_rows=100, executor=execute_safe_sql
+                            db_conn, nl_res, user_query, db_session=db, max_rows=100, executor=execute_safe_sql, current_user=current_user
                         )
                     except Exception as first_sql_err:
                         if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
@@ -2048,7 +2048,7 @@ def chat_endpoint(
                         nl_res["explanation"] = repaired.get("explanation") or nl_res.get("explanation", "")
                         nl_res["attempts"] = int(nl_res.get("attempts", 1)) + 1
                         nl_res["corrections_made"] = True
-                        exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=100)
+                        exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=100, db_session=db, current_user=current_user)
                     gen_sql = nl_res["sql"]
                     msg_metadata["sql_agent"] = {
                         "attempts": nl_res.get("attempts", 1),
@@ -2083,10 +2083,12 @@ def chat_endpoint(
                     )
 
                     # Synthesize natural response from table results (unconditional PII egress shield)
+                    from services.pii_service import get_tenant_pii_redaction_rules
                     egress_rows = mask_for_llm_egress(
                         exec_res["rows"][:15],
                         exec_res.get("columns"),
                         pii_columns=pii_cols,
+                        pii_redaction_rules=get_tenant_pii_redaction_rules(db, tenant_id),
                     )
                     sanitized_rows = sanitize_structured_rows(egress_rows)
                     structured_evidence.append(
@@ -2378,7 +2380,7 @@ def chat_endpoint(
                     from services.sql_engine import execute_sql_with_zero_row_repair
                     try:
                         exec_res, nl_res = execute_sql_with_zero_row_repair(
-                            db_conn, nl_res, user_query, db_session=db, max_rows=50, executor=execute_safe_sql
+                            db_conn, nl_res, user_query, db_session=db, max_rows=50, executor=execute_safe_sql, current_user=current_user
                         )
                     except Exception as first_sql_err:
                         if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
@@ -2402,7 +2404,7 @@ def chat_endpoint(
                         nl_res["explanation"] = repaired.get("explanation") or nl_res.get("explanation", "")
                         nl_res["attempts"] = int(nl_res.get("attempts", 1)) + 1
                         nl_res["corrections_made"] = True
-                        exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=50)
+                        exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=50, db_session=db, current_user=current_user)
                     msg_metadata["sql_agent"] = {
                         "attempts": nl_res.get("attempts", 1),
                         "corrections_made": nl_res.get("corrections_made", False),
@@ -2429,10 +2431,12 @@ def chat_endpoint(
                         execution_time_ms=exec_res["execution_time_ms"],
                         status="success"
                     )
+                    from services.pii_service import get_tenant_pii_redaction_rules
                     egress_rows = mask_for_llm_egress(
                         exec_res["rows"][:10],
                         exec_res.get("columns"),
                         pii_columns=pii_cols,
+                        pii_redaction_rules=get_tenant_pii_redaction_rules(db, tenant_id),
                     )
                     sanitized_hybrid_rows = sanitize_structured_rows(egress_rows)
                     structured_evidence.append(

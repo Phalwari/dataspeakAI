@@ -1197,6 +1197,7 @@ def process_widget_chat(
                                                 allowed_tables=effective_allowed_tables,
                                                 max_rows=50,
                                                 executor=execute_safe_sql,
+                                                current_user=None,
                                             )
                                         except Exception as first_sql_err:
                                             if str(getattr(db_conn, "db_type", "") or "").lower() == "mongodb":
@@ -1226,18 +1227,25 @@ def process_widget_chat(
                                             nl_res["attempts"] = int(nl_res.get("attempts", 1)) + 1
                                             nl_res["corrections_made"] = True
                                             gen_sql = repaired_sql
-                                            exec_res = execute_safe_sql(db_conn, repaired_sql, max_rows=50)
+                                            exec_res = execute_safe_sql(
+                                                db_conn, repaired_sql, max_rows=50, db_session=db, current_user=None
+                                            )
                                     sql_executed = True
                                     route_type = "sql"
 
                                     # Unconditionally mask PII (metadata + pattern + nested) and defuse indirect injections before LLM synthesis
-                                    from services.pii_service import get_pii_columns_for_database, mask_for_llm_egress
+                                    from services.pii_service import (
+                                        get_pii_columns_for_database,
+                                        get_tenant_pii_redaction_rules,
+                                        mask_for_llm_egress,
+                                    )
 
                                     pii_cols = get_pii_columns_for_database(db, db_conn.id)
                                     masked_rows = mask_for_llm_egress(
                                         exec_res.get("rows", []),
                                         exec_res.get("columns"),
                                         pii_columns=pii_cols,
+                                        pii_redaction_rules=get_tenant_pii_redaction_rules(db, widget_key.tenant_id),
                                     )
                                     sanitized_rows = sanitize_structured_rows(masked_rows[:10])
                                     structured_evidence.append({

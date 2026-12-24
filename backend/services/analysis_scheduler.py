@@ -128,7 +128,11 @@ def build_analysis_snapshot(
     if sql:
         from services.sql_engine import execute_safe_sql
         try:
-            res = execute_safe_sql(conn, sql, max_rows=SNAPSHOT_MAX_ROWS)
+            owner_user = None
+            owner_id = getattr(analysis, "owner_id", None) or getattr(analysis, "created_by", None)
+            if owner_id and db is not None:
+                owner_user = db.query(models.User).filter(models.User.id == owner_id).first()
+            res = execute_safe_sql(conn, sql, max_rows=SNAPSHOT_MAX_ROWS, db_session=db, current_user=owner_user)
             snapshot["results"] = {
                 "columns": res.get("columns", []),
                 "rows": res.get("rows", []),

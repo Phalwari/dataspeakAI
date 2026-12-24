@@ -352,16 +352,20 @@ def record_mcp_audit(
         db.rollback()
 
 
-def _mask_nested(obj: Any) -> Any:
+def _mask_nested(obj: Any, pii_redaction_rules: Optional[Dict[str, Any]] = None) -> Any:
     """Recursively mask PII strings inside tool output payloads before MCP egress."""
     from services import pii_service
 
     if isinstance(obj, dict):
-        return pii_service.mask_for_llm_egress([obj], columns=list(obj.keys()))[0]
+        return pii_service.mask_for_llm_egress(
+            [obj], columns=list(obj.keys()), pii_redaction_rules=pii_redaction_rules
+        )[0]
     if isinstance(obj, list):
-        return [_mask_nested(item) for item in obj]
+        return [_mask_nested(item, pii_redaction_rules=pii_redaction_rules) for item in obj]
     if isinstance(obj, str):
-        masked = pii_service.mask_for_llm_egress([{"text": obj}], columns=["text"])
+        masked = pii_service.mask_for_llm_egress(
+            [{"text": obj}], columns=["text"], pii_redaction_rules=pii_redaction_rules
+        )
         return masked[0]["text"] if masked else obj
     return obj
 
@@ -499,8 +503,10 @@ def execute_mcp_tool(
             raise HTTPException(status_code=400, detail=err_msg or "Only read-only SQL is permitted.")
 
         conn = _check_database_access(db, user, token.tenant_id, db_id_int)
-        result = sql_engine.execute_safe_sql(conn, sql, max_rows=100, db_session=db)
-        masked_rows = _mask_nested(result.get("rows") or [])
+        from services import pii_service
+        tenant_pii_rules = pii_service.get_tenant_pii_redaction_rules(db, token.tenant_id)
+        result = sql_engine.execute_safe_sql(conn, sql, max_rows=100, db_session=db, current_user=user)
+        masked_rows = _mask_nested(result.get("rows") or [], pii_redaction_rules=tenant_pii_rules)
         payload: Dict[str, Any] = {
             "columns": result.get("columns") or [],
             "rows": masked_rows,

@@ -8,6 +8,7 @@ Implements Milestone NR-1.2 connection security:
 - Safe credential resolution via crypto_service
 """
 import ipaddress
+import json
 import logging
 import os
 from pathlib import Path
@@ -17,12 +18,109 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import Engine, URL, make_url
 from sqlalchemy.pool import NullPool
 
-from services.crypto_service import decrypt_secret
+from services.crypto_service import decrypt_secret, encrypt_secret
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_DIALECTS = {"postgresql", "mysql", "mariadb", "sqlite", "mongodb"}
+CLOUD_WAREHOUSE_DIALECTS = frozenset({"snowflake", "bigquery", "databricks", "redshift", "clickhouse"})
+SQLGLOT_WAREHOUSE_DIALECT_MAP: Dict[str, str] = {
+    "snowflake": "snowflake",
+    "bigquery": "bigquery",
+    "databricks": "databricks",
+    "redshift": "redshift",
+    "clickhouse": "clickhouse",
+}
+SUPPORTED_DIALECTS = {"postgresql", "mysql", "mariadb", "sqlite", "mongodb"} | set(CLOUD_WAREHOUSE_DIALECTS)
 DEFAULT_SQLITE_ROOT = Path("data/sqlite_dbs").resolve()
+
+
+def encrypt_warehouse_auth(auth_dict: Dict[str, Any]) -> str:
+    """Encrypt a cloud warehouse authentication payload at rest using Fernet."""
+    if not isinstance(auth_dict, dict):
+        raise ValueError("warehouse_auth must be a JSON object.")
+    return encrypt_secret(json.dumps(auth_dict, separators=(",", ":"), sort_keys=True))
+
+
+def decrypt_warehouse_auth(token: str) -> Dict[str, Any]:
+    """Decrypt a Fernet-encrypted cloud warehouse authentication payload."""
+    if not token:
+        return {}
+    raw = decrypt_secret(token)
+    parsed = json.loads(raw) if raw else {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def build_warehouse_connection_url(db_conn: Any) -> Optional[str]:
+    """Construct a read-only SQLAlchemy URL for a cloud warehouse dialect.
+
+    Optional warehouse drivers are intentionally lazy-imported when an engine is
+    actually opened so steady-state API and offline CI do not require them.
+    """
+    db_type = str(getattr(db_conn, "db_type", "") or "").strip().lower()
+    if db_type not in CLOUD_WAREHOUSE_DIALECTS:
+        return None
+    existing_url = getattr(db_conn, "connection_string", None)
+    if existing_url:
+        raw = decrypt_secret(existing_url) if str(existing_url).startswith("v1:") else str(existing_url)
+        return raw
+
+    auth_blob = getattr(db_conn, "warehouse_auth_json_encrypted", None)
+    auth_cfg = decrypt_warehouse_auth(auth_blob) if auth_blob else {}
+    username = getattr(db_conn, "username", None) or auth_cfg.get("username") or ""
+    password = getattr(db_conn, "password", None) or auth_cfg.get("password") or auth_cfg.get("token") or ""
+    if isinstance(password, str) and password.startswith("v1:"):
+        password = decrypt_secret(password)
+    host = getattr(db_conn, "host", None) or auth_cfg.get("host") or auth_cfg.get("account") or ""
+    port = getattr(db_conn, "port", None)
+    database = getattr(db_conn, "database", None) or auth_cfg.get("database") or ""
+
+    if db_type == "snowflake":
+        account = auth_cfg.get("account") or host.replace(".snowflakecomputing.com", "")
+        warehouse = auth_cfg.get("warehouse")
+        query = {"warehouse": warehouse} if warehouse else {}
+        return URL.create(
+            drivername="snowflake",
+            username=username or None,
+            password=password or None,
+            host=account or None,
+            database=database or None,
+            query=query,
+        ).render_as_string(hide_password=False)
+    if db_type == "bigquery":
+        project = auth_cfg.get("project_id") or database or host
+        return f"bigquery://{project}"
+    if db_type == "databricks":
+        http_path = auth_cfg.get("http_path") or ""
+        query = {"http_path": http_path} if http_path else {}
+        return URL.create(
+            drivername="databricks+connector",
+            username="token",
+            password=password or None,
+            host=host or None,
+            port=port or 443,
+            database=database or None,
+            query=query,
+        ).render_as_string(hide_password=False)
+    if db_type == "redshift":
+        return URL.create(
+            drivername="redshift+psycopg2",
+            username=username or None,
+            password=password or None,
+            host=host or None,
+            port=port or 5439,
+            database=database or None,
+        ).render_as_string(hide_password=False)
+    if db_type == "clickhouse":
+        return URL.create(
+            drivername="clickhouse+http",
+            username=username or "default",
+            password=password or None,
+            host=host or None,
+            port=port or 8443,
+            database=database or "default",
+            query={"protocol": "https"},
+        ).render_as_string(hide_password=False)
+    return None
 
 
 class SSRFSecurityViolation(ValueError):
@@ -50,6 +148,11 @@ class DatabaseConnectionFactory:
         "mariadb": 3306,
         "mongodb": 27017,
         "mongodb+srv": 27017,
+        "snowflake": 443,
+        "bigquery": 443,
+        "databricks": 443,
+        "redshift": 5439,
+        "clickhouse": 8443,
     }
 
     @classmethod
@@ -309,6 +412,9 @@ class DatabaseConnectionFactory:
         db_type = _get_attr("db_type")
         if not db_type:
             return None
+
+        if str(db_type).strip().lower() in CLOUD_WAREHOUSE_DIALECTS:
+            return build_warehouse_connection_url(db_conn)
         
         try:
             url = cls.build_connection_url(

@@ -9,6 +9,9 @@ Iterative agentic execution loop (MAX_CORRECTION_ATTEMPTS = 3):
 5. If validation or dry-run fails, feeds exact database error messages back into the LLM for in-flight self-correction.
 """
 
+import hashlib
+import math
+import os
 import re
 import time
 import logging
@@ -28,6 +31,126 @@ from services.sql_engine import (
 )
 
 logger = logging.getLogger("dataspeak.sql_agent")
+
+# Compact warehouse abbreviation expansion map for SchemaLinker (SI-2.1-A-T05)
+# Used alongside catalog descriptions/glossary in the deterministic offline CI fallback
+# when ONNX model weights are absent locally.
+_ABBREV_EXPANSIONS: Dict[str, Tuple[str, ...]] = {
+    "fct": ("fact", "metric", "events"),
+    "dim": ("dimension", "lookup", "entity"),
+    "arr": ("annual", "recurring", "revenue"),
+    "mrr": ("monthly", "recurring", "revenue"),
+    "rev": ("revenue", "sales", "income"),
+    "cust": ("customer", "client", "buyer"),
+    "acct": ("account", "accounts", "organization"),
+    "rgn": ("region", "territory", "geo"),
+    "chrg": ("charge", "charges", "billing"),
+    "inv": ("invoice", "invoices", "bill"),
+    "dtl": ("detail", "details", "line"),
+    "sub": ("subscription", "subscriptions"),
+    "pln": ("plan", "plans", "pricing"),
+    "tier": ("tier", "tiers", "pricing", "seat"),
+    "usg": ("usage", "api", "volume", "event"),
+    "mtr": ("meter", "metric", "volume", "event"),
+    "dly": ("daily", "day"),
+    "qtr": ("quarterly", "quarter"),
+    "sla": ("sla", "service", "level", "breach"),
+    "inc": ("incident", "incidents", "breach", "outage"),
+    "log": ("log", "logs", "record"),
+    "rfnd": ("refund", "refunds", "credit"),
+    "adj": ("adjustment", "adjustments"),
+    "trn": ("transaction", "transactions"),
+    "usr": ("user", "users", "sso", "identity"),
+    "role": ("role", "roles", "permission", "sso"),
+    "map": ("mapping", "map", "enabled"),
+    "churn": ("churn", "churned", "attrition", "cancelled"),
+    "evt": ("event", "events"),
+    "mkt": ("marketing", "growth"),
+    "camp": ("campaign", "campaigns", "cac", "lead"),
+    "atr": ("attribution", "conversion", "conversions", "lead", "cac"),
+    "ord": ("order", "orders"),
+    "prd": ("product", "products"),
+    "txn": ("transaction", "transactions"),
+    "qty": ("quantity", "volume"),
+    "amt": ("amount", "total"),
+    "pct": ("percent", "percentage", "rate"),
+    "cnt": ("count", "total"),
+    "dt": ("date", "time"),
+    "ts": ("timestamp", "time"),
+    "cd": ("code", "status"),
+    "nm": ("name",),
+    "sts": ("status", "state"),
+    "stat": ("status", "state"),
+}
+
+_SCHEMA_LINKER_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "from", "that", "this", "what", "which",
+    "show", "list", "our", "are", "how", "many", "total", "last", "have",
+    "by", "in", "of", "to", "is", "on", "at", "all",
+})
+
+# In-memory cache keyed by (connection_id, schema_hash) -> (mode, table_names, doc_token_weights, doc_vecs)
+_SCHEMA_LINKER_CACHE: Dict[Tuple[Any, str], Tuple[str, List[str], List[Dict[str, float]], Optional[List[List[float]]]]] = {}
+
+
+def _expand_schema_tokens(text_val: str) -> List[str]:
+    """Tokenize snake_case / prose text and append warehouse abbreviation expansions."""
+    raw_tokens = [tok for tok in re.findall(r"[a-z0-9]+", (text_val or "").lower()) if len(tok) >= 2]
+    out: List[str] = []
+    for tok in raw_tokens:
+        if tok in _SCHEMA_LINKER_STOPWORDS:
+            continue
+        out.append(tok)
+        expansions = _ABBREV_EXPANSIONS.get(tok)
+        if expansions:
+            out.extend(expansions)
+        elif tok.endswith("s") and len(tok) > 3:
+            singular = tok[:-1]
+            out.append(singular)
+            exp_s = _ABBREV_EXPANSIONS.get(singular)
+            if exp_s:
+                out.extend(exp_s)
+    return out
+
+
+def _cosine_sparse(a: Dict[str, float], b: Dict[str, float]) -> float:
+    if not a or not b:
+        return 0.0
+    if len(a) > len(b):
+        a, b = b, a
+    dot = sum(val * b[k] for k, val in a.items() if k in b)
+    if dot <= 0.0:
+        return 0.0
+    return dot
+
+
+def _build_sparse_unit_vec(tokens: List[str]) -> Dict[str, float]:
+    counts: Dict[str, float] = {}
+    for tok in tokens:
+        counts[tok] = counts.get(tok, 0.0) + 1.0
+    if not counts:
+        return {}
+    # Sublinear TF weighting
+    weighted = {k: 1.0 + math.log(v) for k, v in counts.items()}
+    norm = math.sqrt(sum(v * v for v in weighted.values()))
+    if norm <= 0.0:
+        return {}
+    return {k: v / norm for k, v in weighted.items()}
+
+
+def _try_get_local_onnx_embedder():
+    """Return cached OnnxFastEmbedProvider only if already instantiated or locally cached (never downloads in CI)."""
+    try:
+        from services import embedding_provider
+        if os.getenv("SCHEMA_LINKER_USE_ONNX", "").strip().lower() in ("0", "false", "no"):
+            return None
+        with embedding_provider._local_lock:
+            for inst in embedding_provider._local_instances.values():
+                if isinstance(inst, embedding_provider.OnnxFastEmbedProvider):
+                    return inst
+    except Exception:
+        pass
+    return None
 
 
 class SchemaLinker:
@@ -183,29 +306,100 @@ class SchemaLinker:
         text_blob = " ".join(
             part for part in (user_question, glossary_text or "", structured_context_text or "") if part
         ).lower()
-        q_tokens = {tok for tok in re.findall(r"[a-z0-9_]+", text_blob) if len(tok) > 2}
+        all_q_tokens = set(re.findall(r"[a-z0-9_]+", text_blob))
+        q_tokens = {tok for tok in all_q_tokens if len(tok) > 2}
 
         def _has_word_boundary_match(term: str) -> bool:
             if not term:
                 return False
-            return bool(re.search(rf"\b{re.escape(term)}\b", text_blob))
+            if term in all_q_tokens:
+                return True
+            if "_" in term or " " in term or not term.isalnum():
+                return bool(re.search(rf"\b{re.escape(term)}\b", text_blob))
+            return False
 
-        scored: list[tuple[int, str]] = []
+        mode = os.getenv("SCHEMA_LINKER_MODE", "hybrid_semantic").strip().lower()
+        semantic_scores: Dict[str, float] = {}
+        if mode != "lexical":
+            conn_id = getattr(db_conn, "id", None)
+            sig_parts = [
+                f"{t.table_name}|{getattr(t, 'semantic_description', '') or ''}|{','.join(cols_by_table.get(t.table_name, []))}"
+                for t in tables
+            ]
+            schema_hash = hashlib.sha1("\n".join(sig_parts).encode("utf-8")).hexdigest()[:16]
+            embedder = _try_get_local_onnx_embedder()
+            embedder_id = id(embedder) if embedder is not None else 0
+            cache_key = (conn_id, f"{schema_hash}:{embedder_id}")
+            cached = _SCHEMA_LINKER_CACHE.get(cache_key)
+            if cached is None:
+                t_names = [t.table_name for t in tables]
+                doc_texts = [
+                    " ".join([
+                        t.table_name.replace("_", " "),
+                        getattr(t, "semantic_description", "") or "",
+                        " ".join(c.replace("_", " ") for c in cols_by_table.get(t.table_name, [])),
+                    ])
+                    for t in tables
+                ]
+                sparse_vecs = [_build_sparse_unit_vec(_expand_schema_tokens(dt)) for dt in doc_texts]
+                dense_vecs: Any = None
+                if embedder is not None:
+                    try:
+                        raw_dense = embedder.embed_documents(doc_texts)
+                        try:
+                            import numpy as np
+                            dense_vecs = np.asarray(raw_dense, dtype=np.float32)
+                        except Exception:
+                            dense_vecs = raw_dense
+                    except Exception:
+                        dense_vecs = None
+                cached = ("onnx" if dense_vecs is not None else "abbrev_sparse", t_names, sparse_vecs, dense_vecs)
+                _SCHEMA_LINKER_CACHE[cache_key] = cached
+
+            _, t_names, sparse_vecs, dense_vecs = cached
+            q_sparse = _build_sparse_unit_vec(_expand_schema_tokens(text_blob))
+            for idx, name in enumerate(t_names):
+                semantic_scores[name] = _cosine_sparse(q_sparse, sparse_vecs[idx])
+
+            if dense_vecs is not None and embedder is not None:
+                try:
+                    q_dense = embedder.embed_query(text_blob)
+                    try:
+                        import numpy as np
+                        if isinstance(dense_vecs, np.ndarray) and dense_vecs.ndim == 2:
+                            dots = (dense_vecs @ np.asarray(q_dense, dtype=np.float32)).tolist()
+                        else:
+                            dots = (np.asarray(dense_vecs, dtype=np.float32) @ np.asarray(q_dense, dtype=np.float32)).tolist()
+                    except Exception:
+                        dots = [sum(a * b for a, b in zip(q_dense, dv)) for dv in dense_vecs]
+                    if dots:
+                        min_dot, max_dot = min(dots), max(dots)
+                        spread = max_dot - min_dot
+                        if spread > 1e-3:
+                            for idx, name in enumerate(t_names):
+                                norm_dot = (dots[idx] - min_dot) / spread
+                                semantic_scores[name] = semantic_scores.get(name, 0.0) + 0.35 * norm_dot
+                except Exception:
+                    pass
+
+        scored: list[tuple[float, str]] = []
         for tbl in tables:
             t_name = tbl.table_name
             t_lower = t_name.lower()
-            score = 0
+            score = 0.0
             if _has_word_boundary_match(t_lower):
-                score += 10
+                score += 10.0
             t_tokens = {p for p in t_lower.split("_") if len(p) > 2}
-            score += 4 * len(t_tokens & q_tokens)
+            score += 4.0 * len(t_tokens & q_tokens)
             for col in cols_by_table.get(t_name, []):
                 c_lower = col.lower()
                 if len(c_lower) > 2 and _has_word_boundary_match(c_lower):
-                    score += 3
+                    score += 3.0
                 else:
                     c_tokens = {p for p in c_lower.split("_") if len(p) > 2}
-                    score += len(c_tokens & q_tokens)
+                    score += float(len(c_tokens & q_tokens))
+            if mode != "lexical":
+                score += 20.0 * semantic_scores.get(t_name, 0.0)
             scored.append((score, t_name))
 
         scored.sort(key=lambda item: (-item[0], item[1]))

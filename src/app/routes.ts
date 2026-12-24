@@ -38,6 +38,7 @@ const DASHBOARD_PREFETCH_IMPORTERS: Record<string, () => Promise<unknown>> = {
   "/dashboard/feedback": () => import("./pages/dashboard/FeedbackWorkspacePage"),
   "/dashboard/alerts": () => import("./pages/dashboard/AlertsPage"),
   "/dashboard/monitoring": () => import("./pages/dashboard/MonitoringPage"),
+  "/dashboard/governance-policies": () => import("./pages/dashboard/RlsClsPoliciesPanel"),
   "/dashboard/joins": () => import("./pages/dashboard/JoinsPage"),
   "/dashboard/upload-documents": () => import("./pages/dashboard/UploadDocumentsPage"),
   "/dashboard/insights": () => import("./pages/dashboard/BusinessInsightsPage"),
@@ -323,6 +324,10 @@ export const router = createBrowserRouter([
       {
         path: "monitoring",
         lazy: lazyRoute(() => import("./pages/dashboard/MonitoringPage"), "MonitoringPage"),
+      },
+      {
+        path: "governance-policies",
+        lazy: lazyRoute(() => import("./pages/dashboard/RlsClsPoliciesPanel"), "RlsClsPoliciesPanel"),
       },
       {
         path: "joins",

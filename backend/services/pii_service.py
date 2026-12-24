@@ -164,8 +164,51 @@ def extract_pii_output_columns(
     return flagged
 
 
-def mask_pii_text(text: str, *, mask_emails: bool = True) -> str:
-    """Redact SSN, email, credit card, and phone patterns inside free-form text."""
+_HEALTHCARE_PHI_PATTERNS = (
+    (re.compile(r"\bMRN[-:\s#]*[A-Z0-9]{4,16}\b", re.IGNORECASE), "[REDACTED_MRN]"),
+    (re.compile(r"\bNPI[-:\s#]*\d{10}\b", re.IGNORECASE), "[REDACTED_NPI]"),
+    (re.compile(r"\bDEA[-:\s#]*[A-Z]{2}\d{7}\b", re.IGNORECASE), "[REDACTED_DEA]"),
+    (
+        re.compile(
+            r"\b(?:DOB|date\s+of\s+birth)[-:\s]*"
+            r"(?:\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4}|[A-Za-z]{3,9}\s+\d{1,2},?\s+\d{4})\b",
+            re.IGNORECASE,
+        ),
+        "[REDACTED_DOB]",
+    ),
+    (re.compile(r"\bPatient\s+ID[-:\s#]*[A-Z0-9_-]{3,20}\b", re.IGNORECASE), "[REDACTED_PATIENT_ID]"),
+)
+
+_FINTECH_PATTERNS = (
+    (re.compile(r"\b[A-Z]{2}\d{2}[A-Z0-9]{11,30}\b"), "[REDACTED_IBAN]"),
+    (re.compile(r"\b(?:ABA\s+)?Routing[-:\s#]*\d{9}\b", re.IGNORECASE), "[REDACTED_ROUTING]"),
+    (re.compile(r"\bAccount\s+Token[-:\s#]*[A-Za-z0-9_-]{4,40}\b", re.IGNORECASE), "[REDACTED_ACCOUNT_TOKEN]"),
+)
+
+
+def get_tenant_pii_redaction_rules(db_session: Optional[Session], tenant_id: Optional[int]) -> Dict[str, Any]:
+    """Load SecurityPolicy.pii_redaction_rules for a tenant (defaults to {} / opt-in off)."""
+    if db_session is None or not tenant_id:
+        return {}
+    try:
+        policy = (
+            db_session.query(models.SecurityPolicy)
+            .filter(models.SecurityPolicy.tenant_id == int(tenant_id))
+            .first()
+        )
+        rules = getattr(policy, "pii_redaction_rules", None) if policy is not None else None
+        return dict(rules) if isinstance(rules, dict) else {}
+    except Exception:
+        return {}
+
+
+def mask_pii_text(
+    text: str,
+    *,
+    mask_emails: bool = True,
+    pii_redaction_rules: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Redact SSN, email, credit card, phone, and opt-in Healthcare PHI / Fintech patterns inside free-form text."""
     if not isinstance(text, str) or not text:
         return "" if text is None else str(text)
     masked = text
@@ -173,25 +216,38 @@ def mask_pii_text(text: str, *, mask_emails: bool = True) -> str:
         if not mask_emails and replacement == "[REDACTED_EMAIL]":
             continue
         masked = pattern.sub(replacement, masked)
+    if isinstance(pii_redaction_rules, dict):
+        if pii_redaction_rules.get("healthcare_phi"):
+            for pattern, replacement in _HEALTHCARE_PHI_PATTERNS:
+                masked = pattern.sub(replacement, masked)
+        if pii_redaction_rules.get("fintech"):
+            for pattern, replacement in _FINTECH_PATTERNS:
+                masked = pattern.sub(replacement, masked)
     return masked
 
 
-def _mask_value(value: Any, pii_columns_lower: Set[str], *, mask_emails: bool = True) -> Any:
+def _mask_value(
+    value: Any,
+    pii_columns_lower: Set[str],
+    *,
+    mask_emails: bool = True,
+    pii_redaction_rules: Optional[Dict[str, Any]] = None,
+) -> Any:
     """Recursively mask PII in strings, dicts, lists, and tuples without mutating input."""
     if isinstance(value, str):
-        return mask_pii_text(value, mask_emails=mask_emails)
+        return mask_pii_text(value, mask_emails=mask_emails, pii_redaction_rules=pii_redaction_rules)
     if isinstance(value, dict):
         masked_dict: Dict[Any, Any] = {}
         for k, v in value.items():
             if is_pii_field_name(str(k), pii_columns_lower, mask_emails=mask_emails):
                 masked_dict[k] = "[REDACTED]"
             else:
-                masked_dict[k] = _mask_value(v, pii_columns_lower, mask_emails=mask_emails)
+                masked_dict[k] = _mask_value(v, pii_columns_lower, mask_emails=mask_emails, pii_redaction_rules=pii_redaction_rules)
         return masked_dict
     if isinstance(value, list):
-        return [_mask_value(item, pii_columns_lower, mask_emails=mask_emails) for item in value]
+        return [_mask_value(item, pii_columns_lower, mask_emails=mask_emails, pii_redaction_rules=pii_redaction_rules) for item in value]
     if isinstance(value, tuple):
-        return tuple(_mask_value(item, pii_columns_lower, mask_emails=mask_emails) for item in value)
+        return tuple(_mask_value(item, pii_columns_lower, mask_emails=mask_emails, pii_redaction_rules=pii_redaction_rules) for item in value)
     return value
 
 
@@ -201,6 +257,7 @@ def mask_pii_rows(
     pii_columns: Optional[Set[str]] = None,
     *,
     mask_emails: bool = True,
+    pii_redaction_rules: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Mask PII columns, nested fields, and value-level regexes across result rows.
 
@@ -220,14 +277,14 @@ def mask_pii_rows(
     masked_rows: List[Dict[str, Any]] = []
     for row in row_list:
         if not isinstance(row, dict):
-            masked_rows.append(_mask_value(row, pii_columns_lower, mask_emails=mask_emails))
+            masked_rows.append(_mask_value(row, pii_columns_lower, mask_emails=mask_emails, pii_redaction_rules=pii_redaction_rules))
             continue
         masked_row: Dict[str, Any] = {}
         for k, v in row.items():
             if is_pii_field_name(str(k), pii_columns_lower, mask_emails=mask_emails):
                 masked_row[k] = "[REDACTED]"
             else:
-                masked_row[k] = _mask_value(v, pii_columns_lower, mask_emails=mask_emails)
+                masked_row[k] = _mask_value(v, pii_columns_lower, mask_emails=mask_emails, pii_redaction_rules=pii_redaction_rules)
         masked_rows.append(masked_row)
     return masked_rows
 
@@ -236,11 +293,13 @@ def mask_for_llm_egress(
     rows: List[Dict[str, Any]],
     columns: Optional[List[str]] = None,
     pii_columns: Optional[Set[str]] = None,
+    *,
+    pii_redaction_rules: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     """Unconditionally mask PII before any data is included in an external LLM prompt."""
     if not rows:
         return []
-    return mask_pii_rows(columns, rows, pii_columns=pii_columns)
+    return mask_pii_rows(columns, rows, pii_columns=pii_columns, pii_redaction_rules=pii_redaction_rules)
 
 
 def mask_for_display(

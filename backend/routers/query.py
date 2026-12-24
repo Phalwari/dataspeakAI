@@ -153,7 +153,7 @@ def execute_nl_to_sql_query(
                 raise first_exec_err
             generated_sql = repaired_sql
             explanation = repaired.get("explanation") or explanation
-            exec_res = sql_engine.execute_safe_sql(db_conn, generated_sql)
+            exec_res = sql_engine.execute_safe_sql(db_conn, generated_sql, db_session=db, current_user=current_user)
         exec_ms = exec_res.get("execution_time_ms", 0.0)
         row_cnt = exec_res.get("row_count", 0)
         known_pii = get_pii_columns_for_database(db, db_conn.id)
