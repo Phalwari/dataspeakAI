@@ -306,12 +306,17 @@ class SchemaLinker:
         text_blob = " ".join(
             part for part in (user_question, glossary_text or "", structured_context_text or "") if part
         ).lower()
-        q_tokens = {tok for tok in re.findall(r"[a-z0-9_]+", text_blob) if len(tok) > 2}
+        all_q_tokens = set(re.findall(r"[a-z0-9_]+", text_blob))
+        q_tokens = {tok for tok in all_q_tokens if len(tok) > 2}
 
         def _has_word_boundary_match(term: str) -> bool:
             if not term:
                 return False
-            return bool(re.search(rf"\b{re.escape(term)}\b", text_blob))
+            if term in all_q_tokens:
+                return True
+            if "_" in term or " " in term or not term.isalnum():
+                return bool(re.search(rf"\b{re.escape(term)}\b", text_blob))
+            return False
 
         mode = os.getenv("SCHEMA_LINKER_MODE", "hybrid_semantic").strip().lower()
         semantic_scores: Dict[str, float] = {}
@@ -337,10 +342,15 @@ class SchemaLinker:
                     for t in tables
                 ]
                 sparse_vecs = [_build_sparse_unit_vec(_expand_schema_tokens(dt)) for dt in doc_texts]
-                dense_vecs: Optional[List[List[float]]] = None
+                dense_vecs: Any = None
                 if embedder is not None:
                     try:
-                        dense_vecs = embedder.embed_documents(doc_texts)
+                        raw_dense = embedder.embed_documents(doc_texts)
+                        try:
+                            import numpy as np
+                            dense_vecs = np.asarray(raw_dense, dtype=np.float32)
+                        except Exception:
+                            dense_vecs = raw_dense
                     except Exception:
                         dense_vecs = None
                 cached = ("onnx" if dense_vecs is not None else "abbrev_sparse", t_names, sparse_vecs, dense_vecs)
@@ -354,7 +364,14 @@ class SchemaLinker:
             if dense_vecs is not None and embedder is not None:
                 try:
                     q_dense = embedder.embed_query(text_blob)
-                    dots = [sum(a * b for a, b in zip(q_dense, dv)) for dv in dense_vecs]
+                    try:
+                        import numpy as np
+                        if isinstance(dense_vecs, np.ndarray) and dense_vecs.ndim == 2:
+                            dots = (dense_vecs @ np.asarray(q_dense, dtype=np.float32)).tolist()
+                        else:
+                            dots = (np.asarray(dense_vecs, dtype=np.float32) @ np.asarray(q_dense, dtype=np.float32)).tolist()
+                    except Exception:
+                        dots = [sum(a * b for a, b in zip(q_dense, dv)) for dv in dense_vecs]
                     if dots:
                         min_dot, max_dot = min(dots), max(dots)
                         spread = max_dot - min_dot
