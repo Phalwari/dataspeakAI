@@ -439,6 +439,18 @@ def evaluate_alert_rule(
             db.refresh(event)
             # FE-0.1-B-T02: Email is best-effort and never rolls back event persistence.
             send_alert_event_emails(db, rule, event)
+            # SI-4.1-A-T04: Best-effort alert delivery to enabled Slack channels.
+            try:
+                from services.channels import slack_adapter
+
+                slack_adapter.deliver_alert_to_channels(
+                    db,
+                    tenant_id=rule.tenant_id,
+                    rule_name=rule.name,
+                    event=event,
+                )
+            except Exception:
+                pass
 
     return {"run": run, "event": event, "contributors": contributors}
 

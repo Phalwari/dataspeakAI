@@ -28,7 +28,10 @@ def test_migration_035_roundtrip(tmp_path: Path, monkeypatch):
     cfg = _make_alembic_config(db_url)
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["035_governed_action_engine_and_hitl"], f"Expected single head 035, got {heads}"
+    assert len(heads) == 1, f"Expected single linear head, got {heads}"
+    assert "035_governed_action_engine_and_hitl" in {
+        rev.revision for rev in script.walk_revisions()
+    }, "Expected revision 035 in linear Alembic chain"
 
     # Upgrade to head
     command.upgrade(cfg, "head")

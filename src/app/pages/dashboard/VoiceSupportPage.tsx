@@ -168,7 +168,15 @@ export function VoiceSupportPage() {
         )
       );
       setReplyText("");
-      toast.success("Reply sent to visitor");
+      if (selectedEscalation.channel === "whatsapp") {
+        toast.success(
+          msg.delivery_status === "delivered"
+            ? "Reply delivered to WhatsApp thread"
+            : "Reply saved (WhatsApp delivery pending)"
+        );
+      } else {
+        toast.success("Reply sent to visitor");
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to send reply");
     }
@@ -430,7 +438,15 @@ export function VoiceSupportPage() {
                     }`}
                   >
                     <div className="flex items-center justify-between text-xs font-medium">
-                      <span className="uppercase">{e.channel}</span>
+                      <span
+                        className={`uppercase px-1.5 py-0.5 rounded text-[10px] font-semibold ${
+                          e.channel === "whatsapp"
+                            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                            : "bg-muted text-muted-foreground"
+                        }`}
+                      >
+                        {e.channel === "whatsapp" ? "WhatsApp" : e.channel}
+                      </span>
                       <span className="text-muted-foreground">{e.status}</span>
                     </div>
                     <p className="text-sm font-medium mt-1 line-clamp-2">{e.summary_text}</p>
@@ -449,6 +465,11 @@ export function VoiceSupportPage() {
                   <div className="flex items-center gap-2 text-sm font-semibold">
                     <MessageSquare className="w-4 h-4 text-primary" />
                     Escalation #{selectedEscalation.id}
+                    {selectedEscalation.channel === "whatsapp" && (
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-emerald-600 dark:text-emerald-400">
+                        WhatsApp
+                      </span>
+                    )}
                   </div>
                   {selectedEscalation.status !== "resolved" && (
                     <Button variant="outline" size="sm" onClick={() => handleResolve(selectedEscalation.id)}>

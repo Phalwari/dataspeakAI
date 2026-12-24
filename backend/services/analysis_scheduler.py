@@ -328,6 +328,19 @@ def execute_scheduled_run(
                 ),
             )
 
+    # SI-4.1-A-T04: Best-effort digest delivery to enabled Slack channels.
+    try:
+        from services.channels import slack_adapter
+
+        slack_adapter.deliver_digest_to_channels(
+            db,
+            tenant_id=analysis.tenant_id,
+            analysis_title=analysis.title,
+            snapshot=snapshot,
+        )
+    except Exception:
+        pass
+
     return run
 
 

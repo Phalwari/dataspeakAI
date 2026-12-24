@@ -3644,6 +3644,7 @@ class SupportEscalationMessageResponse(BaseModel):
     sender_user_id: Optional[int] = None
     content_masked: str
     created_at: datetime
+    delivery_status: Optional[str] = None
 
 
 class SupportEscalationResponse(BaseModel):
@@ -3653,6 +3654,7 @@ class SupportEscalationResponse(BaseModel):
     tenant_id: int
     voice_session_id: Optional[int] = None
     widget_session_id: Optional[str] = None
+    external_thread_id: Optional[str] = None
     channel: str
     status: str
     summary_text: str
@@ -3979,3 +3981,85 @@ class GenericConnectorConnectRequest(BaseModel):
     instance_url: Optional[str] = Field(default=None, max_length=1024)
     webhook_secret: Optional[str] = Field(default=None, max_length=512)
     display_name: Optional[str] = Field(default=None, max_length=255)
+
+
+# --- SI-4: Workplace & Messaging Channels ---
+
+ChannelProviderLiteral = Literal["slack", "teams", "whatsapp"]
+
+
+class ChannelInstallationCreate(BaseModel):
+    provider: ChannelProviderLiteral
+    display_name: Optional[str] = Field(default=None, max_length=128)
+    workspace_id: Optional[str] = Field(default=None, max_length=128)
+    bot_app_id: Optional[str] = Field(default=None, max_length=128)
+    bot_token: Optional[str] = Field(default=None, max_length=2048)
+    signing_secret: Optional[str] = Field(default=None, max_length=1024)
+    verify_token: Optional[str] = Field(default=None, max_length=255)
+    default_channel_id: Optional[str] = Field(default=None, max_length=128)
+    default_widget_key_id: Optional[int] = None
+    service_url: Optional[str] = Field(default=None, max_length=512)
+    config_json: Optional[Dict[str, Any]] = None
+    enabled: bool = True
+
+
+class ChannelInstallationUpdate(BaseModel):
+    display_name: Optional[str] = Field(default=None, max_length=128)
+    workspace_id: Optional[str] = Field(default=None, max_length=128)
+    bot_app_id: Optional[str] = Field(default=None, max_length=128)
+    bot_token: Optional[str] = Field(default=None, max_length=2048)
+    signing_secret: Optional[str] = Field(default=None, max_length=1024)
+    verify_token: Optional[str] = Field(default=None, max_length=255)
+    default_channel_id: Optional[str] = Field(default=None, max_length=128)
+    default_widget_key_id: Optional[int] = None
+    service_url: Optional[str] = Field(default=None, max_length=512)
+    config_json: Optional[Dict[str, Any]] = None
+    enabled: Optional[bool] = None
+
+
+class ChannelInstallationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    provider: str
+    display_name: Optional[str] = None
+    workspace_id: Optional[str] = None
+    bot_app_id: Optional[str] = None
+    has_bot_token: bool = False
+    has_signing_secret: bool = False
+    verify_token: Optional[str] = None
+    default_channel_id: Optional[str] = None
+    default_widget_key_id: Optional[int] = None
+    service_url: Optional[str] = None
+    config_json: Optional[Dict[str, Any]] = None
+    enabled: bool = True
+    created_by_user_id: Optional[int] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class ChannelUserBindingCreate(BaseModel):
+    provider: ChannelProviderLiteral
+    external_user_id: str = Field(..., min_length=1, max_length=128)
+    external_email: Optional[str] = Field(default=None, max_length=255)
+    user_id: int
+    installation_id: Optional[int] = None
+    verified_via: Literal["admin", "verified_email", "oauth"] = "admin"
+    is_active: bool = True
+
+
+class ChannelUserBindingOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    installation_id: Optional[int] = None
+    provider: str
+    external_user_id: str
+    external_email: Optional[str] = None
+    user_id: int
+    verified_via: str
+    is_active: bool
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
