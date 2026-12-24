@@ -12,7 +12,9 @@ import schemas
 from database import get_db
 from dependencies import get_current_user, require_tenant_admin
 from services.action_engine import ActionEngineError, GovernedActionEngine, list_all_action_specs
+from services.audit_service import record_audit_event
 from services.crypto_service import encrypt_secret
+from services.oidc_service import validate_fetch_url
 
 router = APIRouter(prefix="/api/actions", tags=["governed-actions"])
 
@@ -121,6 +123,15 @@ def upsert_action_policy(
         )
         db.add(row)
 
+    if payload.webhook_url:
+        try:
+            validate_fetch_url(payload.webhook_url)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=403,
+                detail={"code": "ssrf_blocked", "message": f"Webhook URL blocked by SSRF policy: {exc}"},
+            ) from exc
+
     row.provider = payload.provider.strip().lower()
     row.mode = payload.mode
     row.max_auto_amount = payload.max_auto_amount
@@ -131,6 +142,17 @@ def upsert_action_policy(
     if payload.webhook_secret is not None and payload.webhook_secret.strip() != "":
         row.encrypted_webhook_secret = encrypt_secret(payload.webhook_secret.strip())
 
+    record_audit_event(
+        db,
+        tenant_id=current_user.tenant_id,
+        actor_user_id=current_user.id,
+        actor_email=current_user.email,
+        action="action_policy_updated",
+        target_type="action_policy",
+        target_id=action_name,
+        details={"provider": row.provider, "mode": row.mode, "max_auto_amount": row.max_auto_amount, "enabled": row.enabled},
+        commit=False,
+    )
     db.commit()
     db.refresh(row)
     return _serialize_policy(row)

@@ -94,13 +94,15 @@ export function VoiceSupportPage() {
         toast.error(data?.detail?.message || data?.detail || `Failed to ${decision} request`);
         return;
       }
-      toast.success(
-        decision === "reject"
-          ? "Action request rejected"
-          : data.status === "executed"
-            ? `Action executed${data.external_reference ? ` (${data.external_reference})` : ""}`
-            : `Action status: ${data.status}`
-      );
+      if (!data.ok || data.status === "failed") {
+        toast.error(data.message || `Action execution failed (${data.status})`);
+      } else {
+        toast.success(
+          decision === "reject"
+            ? "Action request rejected"
+            : `Action executed${data.external_reference ? ` (${data.external_reference})` : ""}`
+        );
+      }
       await loadApprovals();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : `Failed to ${decision} request`);
@@ -130,6 +132,7 @@ export function VoiceSupportPage() {
 
   useEffect(() => {
     loadAll();
+    loadApprovals();
   }, []);
 
   useEffect(() => {

@@ -129,9 +129,10 @@ class ConnectorWarehouseManager:
             raw = self.storage.get_bytes(self.storage_key(tenant_id, installation_id))
             if raw:
                 path.write_bytes(raw)
-        with closing(sqlite3.connect(path)) as conn:
-            conn.executescript(WAREHOUSE_DDL)
-            conn.commit()
+        if (provider or "shopify").strip().lower() == "shopify":
+            with closing(sqlite3.connect(path)) as conn:
+                conn.executescript(WAREHOUSE_DDL)
+                conn.commit()
         return path
 
     def snapshot_warehouse(

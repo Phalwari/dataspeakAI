@@ -4,12 +4,14 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import models
@@ -18,6 +20,7 @@ from services.connectors.base import ActionCapableConnector, ActionExecutionOutc
 from services.connectors.registry import default_registry
 from services.crypto_service import decrypt_secret
 from services.oidc_service import validate_fetch_url
+from services.pii_service import mask_pii_text
 
 _READONLY_BI_MARKERS = ("internal_bi_db", "bi_warehouse", "analytics_db")
 _SQL_WRITE_ACTION_RE = re.compile(
@@ -56,8 +59,24 @@ def _utc_now_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _canonical_payload_hash(arguments: Dict[str, Any]) -> str:
-    canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str)
+def _canonical_payload_hash(
+    arguments: Dict[str, Any],
+    *,
+    action_name: str = "",
+    provider: str = "",
+    installation_id: Optional[int] = None,
+) -> str:
+    canonical = json.dumps(
+        {
+            "action_name": action_name,
+            "provider": provider,
+            "installation_id": installation_id,
+            "arguments": arguments,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -196,10 +215,16 @@ def validate_arguments_strict(arguments: Any, schema: Dict[str, Any]) -> None:
         if expected_type == "string":
             if not isinstance(val, str):
                 raise ActionEngineError(422, "schema_invalid", f"Field '{key}' must be a string.")
+            if key in required and not val.strip():
+                raise ActionEngineError(422, "schema_invalid", f"Required field '{key}' cannot be blank.")
         elif expected_type == "number":
             # Reject bool explicitly because bool is a subclass of int in Python
             if isinstance(val, bool) or not isinstance(val, (int, float)):
                 raise ActionEngineError(422, "schema_invalid", f"Field '{key}' must be a number.")
+            if not math.isfinite(float(val)):
+                raise ActionEngineError(422, "schema_invalid", f"Field '{key}' must be a finite number.")
+            if key == "amount_usd" and float(val) < 0:
+                raise ActionEngineError(422, "schema_invalid", "Field 'amount_usd' must be non-negative.")
         elif expected_type == "integer":
             if isinstance(val, bool) or not isinstance(val, int):
                 raise ActionEngineError(422, "schema_invalid", f"Field '{key}' must be an integer.")
@@ -235,11 +260,8 @@ def _build_default_connector(inst: models.ConnectorInstallation, db: Session) ->
         )
     raw_creds: Dict[str, Any] = {}
     if inst.encrypted_credentials:
-        try:
-            decrypted = decrypt_secret(inst.encrypted_credentials)
-            raw_creds = json.loads(decrypted) if decrypted.strip().startswith("{") else {"access_token": decrypted}
-        except Exception:
-            raw_creds = {}
+        decrypted = decrypt_secret(inst.encrypted_credentials)
+        raw_creds = json.loads(decrypted) if decrypted.strip().startswith("{") else {"access_token": decrypted}
     return cls(
         tenant_id=inst.tenant_id,
         installation_id=inst.id,
@@ -301,11 +323,13 @@ class GovernedActionEngine:
                 .filter(
                     models.ConnectorInstallation.id == installation_id,
                     models.ConnectorInstallation.tenant_id == tenant_id,
+                    models.ConnectorInstallation.provider == provider,
+                    models.ConnectorInstallation.status == "active",
                 )
                 .first()
             )
             if inst is None:
-                raise ActionEngineError(404, "installation_not_found", "Connector installation not found for tenant.")
+                raise ActionEngineError(404, "installation_not_found", "Active connector installation not found for tenant/provider.")
             return inst
         return (
             db.query(models.ConnectorInstallation)
@@ -338,9 +362,13 @@ class GovernedActionEngine:
             except Exception as exc:
                 raise ActionEngineError(403, "ssrf_blocked", f"Webhook URL blocked by SSRF policy: {exc}") from exc
 
-            secret = ""
-            if policy.encrypted_webhook_secret:
-                secret = decrypt_secret(policy.encrypted_webhook_secret)
+            if not policy.encrypted_webhook_secret:
+                raise ActionEngineError(
+                    422,
+                    "webhook_secret_missing",
+                    f"Webhook signing secret must be configured for '{action_name}'.",
+                )
+            secret = decrypt_secret(policy.encrypted_webhook_secret)
             raw_body = json.dumps(
                 {
                     "action_name": action_name,
@@ -354,7 +382,7 @@ class GovernedActionEngine:
             headers = {
                 "Content-Type": "application/json",
                 "X-Idempotency-Key": idempotency_key,
-                "X-DataSpeak-Signature-256": sign_webhook_payload(raw_body, secret or "unsigned-dev-fallback"),
+                "X-DataSpeak-Signature-256": sign_webhook_payload(raw_body, secret),
             }
             resp_data = self._webhook_transport(policy.webhook_url, raw_body, headers)
             return ActionExecutionOutcome(
@@ -414,12 +442,15 @@ class GovernedActionEngine:
                 tenant_id=approval.tenant_id,
             ).first()
             if esc is not None:
+                masked_text = mask_pii_text(message_text)
+                if isinstance(masked_text, tuple):
+                    masked_text = masked_text[0]
                 db.add(
                     models.SupportEscalationMessage(
                         escalation_id=esc.id,
                         tenant_id=approval.tenant_id,
                         sender_role="system",
-                        content_masked=message_text,
+                        content_masked=str(masked_text),
                     )
                 )
 
@@ -488,7 +519,12 @@ class GovernedActionEngine:
         validate_arguments_strict(arguments, spec.input_schema)
 
         # 3. Idempotency deduplication
-        payload_hash = _canonical_payload_hash(arguments)
+        payload_hash = _canonical_payload_hash(
+            arguments,
+            action_name=action_name,
+            provider=provider,
+            installation_id=installation_id,
+        )
         existing = (
             db.query(models.ActionExecutionLedger)
             .filter(
@@ -502,7 +538,14 @@ class GovernedActionEngine:
                 raise ActionEngineError(
                     409,
                     "idempotency_payload_mismatch",
-                    "Idempotency key was already used with different arguments.",
+                    "Idempotency key was already used with different action, installation, or arguments.",
+                )
+            linked_approval = None
+            if existing.status == "pending_approval":
+                linked_approval = (
+                    db.query(models.ActionApprovalRequest.id)
+                    .filter_by(ledger_id=existing.id, tenant_id=tenant_id)
+                    .first()
                 )
             return {
                 "ok": existing.status in ("executed", "pending_approval"),
@@ -512,6 +555,7 @@ class GovernedActionEngine:
                 "idempotency_key": existing.idempotency_key,
                 "replayed_cached": True,
                 "external_reference": existing.external_reference,
+                "approval_request_id": linked_approval[0] if linked_approval else None,
                 "ledger_id": existing.id,
                 "data": existing.result_json or {},
                 "message": "Cached outcome returned for duplicate idempotency_key.",
@@ -670,6 +714,17 @@ class GovernedActionEngine:
         except Exception as exc:
             ledger.status = "failed"
             ledger.result_json = {"error": str(exc)}
+            record_audit_event(
+                db,
+                tenant_id=tenant_id,
+                actor_user_id=approver.id,
+                actor_email=approver.email,
+                action="action_retry_failed",
+                target_type="action_approval_request",
+                target_id=str(approval.id),
+                details={"action_name": approval.action_name, "error": str(exc)},
+                commit=False,
+            )
             db.commit()
             return {
                 "ok": False,
@@ -758,10 +813,29 @@ class GovernedActionEngine:
             .first()
         )
 
-        approval.status = "approved"
-        approval.approver_id = approver.id
-        approval.decision_reason = decision_reason
-        approval.decided_at = _utc_now_naive()
+        # Atomic CAS claim to prevent concurrent double-approval execution
+        claimed = (
+            db.query(models.ActionApprovalRequest)
+            .filter(
+                models.ActionApprovalRequest.id == approval.id,
+                models.ActionApprovalRequest.tenant_id == tenant_id,
+                models.ActionApprovalRequest.status == "pending",
+            )
+            .update(
+                {
+                    models.ActionApprovalRequest.status: "approved",
+                    models.ActionApprovalRequest.approver_id: approver.id,
+                    models.ActionApprovalRequest.decision_reason: decision_reason,
+                    models.ActionApprovalRequest.decided_at: _utc_now_naive(),
+                },
+                synchronize_session="fetch",
+            )
+        )
+        if claimed != 1:
+            db.rollback()
+            raise ActionEngineError(409, "invalid_approval_state", "Approval request was already claimed or decided.")
+        db.commit()
+        db.refresh(approval)
 
         try:
             outcome = self._dispatch_upstream(
@@ -889,6 +963,17 @@ class GovernedActionEngine:
         except Exception as exc:
             ledger.status = "failed"
             ledger.result_json = {"error": str(exc)}
+            record_audit_event(
+                db,
+                tenant_id=tenant_id,
+                actor_user_id=approver.id,
+                actor_email=approver.email,
+                action="action_retry_failed",
+                target_type="action_approval_request",
+                target_id=str(approval.id),
+                details={"action_name": approval.action_name, "error": str(exc)},
+                commit=False,
+            )
             db.commit()
             return {
                 "ok": False,

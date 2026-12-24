@@ -699,3 +699,170 @@ def test_e2e_approve_75_return_notifies_conversation_and_escalation():
     finally:
         db.close()
 
+
+def test_review_fix_nan_negative_amount_and_blank_required_string_rejected():
+    from services.action_engine import ActionEngineError, GovernedActionEngine
+
+    db = SessionLocal()
+    try:
+        tenant, users = _make_tenant_and_users(db, slug_prefix="si3fix1")
+        fake = _FakeActionConnector()
+        engine = GovernedActionEngine(connector_factory=lambda _i, _db: fake)
+        engine.register_action_spec(fake.list_action_specs()[0], provider="shopify")
+
+        for bad_args in (
+            {"order_number": "1001", "amount_usd": float("nan")},
+            {"order_number": "1001", "amount_usd": float("inf")},
+            {"order_number": "1001", "amount_usd": -25.0},
+            {"order_number": "   ", "amount_usd": 10.0},
+        ):
+            with pytest.raises(ActionEngineError) as exc_info:
+                engine.execute(
+                    db,
+                    tenant_id=tenant.id,
+                    action_name="initiate_shopify_return",
+                    arguments=bad_args,
+                    idempotency_key=f"idem-badval-{uuid.uuid4().hex[:6]}",
+                    channel="dashboard",
+                    actor_user_id=users["Admin"].id,
+                )
+            assert exc_info.value.status_code == 422
+        assert len(fake.calls) == 0
+    finally:
+        db.close()
+
+
+def test_review_fix_cross_action_idempotency_key_returns_409():
+    from services.action_engine import ActionEngineError, GovernedActionEngine
+
+    db = SessionLocal()
+    try:
+        tenant, users = _make_tenant_and_users(db, slug_prefix="si3fix2")
+        fake = _FakeActionConnector()
+        engine = GovernedActionEngine(connector_factory=lambda _i, _db: fake)
+        for sp in fake.list_action_specs():
+            engine.register_action_spec(sp, provider="shopify")
+
+        key = f"idem-cross-act-{uuid.uuid4().hex[:6]}"
+        r1 = engine.execute(
+            db,
+            tenant_id=tenant.id,
+            action_name="initiate_shopify_return",
+            arguments={"order_number": "1001", "amount_usd": 75.0},
+            idempotency_key=key,
+            channel="dashboard",
+            actor_user_id=users["Admin"].id,
+        )
+        assert r1["status"] == "pending_approval"
+
+        # Same idempotency_key on a different action_name must return 409
+        with pytest.raises(ActionEngineError) as exc_info:
+            engine.execute(
+                db,
+                tenant_id=tenant.id,
+                action_name="cancel_bulk_orders",
+                arguments={"order_number": "1001", "amount_usd": 75.0, "order_ids": ["1"]},
+                idempotency_key=key,
+                channel="dashboard",
+                actor_user_id=users["Admin"].id,
+            )
+        assert exc_info.value.status_code == 409
+    finally:
+        db.close()
+
+
+def test_review_fix_webhook_missing_secret_fails_closed_422(monkeypatch):
+    from services import action_engine as ae_mod
+    from services.action_engine import ActionEngineError, GovernedActionEngine
+
+    monkeypatch.setattr(ae_mod, "validate_fetch_url", lambda url: url)
+    db = SessionLocal()
+    try:
+        tenant, users = _make_tenant_and_users(db, slug_prefix="si3fix3")
+        db.add(
+            models.ActionPolicy(
+                tenant_id=tenant.id,
+                action_name="reschedule_appointment",
+                provider="webhook",
+                mode="auto_execute",
+                webhook_url="https://hooks.example.com/clinic",
+                encrypted_webhook_secret=None,
+                enabled=True,
+            )
+        )
+        db.commit()
+        called = []
+        engine = GovernedActionEngine(webhook_transport=lambda u, b, h: called.append(u) or {"reference": "X"})
+        with pytest.raises(ActionEngineError) as exc_info:
+            engine.execute(
+                db,
+                tenant_id=tenant.id,
+                action_name="reschedule_appointment",
+                arguments={"appointment_id": "A-9", "new_slot": "2026-12-30T10:00:00Z"},
+                idempotency_key=f"idem-nosec-{uuid.uuid4().hex[:6]}",
+                channel="dashboard",
+                actor_user_id=users["Admin"].id,
+            )
+        assert exc_info.value.status_code == 422
+        assert len(called) == 0
+    finally:
+        db.close()
+
+
+def test_review_fix_shopify_execute_action_without_transport_fails_closed():
+    from services.connectors.shopify_connector import ShopifyConnector
+
+    conn = ShopifyConnector(shop_domain="northstar.myshopify.com", tenant_id=1, installation_id=1)
+    out = conn.execute_action(
+        "initiate_shopify_return",
+        {"order_number": "1001", "amount_usd": 35.0},
+        idempotency_key="idem-failclosed",
+    )
+    assert out.ok is False
+    assert out.status == "failed"
+    assert out.error_code == "not_configured"
+
+
+def test_review_fix_decision_reason_pii_masked_in_escalation_thread():
+    from services.action_engine import GovernedActionEngine
+
+    db = SessionLocal()
+    try:
+        tenant, users = _make_tenant_and_users(db, slug_prefix="si3fix5")
+        esc = models.SupportEscalation(
+            tenant_id=tenant.id,
+            channel="web_voice",
+            status="open",
+            summary_text="Return escalation",
+            widget_session_id=f"ws-{uuid.uuid4().hex[:8]}",
+        )
+        db.add(esc)
+        db.flush()
+
+        fake = _FakeActionConnector()
+        engine = GovernedActionEngine(connector_factory=lambda _i, _db: fake)
+        engine.register_action_spec(fake.list_action_specs()[0], provider="shopify")
+        paused = engine.execute(
+            db,
+            tenant_id=tenant.id,
+            action_name="initiate_shopify_return",
+            arguments={"order_number": "1001", "amount_usd": 80.0},
+            idempotency_key=f"idem-pii-{uuid.uuid4().hex[:6]}",
+            channel="dashboard",
+            actor_user_id=users["Admin"].id,
+            escalation_id=esc.id,
+        )
+        engine.reject_request(
+            db,
+            tenant_id=tenant.id,
+            approval_id=paused["approval_request_id"],
+            approver=users["Admin"],
+            decision_reason="Email jane.doe@example.com or SSN 123-45-6789 not matched",
+        )
+        msg = db.query(models.SupportEscalationMessage).filter_by(escalation_id=esc.id).first()
+        assert msg is not None
+        assert "123-45-6789" not in msg.content_masked
+        assert "jane.doe@example.com" not in msg.content_masked
+    finally:
+        db.close()
+

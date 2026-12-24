@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode
@@ -535,8 +536,16 @@ def connect_generic_provider(
 
     _ensure_si3_providers_registered()
     from services.crypto_service import encrypt_secret
+    from services.oidc_service import validate_fetch_url
 
     account_id = req.account_identifier.strip()
+    if prov == "zendesk" and not re.match(r"^[a-z0-9-]+$", account_id.lower()):
+        raise HTTPException(status_code=422, detail="Invalid Zendesk subdomain; expected alphanumeric/hyphens only.")
+    if req.instance_url and req.instance_url.strip():
+        try:
+            validate_fetch_url(req.instance_url.strip())
+        except Exception as exc:
+            raise HTTPException(status_code=403, detail=f"Instance URL blocked by SSRF policy: {exc}") from exc
     cred_payload = {
         "access_token": req.access_token.strip(),
         "email": (req.email or "").strip() or None,
@@ -624,7 +633,11 @@ async def generic_provider_webhooks(
     if inst is None:
         raise HTTPException(status_code=404, detail=f"No active '{prov}' installation found for account.")
 
-    secret = decrypt_secret(inst.encrypted_webhook_secret) if inst.encrypted_webhook_secret else None
+    assert_tenant_active(db, inst.tenant_id)
+    try:
+        secret = decrypt_secret(inst.encrypted_webhook_secret) if inst.encrypted_webhook_secret else None
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail="Webhook secret could not be verified.") from exc
     verifiers = {
         "zendesk": verify_zendesk_hmac,
         "jira": verify_jira_hmac,
@@ -634,18 +647,12 @@ async def generic_provider_webhooks(
     if not verifiers[prov](raw_body, sig, secret):
         raise HTTPException(status_code=401, detail=f"Invalid {prov} webhook HMAC signature.")
 
-    evt = models.ConnectorWebhookEvent(
-        provider=prov,
-        external_event_id=event_id,
-        topic=topic,
-        installation_id=inst.id,
-        status="processed",
+    existing_evt = (
+        db.query(models.ConnectorWebhookEvent)
+        .filter_by(provider=prov, external_event_id=event_id)
+        .first()
     )
-    db.add(evt)
-    try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
+    if existing_evt is not None:
         return {"status": "duplicate_ignored", "event_id": event_id}
 
     try:
@@ -660,4 +667,18 @@ async def generic_provider_webhooks(
         account_identifier=inst.external_account_id,
     )
     result = connector.handle_webhook(topic, payload)
+
+    evt = models.ConnectorWebhookEvent(
+        provider=prov,
+        external_event_id=event_id,
+        topic=topic,
+        installation_id=inst.id,
+        status="processed",
+    )
+    db.add(evt)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        return {"status": "duplicate_ignored", "event_id": event_id}
     return {"status": "processed", **result}

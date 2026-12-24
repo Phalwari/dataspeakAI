@@ -57,7 +57,11 @@ export function ActionPoliciesPanel() {
         setError("Tenant Admin privileges are required to edit Action Policies.");
         return;
       }
-      const polList: ActionPolicyItem[] = polRes.ok ? await polRes.json() : [];
+      if (!polRes.ok) {
+        setError("Failed to load action policies.");
+        return;
+      }
+      const polList: ActionPolicyItem[] = await polRes.json();
       const byName: Record<string, ActionPolicyItem> = {};
       for (const p of Array.isArray(polList) ? polList : []) {
         byName[p.action_name] = p;
@@ -105,6 +109,7 @@ export function ActionPoliciesPanel() {
           mode: draft.mode,
           max_auto_amount: draft.max_auto_amount.trim() ? Number(draft.max_auto_amount) : null,
           min_confidence: draft.min_confidence.trim() ? Number(draft.min_confidence) : null,
+          allowed_channels_json: policies[sp.name]?.allowed_channels_json ?? null,
           webhook_url: draft.webhook_url.trim() || null,
           enabled: true,
         }),

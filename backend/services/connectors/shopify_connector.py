@@ -664,7 +664,14 @@ class ShopifyConnector(BaseConnector):
         if action_transport is not None:
             resp = action_transport(action_name, payload)
         else:
-            resp = {"return_id": f"RET-{order_number}-{idempotency_key[-6:]}"}
+            return ActionExecutionOutcome(
+                ok=False,
+                action_name=action_name,
+                idempotency_key=idempotency_key,
+                status="failed",
+                error_code="not_configured",
+                message="Shopify Admin return transport is not configured; refusing to fabricate a return.",
+            )
         ref = str(resp.get("return_id") or f"RET-{order_number}")
         return ActionExecutionOutcome(
             ok=True,

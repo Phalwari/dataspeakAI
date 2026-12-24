@@ -293,6 +293,7 @@ def test_shopify_return_action_spec_and_execution():
         "initiate_shopify_return",
         {"order_number": "#1001", "amount_usd": 35.0, "reason": "damaged"},
         idempotency_key="idem-sh-01",
+        action_transport=lambda _name, payload: {"return_id": f"RET-{payload['order_number']}-OK"},
     )
     assert out.ok is True
     assert out.external_reference.startswith("RET-1001-")
