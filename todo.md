@@ -56,7 +56,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [Hardening Phase 2 Implementation Pathway (`HP2-R1`–`HP2-R3` / `HP2-0`–`HP2-5`)](docs/hardening_phase2_implementation_pathway.md) — Officially closed (`46/46` tasks, `docs/reports/hp2_hardening_signoff.md`).
 - **Completed:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Officially closed (`42/42` tasks across `UX-0` `8/8`, `UX-1` `8/8`, `UX-2` `9/9`, `UX-3` `9/9`, `UX-4` `8/8`; `docs/reports/ux_design_enhancement_signoff.md`).
 - **Completed:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5`)](docs/seo_organic_growth_pathway.md) — **Officially closed (`50/50` tasks across `SEO-0` `6/6`, `SEO-1` `13/13`, `SEO-2` `5/5`, `SEO-3` `10/10`, `SEO-4` `6/6`, `SEO-5` `10/10`; weighted `/seo` score `95/100`; `docs/reports/seo_organic_growth_signoff.md`).**
-- **Active:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway (`SI-R1`–`SI-R4` / `SI-0`–`SI-6`)](docs/strategic_integrations_expansion_pathway.md) — **Active Pathway: Phases `SI-0` (`6/6`), `SI-1` (`19/19`), and `SI-2` (`15/15`) completed & archived; Phase `SI-3` mapped & ready for implementation (`0/11` tasks across `SI-3.1-A` `0/4`, `SI-3.1-B` `0/4`, `SI-3.1-C` `0/3`).**
+- **Active:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway (`SI-R1`–`SI-R4` / `SI-0`–`SI-6`)](docs/strategic_integrations_expansion_pathway.md) — **Active Pathway: Phases `SI-0` (`6/6`), `SI-1` (`19/19`), `SI-2` (`15/15`), and `SI-3` (`11/11`) completed & archived; ready to map Phase `SI-4` (Workplace & Messaging Channels: Slack, Teams & WhatsApp).**
 
 ### Planning session: map one whole phase
 
@@ -98,119 +98,24 @@ Readiness is derived from dependencies and current evidence, not just the writte
 | Field | Current value |
 |---|---|
 | Selected release / phase | Release `SI-R3` — Governed Action Engine, CRM/Ticketing & Workplace Messaging / Phase `SI-3` — Governed Action Engine with HITL (`§3.2`) & CRM / Ticketing Connectors (`§2.5`) ([docs/strategic_integrations_expansion_pathway.md](docs/strategic_integrations_expansion_pathway.md#phase-si-3) §8) |
-| Planning status | **Ready for implementation** — Phases `SI-0` (`6/6`), `SI-1` (`19/19`), and `SI-2` (`15/15`) archived; Phase `SI-3` mapped (`11` tasks: `SI-3.1-A` `0/4`, `SI-3.1-B` `0/4`, `SI-3.1-C` `0/3`; introduces guarded additive migration `035_governed_action_engine_and_hitl`). |
-| Baseline revision / working directory | `ee1e67d` (`trail_branch_main_alignment`, Alembic head `034_rls_cls_and_warehouse_cost_policies`; next migration `035_governed_action_engine_and_hitl`) |
-| Planner / implementation owner / reviewer | Antigravity AI Engineer |
+| Planning status | **Completed & Verified (`11/11`)** — Phases `SI-0` (`6/6`), `SI-1` (`19/19`), `SI-2` (`15/15`), and `SI-3` (`11/11`) archived; next phase is `SI-4` (Slack, Teams & WhatsApp Business). |
+| Baseline revision / working directory | `b794135` → `9e36f4c` (`trail_branch_main_catchup`, Alembic head `035_governed_action_engine_and_hitl`) |
+| Planner / implementation owner / reviewer | Antigravity AI Engineer (whole-branch review via fresh `pro` subagent) |
 | Repository delivery target | `main` |
-| First ready task | `SI-3.1-A-T01` — Author guarded additive migration `035_governed_action_engine_and_hitl` (unblocks `SI-3.1-A-T02`, `SI-3.1-A-T03`, `SI-3.1-B-T01`) |
-| Last update | 2026-12-24 — Completed & archived Phase `SI-2` (`15/15`) and mapped Phase `SI-3` (`0/11`) ready for implementation. |
+| First ready task | Map Phase `SI-4` from `docs/strategic_integrations_expansion_pathway.md#phase-si-4` |
+| Last update | 2026-12-24 — Completed, reviewed, fixed, and archived Phase `SI-3` (`11/11`). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
 <!-- phase-si-3-plan:start -->
-### Phase SI-3 — Governed Action Engine with HITL (`§3.2`) & CRM / Ticketing Connectors (`§2.5`) (READY FOR IMPLEMENTATION — 0/11)
+### Phase SI-3 — Governed Action Engine with HITL (`§3.2`) & CRM / Ticketing Connectors (`§2.5`) (COMPLETED & VERIFIED — 11/11)
 - **Release:** `SI-R3` — Governed Action Engine, CRM/Ticketing & Workplace Messaging
 - **Source:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway — Section 8](docs/strategic_integrations_expansion_pathway.md#phase-si-3) (`SI-3.1-A`, `SI-3.1-B`, `SI-3.1-C`); addresses `SI-I03`, `SI-I08`.
-- **Outcome:** Customer-facing chat/voice/WhatsApp agents transition from passive FAQ bots into transactional support agents able to check live CRM/ticket context, file Zendesk/Jira escalations with transcripts, and execute policy-checked returns or webhook bookings with Human-in-the-Loop (HITL) approval.
-- **Baseline / Branch:** `ee1e67d` (`trail_branch_main_alignment`, Alembic head `034_rls_cls_and_warehouse_cost_policies`; introduces guarded additive migration `035_governed_action_engine_and_hitl`).
-- **Progress summary:** `Milestone SI-3.1`: `0/11` (`Sprint SI-3.1-A`: `0/4`; `Sprint SI-3.1-B`: `0/4`; `Sprint SI-3.1-C`: `0/3`).
-- **First ready task:** `SI-3.1-A-T01` — Author guarded additive migration `035_governed_action_engine_and_hitl`.
-
-#### Milestone SI-3.1 — Governed Action Engine, CRM/Ticketing Connectors & HITL Queue (`0/11`)
-
-##### Sprint SI-3.1-A — `GovernedActionEngine`, Policies & Idempotency Ledger (Owner: Governed Actions & Channels owner; Depends on: `SI-0.1-A`)
-
-- [ ] **SI-3.1-A-T01 — Author guarded additive migration `035_governed_action_engine_and_hitl`** · `P0` / `Ready`
-  - **Owner:** Unclaimed. **Depends on:** Phase `SI-2` archived (Alembic head `034_rls_cls_and_warehouse_cost_policies`). **Blocks:** `SI-3.1-A-T02`, `SI-3.1-A-T03`, `SI-3.1-B-T01`.
-  - **Issues addressed:** `SI-I03`.
-  - **Owned files:** `backend/migrations/versions/035_governed_action_engine_and_hitl.py` (new), `backend/models.py`, `backend/schemas.py`.
-  - **Steps:** Author guarded additive migration `035_governed_action_engine_and_hitl` (using `sa.inspect(bind)` checks and `sa.true()` boolean defaults) adding `ActionPolicy` (`action_name`, `provider`, `mode` [`auto_execute`/`require_human_approval`/`deny`], `max_auto_amount`, `min_confidence`, `allowed_channels_json`), `ActionExecutionLedger` (`idempotency_key` unique per tenant, `payload_hash`, `status`, `result_json`), and `ActionApprovalRequest` (`pending`/`approved`/`rejected`/`expired`, `approver_id`).
-  - **Acceptance:** Single linear Alembic head `035` passes upgrade, idempotent re-upgrade, and downgrade roundtrip on SQLite.
-  - **Verification:** `python -m alembic heads` and migration `035` roundtrip pytest check.
-
-- [ ] **SI-3.1-A-T02 — Build `GovernedActionEngine` (`backend/services/action_engine.py`)** · `P0` / `Blocked` (on `SI-3.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T01`. **Blocks:** `SI-3.1-A-T03`, `SI-3.1-A-T04`, `SI-3.1-B-T03`.
-  - **Issues addressed:** `SI-I03`.
-  - **Owned files:** `backend/services/action_engine.py` (new).
-  - **Steps:** Enforce: (1) strict Pydantic/JSON-Schema parameter validation, (2) `idempotency_key` deduplication returning cached outcome on retries, (3) dollar/confidence threshold evaluation, (4) `require_human_approval` pausing into `ActionApprovalRequest`, and (5) immutable `AuditLog` entries.
-  - **Acceptance:** Duplicate calls with the same `idempotency_key` execute upstream APIs **exactly once**; actions above `max_auto_amount` pause cleanly in `ActionApprovalRequest`.
-  - **Verification:** `python -m pytest tests/test_si3_action_engine.py -q`.
-
-- [ ] **SI-3.1-A-T03 — Expose action governance REST API (`backend/routers/actions.py`)** · `P0` / `Blocked` (on `SI-3.1-A-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T02`. **Blocks:** `SI-3.1-A-T04`, `SI-3.1-C-T01`, `SI-3.1-C-T02`.
-  - **Issues addressed:** `SI-I03`.
-  - **Owned files:** `backend/routers/actions.py` (new), `backend/main.py`.
-  - **Steps:** Expose `GET/PUT /api/actions/policies`, `GET /api/actions/approvals`, and `POST /api/actions/approvals/{id}/{approve|reject}` restricted to authorized managers.
-  - **Acceptance:** Tenant-scoped RBAC blocks unauthorized roles (`403`) and executes approved actions idempotently.
-  - **Verification:** `python -m pytest tests/test_si3_action_engine.py -q`.
-
-- [ ] **SI-3.1-A-T04 — Add `tests/test_si3_action_engine.py` mutation safety suite** · `P0` / `Blocked` (on `SI-3.1-A-T03`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T03`. **Blocks:** `SI-3.1-C-T03`.
-  - **Issues addressed:** `SI-I03`.
-  - **Owned files:** `tests/test_si3_action_engine.py` (new).
-  - **Steps:** Verify schema rejection, retry idempotency, threshold-based HITL pause, approval execution, and denial of disallowed channels.
-  - **Acceptance:** `0` duplicate mutations on retries; `100%` HITL interception above policy thresholds; `100%` audited.
-  - **Verification:** `python -m pytest tests/test_si3_action_engine.py -q`.
-
-##### Sprint SI-3.1-B — Zendesk, Jira, HubSpot & Salesforce Hybrid Connectors (Owner: Governed Actions & Channels owner; Depends on: `SI-3.1-A`, `SI-0.1-A`)
-
-- [ ] **SI-3.1-B-T01 — Implement `ZendeskConnector` & `JiraConnector` on `ConnectorRegistry`** · `P1` / `Blocked` (on `SI-3.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T01`, `SI-0.1-A`. **Blocks:** `SI-3.1-B-T04`, `SI-3.1-C-T02`.
-  - **Issues addressed:** `SI-I08`.
-  - **Owned files:** `backend/services/connectors/zendesk_connector.py` (new), `backend/services/connectors/jira_connector.py` (new), `backend/services/connectors/registry.py`.
-  - **Steps:** Sync tickets/issues into isolated per-tenant SQLite warehouses (`./data/sqlite_dbs/`) for BI dashboards and expose `create_zendesk_ticket` / `create_jira_issue` actions attaching AI summary and call/chat transcript.
-  - **Acceptance:** Both connectors register in `ConnectorRegistry`, sync cleanly, and create transcript-enriched tickets via `GovernedActionEngine`.
-  - **Verification:** `python -m pytest tests/test_si3_crm_ticketing_connectors.py -q`.
-
-- [ ] **SI-3.1-B-T02 — Implement `HubSpotConnector` & `SalesforceConnector` on `ConnectorRegistry`** · `P1` / `Blocked` (on `SI-3.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T01`, `SI-0.1-A`. **Blocks:** `SI-3.1-B-T04`, `SI-3.1-C-T02`.
-  - **Issues addressed:** `SI-I08`.
-  - **Owned files:** `backend/services/connectors/hubspot_connector.py` (new), `backend/services/connectors/salesforce_connector.py` (new), `backend/services/connectors/registry.py`.
-  - **Steps:** Sync deals/accounts/contacts (`is_pii=True` flags) into isolated SQLite warehouses and expose read-only `lookup_crm_account` support tool.
-  - **Acceptance:** Both CRM connectors register cleanly, mask PII on synced contacts, and expose read-only lookup tools.
-  - **Verification:** `python -m pytest tests/test_si3_crm_ticketing_connectors.py -q`.
-
-- [ ] **SI-3.1-B-T03 — Extend `ShopifyConnector` with `initiate_shopify_return` & add clinic webhook action** · `P1` / `Blocked` (on `SI-3.1-A-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T02`. **Blocks:** `SI-3.1-B-T04`, `SI-3.1-C-T01`.
-  - **Issues addressed:** `SI-I03`, `SI-I08`.
-  - **Owned files:** `backend/services/connectors/shopify_connector.py`, `backend/services/action_engine.py`.
-  - **Steps:** Implement `ActionCapableConnector` on `ShopifyConnector` (`initiate_shopify_return`: auto `< $50`, HITL `>= $50`) and add signed `reschedule_appointment_webhook` action for `MedVista`.
-  - **Acceptance:** Returns `< $50` auto-execute; returns `>= $50` pause in `ActionApprovalRequest`; webhook actions sign payloads with HMAC.
-  - **Verification:** `python -m pytest tests/test_si3_crm_ticketing_connectors.py -q`.
-
-- [ ] **SI-3.1-B-T04 — Add `tests/test_si3_crm_ticketing_connectors.py` offline mock suite** · `P1` / `Blocked` (on `SI-3.1-B-T01`, `SI-3.1-B-T02`, `SI-3.1-B-T03`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-B-T01`, `SI-3.1-B-T02`, `SI-3.1-B-T03`. **Blocks:** `SI-3.1-C-T03`.
-  - **Issues addressed:** `SI-I08`.
-  - **Owned files:** `tests/test_si3_crm_ticketing_connectors.py` (new).
-  - **Steps:** Cover rate-limit backoff, webhook replay safety, PII masking on synced CRM contacts, and `ConnectorRegistry` parity with `shopify`.
-  - **Acceptance:** All 4 new connectors pass deterministic offline tests.
-  - **Verification:** `python -m pytest tests/test_si3_crm_ticketing_connectors.py -q`.
-
-##### Sprint SI-3.1-C — HITL Approval Queue & Policy Configuration UI (Owner: Governed Actions & Channels owner; Depends on: `SI-3.1-A`, `SI-3.1-B`)
-
-- [ ] **SI-3.1-C-T01 — Add Action Approvals tab in `VoiceSupportPage.tsx`** · `P1` / `Blocked` (on `SI-3.1-A-T03`, `SI-3.1-B-T03`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T03`, `SI-3.1-B-T03`. **Blocks:** `SI-3.1-C-T03`.
-  - **Issues addressed:** `SI-I03`.
-  - **Owned files:** `src/app/pages/dashboard/VoiceSupportPage.tsx`.
-  - **Steps:** Display pending `ActionApprovalRequest` cards alongside the Escalation Inbox with payload diff, confidence score, linked transcript, and 1-click Approve / Reject controls.
-  - **Acceptance:** Managers approve or reject pending requests cleanly in `VoiceSupportPage.tsx`.
-  - **Verification:** `npm.cmd run typecheck`, targeted Vitest test, and `npm.cmd run build`.
-
-- [ ] **SI-3.1-C-T02 — Add Action Policy cards in `ChatbotWidgetPage.tsx` & connector cards in `DatabasesPage.tsx`** · `P1` / `Blocked` (on `SI-3.1-A-T03`, `SI-3.1-B-T01`, `SI-3.1-B-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T03`, `SI-3.1-B-T01`, `SI-3.1-B-T02`. **Blocks:** `SI-3.1-C-T03`.
-  - **Issues addressed:** `SI-I03`, `SI-I08`.
-  - **Owned files:** `src/app/pages/dashboard/ChatbotWidgetPage.tsx`, `src/app/pages/dashboard/DatabasesPage.tsx`.
-  - **Steps:** Add `auto_execute`/`HITL`/`deny` and `max_auto_amount` configuration inside `ChatbotWidgetPage.tsx`, and Zendesk/Jira/HubSpot/Salesforce cards in `DatabasesPage.tsx` (zero new top-level sidebar items).
-  - **Acceptance:** Self-serve action policies and CRM/ticketing connectors are configurable inside existing hubs.
-  - **Verification:** `npm.cmd run typecheck`, targeted Vitest tests, and `npm.cmd run build`.
-
-- [ ] **SI-3.1-C-T03 — Push live Approve/Reject notifications to open conversation threads** · `P1` / `Blocked` (on `SI-3.1-A-T04`, `SI-3.1-B-T04`, `SI-3.1-C-T01`, `SI-3.1-C-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T04`, `SI-3.1-B-T04`, `SI-3.1-C-T01`, `SI-3.1-C-T02`. **Blocks:** Phase `SI-3` release gate (`SI-R3`).
-  - **Issues addressed:** `SI-I03`, `SI-I08`.
-  - **Owned files:** `backend/services/action_engine.py`, `backend/routers/actions.py`.
-  - **Steps:** Append resolution status messages back to open Widget/Voice/WhatsApp conversation threads when an approval request is approved or rejected.
-  - **Acceptance:** Approving a `$75` return triggers a single upstream call and updates the customer thread cleanly.
-  - **Verification:** Integration test covering approve → single execute → thread notification.
+- **Design doc:** [docs/superpowers/specs/2026-12-24-phase-si-3-design.md](docs/superpowers/specs/2026-12-24-phase-si-3-design.md)
+- **Implementation plan:** [docs/superpowers/plans/2026-12-24-phase-si-3-implementation-plan.md](docs/superpowers/plans/2026-12-24-phase-si-3-implementation-plan.md)
+- **Baseline / Branch:** `b794135` (`origin/main`, PR #133) / `trail_branch_main_catchup` (head `9e36f4c`, Alembic head `035_governed_action_engine_and_hitl`)
+- **Progress summary:** `Milestone SI-3.1`: `11/11` (`Sprint SI-3.1-A`: `4/4`; `Sprint SI-3.1-B`: `4/4`; `Sprint SI-3.1-C`: `3/3`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- **Exit criteria (MET):** Single Alembic head `035_governed_action_engine_and_hitl`; `pytest` (`test_si3_migration_035.py`, `test_si3_action_engine.py`, `test_si3_crm_ticketing_connectors.py`, `test_si0_baseline_probes.py`, `test_fe3_shopify_connector.py`): `45 passed, 0 failed`; Vitest (`VoiceSupportApprovalsTab`, `ActionPoliciesAndConnectors`, `DatabasesPageWarehouse`): `3/3` files (`5/5` tests) passed; `npm.cmd run typecheck`: `0` errors; `npm.cmd run build`: `0` errors (`17` prerendered routes + `4` `noindex` shells).
 <!-- phase-si-3-plan:end -->
 
 <!-- phase-si-2-plan:start -->
@@ -1142,6 +1047,19 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **SI-3.1-A-T01..SI-3.1-C-T03 (Phase SI-3 Governed Action Engine with HITL & CRM / Ticketing Connectors — 11/11)**:
+  - [x] **SI-3.1-A-T01**: Guarded additive migration `035_governed_action_engine_and_hitl`, `ActionPolicy`/`ActionExecutionLedger`/`ActionApprovalRequest` ORM models (with `installation_id` FK), and Pydantic schemas. [Completed: 2026-12-24 | Antigravity | `b007845`, `tests/test_si3_migration_035.py` PASSED, single head `035`]
+  - [x] **SI-3.1-A-T02**: Centralized `GovernedActionEngine` (`backend/services/action_engine.py`) with strict schema validation, read-only BI guard, `(action_name, provider, installation_id, arguments)` idempotency dedup + `409`, atomic CAS approve/reject/retry, fail-closed HMAC-signed SSRF-checked `reschedule_appointment`, and Option A dual-append thread notifications (PII-masked). [Completed: 2026-12-24 | Antigravity | `c203860`, `9e36f4c`]
+  - [x] **SI-3.1-A-T03**: `/api/actions/*` REST API (`backend/routers/actions.py` mounted in `backend/main.py`) with `require_tenant_admin` RBAC, hardcoded `channel="dashboard"`, SSRF check & `AuditLog` on policy upsert, and `/approve`, `/reject`, `/retry`. [Completed: 2026-12-24 | Antigravity | `c84324d`, `9e36f4c`]
+  - [x] **SI-3.1-A-T04**: Complete `SI-ACT` mutation safety, RBAC, cross-tenant `404`, rollback `503`, and review regression suite. [Completed: 2026-12-24 | Antigravity | `c84324d`, `9e36f4c`, `14 passed`]
+  - [x] **SI-3.1-B-T01**: Generalized `ConnectorWarehouseManager` (`upsert_provider_bundle`, guarded Shopify DDL, `ColumnMetadata.is_pii=True`), generalized `POST /api/connectors/{provider}/{connect|webhooks}`, and implemented `ZendeskConnector` & `JiraConnector`. [Completed: 2026-12-24 | Antigravity | `705900c`, `9e36f4c`]
+  - [x] **SI-3.1-B-T02**: Implemented `HubSpotConnector` (`lookup_crm_account` + `log_hubspot_note`) and `SalesforceConnector` (`lookup_crm_account`). [Completed: 2026-12-24 | Antigravity | `705900c`]
+  - [x] **SI-3.1-B-T03**: Implemented `ActionCapableConnector` (`initiate_shopify_return`, fail-closed without `action_transport`) on `ShopifyConnector` and closed `SI-I03` baseline probe. [Completed: 2026-12-24 | Antigravity | `705900c`, `9e36f4c`]
+  - [x] **SI-3.1-B-T04**: Offline mock CRM/ticketing suite (`tests/test_si3_crm_ticketing_connectors.py`: `9 passed`). [Completed: 2026-12-24 | Antigravity | `705900c`, `9e36f4c`]
+  - [x] **SI-3.1-C-T01**: HITL **Action Approvals** tab in `VoiceSupportPage.tsx` (`VoiceSupportApprovalsTab.test.tsx`: `2 passed`). [Completed: 2026-12-24 | Antigravity | `7edd212`, `9e36f4c`]
+  - [x] **SI-3.1-C-T02**: `ActionPoliciesPanel.tsx` in `ChatbotWidgetPage.tsx` and `CrmTicketingConnectorsCard.tsx` in `DatabasesPage.tsx` (`ActionPoliciesAndConnectors.test.tsx`: `2 passed`, `DatabasesPageWarehouse.test.tsx`: `1 passed`). [Completed: 2026-12-24 | Antigravity | `7edd212`, `9e36f4c`]
+  - [x] **SI-3.1-C-T03**: E2E `$75` return approve → single execute → Option A dual-append & hook notification test (`45/45` pytest, `5/5` Vitest, `typecheck` & `build` 0 errors). [Completed: 2026-12-24 | Antigravity | `705900c`, `9e36f4c`]
 
 - [x] **SI-1.1-A-T01..SI-1.3-B-T04 (Phase SI-1 OAuth MCP Server & Client, BYOK Eval Matrix & ONNX INT8 Retrieval Runtime — 19/19)**:
   - [x] **SI-1.1-A-T01**: Guarded additive migration `033_mcp_oauth_and_byok_eval_matrix` adding `mcp_access_tokens`, `mcp_external_servers`, `evaluation_matrix_runs`, and nullable `tenant_settings` embedding override columns (`backend/models.py`, `backend/schemas.py`). [Completed: 2026-12-23 | Antigravity AI Engineer | `d93f214`, single Alembic head `033`, `3 passed`]
