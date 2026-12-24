@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Text, Float, JSON, Index, UniqueConstraint, text, false
+from sqlalchemy import BigInteger, Column, Integer, String, Boolean, DateTime, ForeignKey, Text, Float, JSON, Index, UniqueConstraint, text, false
 from sqlalchemy.orm import relationship
 from database import Base
 from datetime import datetime, timezone
@@ -137,6 +137,7 @@ class User(Base):
     avatar_url = Column(String(500), nullable=True)
     phone = Column(String(50), nullable=True)
     scim_external_id = Column(String(255), nullable=True, index=True)
+    rls_attributes_json = Column(JSON, nullable=True)
     walkthrough_completed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utc_now)
 
@@ -219,6 +220,8 @@ class DatabaseConnection(Base):
     insights_cached_at = Column(DateTime, nullable=True)
     insights_cache_version = Column(Integer, nullable=False, default=0, server_default=text("0"))
     description = Column(String, nullable=True)
+    max_bytes_scanned = Column(BigInteger, nullable=True)
+    warehouse_auth_json_encrypted = Column(Text, nullable=True)
     status = Column(String, default="connected")
     created_at = Column(DateTime, default=utc_now)
     
@@ -1792,3 +1795,46 @@ class EvaluationMatrixRun(Base):
     dataset = relationship("EvaluationDataset")
     prompt_version = relationship("PromptVersion")
     baseline_run = relationship("EvaluationRun")
+
+
+class RowAccessPolicy(Base):
+    """Intra-tenant Row-Level Security predicate definition per database table (SI-2.2-A)."""
+    __tablename__ = "row_access_policies"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    database_id = Column(Integer, ForeignKey("database_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    table_name = Column(String(255), nullable=False, index=True)
+    column_name = Column(String(255), nullable=False)
+    attribute_key = Column(String(128), nullable=False)
+    operator = Column(String(16), nullable=False, default="in", server_default="in")  # eq | in
+    bypass_roles_json = Column(JSON, nullable=True)
+    enabled = Column(Boolean, nullable=False, default=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant")
+    database = relationship("DatabaseConnection")
+    created_by = relationship("User")
+
+
+class ColumnAccessPolicy(Base):
+    """Intra-tenant Column-Level Security rule (deny or mask) per database table column (SI-2.2-A)."""
+    __tablename__ = "column_access_policies"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    database_id = Column(Integer, ForeignKey("database_connections.id", ondelete="CASCADE"), nullable=False, index=True)
+    table_name = Column(String(255), nullable=False, index=True)
+    column_name = Column(String(255), nullable=False)
+    allowed_roles_json = Column(JSON, nullable=True)
+    action = Column(String(16), nullable=False, default="deny", server_default="deny")  # deny | mask
+    enabled = Column(Boolean, nullable=False, default=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant")
+    database = relationship("DatabaseConnection")
+    created_by = relationship("User")

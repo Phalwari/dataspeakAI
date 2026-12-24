@@ -187,9 +187,11 @@ class DatabaseConnectionBase(BaseModel):
     database: Optional[str] = None
     connection_string: Optional[str] = None
     description: Optional[str] = None
+    max_bytes_scanned: Optional[int] = Field(default=None, ge=0)
 
 class DatabaseConnectionCreate(DatabaseConnectionBase):
     password: Optional[str] = None
+    warehouse_auth: Optional[Dict[str, Any]] = None
 
 class DatabaseConnectionTest(BaseModel):
     db_type: str
@@ -264,6 +266,8 @@ class ConnectionUpdate(BaseModel):
     connection_string: Optional[str] = None
     database: Optional[str] = None
     description: Optional[str] = None
+    max_bytes_scanned: Optional[int] = Field(default=None, ge=0)
+    warehouse_auth: Optional[Dict[str, Any]] = None
 
 class TablePreviewRequest(BaseModel):
     table_name: Optional[str] = None
@@ -3768,3 +3772,106 @@ class PreflightCheckResponse(BaseModel):
     baseline_ex: float = 0.0
     candidate_ex: float = 0.0
     message: str = ""
+
+
+# ── SI-2: RLS/CLS Policies, User Attributes, Dry-Run Preview & PHI Packs ────
+
+class RowAccessPolicyCreate(BaseModel):
+    database_id: int
+    table_name: str = Field(..., min_length=1, max_length=255)
+    column_name: str = Field(..., min_length=1, max_length=255)
+    attribute_key: str = Field(..., min_length=1, max_length=128)
+    operator: Literal["eq", "in"] = "in"
+    bypass_roles_json: Optional[List[str]] = None
+    enabled: bool = True
+
+
+class RowAccessPolicyUpdate(BaseModel):
+    table_name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    column_name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    attribute_key: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    operator: Optional[Literal["eq", "in"]] = None
+    bypass_roles_json: Optional[List[str]] = None
+    enabled: Optional[bool] = None
+
+
+class RowAccessPolicyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    database_id: int
+    table_name: str
+    column_name: str
+    attribute_key: str
+    operator: str
+    bypass_roles_json: Optional[List[str]] = None
+    enabled: bool
+    created_by_user_id: Optional[int] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class ColumnAccessPolicyCreate(BaseModel):
+    database_id: int
+    table_name: str = Field(..., min_length=1, max_length=255)
+    column_name: str = Field(..., min_length=1, max_length=255)
+    allowed_roles_json: Optional[List[str]] = None
+    action: Literal["deny", "mask"] = "deny"
+    enabled: bool = True
+
+
+class ColumnAccessPolicyUpdate(BaseModel):
+    table_name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    column_name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    allowed_roles_json: Optional[List[str]] = None
+    action: Optional[Literal["deny", "mask"]] = None
+    enabled: Optional[bool] = None
+
+
+class ColumnAccessPolicyOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    database_id: int
+    table_name: str
+    column_name: str
+    allowed_roles_json: Optional[List[str]] = None
+    action: str
+    enabled: bool
+    created_by_user_id: Optional[int] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class PolicyDryRunPreviewRequest(BaseModel):
+    database_id: int
+    sql: str = Field(..., min_length=1, max_length=20000)
+    subject_role: Optional[str] = None
+    subject_attributes: Optional[Dict[str, Any]] = None
+    dialect: Optional[str] = None
+
+
+class PolicyDryRunPreviewResponse(BaseModel):
+    allowed: bool
+    rewritten_sql: Optional[str] = None
+    injected_predicates: List[str] = Field(default_factory=list)
+    blocked_columns: List[str] = Field(default_factory=list)
+    masked_columns: List[str] = Field(default_factory=list)
+    expanded_wildcards: List[str] = Field(default_factory=list)
+    error: Optional[str] = None
+
+
+class UserRlsAttributesUpdate(BaseModel):
+    rls_attributes_json: Dict[str, Any] = Field(default_factory=dict)
+
+
+class PiiRedactionRulesUpdate(BaseModel):
+    healthcare_phi: bool = False
+    fintech: bool = False
+
+
+class PiiRedactionRulesOut(BaseModel):
+    healthcare_phi: bool = False
+    fintech: bool = False
