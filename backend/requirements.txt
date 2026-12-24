@@ -49,3 +49,10 @@ boto3==1.45.5
 edge-tts==7.4.2
 fastembed==0.10.0
 bm25s==0.3.17
+
+# Optional cloud warehouse drivers (SI-2.1-A-T02; lazy-imported at connect time):
+# snowflake-sqlalchemy>=1.6.0
+# sqlalchemy-bigquery>=1.11.0
+# databricks-sql-connector>=3.4.0
+# sqlalchemy-redshift>=0.8.14
+# clickhouse-sqlalchemy>=0.3.2

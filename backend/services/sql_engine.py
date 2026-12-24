@@ -19,7 +19,14 @@ if backend_dir not in sys.path:
 
 import models
 from crypto import decrypt_password
-from services.connection_factory import DatabaseConnectionFactory
+from services.connection_factory import (
+    CLOUD_WAREHOUSE_DIALECTS,
+    SQLGLOT_WAREHOUSE_DIALECT_MAP,
+    DatabaseConnectionFactory,
+    build_warehouse_connection_url,
+    decrypt_warehouse_auth,
+    encrypt_warehouse_auth,
+)
 from services.llm_generation_service import llm_gateway
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.pool import NullPool
@@ -330,14 +337,23 @@ def validate_read_only_sql(sql_query: str, dialect: Optional[str] = None) -> Tup
     from sqlglot import exp
     from sqlglot.errors import ParseError
 
-    dialect_clean = (dialect or "").lower()
-    glot_dialect = None
-    if "postgres" in dialect_clean:
-        glot_dialect = "postgres"
-    elif "mysql" in dialect_clean or "mariadb" in dialect_clean:
-        glot_dialect = "mysql"
-    elif "sqlite" in dialect_clean:
-        glot_dialect = "sqlite"
+    dialect_clean = (dialect or "").lower().strip()
+    glot_dialect = SQLGLOT_WAREHOUSE_DIALECT_MAP.get(dialect_clean)
+    if not glot_dialect:
+        if "postgres" in dialect_clean:
+            glot_dialect = "postgres"
+        elif "mysql" in dialect_clean or "mariadb" in dialect_clean:
+            glot_dialect = "mysql"
+        elif "sqlite" in dialect_clean:
+            glot_dialect = "sqlite"
+
+    # Reject warehouse stage/DDL/admin commands explicitly before AST parse
+    first_token = clean_sql_no_semi.split(None, 1)[0].upper() if clean_sql_no_semi.split(None, 1) else ""
+    if first_token in {
+        "INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "ALTER", "DROP",
+        "COPY", "PUT", "GET", "EXPORT", "GRANT", "REVOKE", "TRUNCATE", "CALL",
+    }:
+        return False, f"Forbidden write or administrative command: '{first_token}'. Read-only SELECT operations only."
 
     try:
         statements = sqlglot.parse(clean_sql_no_semi, read=glot_dialect)
@@ -675,14 +691,15 @@ def wrap_sql_with_limit(
 
     import sqlglot
 
-    dialect_clean = (dialect or "").lower()
-    glot_dialect = None
-    if "postgres" in dialect_clean:
-        glot_dialect = "postgres"
-    elif "mysql" in dialect_clean or "mariadb" in dialect_clean:
-        glot_dialect = "mysql"
-    elif "sqlite" in dialect_clean:
-        glot_dialect = "sqlite"
+    dialect_clean = (dialect or "").lower().strip()
+    glot_dialect = SQLGLOT_WAREHOUSE_DIALECT_MAP.get(dialect_clean)
+    if not glot_dialect:
+        if "postgres" in dialect_clean:
+            glot_dialect = "postgres"
+        elif "mysql" in dialect_clean or "mariadb" in dialect_clean:
+            glot_dialect = "mysql"
+        elif "sqlite" in dialect_clean:
+            glot_dialect = "sqlite"
 
     parsed = None
     for read_dialect in (glot_dialect, None):
