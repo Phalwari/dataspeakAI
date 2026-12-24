@@ -522,7 +522,13 @@ def execute_mcp_tool(
             raise HTTPException(status_code=400, detail="top_k must be an integer.") from exc
         from routers.chat import retrieve_rag_chunks
 
-        chunks = retrieve_rag_chunks(query=query, tenant_id=token.tenant_id, db=db, top_k=top_k) or []
+        chunks = retrieve_rag_chunks(
+            query=query,
+            tenant_id=token.tenant_id,
+            db=db,
+            top_k=top_k,
+            current_user=user,
+        ) or []
         sanitized = [
             {
                 "content": _mask_nested(ch.get("content") or ""),

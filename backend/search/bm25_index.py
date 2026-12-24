@@ -122,24 +122,48 @@ class BM25IndexManager:
                 self.bm25s_retriever = None
         self.save_index()
 
-    def search(self, query: str, top_k: int = 50) -> List[Dict[str, Any]]:
+    def search(
+        self,
+        query: str,
+        top_k: int = 50,
+        allowed_chunk_ids: Optional[Set[int]] = None,
+    ) -> List[Dict[str, Any]]:
         if not self.doc_ids:
+            return []
+        if allowed_chunk_ids is not None and len(allowed_chunk_ids) == 0:
             return []
         query_tokens = self.tokenize(query)
         if not query_tokens:
             return []
 
+        allowed_set = (
+            {int(cid) for cid in allowed_chunk_ids if cid is not None}
+            if allowed_chunk_ids is not None
+            else None
+        )
+
+        def _is_allowed(idx: int) -> bool:
+            if allowed_set is None:
+                return True
+            try:
+                return int(self.doc_ids[idx]) in allowed_set
+            except (TypeError, ValueError):
+                return self.doc_ids[idx] in allowed_chunk_ids  # type: ignore[operator]
+
         if self.bm25s_retriever is not None:
+            # When ACL-masked, retrieve over the full corpus (or mask before top-k)
+            # so low-selectivity callers (< 2-5%) never suffer top-k starvation.
             k = min(max(1, int(top_k)), len(self.doc_ids))
+            retrieve_k = len(self.doc_ids) if allowed_set is not None else k
             docs_arr, scores_arr = self.bm25s_retriever.retrieve(
-                [query_tokens], k=k, show_progress=False
+                [query_tokens], k=retrieve_k, show_progress=False
             )
             results: List[Dict[str, Any]] = []
             seen_idxs = set()
             for idx_raw, score_raw in zip(docs_arr[0], scores_arr[0]):
                 idx = int(idx_raw)
                 score = float(score_raw)
-                if idx < 0 or idx >= len(self.doc_ids):
+                if idx < 0 or idx >= len(self.doc_ids) or not _is_allowed(idx):
                     continue
                 token_match = (
                     any(t in self.corpus[idx] for t in query_tokens)
@@ -157,9 +181,11 @@ class BM25IndexManager:
                     }
                 )
                 seen_idxs.add(idx)
+                if len(results) >= k:
+                    break
             if len(results) < k and self.corpus:
                 for idx in range(len(self.doc_ids)):
-                    if idx in seen_idxs:
+                    if idx in seen_idxs or not _is_allowed(idx):
                         continue
                     if idx < len(self.corpus) and any(t in self.corpus[idx] for t in query_tokens):
                         results.append(
@@ -177,7 +203,9 @@ class BM25IndexManager:
             return []
 
         scores = self.bm25.get_scores(query_tokens)
-        indexed_scores = list(enumerate(scores))
+        indexed_scores = [
+            (idx, score) for idx, score in enumerate(scores) if _is_allowed(idx)
+        ]
         indexed_scores.sort(key=lambda x: x[1], reverse=True)
 
         results = []

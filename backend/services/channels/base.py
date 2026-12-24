@@ -484,3 +484,32 @@ def register_channel_resolution_hooks() -> None:
     if not _channel_resolution_hook_registered:
         register_resolution_hook(_on_action_resolution)
         _channel_resolution_hook_registered = True
+
+
+def execute_channel_rag_search(
+    db: Session,
+    *,
+    tenant_id: int,
+    user: Optional[models.User],
+    query: str,
+    top_k: int = 5,
+    extra_groups: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Execute Hybrid RAG for Slack/Teams channels enforcing source ACL parity (SI-5.1-B-T02)."""
+    from routers.chat import retrieve_rag_chunks
+    from services.knowledge_sync.acl import resolve_caller_principals
+
+    principals = resolve_caller_principals(
+        db,
+        tenant_id=tenant_id,
+        user=user,
+        is_widget=(user is None),
+        extra_groups=extra_groups,
+    )
+    return retrieve_rag_chunks(
+        query=query,
+        tenant_id=tenant_id,
+        db=db,
+        top_k=top_k,
+        caller_principals=principals,
+    ) or []

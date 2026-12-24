@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from "react";
 import { API_BASE_URL } from "../../config/api";
 import { useNavigate } from "react-router";
+import { LiveSourcesPanel } from "./components/LiveSourcesPanel";
 import {
   Upload,
   File,
@@ -563,6 +564,8 @@ export function UploadDocumentsPage() {
           )}
         </div>
       </div>
+
+      <LiveSourcesPanel />
     </PageShell>
   );
 }

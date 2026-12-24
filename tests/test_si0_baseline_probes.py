@@ -40,12 +40,12 @@ def test_si0_probe_i03_action_engine_present_after_si3():
     assert issubclass(ShopifyConnector, ActionCapableConnector)
 
 
-def test_si0_probe_i04_no_chunk_acl_principals_column():
-    """SI-I04: Document and DocumentChunk carry no source-system acl_principals_json column."""
+def test_si0_probe_i04_chunk_acl_principals_present_after_si5():
+    """SI-I04 (closed in SI-5.1): Document and DocumentChunk carry acl_principals_json."""
     doc_cols = {c.name for c in models.Document.__table__.columns}
     chunk_cols = {c.name for c in models.DocumentChunk.__table__.columns}
-    assert "acl_principals_json" not in doc_cols
-    assert "acl_principals_json" not in chunk_cols
+    assert "acl_principals_json" in doc_cols
+    assert "acl_principals_json" in chunk_cols
 
 
 def test_si0_probe_i05_mcp_server_routes_present_after_si1():
@@ -75,21 +75,25 @@ def test_si0_probe_i16_onnx_bge_small_and_gemini_001_after_si1():
     assert approx_words > 300
 
 
-def test_si0_probe_i18_post_filter_acl_starvation_at_2_percent_selectivity():
-    """SI-I18: Python post-filtering top-40 unfiltered hits starves at 2% ACL selectivity."""
-    total_chunks = 500
-    authorized_ids = set(range(490, 500))  # 10 / 500 = 2.0% selectivity
-    assert len(authorized_ids) / total_chunks == 0.02
+def test_si0_probe_i18_prefiltered_id_selector_batch_after_si5():
+    """SI-I18 (closed in SI-5.1): FAISS IDSelectorBatch pre-filtering eliminates 2% selectivity starvation."""
+    import faiss
+    import numpy as np
+    from routers import chat as chat_router
 
-    # Simulated dense similarity ranking where public chunks occupy ranks 0..489
-    ranked_candidates = [(cid, 1.0 - cid * 0.001) for cid in range(total_chunks)]
+    sig = inspect.signature(chat_router.retrieve_rag_chunks)
+    assert "caller_principals" in sig.parameters
+    assert "current_user" in sig.parameters
 
-    # Post-filter top-40 (current baseline pattern) -> 0 authorized hits (starvation)
-    top_40_unfiltered = ranked_candidates[:40]
-    post_filtered = [hit for hit in top_40_unfiltered if hit[0] in authorized_ids]
-    assert len(post_filtered) == 0
-
-    # Pre-filter authorized IDs before top-k selection (target SI-5 IDSelectorBatch semantics)
-    pre_filtered = [hit for hit in ranked_candidates if hit[0] in authorized_ids][:5]
-    assert len(pre_filtered) == 5
-    assert {hit[0] for hit in pre_filtered}.issubset(authorized_ids)
+    # Verify FAISS IDSelectorBatch returns 5 authorized hits even at 2% selectivity (10 / 500)
+    rng = np.random.default_rng(7)
+    dim = 16
+    vectors = rng.random((500, dim), dtype=np.float32)
+    index = faiss.IndexFlatL2(dim)
+    index.add(vectors)
+    authorized_ids = np.array(list(range(490, 500)), dtype=np.int64)
+    params = faiss.SearchParameters(sel=faiss.IDSelectorBatch(authorized_ids))
+    _, indices = index.search(vectors[0:1], 5, params=params)
+    hits = [int(i) for i in indices[0] if i != -1]
+    assert len(hits) == 5
+    assert set(hits).issubset(set(range(490, 500)))
