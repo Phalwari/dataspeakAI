@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from "react";
 import { useOutletContext } from "react-router";
 import type { DashboardOutletContext } from "../../components/DashboardLayout";
 import { API_BASE_URL } from "../../config/api";
+import { ActionPoliciesPanel } from "./ActionPoliciesPanel";
 import {
   Copy,
   Check,
@@ -1988,6 +1989,8 @@ export function ChatbotWidgetPage() {
         </div>
 
       </div>
+
+      <ActionPoliciesPanel />
 
       {/* Real Standalone /widget.js Live Preview, floating in the page corner */}
       <FloatingWidgetPreview
