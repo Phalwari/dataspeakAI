@@ -56,7 +56,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [Hardening Phase 2 Implementation Pathway (`HP2-R1`–`HP2-R3` / `HP2-0`–`HP2-5`)](docs/hardening_phase2_implementation_pathway.md) — Officially closed (`46/46` tasks, `docs/reports/hp2_hardening_signoff.md`).
 - **Completed:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Officially closed (`42/42` tasks across `UX-0` `8/8`, `UX-1` `8/8`, `UX-2` `9/9`, `UX-3` `9/9`, `UX-4` `8/8`; `docs/reports/ux_design_enhancement_signoff.md`).
 - **Completed:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5`)](docs/seo_organic_growth_pathway.md) — **Officially closed (`50/50` tasks across `SEO-0` `6/6`, `SEO-1` `13/13`, `SEO-2` `5/5`, `SEO-3` `10/10`, `SEO-4` `6/6`, `SEO-5` `10/10`; weighted `/seo` score `95/100`; `docs/reports/seo_organic_growth_signoff.md`).**
-- **Active:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway (`SI-R1`–`SI-R4` / `SI-0`–`SI-6`)](docs/strategic_integrations_expansion_pathway.md) — **Active Pathway: Phases `SI-0` (`6/6`), `SI-1` (`19/19`), and `SI-2` (`15/15`) completed & verified; ready to map Phase `SI-3`.**
+- **Active:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway (`SI-R1`–`SI-R4` / `SI-0`–`SI-6`)](docs/strategic_integrations_expansion_pathway.md) — **Active Pathway: Phases `SI-0` (`6/6`), `SI-1` (`19/19`), and `SI-2` (`15/15`) completed & archived; Phase `SI-3` mapped & ready for implementation (`0/11` tasks across `SI-3.1-A` `0/4`, `SI-3.1-B` `0/4`, `SI-3.1-C` `0/3`).**
 
 ### Planning session: map one whole phase
 
@@ -97,156 +97,131 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release `SI-R2` — Enterprise Data Plane: Cloud Warehouses, Semantic SchemaLinker & Intra-Tenant RLS/CLS / Phase `SI-2` — Cloud Data Warehouses with Cost Guardrails (`§2.1`) & Intra-Tenant RLS/CLS + PHI Redaction (`§3.1`) ([docs/strategic_integrations_expansion_pathway.md](docs/strategic_integrations_expansion_pathway.md#phase-si-2) §7) |
-| Planning status | **COMPLETED & VERIFIED — 15/15** — Phases `SI-0` (`6/6`), `SI-1` (`19/19`), and `SI-2` (`15/15`: `SI-2.1-A` `5/5`, `SI-2.1-B` `3/3`, `SI-2.2-A` `4/4`, `SI-2.2-B` `3/3`; Alembic head `034_rls_cls_and_warehouse_cost_policies`) completed & verified; ready to map Phase `SI-3`. |
-| Baseline revision / working directory | `1a5746d` (`trail_branch_main_alignment`, Alembic head `034_rls_cls_and_warehouse_cost_policies`; next migration `035_governed_action_engine_and_hitl`) |
+| Selected release / phase | Release `SI-R3` — Governed Action Engine, CRM/Ticketing & Workplace Messaging / Phase `SI-3` — Governed Action Engine with HITL (`§3.2`) & CRM / Ticketing Connectors (`§2.5`) ([docs/strategic_integrations_expansion_pathway.md](docs/strategic_integrations_expansion_pathway.md#phase-si-3) §8) |
+| Planning status | **Ready for implementation** — Phases `SI-0` (`6/6`), `SI-1` (`19/19`), and `SI-2` (`15/15`) archived; Phase `SI-3` mapped (`11` tasks: `SI-3.1-A` `0/4`, `SI-3.1-B` `0/4`, `SI-3.1-C` `0/3`; introduces guarded additive migration `035_governed_action_engine_and_hitl`). |
+| Baseline revision / working directory | `ee1e67d` (`trail_branch_main_alignment`, Alembic head `034_rls_cls_and_warehouse_cost_policies`; next migration `035_governed_action_engine_and_hitl`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | Map Phase `SI-3` (`GovernedActionEngine`, HITL, CRM/ticketing connectors) |
-| Last update | 2026-12-24 — Completed & verified Phase `SI-2` (`15/15`). |
+| First ready task | `SI-3.1-A-T01` — Author guarded additive migration `035_governed_action_engine_and_hitl` (unblocks `SI-3.1-A-T02`, `SI-3.1-A-T03`, `SI-3.1-B-T01`) |
+| Last update | 2026-12-24 — Completed & archived Phase `SI-2` (`15/15`) and mapped Phase `SI-3` (`0/11`) ready for implementation. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
+
+<!-- phase-si-3-plan:start -->
+### Phase SI-3 — Governed Action Engine with HITL (`§3.2`) & CRM / Ticketing Connectors (`§2.5`) (READY FOR IMPLEMENTATION — 0/11)
+- **Release:** `SI-R3` — Governed Action Engine, CRM/Ticketing & Workplace Messaging
+- **Source:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway — Section 8](docs/strategic_integrations_expansion_pathway.md#phase-si-3) (`SI-3.1-A`, `SI-3.1-B`, `SI-3.1-C`); addresses `SI-I03`, `SI-I08`.
+- **Outcome:** Customer-facing chat/voice/WhatsApp agents transition from passive FAQ bots into transactional support agents able to check live CRM/ticket context, file Zendesk/Jira escalations with transcripts, and execute policy-checked returns or webhook bookings with Human-in-the-Loop (HITL) approval.
+- **Baseline / Branch:** `ee1e67d` (`trail_branch_main_alignment`, Alembic head `034_rls_cls_and_warehouse_cost_policies`; introduces guarded additive migration `035_governed_action_engine_and_hitl`).
+- **Progress summary:** `Milestone SI-3.1`: `0/11` (`Sprint SI-3.1-A`: `0/4`; `Sprint SI-3.1-B`: `0/4`; `Sprint SI-3.1-C`: `0/3`).
+- **First ready task:** `SI-3.1-A-T01` — Author guarded additive migration `035_governed_action_engine_and_hitl`.
+
+#### Milestone SI-3.1 — Governed Action Engine, CRM/Ticketing Connectors & HITL Queue (`0/11`)
+
+##### Sprint SI-3.1-A — `GovernedActionEngine`, Policies & Idempotency Ledger (Owner: Governed Actions & Channels owner; Depends on: `SI-0.1-A`)
+
+- [ ] **SI-3.1-A-T01 — Author guarded additive migration `035_governed_action_engine_and_hitl`** · `P0` / `Ready`
+  - **Owner:** Unclaimed. **Depends on:** Phase `SI-2` archived (Alembic head `034_rls_cls_and_warehouse_cost_policies`). **Blocks:** `SI-3.1-A-T02`, `SI-3.1-A-T03`, `SI-3.1-B-T01`.
+  - **Issues addressed:** `SI-I03`.
+  - **Owned files:** `backend/migrations/versions/035_governed_action_engine_and_hitl.py` (new), `backend/models.py`, `backend/schemas.py`.
+  - **Steps:** Author guarded additive migration `035_governed_action_engine_and_hitl` (using `sa.inspect(bind)` checks and `sa.true()` boolean defaults) adding `ActionPolicy` (`action_name`, `provider`, `mode` [`auto_execute`/`require_human_approval`/`deny`], `max_auto_amount`, `min_confidence`, `allowed_channels_json`), `ActionExecutionLedger` (`idempotency_key` unique per tenant, `payload_hash`, `status`, `result_json`), and `ActionApprovalRequest` (`pending`/`approved`/`rejected`/`expired`, `approver_id`).
+  - **Acceptance:** Single linear Alembic head `035` passes upgrade, idempotent re-upgrade, and downgrade roundtrip on SQLite.
+  - **Verification:** `python -m alembic heads` and migration `035` roundtrip pytest check.
+
+- [ ] **SI-3.1-A-T02 — Build `GovernedActionEngine` (`backend/services/action_engine.py`)** · `P0` / `Blocked` (on `SI-3.1-A-T01`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T01`. **Blocks:** `SI-3.1-A-T03`, `SI-3.1-A-T04`, `SI-3.1-B-T03`.
+  - **Issues addressed:** `SI-I03`.
+  - **Owned files:** `backend/services/action_engine.py` (new).
+  - **Steps:** Enforce: (1) strict Pydantic/JSON-Schema parameter validation, (2) `idempotency_key` deduplication returning cached outcome on retries, (3) dollar/confidence threshold evaluation, (4) `require_human_approval` pausing into `ActionApprovalRequest`, and (5) immutable `AuditLog` entries.
+  - **Acceptance:** Duplicate calls with the same `idempotency_key` execute upstream APIs **exactly once**; actions above `max_auto_amount` pause cleanly in `ActionApprovalRequest`.
+  - **Verification:** `python -m pytest tests/test_si3_action_engine.py -q`.
+
+- [ ] **SI-3.1-A-T03 — Expose action governance REST API (`backend/routers/actions.py`)** · `P0` / `Blocked` (on `SI-3.1-A-T02`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T02`. **Blocks:** `SI-3.1-A-T04`, `SI-3.1-C-T01`, `SI-3.1-C-T02`.
+  - **Issues addressed:** `SI-I03`.
+  - **Owned files:** `backend/routers/actions.py` (new), `backend/main.py`.
+  - **Steps:** Expose `GET/PUT /api/actions/policies`, `GET /api/actions/approvals`, and `POST /api/actions/approvals/{id}/{approve|reject}` restricted to authorized managers.
+  - **Acceptance:** Tenant-scoped RBAC blocks unauthorized roles (`403`) and executes approved actions idempotently.
+  - **Verification:** `python -m pytest tests/test_si3_action_engine.py -q`.
+
+- [ ] **SI-3.1-A-T04 — Add `tests/test_si3_action_engine.py` mutation safety suite** · `P0` / `Blocked` (on `SI-3.1-A-T03`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T03`. **Blocks:** `SI-3.1-C-T03`.
+  - **Issues addressed:** `SI-I03`.
+  - **Owned files:** `tests/test_si3_action_engine.py` (new).
+  - **Steps:** Verify schema rejection, retry idempotency, threshold-based HITL pause, approval execution, and denial of disallowed channels.
+  - **Acceptance:** `0` duplicate mutations on retries; `100%` HITL interception above policy thresholds; `100%` audited.
+  - **Verification:** `python -m pytest tests/test_si3_action_engine.py -q`.
+
+##### Sprint SI-3.1-B — Zendesk, Jira, HubSpot & Salesforce Hybrid Connectors (Owner: Governed Actions & Channels owner; Depends on: `SI-3.1-A`, `SI-0.1-A`)
+
+- [ ] **SI-3.1-B-T01 — Implement `ZendeskConnector` & `JiraConnector` on `ConnectorRegistry`** · `P1` / `Blocked` (on `SI-3.1-A-T01`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T01`, `SI-0.1-A`. **Blocks:** `SI-3.1-B-T04`, `SI-3.1-C-T02`.
+  - **Issues addressed:** `SI-I08`.
+  - **Owned files:** `backend/services/connectors/zendesk_connector.py` (new), `backend/services/connectors/jira_connector.py` (new), `backend/services/connectors/registry.py`.
+  - **Steps:** Sync tickets/issues into isolated per-tenant SQLite warehouses (`./data/sqlite_dbs/`) for BI dashboards and expose `create_zendesk_ticket` / `create_jira_issue` actions attaching AI summary and call/chat transcript.
+  - **Acceptance:** Both connectors register in `ConnectorRegistry`, sync cleanly, and create transcript-enriched tickets via `GovernedActionEngine`.
+  - **Verification:** `python -m pytest tests/test_si3_crm_ticketing_connectors.py -q`.
+
+- [ ] **SI-3.1-B-T02 — Implement `HubSpotConnector` & `SalesforceConnector` on `ConnectorRegistry`** · `P1` / `Blocked` (on `SI-3.1-A-T01`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T01`, `SI-0.1-A`. **Blocks:** `SI-3.1-B-T04`, `SI-3.1-C-T02`.
+  - **Issues addressed:** `SI-I08`.
+  - **Owned files:** `backend/services/connectors/hubspot_connector.py` (new), `backend/services/connectors/salesforce_connector.py` (new), `backend/services/connectors/registry.py`.
+  - **Steps:** Sync deals/accounts/contacts (`is_pii=True` flags) into isolated SQLite warehouses and expose read-only `lookup_crm_account` support tool.
+  - **Acceptance:** Both CRM connectors register cleanly, mask PII on synced contacts, and expose read-only lookup tools.
+  - **Verification:** `python -m pytest tests/test_si3_crm_ticketing_connectors.py -q`.
+
+- [ ] **SI-3.1-B-T03 — Extend `ShopifyConnector` with `initiate_shopify_return` & add clinic webhook action** · `P1` / `Blocked` (on `SI-3.1-A-T02`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T02`. **Blocks:** `SI-3.1-B-T04`, `SI-3.1-C-T01`.
+  - **Issues addressed:** `SI-I03`, `SI-I08`.
+  - **Owned files:** `backend/services/connectors/shopify_connector.py`, `backend/services/action_engine.py`.
+  - **Steps:** Implement `ActionCapableConnector` on `ShopifyConnector` (`initiate_shopify_return`: auto `< $50`, HITL `>= $50`) and add signed `reschedule_appointment_webhook` action for `MedVista`.
+  - **Acceptance:** Returns `< $50` auto-execute; returns `>= $50` pause in `ActionApprovalRequest`; webhook actions sign payloads with HMAC.
+  - **Verification:** `python -m pytest tests/test_si3_crm_ticketing_connectors.py -q`.
+
+- [ ] **SI-3.1-B-T04 — Add `tests/test_si3_crm_ticketing_connectors.py` offline mock suite** · `P1` / `Blocked` (on `SI-3.1-B-T01`, `SI-3.1-B-T02`, `SI-3.1-B-T03`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-B-T01`, `SI-3.1-B-T02`, `SI-3.1-B-T03`. **Blocks:** `SI-3.1-C-T03`.
+  - **Issues addressed:** `SI-I08`.
+  - **Owned files:** `tests/test_si3_crm_ticketing_connectors.py` (new).
+  - **Steps:** Cover rate-limit backoff, webhook replay safety, PII masking on synced CRM contacts, and `ConnectorRegistry` parity with `shopify`.
+  - **Acceptance:** All 4 new connectors pass deterministic offline tests.
+  - **Verification:** `python -m pytest tests/test_si3_crm_ticketing_connectors.py -q`.
+
+##### Sprint SI-3.1-C — HITL Approval Queue & Policy Configuration UI (Owner: Governed Actions & Channels owner; Depends on: `SI-3.1-A`, `SI-3.1-B`)
+
+- [ ] **SI-3.1-C-T01 — Add Action Approvals tab in `VoiceSupportPage.tsx`** · `P1` / `Blocked` (on `SI-3.1-A-T03`, `SI-3.1-B-T03`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T03`, `SI-3.1-B-T03`. **Blocks:** `SI-3.1-C-T03`.
+  - **Issues addressed:** `SI-I03`.
+  - **Owned files:** `src/app/pages/dashboard/VoiceSupportPage.tsx`.
+  - **Steps:** Display pending `ActionApprovalRequest` cards alongside the Escalation Inbox with payload diff, confidence score, linked transcript, and 1-click Approve / Reject controls.
+  - **Acceptance:** Managers approve or reject pending requests cleanly in `VoiceSupportPage.tsx`.
+  - **Verification:** `npm.cmd run typecheck`, targeted Vitest test, and `npm.cmd run build`.
+
+- [ ] **SI-3.1-C-T02 — Add Action Policy cards in `ChatbotWidgetPage.tsx` & connector cards in `DatabasesPage.tsx`** · `P1` / `Blocked` (on `SI-3.1-A-T03`, `SI-3.1-B-T01`, `SI-3.1-B-T02`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T03`, `SI-3.1-B-T01`, `SI-3.1-B-T02`. **Blocks:** `SI-3.1-C-T03`.
+  - **Issues addressed:** `SI-I03`, `SI-I08`.
+  - **Owned files:** `src/app/pages/dashboard/ChatbotWidgetPage.tsx`, `src/app/pages/dashboard/DatabasesPage.tsx`.
+  - **Steps:** Add `auto_execute`/`HITL`/`deny` and `max_auto_amount` configuration inside `ChatbotWidgetPage.tsx`, and Zendesk/Jira/HubSpot/Salesforce cards in `DatabasesPage.tsx` (zero new top-level sidebar items).
+  - **Acceptance:** Self-serve action policies and CRM/ticketing connectors are configurable inside existing hubs.
+  - **Verification:** `npm.cmd run typecheck`, targeted Vitest tests, and `npm.cmd run build`.
+
+- [ ] **SI-3.1-C-T03 — Push live Approve/Reject notifications to open conversation threads** · `P1` / `Blocked` (on `SI-3.1-A-T04`, `SI-3.1-B-T04`, `SI-3.1-C-T01`, `SI-3.1-C-T02`)
+  - **Owner:** Unclaimed. **Depends on:** `SI-3.1-A-T04`, `SI-3.1-B-T04`, `SI-3.1-C-T01`, `SI-3.1-C-T02`. **Blocks:** Phase `SI-3` release gate (`SI-R3`).
+  - **Issues addressed:** `SI-I03`, `SI-I08`.
+  - **Owned files:** `backend/services/action_engine.py`, `backend/routers/actions.py`.
+  - **Steps:** Append resolution status messages back to open Widget/Voice/WhatsApp conversation threads when an approval request is approved or rejected.
+  - **Acceptance:** Approving a `$75` return triggers a single upstream call and updates the customer thread cleanly.
+  - **Verification:** Integration test covering approve → single execute → thread notification.
+<!-- phase-si-3-plan:end -->
 
 <!-- phase-si-2-plan:start -->
 ### Phase SI-2 — Cloud Data Warehouses with Cost Guardrails (`§2.1`) & Intra-Tenant RLS/CLS + PHI Redaction (`§3.1`) (COMPLETED & VERIFIED — 15/15)
 - **Release:** `SI-R2` — Enterprise Data Plane: Cloud Warehouses, Semantic SchemaLinker & Intra-Tenant RLS/CLS
 - **Source:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway — Section 7](docs/strategic_integrations_expansion_pathway.md#phase-si-2) (`SI-2.1-A`, `SI-2.1-B`, `SI-2.2-A`, `SI-2.2-B`); addresses `SI-I01`, `SI-I02`, `SI-I11`, `SI-I19`.
-- **Outcome:** Mid-market and regulated enterprise teams connect Snowflake, BigQuery, Databricks SQL, Redshift, or ClickHouse safely with pre-flight byte-scan cost caps, prune 200–1,000+ table abbreviated schemas in `< 15ms` via Hybrid Semantic `SchemaLinker`, enforce deterministic intra-tenant Row/Column-Level Security inside the `sqlglot` AST, and mask healthcare/fintech PHI before any LLM egress.
-- **Baseline / Branch:** `cc7d026` (`vivid_pulsar_fires_21h20`, Alembic head `033_mcp_oauth_and_byok_eval_matrix`; introduces guarded additive migration `034_rls_cls_and_warehouse_cost_policies`).
-- **Progress summary:** `Milestone SI-2.1`: `0/8` (`Sprint SI-2.1-A`: `0/5`; `Sprint SI-2.1-B`: `0/3`); `Milestone SI-2.2`: `0/7` (`Sprint SI-2.2-A`: `0/4`; `Sprint SI-2.2-B`: `0/3`).
-- **First ready task:** `SI-2.1-A-T01` — Author guarded additive migration `034_rls_cls_and_warehouse_cost_policies`.
-
-#### Milestone SI-2.1 — Cloud Data Warehouse Connectors & Cost Guardrails (`0/8`)
-
-##### Sprint SI-2.1-A — Warehouse Dialects, Auth & Catalog Profiling (Owner: Data plane & Warehouse/RLS owner; Depends on: Phase `SI-0`, Phase `SI-1`)
-
-- [ ] **SI-2.1-A-T01 — Author guarded additive migration `034_rls_cls_and_warehouse_cost_policies`** · `P0` / `Ready`
-  - **Owner:** Unclaimed. **Depends on:** Phase `SI-1` archived (Alembic head `033_mcp_oauth_and_byok_eval_matrix`). **Blocks:** `SI-2.1-A-T02`, `SI-2.1-A-T03`, `SI-2.2-A-T01`.
-  - **Issues addressed:** `SI-I01`, `SI-I02`.
-  - **Owned files:** `backend/migrations/versions/034_rls_cls_and_warehouse_cost_policies.py` (new), `backend/models.py`, `backend/schemas.py`.
-  - **Steps:** Author guarded additive migration `034_rls_cls_and_warehouse_cost_policies` (using `sa.inspect(bind)` checks and keeping a single linear Alembic head) adding `DatabaseConnection.max_bytes_scanned` (nullable `BigInteger`), `DatabaseConnection.warehouse_auth_json_encrypted`, `RowAccessPolicy`, and `ColumnAccessPolicy` tables.
-  - **Acceptance:** Single-head migration `034` passes upgrade, idempotent re-upgrade, and downgrade roundtrip cleanly on SQLite without altering existing rows.
-  - **Verification:** `python -m alembic heads` and migration `034` roundtrip pytest check.
-
-- [ ] **SI-2.1-A-T02 — Add 5 read-only cloud warehouse dialect adapters** · `P1` / `Blocked` (on `SI-2.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-A-T01`. **Blocks:** `SI-2.1-A-T03`, `SI-2.1-A-T04`, `SI-2.1-B-T01`.
-  - **Issues addressed:** `SI-I02`.
-  - **Owned files:** `backend/services/sql_engine.py`, `backend/requirements.txt`.
-  - **Steps:** Add optional lazy-imported dialect adapters and `sqlglot` dialect mappings for **Snowflake** (key-pair/OAuth), **Google BigQuery** (service account JSON), **Databricks SQL** (PAT/OAuth), **Amazon Redshift** (IAM/read-only), and **ClickHouse** (HTTPS read-only) with Fernet-encrypted credentials.
-  - **Acceptance:** All 5 warehouse dialect configs validate, encrypt credentials at rest, reject write SQL via `validate_read_only_sql()`, and generate valid dialect-specific SQL in unit tests.
-  - **Verification:** Unit tests verifying config validation, encryption, and write-SQL rejection across all 5 dialects.
-
-- [ ] **SI-2.1-A-T03 — Extend catalog profiler for warehouse-safe metadata introspection** · `P1` / `Blocked` (on `SI-2.1-A-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-A-T02`. **Blocks:** `SI-2.1-A-T05`.
-  - **Issues addressed:** `SI-I02`.
-  - **Owned files:** `backend/services/schema_profiler.py`.
-  - **Steps:** Extend `schema_profiler.py` catalog sync with warehouse-safe metadata introspection (`INFORMATION_SCHEMA` / `system.columns` without full table scans) and enum profiling guards.
-  - **Acceptance:** Catalog discovery runs zero full-table scans on cloud warehouse dialects.
-  - **Verification:** Unit tests verifying generated metadata queries avoid full-table scans.
-
-- [ ] **SI-2.1-A-T04 — Add warehouse onboarding UI & `Max Bytes Scanned` budget to `DatabasesPage.tsx`** · `P1` / `Blocked` (on `SI-2.1-A-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-A-T02`. **Blocks:** None.
-  - **Issues addressed:** `SI-I02`.
-  - **Owned files:** `src/app/pages/dashboard/DatabasesPage.tsx`.
-  - **Steps:** Add warehouse connection type cards, key-pair/service-account inputs, and `Max Bytes Scanned` budget field inside `DatabasesPage.tsx` (preserving `HP2-4.1-B` sidebar).
-  - **Acceptance:** Users can configure all 5 warehouse connection types and byte-scan budgets in the UI.
-  - **Verification:** `npm.cmd run typecheck`, targeted Vitest test, and `npm.cmd run build`.
-
-- [ ] **SI-2.1-A-T05 — Upgrade `SchemaLinker` to Hybrid Semantic ONNX pruning** · `P1` / `Blocked` (on `SI-2.1-A-T03`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-A-T03`. **Blocks:** None.
-  - **Issues addressed:** `SI-I19`.
-  - **Owned files:** `backend/services/sql_agent.py`.
-  - **Steps:** Upgrade `SchemaLinker.select_tables()` to fuse lexical matching with ONNX INT8 semantic cosine similarity over `TableMetadata` + `ColumnMetadata` + `GlossaryTerm` descriptions (cached per `(connection_id, schema_hash)`), gated by `SCHEMA_LINKER_MODE=hybrid_semantic`.
-  - **Acceptance:** Achieves `>= 95%` top-`12` recall on the 250-table abbreviated Snowflake catalog fixture in `< 15ms` P95.
-  - **Verification:** Unit benchmark against `snowflake_250_table_catalog.json` and `SI-SL-*` cases in `si_expansion_benchmark_v1.json`.
-
-##### Sprint SI-2.1-B — Pre-Flight `WarehouseCostGuard` (Owner: Data plane & Warehouse/RLS owner; Depends on: `SI-2.1-A`)
-
-- [ ] **SI-2.1-B-T01 — Implement `WarehouseCostGuard.estimate_and_check()`** · `P0` / `Blocked` (on `SI-2.1-A-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-A-T02`. **Blocks:** `SI-2.1-B-T02`.
-  - **Issues addressed:** `SI-I02`.
-  - **Owned files:** `backend/services/warehouse_cost_guard.py` (new).
-  - **Steps:** Implement `WarehouseCostGuard.estimate_and_check()` supporting BigQuery `dry_run=True` (`totalBytesProcessed`), Snowflake `EXPLAIN USING JSON` (partitions/bytes), Redshift/Postgres `EXPLAIN (FORMAT JSON)`, and ClickHouse `EXPLAIN ESTIMATE`, honoring `WAREHOUSE_COST_GUARD_MODE` (`enforce`, `block_all_unestimated`, `disabled`).
-  - **Acceptance:** Accurately parses dialect-native cost estimates and blocks over-cap or unestimated queries per mode.
-  - **Verification:** `python -m pytest tests/test_si2_warehouse_cost_guard.py -q`.
-
-- [ ] **SI-2.1-B-T02 — Integrate `WarehouseCostGuard` into `execute_safe_sql()` pre-execution** · `P0` / `Blocked` (on `SI-2.1-B-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-B-T01`. **Blocks:** `SI-2.1-B-T03`.
-  - **Issues addressed:** `SI-I02`.
-  - **Owned files:** `backend/services/sql_engine.py`.
-  - **Steps:** Invoke `WarehouseCostGuard.estimate_and_check()` prior to query execution: block queries exceeding `DatabaseConnection.max_bytes_scanned` or `TenantBudgetPolicy` and return an actionable error suggesting date/partition filters with structured cost metadata in `EngineTrace`.
-  - **Acceptance:** Zero over-cap queries execute against warehouse drivers.
-  - **Verification:** `python -m pytest tests/test_si2_warehouse_cost_guard.py -q`.
-
-- [ ] **SI-2.1-B-T03 — Add `tests/test_si2_warehouse_cost_guard.py` regression suite** · `P0` / `Blocked` (on `SI-2.1-B-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-B-T02`. **Blocks:** Phase `SI-2` release gate (`SI-R2`).
-  - **Issues addressed:** `SI-I02`.
-  - **Owned files:** `tests/test_si2_warehouse_cost_guard.py` (new).
-  - **Steps:** Cover all 15 `SI-WH-*` benchmark cases, dry-run byte caps, `block_all_unestimated`, and CTE hoisting compatibility.
-  - **Acceptance:** `100%` of simulated over-cap warehouse queries blocked pre-execution.
-  - **Verification:** `python -m pytest tests/test_si2_warehouse_cost_guard.py -q`.
-
-#### Milestone SI-2.2 — Intra-Tenant RLS/CLS AST Compiler & PHI Redaction (`0/7`)
-
-##### Sprint SI-2.2-A — Deterministic `sqlglot` AST RLS/CLS Compiler (Owner: Data plane & Warehouse/RLS owner; Depends on: `SI-2.1-A-T01`)
-
-- [ ] **SI-2.2-A-T01 — Implement tamper-proof `RowAccessPolicy` subject attribute resolver** · `P0` / `Blocked` (on `SI-2.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.1-A-T01`. **Blocks:** `SI-2.2-A-T02`.
-  - **Issues addressed:** `SI-I01`.
-  - **Owned files:** `backend/services/rls_cls_service.py` (new).
-  - **Steps:** Resolve trusted subject attributes (`region`, `clinic_id`, etc.) strictly from authenticated user record, OIDC/SCIM group claims, or verified `EmbedAnalyticsKey.rls_context` (never from LLM prompts or raw user query text).
-  - **Acceptance:** Missing required policy attributes fail closed (`403`).
-  - **Verification:** Unit tests verifying attribute resolution and fail-closed behavior.
-
-- [ ] **SI-2.2-A-T02 — Build `sqlglot` AST `apply_rls_and_cls_ast()` predicate compiler** · `P0` / `Blocked` (on `SI-2.2-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.2-A-T01`. **Blocks:** `SI-2.2-A-T03`, `SI-2.2-A-T04`.
-  - **Issues addressed:** `SI-I01`.
-  - **Owned files:** `backend/services/rls_cls_service.py`.
-  - **Steps:** Use `sqlglot` to inject parameterized `WHERE` predicates on every referenced base table (including CTEs, joins, subqueries, self-joins, and `UNION` branches) **before** `wrap_sql_with_limit()` hoists top-level CTEs.
-  - **Acceptance:** Every scoped query compiles with enforced predicates across all aliases, CTEs, and subqueries.
-  - **Verification:** `python -m pytest tests/test_si2_rls_cls_adversarial.py -q`.
-
-- [ ] **SI-2.2-A-T03 — Enforce `ColumnAccessPolicy` across projections, filters & `SELECT *`** · `P0` / `Blocked` (on `SI-2.2-A-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.2-A-T02`. **Blocks:** `SI-2.2-A-T04`.
-  - **Issues addressed:** `SI-I01`.
-  - **Owned files:** `backend/services/rls_cls_service.py`.
-  - **Steps:** Enforce `ColumnAccessPolicy` across `SELECT`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, and wildcard (`SELECT *`) expansion: reject or explicitly expand authorized columns only.
-  - **Acceptance:** Restricted columns cannot be projected, filtered, inferred via `HAVING`, or leaked via `SELECT *`.
-  - **Verification:** `python -m pytest tests/test_si2_rls_cls_adversarial.py -q`.
-
-- [ ] **SI-2.2-A-T04 — Wire `apply_rls_and_cls_ast()` as single mandatory choke point** · `P0` / `Blocked` (on `SI-2.2-A-T02`, `SI-2.2-A-T03`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.2-A-T02`, `SI-2.2-A-T03`. **Blocks:** `SI-2.2-B-T03`.
-  - **Issues addressed:** `SI-I01`.
-  - **Owned files:** `backend/services/sql_engine.py`, `backend/services/mcp_service.py`, `backend/routers/chat.py`, `backend/routers/insights.py`, `backend/routers/analyses.py`.
-  - **Steps:** Wire `apply_rls_and_cls_ast()` through `execute_safe_sql()` and every caller (`ChatPage`, `BusinessInsightsPage`, `SavedAnalyses`, `mcp_service.py`) so zero alternate execution path bypasses RLS/CLS.
-  - **Acceptance:** Zero query execution path bypasses RLS/CLS enforcement.
-  - **Verification:** Integration tests verifying RLS/CLS enforcement across dashboard chat, insights, analyses, and MCP.
-
-##### Sprint SI-2.2-B — Regulated PHI/Fintech Redaction & Adversarial Bypass Suite (Owner: Data plane & QA reviewer; Depends on: `SI-2.2-A`)
-
-- [ ] **SI-2.2-B-T01 — Add Healthcare PHI & Fintech regex packs to `pii_service.py`** · `P1` / `Blocked` (on `SI-2.2-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.2-A-T01`. **Blocks:** `SI-2.2-B-T03`.
-  - **Issues addressed:** `SI-I11`.
-  - **Owned files:** `backend/services/pii_service.py`.
-  - **Steps:** Extend `pii_service.py` with configurable regulated packs driven by `SecurityPolicy.pii_redaction_rules`: Healthcare PHI (`MRN`, `NPI`, `DEA`, prose `DOB`, patient IDs) and Fintech (`IBAN`, routing numbers, account tokens) applied before LLM egress.
-  - **Acceptance:** Outbound LLM prompts contain `0` unmasked PHI/PCI tokens when regulated packs are enabled.
-  - **Verification:** Unit tests covering all Healthcare PHI and Fintech masking patterns.
-
-- [ ] **SI-2.2-B-T02 — Add RLS/CLS Policies CRUD API & Data Governance UI panel** · `P1` / `Blocked` (on `SI-2.2-A-T04`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.2-A-T04`. **Blocks:** None.
-  - **Issues addressed:** `SI-I01`.
-  - **Owned files:** `backend/routers/governance_policies.py` (new), `backend/main.py`, `src/app/pages/dashboard/RlsClsPoliciesPanel.tsx` (new).
-  - **Steps:** Add CRUD API with live dry-run SQL preview (`backend/routers/governance_policies.py`) and attach **RLS/CLS Policies** sub-view inside the Data Governance `PageSubNav` (keeping `HP2-4.1-B` Focused sidebar clean).
-  - **Acceptance:** Admins create, preview, and manage RLS/CLS policies with zero new top-level sidebar items.
-  - **Verification:** API tests, `npm.cmd run typecheck`, targeted Vitest test, and `npm.cmd run build`.
-
-- [ ] **SI-2.2-B-T03 — Ship 40-query adversarial RLS/CLS bypass suite** · `P0` / `Blocked` (on `SI-2.2-A-T04`, `SI-2.2-B-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-2.2-A-T04`, `SI-2.2-B-T01`. **Blocks:** Phase `SI-2` release gate (`SI-R2`).
-  - **Issues addressed:** `SI-I01`, `SI-I11`.
-  - **Owned files:** `tests/test_si2_rls_cls_adversarial.py` (new).
-  - **Steps:** Test **40 adversarial bypass queries** (nested CTEs, `UNION ALL`, correlated subqueries, table aliases, window functions, `HAVING` inference, `SELECT *`) plus `SI-RLS-*` benchmark cases.
-  - **Acceptance:** `40/40 (100%)` bypass attempts either receive enforced predicates or fail closed (`403`); `0%` PHI leak.
-  - **Verification:** `python -m pytest tests/test_si2_rls_cls_adversarial.py -q`.
+- **Design doc:** [docs/superpowers/specs/2026-12-24-phase-si-2-design.md](docs/superpowers/specs/2026-12-24-phase-si-2-design.md)
+- **Implementation plan:** [docs/superpowers/plans/2026-12-24-phase-si-2-implementation-plan.md](docs/superpowers/plans/2026-12-24-phase-si-2-implementation-plan.md)
+- **Baseline / Branch:** `1a5746d` (`v1.10.4`, PR #132) / `trail_branch_main_alignment` (head `ee1e67d`, Alembic head `034_rls_cls_and_warehouse_cost_policies`)
+- **Progress summary:** `Milestone SI-2.1`: `8/8` (`Sprint SI-2.1-A`: `5/5`; `Sprint SI-2.1-B`: `3/3`); `Milestone SI-2.2`: `7/7` (`Sprint SI-2.2-A`: `4/4`; `Sprint SI-2.2-B`: `3/3`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- **Exit criteria (MET):** Single Alembic head `034_rls_cls_and_warehouse_cost_policies`; `pytest` (14 suites incl. `test_si2_review_fixes.py`, `40/40` adversarial bypass, `20/20` `SI-RLS-*`, `15/15` `SI-WH-*`, `SI-SL-*` `>=95%` recall `<15ms` P95): `115 passed, 0 failed`; `npm.cmd run typecheck`: `0` errors; Vitest (`DatabasesPageWarehouse` + `RlsClsPoliciesPanel`): `2/2 passed`; `npm.cmd run build`: `0` errors (`17` prerendered routes + `4` `noindex` shells); `trail.cmd check --base origin/main`: `0` real conflicts (`20` lexical false positives).
 <!-- phase-si-2-plan:end -->
 
 <!-- phase-si-1-plan:start -->
@@ -2825,3 +2800,20 @@ Historical completion claims are retained. The [current verification record](doc
 - [x] **SEO-5.2-A-T01 — Verify `validate_schema.py`, `pytest`, `vitest`, `typecheck`, `build`, and bundle isolation across all 17 routes** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-4.1-B-T03, SEO-5.1-B-T04 | `SCHEMA_FAILURES=0`, `pytest`: `25 passed`, `vitest`: `9/9` SEO + `6/6` DDL parser, zero `WebGLRenderer`/`@xyflow/react` bleed]
 - [x] **SEO-5.2-A-T02 — Document bi-weekly GSC & AI-citation review loop** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-5.2-A-T01 | Published Days 1–14, Days 15–45, and Days 46–90 iteration playbook in `docs/reports/seo_organic_growth_signoff.md`]
 - [x] **SEO-5.2-A-T03 — Record final weighted `/seo` scorecard (`95/100`) and run `trail.cmd check`** [Completed: 2026-12-23 | Antigravity AI Engineer | Depends on: SEO-5.2-A-T02 | Closed Release `SEO-R3` & Pathway `SEO-0`–`SEO-5` (`50/50` tasks)]
+
+### Phase SI-2 — Completed & Verified (`15/15`, 2026-12-24)
+- [x] **SI-2.1-A-T01 — Author guarded additive migration `034_rls_cls_and_warehouse_cost_policies`** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: Phase SI-1 | Single head `034`, `sa.true()` defaults, `RowAccessPolicy`, `ColumnAccessPolicy`, `max_bytes_scanned`, `warehouse_auth_json_encrypted`, `User.rls_attributes_json`; `tests/test_si2_migration_034.py` `3 passed`]
+- [x] **SI-2.1-A-T02 — Add 5 read-only cloud warehouse dialect adapters** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.1-A-T01 | Snowflake/BigQuery/Databricks/Redshift/ClickHouse adapters, Fernet auth, write/stage command blocking, `get_connection_url()` dispatch; `tests/test_si2_warehouse_dialects.py` `14 passed`]
+- [x] **SI-2.1-A-T03 — Extend catalog profiler for warehouse-safe metadata introspection** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.1-A-T02 | `INFORMATION_SCHEMA` / `system.columns` helper and full-table scan skips in `schema_profiler.py`]
+- [x] **SI-2.1-A-T04 — Add warehouse onboarding UI & `Max Bytes Scanned` budget to `DatabasesPage.tsx`** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.1-A-T02 | 5 warehouse cards, `<textarea>` for PEM/JSON, `step="0.1"` GB budget; `DatabasesPageWarehouse.test.tsx` `1 passed`]
+- [x] **SI-2.1-A-T05 — Upgrade `SchemaLinker` to Hybrid Semantic ONNX pruning** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.1-A-T03 | `(connection_id, schema_hash)` cache, strict `OnnxFastEmbedProvider` check, abbreviation fallback; `tests/test_si2_schema_linker.py` `2 passed`, `>=95%` recall `<15ms` P95]
+- [x] **SI-2.1-B-T01 — Implement `WarehouseCostGuard.estimate_and_check()`** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.1-A-T02 | 5 dialect parsers, `1 GiB` fallback, `enforce`/`block_all_unestimated`/`disabled` modes]
+- [x] **SI-2.1-B-T02 — Integrate `WarehouseCostGuard` into `execute_safe_sql()` pre-execution** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.1-B-T01 | Pre-CTE-hoisting check wired in `sql_engine.py`]
+- [x] **SI-2.1-B-T03 — Add `tests/test_si2_warehouse_cost_guard.py` regression suite** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.1-B-T02 | `4 passed`, `15/15` `SI-WH-*` cases]
+- [x] **SI-2.2-A-T01 — Implement tamper-proof `RowAccessPolicy` subject attribute resolver** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.1-A-T01 | `rls_context` > `User.rls_attributes_json` + OIDC/SCIM; fail closed `403`]
+- [x] **SI-2.2-A-T02 — Build `sqlglot` AST `apply_rls_and_cls_ast()` predicate compiler** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.2-A-T01 | 3-pass RLS/CLS AST compiler handling aliases, self-joins, CTEs, CTE-shadowing, parenthesized tables, OR-tautologies, `UNION`/`INTERSECT`/`EXCEPT`]
+- [x] **SI-2.2-A-T03 — Enforce `ColumnAccessPolicy` across projections, filters & `SELECT *`** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.2-A-T02 | Correlated-aware CLS checks, alias/self-join `SELECT *` expansion, `action="mask"` wired to `_unified_mask_pii_rows()`]
+- [x] **SI-2.2-A-T04 — Wire `apply_rls_and_cls_ast()` as single mandatory choke point** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.2-A-T02, SI-2.2-A-T03 | Wired across `sql_engine.py` (incl. `execute_sql_with_zero_row_repair`), `insights/runner.py` (`dataclasses.replace`), `mcp_service.py`, `analysis_scheduler.py` (`owner_id`), `alert_service.py` (`created_by_user_id`), `evaluation_service.py`, `query.py`, `widget.py`, `chat.py`, `databases.py`]
+- [x] **SI-2.2-B-T01 — Add Healthcare PHI & Fintech regex packs to `pii_service.py`** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.2-A-T01 | Opt-in `healthcare_phi` / `fintech` packs via `SecurityPolicy.pii_redaction_rules` (default off); `tests/test_si2_phi_fintech_pii.py` `4 passed`]
+- [x] **SI-2.2-B-T02 — Add RLS/CLS Policies CRUD API & Data Governance UI panel** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.2-A-T04 | `backend/routers/governance_policies.py` + `RlsClsPoliciesPanel.tsx` in `DATA_GOVERNANCE_TABS`; `test_si2_governance_api.py` `1 passed`, `RlsClsPoliciesPanel.test.tsx` `1 passed`]
+- [x] **SI-2.2-B-T03 — Ship 40-query adversarial RLS/CLS bypass suite** [Completed: 2026-12-24 | Antigravity AI Engineer | Depends on: SI-2.2-A-T04, SI-2.2-B-T01 | `40/40` adversarial queries + `20/20` `SI-RLS-*` cases + `test_si2_review_fixes.py`; `115 passed` across 14 suites]
