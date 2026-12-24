@@ -352,3 +352,252 @@ def test_transient_failure_on_approve_allows_retry_same_idem_key():
         assert "approved" in msgs_after[0].content.lower() or "executed" in msgs_after[0].content.lower()
     finally:
         db.close()
+
+
+def test_api_rbac_non_admin_blocked_and_cross_tenant_404():
+    from routers import actions as actions_router
+    from services.action_engine import GovernedActionEngine
+
+    db = SessionLocal()
+    try:
+        tenant_a, users_a = _make_tenant_and_users(db, slug_prefix="si3a")
+        tenant_b, users_b = _make_tenant_and_users(db, slug_prefix="si3b")
+        fake = _FakeActionConnector()
+        engine = GovernedActionEngine(connector_factory=lambda inst, _db: fake)
+        engine.register_action_spec(fake.list_action_specs()[0], provider="shopify")
+
+        app.dependency_overrides[actions_router.get_action_engine] = lambda: engine
+        try:
+            client = TestClient(app)
+
+            # Non-admin roles get 403 on policies and approvals
+            for role in ("Developer", "Analyst", "Viewer"):
+                hdr = _auth_headers(users_a[role])
+                assert client.get("/api/actions/policies", headers=hdr).status_code == 403
+                assert (
+                    client.put(
+                        "/api/actions/policies/initiate_shopify_return",
+                        headers=hdr,
+                        json={"provider": "shopify", "mode": "auto_execute", "max_auto_amount": 50.0},
+                    ).status_code
+                    == 403
+                )
+                assert client.get("/api/actions/approvals", headers=hdr).status_code == 403
+                assert client.post("/api/actions/approvals/1/approve", headers=hdr, json={}).status_code == 403
+                assert client.post("/api/actions/approvals/1/reject", headers=hdr, json={}).status_code == 403
+
+            # Admin configures policy & creates a pending approval
+            hdr_a = _auth_headers(users_a["Admin"])
+            hdr_b = _auth_headers(users_b["Admin"])
+
+            put_res = client.put(
+                "/api/actions/policies/initiate_shopify_return",
+                headers=hdr_a,
+                json={
+                    "provider": "shopify",
+                    "mode": "auto_execute",
+                    "max_auto_amount": 50.0,
+                    "allowed_channels_json": ["dashboard"],
+                },
+            )
+            assert put_res.status_code == 200
+
+            exec_res = client.post(
+                "/api/actions/execute",
+                headers=hdr_a,
+                json={
+                    "action_name": "initiate_shopify_return",
+                    "arguments": {"order_number": "2001", "amount_usd": 75.0},
+                    "idempotency_key": f"idem-api-{uuid.uuid4().hex[:6]}",
+                    "channel": "widget",  # ignored server-side; hardcoded to "dashboard"
+                },
+            )
+            assert exec_res.status_code == 202
+            approval_id = exec_res.json()["approval_request_id"]
+
+            # Cross-tenant admin gets 404
+            assert client.post(f"/api/actions/approvals/{approval_id}/approve", headers=hdr_b, json={}).status_code == 404
+            assert client.post(f"/api/actions/approvals/{approval_id}/reject", headers=hdr_b, json={}).status_code == 404
+            assert client.post(f"/api/actions/approvals/{approval_id}/retry", headers=hdr_b).status_code == 404
+
+            # Tenant A Admin creates an installation and Tenant B tries to target it -> 404
+            inst_a = models.ConnectorInstallation(
+                tenant_id=tenant_a.id,
+                provider="shopify",
+                external_account_id=f"store-{uuid.uuid4().hex[:6]}.myshopify.com",
+                status="active",
+            )
+            db.add(inst_a)
+            db.commit()
+            cross_exec = client.post(
+                "/api/actions/execute",
+                headers=hdr_b,
+                json={
+                    "action_name": "initiate_shopify_return",
+                    "arguments": {"order_number": "2002", "amount_usd": 20.0},
+                    "idempotency_key": f"idem-cross-{uuid.uuid4().hex[:6]}",
+                    "installation_id": inst_a.id,
+                },
+            )
+            assert cross_exec.status_code == 404
+        finally:
+            app.dependency_overrides.pop(actions_router.get_action_engine, None)
+    finally:
+        db.close()
+
+
+def test_deny_mode_channel_restriction_and_rollback_flag(monkeypatch):
+    from services.action_engine import ActionEngineError, GovernedActionEngine
+
+    db = SessionLocal()
+    try:
+        tenant, users = _make_tenant_and_users(db)
+        fake = _FakeActionConnector()
+        engine = GovernedActionEngine(connector_factory=lambda inst, _db: fake)
+        for sp in fake.list_action_specs():
+            engine.register_action_spec(sp, provider="shopify")
+
+        db.add(
+            models.ActionPolicy(
+                tenant_id=tenant.id,
+                action_name="cancel_bulk_orders",
+                provider="shopify",
+                mode="deny",
+                enabled=True,
+            )
+        )
+        db.add(
+            models.ActionPolicy(
+                tenant_id=tenant.id,
+                action_name="initiate_shopify_return",
+                provider="shopify",
+                mode="auto_execute",
+                max_auto_amount=50.0,
+                allowed_channels_json=["voice"],
+                enabled=True,
+            )
+        )
+        db.commit()
+
+        # SI-ACT-06: deny mode -> 403
+        with pytest.raises(ActionEngineError) as exc_deny:
+            engine.execute(
+                db,
+                tenant_id=tenant.id,
+                action_name="cancel_bulk_orders",
+                arguments={"order_ids": ["1", "2"]},
+                idempotency_key=f"idem-deny-{uuid.uuid4().hex[:6]}",
+                channel="dashboard",
+                actor_user_id=users["Admin"].id,
+            )
+        assert exc_deny.value.status_code == 403
+
+        # Disallowed channel -> 403
+        with pytest.raises(ActionEngineError) as exc_ch:
+            engine.execute(
+                db,
+                tenant_id=tenant.id,
+                action_name="initiate_shopify_return",
+                arguments={"order_number": "1001", "amount_usd": 20.0},
+                idempotency_key=f"idem-ch-{uuid.uuid4().hex[:6]}",
+                channel="widget",
+                actor_user_id=users["Admin"].id,
+            )
+        assert exc_ch.value.status_code == 403
+
+        # Reject flow (SI-ACT-10): zero upstream calls
+        db.query(models.ActionPolicy).filter_by(
+            tenant_id=tenant.id, action_name="initiate_shopify_return"
+        ).update({"allowed_channels_json": None, "mode": "require_human_approval"})
+        db.commit()
+        paused = engine.execute(
+            db,
+            tenant_id=tenant.id,
+            action_name="initiate_shopify_return",
+            arguments={"order_number": "1005", "amount_usd": 99.0},
+            idempotency_key=f"idem-rej-{uuid.uuid4().hex[:6]}",
+            channel="dashboard",
+            actor_user_id=users["Admin"].id,
+        )
+        rej = engine.reject_request(
+            db,
+            tenant_id=tenant.id,
+            approval_id=paused["approval_request_id"],
+            approver=users["Admin"],
+            decision_reason="Outside return window",
+        )
+        assert rej["status"] == "rejected"
+        assert len(fake.calls) == 0
+
+        # Rollback flag GOVERNED_ACTIONS_ENABLED=false -> 503
+        monkeypatch.setenv("GOVERNED_ACTIONS_ENABLED", "false")
+        with pytest.raises(ActionEngineError) as exc_off:
+            engine.execute(
+                db,
+                tenant_id=tenant.id,
+                action_name="initiate_shopify_return",
+                arguments={"order_number": "1006", "amount_usd": 10.0},
+                idempotency_key=f"idem-off-{uuid.uuid4().hex[:6]}",
+                channel="dashboard",
+                actor_user_id=users["Admin"].id,
+            )
+        assert exc_off.value.status_code == 503
+    finally:
+        db.close()
+
+
+def test_clinic_reschedule_hitl_and_hmac_signed_delivery(monkeypatch):
+    from services import action_engine as ae_mod
+    from services.action_engine import GovernedActionEngine, sign_webhook_payload
+    from services.crypto_service import encrypt_secret
+
+    # Stub SSRF validator for deterministic offline test (public URL allowed)
+    monkeypatch.setattr(ae_mod, "validate_fetch_url", lambda url: url)
+
+    db = SessionLocal()
+    try:
+        tenant, users = _make_tenant_and_users(db, slug_prefix="medvista")
+        secret = "clinic-wh-secret-123"
+        db.add(
+            models.ActionPolicy(
+                tenant_id=tenant.id,
+                action_name="reschedule_appointment",
+                provider="webhook",
+                mode="require_human_approval",
+                webhook_url="https://hooks.example.com/clinic/reschedule",
+                encrypted_webhook_secret=encrypt_secret(secret),
+                enabled=True,
+            )
+        )
+        db.commit()
+
+        captured: List[Dict[str, Any]] = []
+
+        def fake_transport(url: str, raw_body: bytes, headers: Dict[str, str]) -> Dict[str, Any]:
+            captured.append({"url": url, "raw_body": raw_body, "headers": headers})
+            return {"reference": "APPT-991"}
+
+        engine = GovernedActionEngine(webhook_transport=fake_transport)
+        paused = engine.execute(
+            db,
+            tenant_id=tenant.id,
+            action_name="reschedule_appointment",
+            arguments={"appointment_id": "A-42", "new_slot": "2026-12-28T10:00:00Z"},
+            idempotency_key=f"idem-mv-{uuid.uuid4().hex[:6]}",
+            channel="dashboard",
+            actor_user_id=users["Admin"].id,
+        )
+        assert paused["status"] == "pending_approval"
+        assert len(captured) == 0
+
+        res = engine.approve_request(
+            db, tenant_id=tenant.id, approval_id=paused["approval_request_id"], approver=users["Admin"]
+        )
+        assert res["status"] == "executed"
+        assert res["external_reference"] == "APPT-991"
+        assert len(captured) == 1
+        sig = captured[0]["headers"]["X-DataSpeak-Signature-256"]
+        assert hmac.compare_digest(sig, sign_webhook_payload(captured[0]["raw_body"], secret))
+    finally:
+        db.close()
+

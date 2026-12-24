@@ -216,7 +216,7 @@ def _build_default_connector(inst: models.ConnectorInstallation, db: Session) ->
     if inst.provider == "shopify":
         token = decrypt_secret(inst.encrypted_credentials) if inst.encrypted_credentials else None
         return cls(
-            shop_domain=inst.shop_domain or "",
+            shop_domain=inst.external_account_id or "",
             access_token=token,
             tenant_id=inst.tenant_id,
             installation_id=inst.id,
@@ -231,7 +231,7 @@ def _build_default_connector(inst: models.ConnectorInstallation, db: Session) ->
     return cls(
         tenant_id=inst.tenant_id,
         installation_id=inst.id,
-        account_identifier=inst.shop_domain or "",
+        account_identifier=inst.external_account_id or "",
         credentials=raw_creds,
     )
 
