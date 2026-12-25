@@ -3,6 +3,7 @@ import { useOutletContext } from "react-router";
 import type { DashboardOutletContext } from "../../components/DashboardLayout";
 import { API_BASE_URL } from "../../config/api";
 import { ActionPoliciesPanel } from "./ActionPoliciesPanel";
+import { EmbedAnalyticsPanel } from "./embed-sdk/EmbedAnalyticsPanel";
 import {
   Copy,
   Check,
@@ -1339,6 +1340,9 @@ export function ChatbotWidgetPage() {
               <TabsTrigger value="appearance" className="text-xs gap-1.5 px-1.5 flex-auto">
                 <Sliders className="w-3.5 h-3.5" /> Appearance
               </TabsTrigger>
+              <TabsTrigger value="embed-bi" className="text-xs gap-1.5 px-1.5 flex-auto">
+                <Code2 className="w-3.5 h-3.5" /> Embed BI SDK
+              </TabsTrigger>
             </TabsList>
 
             {/* TAB 1: Embed Snippet */}
@@ -1984,6 +1988,11 @@ export function ChatbotWidgetPage() {
                 </CardContent>
               </Card>
               </div>
+            </TabsContent>
+
+            {/* TAB 6: Embed BI SDK (SI-6.1-A) */}
+            <TabsContent value="embed-bi" className="space-y-4 mt-4">
+              <EmbedAnalyticsPanel databases={connectedDatabases.map((d) => ({ id: d.id, name: d.name }))} />
             </TabsContent>
           </Tabs>
         </div>

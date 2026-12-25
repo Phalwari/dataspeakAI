@@ -5,6 +5,7 @@ import { API_BASE_URL } from "../../config/api";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { DATA_GOVERNANCE_TABS, PageHeader, PageShell, PageSubNav } from "../../components/shell/PageShell";
+import { SemanticYamlBar } from "./glossary/SemanticYamlBar";
 
 interface GlossaryTerm {
   id: number;
@@ -153,10 +154,13 @@ export function GlossaryPage() {
         icon={<BookMarked className="w-5 h-5" />}
         subNav={<PageSubNav items={DATA_GOVERNANCE_TABS} label="Data Governance navigation" />}
         actions={
-          <Button onClick={() => setShowModal(true)} className="gap-2">
-            <Plus className="w-4 h-4" />
-            Add Term
-          </Button>
+          <div className="flex items-center gap-2">
+            <SemanticYamlBar onImported={() => fetchTerms()} />
+            <Button onClick={() => setShowModal(true)} className="gap-2">
+              <Plus className="w-4 h-4" />
+              Add Term
+            </Button>
+          </div>
         }
       />
 
