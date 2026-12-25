@@ -7,6 +7,7 @@
     "build": "vite build && node scripts/prerender-marketing.mjs",
     "export:syndication": "node scripts/export-syndication.mjs",
     "build:widget": "vite build --config vite.widget.config.ts && node -e \"const fs=require('fs'); if(!fs.existsSync('public')) fs.mkdirSync('public'); fs.copyFileSync('dist/widget.js', 'public/widget.js');\"",
+    "build:embed": "vite build --config vite.embed.config.ts && node -e \"const fs=require('fs'); if(!fs.existsSync('public')) fs.mkdirSync('public'); fs.copyFileSync('dist/embed.js', 'public/embed.js');\"",
     "dev": "vite",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
