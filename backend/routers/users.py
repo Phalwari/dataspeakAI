@@ -164,15 +164,16 @@ def _init_trial_subscription(db: Session, tenant_id: int) -> models.Subscription
 
 
 @router.post("/register", response_model=schemas.UserResponse)
-def register_user(user: schemas.UserCreate, request: Request, db: Session = Depends(get_db)):
-    client_ip = extract_client_ip(request)
-    api_rate_limiter.check_or_raise(
-        "auth_register",
-        client_ip,
-        limit=int(os.getenv("AUTH_REGISTER_LIMIT_PER_10M", "5")),
-        window_seconds=600,
-        detail="Too many registration attempts. Please try again later.",
-    )
+def register_user(user: schemas.UserCreate, request: Request = None, db: Session = Depends(get_db)):
+    if request is not None:
+        client_ip = extract_client_ip(request)
+        api_rate_limiter.check_or_raise(
+            "auth_register",
+            client_ip,
+            limit=int(os.getenv("AUTH_REGISTER_LIMIT_PER_10M", "5")),
+            window_seconds=600,
+            detail="Too many registration attempts. Please try again later.",
+        )
     # Check if user already exists
     user_email = user.email.strip().lower()
     db_user = db.query(models.User).filter(models.User.email == user_email).first()
