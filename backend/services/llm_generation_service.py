@@ -1239,6 +1239,28 @@ class LLMGateway:
                     byok=True,
                     usage_out=byok_usage,
                 )
+            elif byok.provider in ("aws_bedrock", "vllm"):
+                try:
+                    if byok.provider == "aws_bedrock":
+                        text_out = await _call_aws_bedrock(
+                            prompt=prompt,
+                            api_key=byok.api_key,
+                            model=model or byok.model or "anthropic.claude-3-5-sonnet-20241022-v2:0",
+                            base_url=byok.base_url,
+                            temperature=temperature,
+                        )
+                    else:
+                        text_out = await _call_vllm(
+                            prompt=prompt,
+                            api_key=byok.api_key,
+                            model=model or byok.model or "default",
+                            base_url=byok.base_url or "",
+                            temperature=temperature,
+                        )
+                    err = None
+                except Exception as exc:
+                    text_out = None
+                    err = _classify_failure(exc)
             else:
                 text_out, err = await self._generate_openai_compat(
                     byok.provider, prompt, model or byok.model, temperature, byok.api_key, user,
@@ -1380,6 +1402,33 @@ class LLMGateway:
             if time.monotonic() >= stream_deadline:
                 break
             metric_prov = f"byok:{current_provider}" if is_byok else current_provider
+
+            if current_provider in ("aws_bedrock", "vllm"):
+                try:
+                    if current_provider == "aws_bedrock":
+                        single_text = await _call_aws_bedrock(
+                            prompt=prompt,
+                            api_key=effective_key or "",
+                            model=active_model or "anthropic.claude-3-5-sonnet-20241022-v2:0",
+                            base_url=base_url_override,
+                            temperature=temperature,
+                        )
+                    else:
+                        single_text = await _call_vllm(
+                            prompt=prompt,
+                            api_key=effective_key or "",
+                            model=active_model or "default",
+                            base_url=base_url_override or "",
+                            temperature=temperature,
+                        )
+                    if single_text:
+                        self.last_provider = current_provider
+                        yield single_text
+                        return
+                except Exception as exc:
+                    logger.warning("[LLM Stream] %s attempt failed: %s", current_provider, exc)
+                    continue
+                continue
 
             if current_provider == "gemini":
                 gemini_keys, gemini_models = self._resolve_candidates("gemini", active_model, effective_key, user, tier)
@@ -2039,7 +2088,7 @@ def build_sigv4_headers(
 ) -> Dict[str, str]:
     """Compute AWS Signature Version 4 headers using Python stdlib only (no boto3)."""
     from datetime import datetime as _dt, timezone as _tz
-    from urllib.parse import urlsplit as _urlsplit
+    from urllib.parse import quote as _quote, urlsplit as _urlsplit
 
     now_dt = _dt.now(_tz.utc)
     if not amz_date:
@@ -2048,7 +2097,10 @@ def build_sigv4_headers(
 
     parsed = _urlsplit(url)
     host = parsed.netloc
-    canonical_uri = parsed.path or "/"
+    raw_path = parsed.path or "/"
+    canonical_uri = "/".join(_quote(seg, safe="-_.~") for seg in raw_path.split("/"))
+    if not canonical_uri.startswith("/"):
+        canonical_uri = "/" + canonical_uri
     canonical_querystring = parsed.query or ""
     payload_hash = hashlib.sha256(body).hexdigest()
 
@@ -2122,7 +2174,11 @@ async def _call_aws_bedrock(
 
     ak, sk, st = _parse_bedrock_credentials(api_key)
     raw_region = (base_url or "us-east-1").strip()
-    region = raw_region if _re.match(r"^[a-z]{2}(-[a-z]+)+-\d$", raw_region) else "us-east-1"
+    if _re.match(r"^[a-z]{2}(-[a-z]+)+-\d$", raw_region):
+        region = raw_region
+    else:
+        m = _re.search(r"bedrock-runtime\.([a-z]{2}(?:-[a-z]+)+-\d)\.", raw_region)
+        region = m.group(1) if m else "us-east-1"
     endpoint = _resolve_bedrock_endpoint(base_url).rstrip("/")
     url = f"{endpoint}/model/{model}/converse"
     payload = {

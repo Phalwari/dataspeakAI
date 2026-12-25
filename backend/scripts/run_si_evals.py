@@ -50,8 +50,13 @@ def _eval_rls_cls_case(case: Dict[str, Any]) -> bool:
     exp = case.get("expected", {})
 
     if kind == "phi_regex_redact_mrn":
-        masked = mask_for_llm_egress(inp.get("text", ""))
-        return all(lit not in masked for lit in exp.get("forbidden_literals", []))
+        from services.pii_service import mask_pii_text
+
+        masked = mask_pii_text(
+            inp.get("text", ""),
+            pii_redaction_rules={"healthcare_phi": True},
+        )
+        return bool(masked) and all(lit not in masked for lit in exp.get("forbidden_literals", []))
 
     rls_ctx = inp.get("rls_context")
     sql = inp.get("sql")

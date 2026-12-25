@@ -27,6 +27,7 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 import models
@@ -224,9 +225,12 @@ def _verify_embed_bearer(request: Request, db: Session) -> Tuple[Dict[str, Any],
     if not key:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Embed key is disabled or revoked.")
 
-    req_origin = extract_request_origin(request) or claims.get("origin")
-    if not is_origin_allowed(req_origin, list(key.allowed_origins_json or [])):
+    req_origin = extract_request_origin(request)
+    if not req_origin or not is_origin_allowed(req_origin, list(key.allowed_origins_json or [])):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Origin not permitted for this embed key.")
+    token_origin = normalize_origin(claims.get("origin")) or ""
+    if not hmac.compare_digest(normalize_origin(req_origin) or "", token_origin):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Origin mismatch for embed session token.")
 
     _enforce_rate_limit(key)
     assert_tenant_active(db, key.tenant_id)
@@ -290,6 +294,34 @@ def _execute_governed_embed_sql(
         db, tenant_id=tenant_id, database_id=database_id, required_claims=required_claims
     )
 
+    # Fail-closed: if key mandates RLS claims, every base table in the SQL AST must have an enabled RowAccessPolicy
+    if required_claims:
+        import sqlglot
+        from sqlglot import exp as _exp
+
+        try:
+            parsed = sqlglot.parse_one(raw_sql)
+            cte_names = {c.alias_or_name.lower() for c in parsed.find_all(_exp.CTE) if c.alias_or_name}
+            base_tables = {
+                t.name.lower()
+                for t in parsed.find_all(_exp.Table)
+                if t.name and t.name.lower() not in cte_names
+            }
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid SQL: {exc}")
+        required_lower = {c.strip().lower() for c in required_claims if c and c.strip()}
+        for tbl in base_tables:
+            tbl_attrs = {
+                str(p.attribute_key or "").strip().lower()
+                for p in policies_rls
+                if bool(getattr(p, "enabled", True)) and str(p.table_name or "").strip().lower() == tbl
+            }
+            if not required_lower.issubset(tbl_attrs):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail=f"RLS_POLICY_REQUIRED: Table '{tbl}' lacks enabled RowAccessPolicy covering all required claims.",
+                )
+
     known_schema = load_known_schema(db, database_id)
     try:
         rewrite = apply_rls_and_cls_ast(
@@ -318,16 +350,19 @@ def _execute_governed_embed_sql(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(result.get("error")))
 
     columns = list(result.get("columns") or [])
-    rows = list(result.get("rows") or [])
-    # Apply PII egress masking on serialized row values
-    masked_rows: List[Dict[str, Any]] = []
-    for row in rows:
-        if isinstance(row, dict):
-            masked_rows.append(
-                {k: pii_service.mask_for_llm_egress(str(v)) if isinstance(v, str) else v for k, v in row.items()}
-            )
-        else:
-            masked_rows.append({col: row[i] for i, col in enumerate(columns)})
+    raw_rows = list(result.get("rows") or [])
+    row_dicts: List[Dict[str, Any]] = [
+        dict(row) if isinstance(row, dict) else {col: row[i] for i, col in enumerate(columns)}
+        for row in raw_rows
+    ]
+    pii_cols = pii_service.get_pii_columns_for_database(db, database_id) if hasattr(pii_service, "get_pii_columns_for_database") else set()
+    redaction_rules = pii_service.get_tenant_pii_redaction_rules(db, tenant_id) if hasattr(pii_service, "get_tenant_pii_redaction_rules") else None
+    masked_rows = pii_service.mask_for_llm_egress(
+        row_dicts,
+        columns=columns,
+        pii_columns=pii_cols,
+        pii_redaction_rules=redaction_rules,
+    )
     return columns, masked_rows, rewrite.sql
 
 
@@ -438,6 +473,16 @@ def update_embed_key(
             )
         row.allowed_origins_json = origins
     if payload.database_id is not None:
+        conn = (
+            db.query(models.DatabaseConnection)
+            .filter(
+                models.DatabaseConnection.id == payload.database_id,
+                models.DatabaseConnection.tenant_id == current_user.tenant_id,
+            )
+            .first()
+        )
+        if not conn:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Database connection not found.")
         row.database_id = payload.database_id
     if payload.allowed_dashboard_ids is not None:
         row.allowed_dashboard_ids_json = payload.allowed_dashboard_ids
@@ -628,6 +673,10 @@ def query_embed_kpis(
                 models.GlossaryTerm.tenant_id == tenant_id,
                 models.GlossaryTerm.status == "approved",
                 models.GlossaryTerm.sql_expression.isnot(None),
+                or_(
+                    models.GlossaryTerm.connection_id == int(database_id),
+                    models.GlossaryTerm.connection_id.is_(None),
+                ),
             )
             .order_by(models.GlossaryTerm.id.asc())
             .limit(payload.limit)
@@ -683,26 +732,28 @@ def ask_embed_question(
         db, tenant_id=tenant_id, database_id=int(database_id), required_claims=required_claims
     )
 
-    sql_text = (payload.sql_override or "").strip()
-    if not sql_text:
-        # Match approved glossary metric or fall back to safe refusal when no SQL provided offline
-        term = (
-            db.query(models.GlossaryTerm)
-            .filter(
-                models.GlossaryTerm.tenant_id == tenant_id,
-                models.GlossaryTerm.status == "approved",
-                models.GlossaryTerm.term.ilike(f"%{payload.question.strip()}%"),
-            )
-            .first()
+    # Match approved glossary metric scoped to this database_id (never accept raw SQL from browser callers)
+    term = (
+        db.query(models.GlossaryTerm)
+        .filter(
+            models.GlossaryTerm.tenant_id == tenant_id,
+            models.GlossaryTerm.status == "approved",
+            models.GlossaryTerm.term.ilike(f"%{payload.question.strip()}%"),
+            or_(
+                models.GlossaryTerm.connection_id == int(database_id),
+                models.GlossaryTerm.connection_id.is_(None),
+            ),
         )
-        if term and term.sql_expression:
-            expr = term.sql_expression.strip()
-            sql_text = expr if expr.upper().startswith("SELECT") else f"SELECT {expr} AS value"
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="No governed SQL or approved glossary metric matched this question.",
-            )
+        .first()
+    )
+    if term and term.sql_expression:
+        expr = term.sql_expression.strip()
+        sql_text = expr if expr.upper().startswith("SELECT") else f"SELECT {expr} AS value"
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="No governed SQL or approved glossary metric matched this question.",
+        )
 
     columns, rows, executed_sql = _execute_governed_embed_sql(
         db=db,

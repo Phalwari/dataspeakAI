@@ -89,6 +89,25 @@ def test_bedrock_sigv4_vllm_and_strict_privacy(monkeypatch):
     assert hdrs["Authorization"].startswith("AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20261225/us-east-1/bedrock/aws4_request")
     assert hdrs["X-Amz-Date"] == "20261225T120000Z"
 
+    # Non-us-east-1 expanded URL must sign with eu-west-1 (I2)
+    mock_eu_resp = MagicMock()
+    mock_eu_resp.raise_for_status.return_value = None
+    mock_eu_resp.json.return_value = {"output": {"message": {"content": [{"text": "eu-ok"}]}}}
+    mock_eu_client = AsyncMock()
+    mock_eu_client.__aenter__.return_value.post.return_value = mock_eu_resp
+    with patch("services.llm_generation_service.httpx.AsyncClient", return_value=mock_eu_client):
+        out_eu = asyncio.run(
+            _call_aws_bedrock(
+                prompt="ping",
+                api_key="AKIA:SECRET",
+                model="anthropic.claude-3-5-sonnet-20241022-v2:0",
+                base_url="https://bedrock-runtime.eu-west-1.amazonaws.com",
+            )
+        )
+    assert out_eu == "eu-ok"
+    sent_auth = mock_eu_client.__aenter__.return_value.post.call_args.kwargs["headers"]["Authorization"]
+    assert "/eu-west-1/bedrock/aws4_request" in sent_auth
+
     # Mocked httpx call for Bedrock Converse
     mock_resp = MagicMock()
     mock_resp.raise_for_status.return_value = None
@@ -217,6 +236,32 @@ def test_semantic_yaml_roundtrip_and_unsafe_reject(semantic_env):
         json={"yaml_content": "!!python/object/apply:os.system ['echo pwn']"},
     )
     assert bad.status_code == 422
+
+    # Malformed non-list synonyms and null ApprovedJoin.connection_id return 422 (I6)
+    bad_syn = client.post(
+        "/api/glossary/semantic-yaml",
+        headers=headers,
+        json={"yaml_content": 'version: "osi_v1"\nmetrics:\n  - term: "X"\n    synonyms: "MRR"\nsemantic_models: []'},
+    )
+    assert bad_syn.status_code == 422
+
+    bad_join = client.post(
+        "/api/glossary/semantic-yaml",
+        headers=headers,
+        json={
+            "yaml_content": (
+                'version: "osi_v1"\n'
+                "metrics: []\n"
+                "semantic_models:\n"
+                "  - name: bad\n"
+                "    connection_id: null\n"
+                "    approved_joins:\n"
+                "      - source_table: a\n"
+                "        target_table: b\n"
+            )
+        },
+    )
+    assert bad_join.status_code == 422
 
     # Export YAML
     exp = client.get(f"/api/glossary/semantic-yaml?connection_id={conn_id}", headers=headers)

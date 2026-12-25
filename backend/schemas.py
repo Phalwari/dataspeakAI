@@ -4193,7 +4193,6 @@ class EmbedKpiQueryRequest(BaseModel):
 
 class EmbedAskRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
-    sql_override: Optional[str] = Field(default=None, max_length=8000)
 
 
 class SemanticYamlImportRequest(BaseModel):

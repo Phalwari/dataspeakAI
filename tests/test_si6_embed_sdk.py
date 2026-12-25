@@ -252,7 +252,7 @@ def test_missing_rls_policy_on_db_fails_closed(embed_env):
     ask = embed_env["client"].post(
         "/api/embed/ask",
         headers={"Authorization": f"Bearer {token}", "Origin": "https://app.customer.com"},
-        json={"question": "Total MRR", "sql_override": "SELECT SUM(amount) FROM customer_metrics"},
+        json={"question": "Total MRR"},
     )
     assert ask.status_code == 403
     assert "RLS_POLICY_REQUIRED" in ask.text
@@ -297,13 +297,45 @@ def test_rls_isolation_across_customers_and_dashboard_allowlist(embed_env):
     assert globex_kpis.status_code == 200, globex_kpis.text
     assert globex_kpis.json()["kpis"][0]["value"] == pytest.approx(99000.0)
 
-    # Write SQL blocked on /api/embed/ask
+    # Missing Origin header must fail closed (403) — no fallback to claims["origin"] (I1)
+    no_origin = embed_env["client"].post(
+        "/api/embed/kpis",
+        headers={"Authorization": f"Bearer {acme_tok}"},
+        json={"dashboard_id": embed_env["kpi_allowed"].id},
+    )
+    assert no_origin.status_code == 403
+
+    # String column values must NOT be corrupted to [] by mask_for_llm_egress (C1)
+    kpi_str = models.SavedAnalysis(
+        tenant_id=embed_env["tenant"].id,
+        owner_id=embed_env["admin_user"].id,
+        title="Metric Label",
+        analysis_type="metric_recipe",
+        source_id=embed_env["db_conn"].id,
+        parameters_json={"sql": "SELECT metric_name AS value FROM customer_metrics", "unit": ""},
+        visibility="shared",
+    )
+    embed_env["db"].add(kpi_str)
+    embed_env["db"].commit()
+    key_row = embed_env["db"].get(models.EmbedAnalyticsKey, created["id"])
+    key_row.allowed_dashboard_ids_json = [embed_env["kpi_allowed"].id, kpi_str.id]
+    embed_env["db"].commit()
+    acme_tok_str = _mint("acme_corp")
+    str_res = embed_env["client"].post(
+        "/api/embed/kpis",
+        headers={"Authorization": f"Bearer {acme_tok_str}", "Origin": "https://app.customer.com"},
+        json={"dashboard_id": kpi_str.id},
+    )
+    assert str_res.status_code == 200, str_res.text
+    assert str_res.json()["kpis"][0]["value"] == "MRR"
+
+    # Unprotected sql_override ignored/rejected on /api/embed/ask (C2)
     write_attempt = embed_env["client"].post(
         "/api/embed/ask",
         headers={"Authorization": f"Bearer {acme_tok}", "Origin": "https://app.customer.com"},
-        json={"question": "drop table", "sql_override": "DROP TABLE customer_metrics"},
+        json={"question": "drop table"},
     )
-    assert write_attempt.status_code in (400, 403)
+    assert write_attempt.status_code == 422
 
 
 def test_cross_replay_rate_limit_origin_and_feature_flag(embed_env, monkeypatch):

@@ -134,106 +134,168 @@ def import_semantic_yaml(
     if not isinstance(metrics, list) or not isinstance(semantic_models, list):
         raise ValueError("'metrics' and 'semantic_models' must be lists.")
 
-    created_terms = 0
-    updated_terms = 0
-    created_joins = 0
-    updated_joins = 0
+    # Pre-validate entire payload & tenant ownership before staging any ORM writes (I4, I6)
+    def _validate_str_list(val: Any, field_name: str) -> List[str]:
+        if val is None:
+            return []
+        if not isinstance(val, list) or not all(isinstance(x, str) for x in val):
+            raise ValueError(f"Field '{field_name}' must be a list of strings.")
+        return list(val)
 
-    for item in metrics:
-        if not isinstance(item, dict) or not str(item.get("term") or "").strip():
-            raise ValueError("Each metric entry must be a mapping with a non-empty 'term'.")
-        term_name = str(item["term"]).strip()
-        target_conn = connection_id if connection_id is not None else item.get("connection_id")
-        existing = (
-            db.query(models.GlossaryTerm)
+    def _check_conn_owner(cid: Any, *, required: bool = False) -> Optional[int]:
+        if cid is None:
+            if required:
+                raise ValueError("approved_joins entries require a non-null integer 'connection_id'.")
+            return None
+        if isinstance(cid, bool) or not isinstance(cid, int):
+            raise ValueError(f"Invalid connection_id '{cid}'; expected integer.")
+        owned = (
+            db.query(models.DatabaseConnection.id)
             .filter(
-                models.GlossaryTerm.tenant_id == tenant_id,
-                models.GlossaryTerm.term == term_name,
-                models.GlossaryTerm.connection_id == target_conn,
+                models.DatabaseConnection.id == cid,
+                models.DatabaseConnection.tenant_id == tenant_id,
             )
             .first()
         )
-        if existing:
-            existing.definition = str(item.get("definition") or "")
-            existing.synonyms = list(item.get("synonyms") or [])
-            existing.sql_expression = item.get("sql_expression")
-            existing.status = str(item.get("status") or "approved")
-            updated_terms += 1
-        else:
-            db.add(
-                models.GlossaryTerm(
-                    tenant_id=tenant_id,
-                    connection_id=target_conn,
-                    term=term_name,
-                    definition=str(item.get("definition") or ""),
-                    synonyms=list(item.get("synonyms") or []),
-                    sql_expression=item.get("sql_expression"),
-                    status=str(item.get("status") or "approved"),
-                    created_by=actor_user_id,
-                )
-            )
-            created_terms += 1
+        if not owned:
+            raise ValueError(f"connection_id {cid} does not belong to this tenant.")
+        return cid
 
+    validated_metrics: List[Dict[str, Any]] = []
+    for item in metrics:
+        if not isinstance(item, dict) or not str(item.get("term") or "").strip():
+            raise ValueError("Each metric entry must be a mapping with a non-empty 'term'.")
+        target_conn = _check_conn_owner(connection_id if connection_id is not None else item.get("connection_id"))
+        validated_metrics.append(
+            {
+                "term": str(item["term"]).strip(),
+                "definition": str(item.get("definition") or ""),
+                "synonyms": _validate_str_list(item.get("synonyms"), "synonyms"),
+                "sql_expression": item.get("sql_expression"),
+                "status": str(item.get("status") or "approved"),
+                "connection_id": target_conn,
+            }
+        )
+
+    validated_joins: List[Dict[str, Any]] = []
     for model_entry in semantic_models:
         if not isinstance(model_entry, dict):
             raise ValueError("Each semantic_models entry must be a mapping.")
-        target_conn = connection_id if connection_id is not None else model_entry.get("connection_id")
-        for j in model_entry.get("approved_joins") or []:
+        joins_raw = model_entry.get("approved_joins") or []
+        if not isinstance(joins_raw, list):
+            raise ValueError("'approved_joins' must be a list.")
+        target_conn = _check_conn_owner(
+            connection_id if connection_id is not None else model_entry.get("connection_id"),
+            required=len(joins_raw) > 0,
+        )
+        for j in joins_raw:
             if not isinstance(j, dict):
                 raise ValueError("Each approved_joins entry must be a mapping.")
             src_tbl = str(j.get("source_table") or "").strip()
             tgt_tbl = str(j.get("target_table") or "").strip()
             if not src_tbl or not tgt_tbl:
                 raise ValueError("approved_joins entries require source_table and target_table.")
-            src_cols = list(j.get("source_columns") or [])
-            tgt_cols = list(j.get("target_columns") or [])
+            validated_joins.append(
+                {
+                    "connection_id": target_conn,
+                    "source_table": src_tbl,
+                    "target_table": tgt_tbl,
+                    "source_columns": _validate_str_list(j.get("source_columns"), "source_columns"),
+                    "target_columns": _validate_str_list(j.get("target_columns"), "target_columns"),
+                    "cardinality": str(j.get("cardinality") or "many_to_one"),
+                    "direction": str(j.get("direction") or "inner"),
+                    "status": str(j.get("status") or "approved"),
+                    "source_kind": str(j.get("source_kind") or "manual"),
+                    "constraint_name": j.get("constraint_name"),
+                    "version": int(j.get("version") or 1),
+                    "schema_id": j.get("schema_id"),
+                }
+            )
 
-            candidates = (
-                db.query(models.ApprovedJoin)
-                .filter(
-                    models.ApprovedJoin.tenant_id == tenant_id,
-                    models.ApprovedJoin.connection_id == target_conn,
-                    models.ApprovedJoin.source_table == src_tbl,
-                    models.ApprovedJoin.target_table == tgt_tbl,
-                )
-                .all()
+    created_terms = 0
+    updated_terms = 0
+    created_joins = 0
+    updated_joins = 0
+
+    for item in validated_metrics:
+        existing = (
+            db.query(models.GlossaryTerm)
+            .filter(
+                models.GlossaryTerm.tenant_id == tenant_id,
+                models.GlossaryTerm.term == item["term"],
+                models.GlossaryTerm.connection_id == item["connection_id"],
             )
-            existing_join = next(
-                (
-                    c
-                    for c in candidates
-                    if list(c.source_columns or []) == src_cols and list(c.target_columns or []) == tgt_cols
-                ),
-                None,
-            )
-            if existing_join:
-                existing_join.cardinality = str(j.get("cardinality") or "many_to_one")
-                existing_join.direction = str(j.get("direction") or "inner")
-                existing_join.status = str(j.get("status") or "approved")
-                existing_join.source_kind = str(j.get("source_kind") or "manual")
-                existing_join.constraint_name = j.get("constraint_name")
-                existing_join.version = int(j.get("version") or 1)
-                existing_join.schema_id = j.get("schema_id")
-                updated_joins += 1
-            else:
-                db.add(
-                    models.ApprovedJoin(
-                        tenant_id=tenant_id,
-                        connection_id=target_conn,
-                        source_table=src_tbl,
-                        target_table=tgt_tbl,
-                        source_columns=src_cols,
-                        target_columns=tgt_cols,
-                        cardinality=str(j.get("cardinality") or "many_to_one"),
-                        direction=str(j.get("direction") or "inner"),
-                        status=str(j.get("status") or "approved"),
-                        source_kind=str(j.get("source_kind") or "manual"),
-                        constraint_name=j.get("constraint_name"),
-                        version=int(j.get("version") or 1),
-                        schema_id=j.get("schema_id"),
-                    )
+            .first()
+        )
+        if existing:
+            existing.definition = item["definition"]
+            existing.synonyms = item["synonyms"]
+            existing.sql_expression = item["sql_expression"]
+            existing.status = item["status"]
+            updated_terms += 1
+        else:
+            db.add(
+                models.GlossaryTerm(
+                    tenant_id=tenant_id,
+                    connection_id=item["connection_id"],
+                    term=item["term"],
+                    definition=item["definition"],
+                    synonyms=item["synonyms"],
+                    sql_expression=item["sql_expression"],
+                    status=item["status"],
+                    created_by=actor_user_id,
                 )
-                created_joins += 1
+            )
+            created_terms += 1
+
+    for j in validated_joins:
+        candidates = (
+            db.query(models.ApprovedJoin)
+            .filter(
+                models.ApprovedJoin.tenant_id == tenant_id,
+                models.ApprovedJoin.connection_id == j["connection_id"],
+                models.ApprovedJoin.source_table == j["source_table"],
+                models.ApprovedJoin.target_table == j["target_table"],
+            )
+            .all()
+        )
+        existing_join = next(
+            (
+                c
+                for c in candidates
+                if list(c.source_columns or []) == j["source_columns"]
+                and list(c.target_columns or []) == j["target_columns"]
+            ),
+            None,
+        )
+        if existing_join:
+            existing_join.cardinality = j["cardinality"]
+            existing_join.direction = j["direction"]
+            existing_join.status = j["status"]
+            existing_join.source_kind = j["source_kind"]
+            existing_join.constraint_name = j["constraint_name"]
+            existing_join.version = j["version"]
+            existing_join.schema_id = j["schema_id"]
+            updated_joins += 1
+        else:
+            db.add(
+                models.ApprovedJoin(
+                    tenant_id=tenant_id,
+                    connection_id=j["connection_id"],
+                    source_table=j["source_table"],
+                    target_table=j["target_table"],
+                    source_columns=j["source_columns"],
+                    target_columns=j["target_columns"],
+                    cardinality=j["cardinality"],
+                    direction=j["direction"],
+                    status=j["status"],
+                    source_kind=j["source_kind"],
+                    constraint_name=j["constraint_name"],
+                    version=j["version"],
+                    schema_id=j["schema_id"],
+                )
+            )
+            created_joins += 1
 
     digest = _sha256(yaml_content)
     term_count = created_terms + updated_terms
