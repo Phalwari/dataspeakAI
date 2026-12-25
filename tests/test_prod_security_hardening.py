@@ -787,3 +787,83 @@ def test_check_pip_audit_blocks_fixable_vulns_and_logs_zero_fix_advisories():
         idx = cicd.index(needle)
         snippet = cicd[idx : idx + 120]
         assert "continue-on-error: true" not in snippet, f"{needle} must be blocking in CI"
+
+
+# ---------------------------------------------------------------------------
+# Task 5: Automated Prod Security & Hygiene Verifier (run_prod_security_audit.py)
+# ---------------------------------------------------------------------------
+
+
+def test_run_offline_prod_security_audit_passes_all_checks():
+    from scripts.run_prod_security_audit import run_offline_audit
+
+    results = run_offline_audit(REPO_ROOT)
+    assert len(results) >= 12
+    failed = [r for r in results if not r.passed]
+    assert not failed, f"Offline security audit failed: {[(f.check_id, f.detail) for f in failed]}"
+
+
+def test_live_audit_mode_is_strictly_non_destructive_and_detects_misconfigurations():
+    import httpx
+    from scripts.run_prod_security_audit import main as audit_main, run_live_audit
+
+    seen_methods: list[tuple[str, str]] = []
+
+    def _compliant_handler(request: httpx.Request) -> httpx.Response:
+        seen_methods.append((request.method, str(request.url)))
+        path = request.url.path
+        headers = {
+            "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+            "X-Content-Type-Options": "nosniff",
+            "Referrer-Policy": "strict-origin-when-cross-origin",
+            "Permissions-Policy": "camera=(), geolocation=(), payment=(), usb=(), microphone=(self)",
+            "X-Frame-Options": "SAMEORIGIN",
+            "CF-Ray": "8f1234567890-SIN",
+        }
+        if path in {"/docs", "/redoc", "/openapi.json"}:
+            return httpx.Response(404, json={"detail": "Not Found"}, headers=headers)
+        if path == "/health/live":
+            return httpx.Response(200, json={"status": "alive"}, headers=headers)
+        if path == "/health/ready":
+            return httpx.Response(200, json={"status": "ready"}, headers=headers)
+        if request.method == "OPTIONS":
+            return httpx.Response(200, text="OK", headers=headers)
+        return httpx.Response(200, text="<html>ok</html>", headers=headers)
+
+    ok_results = run_live_audit(
+        "https://api.dataspeak.live",
+        "https://app.dataspeak.live",
+        transport=httpx.MockTransport(_compliant_handler),
+    )
+    assert all(r.passed for r in ok_results), f"Expected compliant pass: {ok_results}"
+    assert seen_methods
+    assert all(method in {"GET", "OPTIONS", "HEAD"} for method, _ in seen_methods)
+
+    def _bad_handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path == "/docs":
+            return httpx.Response(200, text="Swagger UI")
+        if request.method == "OPTIONS":
+            return httpx.Response(
+                200,
+                headers={
+                    "Access-Control-Allow-Origin": "https://evil-attacker.invalid",
+                    "Access-Control-Allow-Credentials": "true",
+                },
+            )
+        if path in {"/health/live", "/health/ready"}:
+            return httpx.Response(200, json={"status": "ok"})
+        return httpx.Response(200, text="ok")
+
+    bad_results = run_live_audit(
+        "https://api.dataspeak.live",
+        "https://app.dataspeak.live",
+        transport=httpx.MockTransport(_bad_handler),
+    )
+    bad_ids = {r.check_id for r in bad_results if not r.passed}
+    assert "live_api_docs_hidden" in bad_ids
+    assert "live_api_hsts" in bad_ids
+    assert "live_api_cors_no_evil_credentials" in bad_ids
+
+    # HTTP (non-HTTPS) api URL fails TLS check and returns exit code 1 via CLI
+    assert audit_main(["--api-url", "http://insecure.example.com"]) == 1

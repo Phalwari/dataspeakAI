@@ -76,6 +76,10 @@ jobs:
         working-directory: .
         run: python backend/scripts/run_expansion_evals.py --tier ci-offline
 
+      - name: Run offline production security & hygiene audit ($0)
+        working-directory: .
+        run: python backend/scripts/run_prod_security_audit.py --offline
+
       - name: Security audit (blocking for fixable CVEs)
         run: python scripts/check_pip_audit.py --requirements requirements.txt
 
