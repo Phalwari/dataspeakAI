@@ -24,7 +24,7 @@ from routers import (
     users, tenants, databases, api_keys, chatbot_config, documents,
     query, chat, analytics, connections, insights, files, file_insights,
     widget, erd, glossary, evidence, analyses, feedback, evaluations, alerts, joins, monitoring,
-    enterprise_identity, usage, billing, admin, knowledge_gaps, ai_credentials, connectors, voice, public_tools, mcp_server, governance_policies, actions, channels, knowledge_sync,
+    enterprise_identity, usage, billing, admin, knowledge_gaps, ai_credentials, connectors, voice, public_tools, mcp_server, governance_policies, actions, channels, knowledge_sync, embed_analytics,
 )
 from dotenv import load_dotenv
 
@@ -318,6 +318,7 @@ app.include_router(governance_policies.router)  # SI-2.2: RLS/CLS policies & PHI
 app.include_router(actions.router)  # SI-3.1: Governed Action Engine & HITL approvals
 app.include_router(channels.router)  # SI-4.1: Slack, Microsoft Teams & WhatsApp Business channels
 app.include_router(knowledge_sync.router)  # SI-5.1: Live Knowledge Sync & Source ACL Mirroring
+app.include_router(embed_analytics.router)  # SI-6.1: Embeddable BI SDK API
 
 
 @app.get("/")
