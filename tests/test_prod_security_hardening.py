@@ -672,3 +672,118 @@ def test_exif_rotated_jpeg_and_gif_avatar_reencode_cleanly_and_strip_polyglot_pa
     fetched_gif = isolated_app.get(r_gif.json()["avatar_url"])
     assert fetched_gif.status_code == 200
     assert fetched_gif.content[:6] in (b"GIF87a", b"GIF89a")
+
+
+# ---------------------------------------------------------------------------
+# Task 4: Edge, Caddy, Lightsail Firewall, Docker Proxy & CI Supply-Chain
+# ---------------------------------------------------------------------------
+
+
+def test_deploy_caddyfile_cloudflare_ufw_and_lightsail_security_contracts():
+    deploy_dir = REPO_ROOT / "deploy"
+    for name in (
+        "Caddyfile",
+        "lightsail_setup.sh",
+        "cloudflare_ufw_lockdown.sh",
+        "backup_db.sh",
+        "init_local_pg.sql",
+        "migrate_neon_to_local.sh",
+    ):
+        path = deploy_dir / name
+        assert path.is_file(), f"Missing deploy file: {path}"
+        assert b"\r\n" not in path.read_bytes(), f"{name} must use strict LF line endings"
+
+    caddy = (deploy_dir / "Caddyfile").read_text(encoding="utf-8")
+    for token in (
+        "trusted_proxies static",
+        "Cf-Connecting-Ip",
+        "max_size 30MB",
+        "Strict-Transport-Security",
+        "@not_embed",
+        "flush_interval -1",
+        "header_up X-Forwarded-For {client_ip}",
+    ):
+        assert token in caddy, f"Caddyfile missing required directive: {token}"
+
+    setup_sh = (deploy_dir / "lightsail_setup.sh").read_text(encoding="utf-8")
+    assert "fail2ban" in setup_sh
+    assert "ufw limit 22/tcp" in setup_sh
+
+    lockdown_sh = (deploy_dir / "cloudflare_ufw_lockdown.sh").read_text(encoding="utf-8")
+    for flag in ("--apply", "--refresh", "--rollback", "--dry-run"):
+        assert flag in lockdown_sh, f"cloudflare_ufw_lockdown.sh missing {flag}"
+
+
+def test_dockerfile_and_compose_prod_eliminate_wildcard_forwarded_ips():
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    compose = (REPO_ROOT / "docker-compose.prod.yml").read_text(encoding="utf-8")
+
+    assert "--forwarded-allow-ips=*" not in dockerfile
+    assert "--forwarded-allow-ips=*" not in compose
+    assert "--forwarded-allow-ips=127.0.0.1" in dockerfile
+    assert "--forwarded-allow-ips=127.0.0.1" in compose
+    assert "172.16.0.0/12" in compose
+
+
+def test_public_headers_and_vercel_json_enforce_security_headers():
+    import json
+
+    headers_text = (REPO_ROOT / "public" / "_headers").read_text(encoding="utf-8")
+    assert headers_text.lstrip().startswith("/*")
+    for expected in (
+        "Strict-Transport-Security:",
+        "X-Content-Type-Options: nosniff",
+        "Referrer-Policy: strict-origin-when-cross-origin",
+        "microphone=(self)",
+        "X-Frame-Options: SAMEORIGIN",
+    ):
+        assert expected in headers_text, f"public/_headers missing {expected}"
+
+    vercel_cfg = json.loads((REPO_ROOT / "vercel.json").read_text(encoding="utf-8"))
+    assert vercel_cfg["git"]["deploymentEnabled"] is False
+    header_map = {h["key"]: h["value"] for h in vercel_cfg["headers"][0]["headers"]}
+    assert "Strict-Transport-Security" in header_map
+    assert header_map.get("X-Content-Type-Options") == "nosniff"
+    assert header_map.get("Referrer-Policy") == "strict-origin-when-cross-origin"
+    assert "microphone=(self)" in header_map.get("Permissions-Policy", "")
+    assert header_map.get("X-Frame-Options") == "SAMEORIGIN"
+
+
+def test_check_pip_audit_blocks_fixable_vulns_and_logs_zero_fix_advisories():
+    from scripts.check_pip_audit import evaluate_pip_audit_report
+
+    sample_fixable = {
+        "dependencies": [
+            {
+                "name": "example-pkg",
+                "version": "1.0.0",
+                "vulns": [{"id": "GHSA-1111", "fix_versions": ["1.0.1"], "description": "fixable vuln"}],
+            }
+        ]
+    }
+    failures, unfixed = evaluate_pip_audit_report(sample_fixable)
+    assert len(failures) == 1
+    assert "GHSA-1111" in failures[0]
+    assert unfixed == []
+
+    sample_unfixed = {
+        "dependencies": [
+            {
+                "name": "pillow",
+                "version": "13.0.0",
+                "vulns": [{"id": "GHSA-rr9w-vmjp-9cg9", "fix_versions": [], "description": "no fix yet"}],
+            }
+        ]
+    }
+    failures2, unfixed2 = evaluate_pip_audit_report(sample_unfixed)
+    assert failures2 == []
+    assert len(unfixed2) == 1
+    assert "GHSA-rr9w-vmjp-9cg9" in unfixed2[0]
+
+    cicd = (REPO_ROOT / ".github" / "workflows" / "ci-cd.yml").read_text(encoding="utf-8")
+    assert "check_pip_audit.py" in cicd
+    # Neither pip-audit nor npm audit step may use continue-on-error: true
+    for needle in ("check_pip_audit.py", "npm audit --audit-level=high"):
+        idx = cicd.index(needle)
+        snippet = cicd[idx : idx + 120]
+        assert "continue-on-error: true" not in snippet, f"{needle} must be blocking in CI"
