@@ -4123,3 +4123,90 @@ class KnowledgeSourceSyncResponse(BaseModel):
     acl_principals_synced: int = 0
     reason: Optional[str] = None
     error: Optional[str] = None
+
+
+# ==========================================
+# SI-6.1-A-T01: Embeddable BI SDK & Semantic YAML Schemas
+# ==========================================
+
+class EmbedKeyCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=128)
+    allowed_origins: List[str] = Field(..., min_length=1)
+    database_id: Optional[int] = None
+    allowed_dashboard_ids: Optional[List[int]] = None
+    required_rls_claims: List[str] = Field(default_factory=list)
+    appearance: Optional[Dict[str, Any]] = None
+    rate_limit_per_min: int = Field(default=60, ge=1, le=6000)
+
+
+class EmbedKeyUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    allowed_origins: Optional[List[str]] = None
+    database_id: Optional[int] = None
+    allowed_dashboard_ids: Optional[List[int]] = None
+    required_rls_claims: Optional[List[str]] = None
+    appearance: Optional[Dict[str, Any]] = None
+    enabled: Optional[bool] = None
+    rate_limit_per_min: Optional[int] = Field(default=None, ge=1, le=6000)
+
+
+class EmbedKeyResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    name: str
+    key_prefix: str
+    embed_key: Optional[str] = None  # Returned ONLY once on creation
+    allowed_origins: List[str] = Field(default_factory=list)
+    database_id: Optional[int] = None
+    allowed_dashboard_ids: Optional[List[int]] = None
+    required_rls_claims: List[str] = Field(default_factory=list)
+    appearance: Optional[Dict[str, Any]] = None
+    enabled: bool = True
+    rate_limit_per_min: int = 60
+    created_by_user_id: Optional[int] = None
+    last_used_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class EmbedSessionCreateRequest(BaseModel):
+    embed_key: Optional[str] = None
+    origin: Optional[str] = None
+    rls_context: Dict[str, Any] = Field(default_factory=dict)
+
+
+class EmbedSessionResponse(BaseModel):
+    session_token: str
+    expires_in: int = 1800
+    token_type: str = "Bearer"
+    key_id: int
+    database_id: Optional[int] = None
+    appearance: Optional[Dict[str, Any]] = None
+
+
+class EmbedKpiQueryRequest(BaseModel):
+    dashboard_id: Optional[int] = None
+    limit: int = Field(default=12, ge=1, le=50)
+
+
+class EmbedAskRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2000)
+    sql_override: Optional[str] = Field(default=None, max_length=8000)
+
+
+class SemanticYamlImportRequest(BaseModel):
+    yaml_content: str = Field(..., min_length=1, max_length=2_000_000)
+    connection_id: Optional[int] = None
+
+
+class SemanticYamlImportResponse(BaseModel):
+    format: str = "osi_v1"
+    term_count: int = 0
+    join_count: int = 0
+    created_terms: int = 0
+    updated_terms: int = 0
+    created_joins: int = 0
+    updated_joins: int = 0
+    sha256_digest: str

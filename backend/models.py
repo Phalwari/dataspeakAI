@@ -2058,3 +2058,53 @@ class KnowledgeSourceConnection(Base):
 
     tenant = relationship("Tenant")
     created_by = relationship("User")
+
+
+# ==========================================
+# SI-6.1-A-T01: Embeddable BI SDK & Open Semantic Package Audit
+# ==========================================
+
+class EmbedAnalyticsKey(Base):
+    """Per-tenant B2B2C embed analytics key (ek_live_...) bound to origins & required RLS claims (SI-6.1-A-T01)."""
+    __tablename__ = "embed_analytics_keys"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(String(128), nullable=False)
+    key_prefix = Column(String(24), nullable=False)
+    key_hash = Column(String(128), nullable=False, unique=True, index=True)
+    allowed_origins_json = Column(JSON, nullable=False, default=list)
+    database_id = Column(Integer, ForeignKey("database_connections.id", ondelete="SET NULL"), nullable=True)
+    allowed_dashboard_ids_json = Column(JSON, nullable=True)
+    required_rls_claims_json = Column(JSON, nullable=False, default=list)
+    appearance_json = Column(JSON, nullable=True)
+    enabled = Column(Boolean, nullable=False, default=True, server_default="1")
+    rate_limit_per_min = Column(Integer, nullable=False, default=60, server_default="60")
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    last_used_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant")
+    database = relationship("DatabaseConnection")
+    created_by = relationship("User")
+
+
+class SemanticPackageExport(Base):
+    """Audit record for Open Semantic YAML (osi_v1) exports and imports (SI-6.1-A-T01)."""
+    __tablename__ = "semantic_package_exports"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    direction = Column(String(16), nullable=False)  # export | import
+    format = Column(String(32), nullable=False, default="osi_v1", server_default="osi_v1")
+    connection_id = Column(Integer, ForeignKey("database_connections.id", ondelete="SET NULL"), nullable=True)
+    term_count = Column(Integer, nullable=False, default=0, server_default="0")
+    join_count = Column(Integer, nullable=False, default=0, server_default="0")
+    sha256_digest = Column(String(64), nullable=False)
+    actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    metadata_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+
+    tenant = relationship("Tenant")
+    actor = relationship("User")
