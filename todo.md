@@ -56,7 +56,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [Hardening Phase 2 Implementation Pathway (`HP2-R1`–`HP2-R3` / `HP2-0`–`HP2-5`)](docs/hardening_phase2_implementation_pathway.md) — Officially closed (`46/46` tasks, `docs/reports/hp2_hardening_signoff.md`).
 - **Completed:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Officially closed (`42/42` tasks across `UX-0` `8/8`, `UX-1` `8/8`, `UX-2` `9/9`, `UX-3` `9/9`, `UX-4` `8/8`; `docs/reports/ux_design_enhancement_signoff.md`).
 - **Completed:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5`)](docs/seo_organic_growth_pathway.md) — **Officially closed (`50/50` tasks across `SEO-0` `6/6`, `SEO-1` `13/13`, `SEO-2` `5/5`, `SEO-3` `10/10`, `SEO-4` `6/6`, `SEO-5` `10/10`; weighted `/seo` score `95/100`; `docs/reports/seo_organic_growth_signoff.md`).**
-- **Active:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway (`SI-R1`–`SI-R4` / `SI-0`–`SI-6`)](docs/strategic_integrations_expansion_pathway.md) — **Active Pathway: Phases `SI-0` (`6/6`), `SI-1` (`19/19`), `SI-2` (`15/15`), `SI-3` (`11/11`), `SI-4` (`10/10`, `SI-R3` closed), and `SI-5` (`9/9`) completed & archived; Phase `SI-6` mapped & ready for implementation (`0/11` tasks across `SI-6.1-A` `0/4`, `SI-6.2-A` `0/4`, `SI-6.3-A` `0/3`).**
+- **Completed:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway (`SI-R1`–`SI-R4` / `SI-0`–`SI-6`)](docs/strategic_integrations_expansion_pathway.md) — **Officially closed (`SI-0` `6/6`, `SI-1` `19/19`, `SI-2` `15/15`, `SI-3` `11/11`, `SI-4` `10/10`, `SI-5` `9/9`, `SI-6` `11/11`; `run_si_evals.py --tier ci-offline` `110/110 ok=True`; `docs/reports/si_expansion_signoff.md`).**
 
 ### Planning session: map one whole phase
 
@@ -97,124 +97,26 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release `SI-R4` — Zero-Upload ACL RAG (`IDSelectorBatch` / `SQ8`), Embeddable BI SDK & Sovereign VPC/Helm Portability / Phase `SI-6` — Embeddable BI SDK (`§3.3`), VPC / Helm + Open Semantic Standards (`§3.5`) & Final Sign-Off ([docs/strategic_integrations_expansion_pathway.md](docs/strategic_integrations_expansion_pathway.md#phase-si-6) §11) |
-| Planning status | **Ready for implementation (`SI-6` `0/11`)** — Phases `SI-0` (`6/6`), `SI-1` (`19/19`), `SI-2` (`15/15`), `SI-3` (`11/11`), `SI-4` (`10/10`), and `SI-5` (`9/9`) archived; Phase `SI-6` mapped (`11` tasks: `SI-6.1-A` `0/4`, `SI-6.2-A` `0/4`, `SI-6.3-A` `0/3`; introduces guarded additive migration `038_embedded_bi_sdk_and_semantic_packages`). |
-| Baseline revision / working directory | `trail_branch_main_update` (base `01196ae`, Alembic head `037_live_knowledge_sync_and_chunk_acls`; next migration `038_embedded_bi_sdk_and_semantic_packages`) |
+| Selected release / phase | Release `SI-R4` — Zero-Upload ACL RAG (`IDSelectorBatch` / `SQ8`), Embeddable BI SDK & Sovereign VPC/Helm Portability / Phase `SI-6` — **Completed & Signed Off (`11/11`)** ([docs/strategic_integrations_expansion_pathway.md](docs/strategic_integrations_expansion_pathway.md#phase-si-6) §11) |
+| Planning status | **Completed & Verified (`SI-6` `11/11`, `SI-R1`–`SI-R4` closed)** — Single linear Alembic head `038_embedded_bi_sdk_and_semantic_packages`; `run_si_evals.py --tier ci-offline` `110/110 ok=True`; `docs/reports/si_expansion_signoff.md`. |
+| Baseline revision / working directory | `trail_main_branch_pull` (base `f4d96ec`, Alembic head `038_embedded_bi_sdk_and_semantic_packages`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `SI-6.1-A-T01` — Author guarded additive migration `038_embedded_bi_sdk_and_semantic_packages` (unblocks `SI-6.1-A-T02`, `SI-6.1-A-T03`) |
-| Last update | 2026-12-24 — Completed & archived Phase `SI-5` (`9/9` verified, `SI-I04`/`SI-I18` closed) and mapped Phase `SI-6` (`0/11`) ready for implementation. |
+| First ready task | None — Phase `SI-6` and Release `SI-R4` completed & archived. |
+| Last update | 2026-12-25 — Completed & archived Phase `SI-6` (`11/11` verified + `/impeccable` Operate-mode UI controls; `SI-R1`–`SI-R4` officially signed off). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
 <!-- phase-si-6-plan:start -->
-### Phase SI-6 — Embeddable BI SDK (`§3.3`), VPC / Helm + Open Semantic Standards (`§3.5`) & Final Sign-Off (READY FOR IMPLEMENTATION — 0/11)
-- **Release:** `SI-R4` — Zero-Upload ACL RAG (`IDSelectorBatch` / `SQ8`), Embeddable BI SDK & Sovereign VPC/Helm Portability
-- **Source:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway — Section 11](docs/strategic_integrations_expansion_pathway.md#phase-si-6) (`SI-6.1-A`, `SI-6.2-A`, `SI-6.3-A`); addresses `SI-I12`, `SI-I13`, `SI-I14` and closes `SI-R1`–`SI-R4`.
-- **Outcome:** B2B SaaS customers embed white-label KPI dashboards and "Ask Your Data" bars inside their own apps bound to cryptographic `rls_context`; regulated enterprises deploy DataSpeakAI inside their VPC via Helm with AWS Bedrock / vLLM zero-retention routing and portable Open Semantic YAML; and a blocking `$0` CI gate signs off the full `SI` expansion.
-- **Baseline / Branch:** `trail_branch_main_update` (Alembic head `037_live_knowledge_sync_and_chunk_acls`; introduces guarded additive migration `038_embedded_bi_sdk_and_semantic_packages`).
-- **Progress summary:** `Milestone SI-6.1`: `0/4` (`Sprint SI-6.1-A`: `0/4`); `Milestone SI-6.2`: `0/4` (`Sprint SI-6.2-A`: `0/4`); `Milestone SI-6.3`: `0/3` (`Sprint SI-6.3-A`: `0/3`).
-- **First ready task:** `SI-6.1-A-T01` — Author guarded additive migration `038_embedded_bi_sdk_and_semantic_packages`.
-
-#### Milestone SI-6.1 — Embeddable BI & White-Label Analytics SDK (`§3.3`) (`0/4`)
-
-##### Sprint SI-6.1-A — Signed `EmbedAnalyticsKey`, Shadow-DOM Web Components & React Wrapper (Owner: Embed SDK & VPC/Helm owner; Depends on: `SI-2.2-A`)
-
-- [ ] **SI-6.1-A-T01 — Author guarded additive migration `038_embedded_bi_sdk_and_semantic_packages`** · `P0` / `Ready`
-  - **Owner:** Unclaimed. **Depends on:** Phase `SI-5` archived (Alembic head `037_live_knowledge_sync_and_chunk_acls`). **Blocks:** `SI-6.1-A-T02`, `SI-6.1-A-T03`, `SI-6.2-A-T03`.
-  - **Issues addressed:** `SI-I12`, `SI-I14`.
-  - **Owned files:** `backend/migrations/versions/038_embedded_bi_sdk_and_semantic_packages.py` (new), `backend/models.py`, `backend/schemas.py`.
-  - **Steps:** Author guarded additive migration `038_embedded_bi_sdk_and_semantic_packages` (using `sa.inspect(bind)` checks and `sa.true()` defaults; direct `op.drop_column`/`op.drop_table` in `downgrade()`) adding `EmbedAnalyticsKey` (`ek_live_...` hash, `allowed_origins_json`, `database_id`, `allowed_dashboard_ids_json`, `required_rls_claims_json`, `appearance_json`) and `SemanticPackageExport` audit record.
-  - **Acceptance:** Single linear Alembic head `038` passes upgrade, idempotent re-upgrade, and downgrade roundtrip on SQLite.
-  - **Verification:** `Push-Location backend; python -m alembic heads; Pop-Location` and migration `038` roundtrip pytest check.
-
-- [ ] **SI-6.1-A-T02 — Implement server-to-server `POST /api/embed/sessions` & `/api/embed/keys/*`** · `P0` / `Blocked` (on `SI-6.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-6.1-A-T01`. **Blocks:** `SI-6.1-A-T04`.
-  - **Issues addressed:** `SI-I12`.
-  - **Owned files:** `backend/routers/embed_analytics.py` (new), `backend/main.py`.
-  - **Steps:** Exchange an `EmbedAnalyticsKey` (`ek_live_...`) + customer-verified `rls_context` dict for a short-lived HMAC embed session token; **fail closed (`403`)** if any required RLS claim is missing or tampered, and respect `EMBED_ANALYTICS_SDK_ENABLED`.
-  - **Acceptance:** Missing or tampered `rls_context` claims return `403`; valid sessions enforce exact RLS predicates.
-  - **Verification:** `python -m pytest tests/test_si6_embed_sdk.py -q`.
-
-- [ ] **SI-6.1-A-T03 — Build `vite.embed.config.ts` & Shadow-DOM Web Components + React wrapper** · `P1` / `Blocked` (on `SI-6.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-6.1-A-T01`. **Blocks:** `SI-6.1-A-T04`, `SI-6.3-A-T03`.
-  - **Issues addressed:** `SI-I12`.
-  - **Owned files:** `vite.embed.config.ts` (new), `src/embed/` (new), `package.json`.
-  - **Steps:** Ship Shadow-DOM isolated `<dataspeak-kpi-dashboard>` and `<dataspeak-ask-bar>` Web Components + thin React wrapper reusing `src/widget/appearance.ts` theme tokens (bundle target `< 95 KB` gzip) with `npm run build:embed`.
-  - **Acceptance:** `npm.cmd run build:embed` succeeds with bundle size `< 95 KB` gzip.
-  - **Verification:** `npm.cmd run typecheck`, `npm.cmd run build:embed`.
-
-- [ ] **SI-6.1-A-T04 — Add origin validation, rate limiting & `tests/test_si6_embed_sdk.py`** · `P0` / `Blocked` (on `SI-6.1-A-T02`, `SI-6.1-A-T03`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-6.1-A-T02`, `SI-6.1-A-T03`. **Blocks:** `SI-6.3-A-T01`.
-  - **Issues addressed:** `SI-I12`.
-  - **Owned files:** `backend/routers/embed_analytics.py`, `tests/test_si6_embed_sdk.py` (new).
-  - **Steps:** Enforce `allowed_origins` checks, per-key rate limits, and verify cross-customer `rls_context` isolation and missing-claim rejection offline.
-  - **Acceptance:** Cross-customer bleed is `0%`; disallowed origins and missing/tampered RLS claims return `403`.
-  - **Verification:** `python -m pytest tests/test_si6_embed_sdk.py -q`.
-
-#### Milestone SI-6.2 — VPC / Helm Portability, Zero-Retention LLM Routing & Open Semantics (`§3.5`) (`0/4`)
-
-##### Sprint SI-6.2-A — Kubernetes Helm Chart, Bedrock/vLLM Adapters & Open Semantic YAML (Owner: Embed SDK & VPC/Helm owner; Depends on: `SI-2.2-B`)
-
-- [ ] **SI-6.2-A-T01 — Create `deploy/helm/dataspeak/` & `deploy/terraform/vpc-reference/`** · `P2` / `Ready`
-  - **Owner:** Unclaimed. **Depends on:** Phase `SI-5` archived. **Blocks:** `SI-6.2-A-T04`.
-  - **Issues addressed:** `SI-I14`.
-  - **Owned files:** `deploy/helm/dataspeak/` (new), `deploy/terraform/vpc-reference/` (new).
-  - **Steps:** Package `Chart.yaml`, `values.yaml`, templates for API, Celery worker/beat, Redis `volatile-lru`, optional Postgres, externalized Secrets, HPA, and readiness probes + Terraform VPC reference and upgrade/rollback runbook (without altering `docker-compose.prod.yml`).
-  - **Acceptance:** Helm chart and Terraform reference preserve existing Lightsail Compose deployment untouched.
-  - **Verification:** `helm lint deploy/helm/dataspeak` (or template syntax checks in `tests/test_si6_semantic_and_helm.py`).
-
-- [ ] **SI-6.2-A-T02 — Add AWS Bedrock (Converse/SigV4) & self-hosted vLLM BYOK adapters** · `P1` / `Ready`
-  - **Owner:** Unclaimed. **Depends on:** Phase `SI-5` archived. **Blocks:** `SI-6.2-A-T04`.
-  - **Issues addressed:** `SI-I13`.
-  - **Owned files:** `backend/services/llm_generation_service.py`, `backend/schemas.py`.
-  - **Steps:** Extend `LLMGateway` and single-table `tenant_llm_providers` (preserving `l-9672e62a` rule) with `aws_bedrock` and authenticated `vllm` OpenAI-compatible adapters eligible for `strict_privacy_mode=True` zero-training routing.
-  - **Acceptance:** `strict_privacy_mode` routes cleanly to Bedrock/vLLM with zero external consumer API calls.
-  - **Verification:** `python -m pytest tests/test_si6_semantic_and_helm.py -q`.
-
-- [ ] **SI-6.2-A-T03 — Build `semantic_interchange.py` & `GET/POST /api/glossary/semantic-yaml`** · `P1` / `Blocked` (on `SI-6.1-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-6.1-A-T01`. **Blocks:** `SI-6.2-A-T04`.
-  - **Issues addressed:** `SI-I14`.
-  - **Owned files:** `backend/services/semantic_interchange.py` (new), `backend/routers/glossary.py`.
-  - **Steps:** Implement bidirectional Open Semantic YAML (`dbt MetricFlow` / `OSI` v1 subset) import/export for `GlossaryTerm`, `ApprovedJoin`, and metric recipes with `SemanticPackageExport` audit records.
-  - **Acceptance:** Export → import round-trip for a tenant's glossary + joins is 100% lossless.
-  - **Verification:** `python -m pytest tests/test_si6_semantic_and_helm.py -q`.
-
-- [ ] **SI-6.2-A-T04 — Ship `tests/test_si6_semantic_and_helm.py`** · `P1` / `Blocked` (on `SI-6.2-A-T01`, `SI-6.2-A-T02`, `SI-6.2-A-T03`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-6.2-A-T01`, `SI-6.2-A-T02`, `SI-6.2-A-T03`. **Blocks:** `SI-6.3-A-T01`.
-  - **Issues addressed:** `SI-I13`, `SI-I14`.
-  - **Owned files:** `tests/test_si6_semantic_and_helm.py` (new).
-  - **Steps:** Validate Helm chart structure/templates, Bedrock/vLLM request builders under `strict_privacy_mode`, and lossless Open Semantic YAML round-trips offline.
-  - **Acceptance:** All portability and zero-retention checks pass offline in `$0` CI.
-  - **Verification:** `python -m pytest tests/test_si6_semantic_and_helm.py -q`.
-
-#### Milestone SI-6.3 — Blocking `$0` CI Expansion Gate & 3-Vertical RC Sign-Off (`0/3`)
-
-##### Sprint SI-6.3-A — Expansion Eval Runner & Final Sign-Off Report (Owner: QA & Release integrator; Depends on: `SI-1`–`SI-6.2`)
-
-- [ ] **SI-6.3-A-T01 — Implement `backend/scripts/run_si_evals.py`** · `P0` / `Blocked` (on `SI-6.1-A-T04`, `SI-6.2-A-T04`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-6.1-A-T04`, `SI-6.2-A-T04`. **Blocks:** `SI-6.3-A-T02`, `SI-6.3-A-T03`.
-  - **Issues addressed:** All `SI-I01`–`SI-I19`.
-  - **Owned files:** `backend/scripts/run_si_evals.py` (new).
-  - **Steps:** Score all 110 cases of `tests/fixtures/si_expansion_benchmark_v1.json` (`--tier ci-offline | live-e2e`) across MCP, cost guard, Semantic `SchemaLinker`, RLS/CLS, HITL actions, channels, `512`-token parent-child RAG, and source-ACL RAG.
-  - **Acceptance:** `python backend/scripts/run_si_evals.py --tier ci-offline` exits `0` with Section 12 thresholds met.
-  - **Verification:** `python backend/scripts/run_si_evals.py --tier ci-offline`.
-
-- [ ] **SI-6.3-A-T02 — Wire `$0` `ci-offline` gate into `.github/workflows/ci-cd.yml`** · `P1` / `Blocked` (on `SI-6.3-A-T01`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-6.3-A-T01`. **Blocks:** `SI-6.3-A-T03`.
-  - **Issues addressed:** All `SI-I01`–`SI-I19`.
-  - **Owned files:** `.github/workflows/ci-cd.yml`.
-  - **Steps:** Add blocking `run_si_evals.py --tier ci-offline` step alongside existing `run_core_evals.py` and `run_expansion_evals.py`.
-  - **Acceptance:** Workflow YAML validates cleanly with zero syntax issues.
-  - **Verification:** YAML parse check + existing `test_cloud_deployment_configs.py`.
-
-- [ ] **SI-6.3-A-T03 — Run concurrent 3-vertical isolation stress test & publish `docs/reports/si_expansion_signoff.md`** · `P0` / `Blocked` (on `SI-6.3-A-T01`, `SI-6.3-A-T02`)
-  - **Owner:** Unclaimed. **Depends on:** `SI-6.3-A-T01`, `SI-6.3-A-T02`. **Blocks:** `SI-R4` final release sign-off.
-  - **Issues addressed:** All `SI-I01`–`SI-I19`.
-  - **Owned files:** `tests/test_si6_multitenant_signoff.py` (new), `docs/reports/si_expansion_signoff.md` (new).
-  - **Steps:** Run concurrent 3-vertical (`CloudPulse`, `NorthStar`, `MedVista`) isolation stress tests and publish `docs/reports/si_expansion_signoff.md` comparing `v1.10.3` baseline against Section 12 quantitative gates.
-  - **Acceptance:** Zero cross-tenant, cross-principal, or RLS/CLS leakage under concurrent load; all Section 12 gates pass.
-  - **Verification:** `python -m pytest tests/test_si6_multitenant_signoff.py -q`.
+### Phase SI-6 — Embeddable BI SDK (`§3.3`), VPC / Helm + Open Semantic Standards (`§3.5`), UI Controls & Final Sign-Off (COMPLETED & VERIFIED — 11/11)
+- **Release:** `SI-R4` — Zero-Upload ACL RAG (`IDSelectorBatch` / `SQ8`), Embeddable BI SDK & Sovereign VPC/Helm Portability (**`SI-R1`–`SI-R4` CLOSED**)
+- **Source:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway — Section 11](docs/strategic_integrations_expansion_pathway.md#phase-si-6) (`SI-6.1-A`, `SI-6.2-A`, `SI-6.3-A`); addresses `SI-I12`, `SI-I13`, `SI-I14` and closes `SI-I01`–`SI-I19`.
+- **Design doc:** [docs/superpowers/specs/2026-12-25-phase-si-6-design.md](docs/superpowers/specs/2026-12-25-phase-si-6-design.md)
+- **Implementation plan:** [docs/superpowers/plans/2026-12-25-phase-si-6-implementation-plan.md](docs/superpowers/plans/2026-12-25-phase-si-6-implementation-plan.md)
+- **Sign-off report:** [docs/reports/si_expansion_signoff.md](docs/reports/si_expansion_signoff.md)
+- **Baseline / Branch:** `f4d96ec` (`origin/main`, PR #137) / `trail_main_branch_pull` (Alembic head `038_embedded_bi_sdk_and_semantic_packages`)
+- **Progress summary:** `Milestone SI-6.1`: `4/4` (`Sprint SI-6.1-A`: `4/4`); `Milestone SI-6.2`: `4/4` (`Sprint SI-6.2-A`: `4/4`); `Milestone SI-6.3`: `3/3` (`Sprint SI-6.3-A`: `3/3`); full task blocks archived in `## 📦 Archived / Completed Tasks`.
+- **Exit criteria (MET):** Single linear Alembic head `038_embedded_bi_sdk_and_semantic_packages` (`test_si6_migration_038.py`: `1 passed`); `test_si6_embed_sdk.py`: `6 passed`; `dist/embed.js`: `30.08 kB` raw / **`11.33 KB` gzip** (`< 95 KB`); `test_si6_semantic_and_helm.py`: `3 passed`; `EmbedAnalyticsAndSemanticYaml.test.tsx`: `2 passed`; `npm.cmd run typecheck`: `0` errors; `npm.cmd run build`: `0` errors (`17` prerendered routes + `4` `noindex` shells); `run_si_evals.py --tier ci-offline`: **`110/110 ok=True`**; `test_si6_multitenant_signoff.py` + `test_cloud_deployment_configs.py` + `test_si0_baseline_probes.py`: `25 passed`; `trail.cmd check --base origin/main`: `0` real conflicts (`20` lexical false positives).
 <!-- phase-si-6-plan:end -->
 
 <!-- phase-si-5-plan:start -->
@@ -1179,6 +1081,19 @@ The implementation session must receive the saved plan in the same up-to-date ch
 ---
 
 ## 📦 Archived / Completed Tasks
+
+- [x] **SI-6.1-A-T01..SI-6.3-A-T03 (Phase SI-6 Embeddable BI SDK, VPC/Helm, Zero-Retention Bedrock/vLLM, Open Semantic YAML, UI Controls & Final Sign-Off — 11/11)**:
+  - [x] **SI-6.1-A-T01**: Guarded additive migration `038_embedded_bi_sdk_and_semantic_packages`, `EmbedAnalyticsKey`, `SemanticPackageExport`, and Pydantic schemas. [Completed: 2026-12-25 | Antigravity AI Engineer | single Alembic head `038`, `tests/test_si6_migration_038.py`: `1 passed`]
+  - [x] **SI-6.1-A-T02**: Server-to-server `POST /api/embed/sessions`, `/api/embed/keys/*`, `/api/embed/kpis`, `/api/embed/ask` with fail-closed `RLS_CONTEXT_REQUIRED`/`RLS_POLICY_REQUIRED` (`403`), `typ="embed_bi"` anti-cross-replay, fixed `subject_role="Viewer"`, and `EMBED_ANALYTICS_SDK_ENABLED`. [Completed: 2026-12-25 | Antigravity AI Engineer | `tests/test_si6_embed_sdk.py`: `6 passed`]
+  - [x] **SI-6.1-A-T03**: `vite.embed.config.ts` (`npm run build:embed`) and Shadow-DOM `<dataspeak-kpi-dashboard>` / `<dataspeak-ask-bar>` Web Components + React wrappers (`src/embed/`, `public/embed.js`). [Completed: 2026-12-25 | Antigravity AI Engineer | `30.08 kB` raw / `11.33 KB` gzip (`< 95 KB`)]
+  - [x] **SI-6.1-A-T04**: Non-empty `allowed_origins_json` enforcement, per-key sliding-window rate limits (`429` + `Retry-After`), cross-customer isolation tests, and `EmbedAnalyticsPanel.tsx` UI tab in `ChatbotWidgetPage.tsx`. [Completed: 2026-12-25 | Antigravity AI Engineer | `tests/test_si6_embed_sdk.py`: `6 passed`, Vitest `2 passed`]
+  - [x] **SI-6.2-A-T01**: Additive Kubernetes Helm chart (`deploy/helm/dataspeak/`, `volatile-lru`, optional Postgres, `existingSecret`, HPA, probes) and Terraform VPC reference (`deploy/terraform/vpc-reference/`), leaving `docker-compose.prod.yml` untouched. [Completed: 2026-12-25 | Antigravity AI Engineer | `tests/test_si6_semantic_and_helm.py` passed]
+  - [x] **SI-6.2-A-T02**: Pure-Python stdlib SigV4 `aws_bedrock` (Converse API) and authenticated `vllm` BYOK adapters in `byok_service.py` / `llm_generation_service.py` (excluded from `TRAINING_FREE_TIER_PROVIDERS`) + `AICredentialsPage.tsx` / `ProviderLogo.tsx` UI options. [Completed: 2026-12-25 | Antigravity AI Engineer | `tests/test_si6_semantic_and_helm.py` passed]
+  - [x] **SI-6.2-A-T03**: Lossless `osi_v1` Open Semantic YAML interchange (`backend/services/semantic_interchange.py`, `GET/POST /api/glossary/semantic-yaml`) with `SemanticPackageExport` audit rows + `SemanticYamlBar.tsx` in `GlossaryPage.tsx`. [Completed: 2026-12-25 | Antigravity AI Engineer | `tests/test_si6_semantic_and_helm.py` passed]
+  - [x] **SI-6.2-A-T04**: `tests/test_si6_semantic_and_helm.py` covering Helm manifests, Bedrock SigV4 / vLLM / `strict_privacy_mode` / SSRF, unsafe YAML `422`, and lossless round-trip. [Completed: 2026-12-25 | Antigravity AI Engineer | `3 passed`]
+  - [x] **SI-6.3-A-T01**: `backend/scripts/run_si_evals.py` scoring all 110 cases of `tests/fixtures/si_expansion_benchmark_v1.json` across all 8 categories. [Completed: 2026-12-25 | Antigravity AI Engineer | `110/110 ok=True`]
+  - [x] **SI-6.3-A-T02**: Wired blocking `run_si_evals.py --tier ci-offline` and `npm run build:embed` into `.github/workflows/ci-cd.yml`. [Completed: 2026-12-25 | Antigravity AI Engineer | `test_cloud_deployment_configs.py` passed]
+  - [x] **SI-6.3-A-T03**: Concurrent 3-vertical isolation stress test (`tests/test_si6_multitenant_signoff.py`) and final sign-off report (`docs/reports/si_expansion_signoff.md`). [Completed: 2026-12-25 | Antigravity AI Engineer | `25 passed` across signoff + config + probe suites]
 
 - [x] **SI-5.1-A-T01..SI-5.1-B-T05 (Phase SI-5 Live Knowledge Sync & Source ACL Mirroring — 9/9)**:
   - [x] **SI-5.1-A-T01**: Guarded additive migration `037_live_knowledge_sync_and_chunk_acls` (`knowledge_source_connections`, nullable `documents.{source_connection_id,external_source_id,external_version,acl_principals_json}`, nullable `document_chunks.acl_principals_json`), ORM models, and Pydantic schemas. [Completed: 2026-12-24 | Antigravity AI Engineer | single Alembic head `037`, `tests/test_si5_migration_037.py`: `1 passed`]
