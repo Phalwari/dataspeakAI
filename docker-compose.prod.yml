@@ -42,7 +42,7 @@ services:
 
   api:
     build: .
-    command: sh -c "python backend/scripts/migrate.py upgrade && uvicorn backend.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips=*"
+    command: sh -c "python backend/scripts/migrate.py upgrade && uvicorn backend.main:app --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1"
     ports:
       - "127.0.0.1:8000:8000"
     restart: unless-stopped
@@ -120,7 +120,7 @@ services:
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-127.0.0.1,::1,172.16.0.0/12}
       WARMUP_EMBEDDINGS_ON_STARTUP: "true"
       EMBEDDING_WARMUP: "true"
       HYBRID_ENGINE_MODE: ${HYBRID_ENGINE_MODE:-tiered}

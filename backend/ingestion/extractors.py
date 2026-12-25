@@ -113,6 +113,10 @@ def extract_pdf_split_router(
     import pdfplumber
     import time
     from services.llm_generation_service import has_any_vision_key, generate_multimodal_vision
+    from services.upload_security import inspect_pdf_active_content
+
+    if os.path.isfile(file_path):
+        inspect_pdf_active_content(file_path)
 
     content = ExtractedContent()
     content.stats.partial_extraction = False

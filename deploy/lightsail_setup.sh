@@ -22,22 +22,37 @@ grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fs
 sysctl -w vm.swappiness=10 >/dev/null
 grep -q '^vm.swappiness=' /etc/sysctl.conf && sed -i 's/^vm.swappiness=.*/vm.swappiness=10/' /etc/sysctl.conf || echo 'vm.swappiness=10' >> /etc/sysctl.conf
 
-# 2. Firewall (UFW 22, 80, 443)
+# 2. SSH brute-force protection (fail2ban)
+if ! command -v fail2ban-client >/dev/null 2>&1; then
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq fail2ban
+fi
+cat > /etc/fail2ban/jail.d/dataspeak-sshd.local << 'EOF'
+[sshd]
+enabled = true
+port = ssh
+maxretry = 5
+findtime = 600
+bantime = 3600
+EOF
+systemctl enable --now fail2ban >/dev/null 2>&1 || systemctl restart fail2ban >/dev/null 2>&1 || true
+
+# 3. Firewall (UFW rate-limited 22, open 80/443 until cloudflare_ufw_lockdown.sh --apply)
 if command -v ufw >/dev/null 2>&1; then
-  ufw allow 22/tcp >/dev/null || true
+  ufw limit 22/tcp >/dev/null || true
   ufw allow 80/tcp >/dev/null || true
   ufw allow 443/tcp >/dev/null || true
   ufw --force enable >/dev/null || true
 fi
 
-# 3. Backup directory
+# 4. Backup directory
 mkdir -p /var/backups/dataspeak
 chown "${SUDO_USER:-ubuntu}:${SUDO_USER:-ubuntu}" /var/backups/dataspeak
 chmod 750 /var/backups/dataspeak
 
-# 4. Render & reload host systemd Caddy (preserves existing Let's Encrypt cert)
+# 5. Render & reload host systemd Caddy (preserves existing Let's Encrypt cert)
 sed "s|{\$CADDY_DOMAIN}|${CADDY_DOMAIN}|g" "$REPO_ROOT/deploy/Caddyfile" > /etc/caddy/Caddyfile
 caddy validate --config /etc/caddy/Caddyfile
 systemctl reload caddy
 
-echo "[OK] Lightsail host setup complete (2GB swap, UFW 22/80/443, Caddy reloaded for ${CADDY_DOMAIN})."
+echo "[OK] Lightsail host setup complete (2GB swap, fail2ban, UFW limit 22 + 80/443, Caddy reloaded for ${CADDY_DOMAIN})."

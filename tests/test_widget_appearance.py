@@ -19,11 +19,16 @@ from database import Base  # noqa: E402
 import models  # noqa: E402
 import schemas  # noqa: E402
 
-PNG_1PX = (
-    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00"
-    b"\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\x0f\x00\x00\x01\x01\x00\x05\x18\xd8N\x00"
-    b"\x00\x00\x00IEND\xaeB`\x82"
-)
+def _make_png_1px() -> bytes:
+    import io
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGBA", (1, 1), color=(0, 0, 0, 0)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+PNG_1PX = _make_png_1px()
 
 
 @pytest.fixture()
@@ -239,7 +244,13 @@ def test_asset_store_and_serve(mem_storage):
     assert schemas.WIDGET_ASSET_ID_RE.match(asset_id)
 
     resp = get_widget_asset(asset_id)
-    assert resp.body == PNG_1PX
+    assert resp.status_code == 200
+    assert resp.body.startswith(b"\x89PNG\r\n\x1a\n")
+    import io
+    from PIL import Image
+
+    with Image.open(io.BytesIO(resp.body)) as decoded:
+        assert decoded.size == (1, 1)
     assert resp.media_type == "image/png"
     assert resp.headers["X-Content-Type-Options"] == "nosniff"
     assert resp.headers["Content-Security-Policy"] == "default-src 'none'"

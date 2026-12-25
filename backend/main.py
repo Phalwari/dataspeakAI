@@ -86,7 +86,69 @@ except Exception as e:
 
 _migrations_verified: bool = False
 
-app = FastAPI(title="DataSpeakAI Platform API")
+_is_prod_startup = env_mode == "production"
+app = FastAPI(
+    title="DataSpeakAI Platform API",
+    docs_url=None if _is_prod_startup else "/docs",
+    redoc_url=None if _is_prod_startup else "/redoc",
+    openapi_url=None if _is_prod_startup else "/openapi.json",
+)
+
+
+class SecurityHeadersMiddleware:
+    """Apply route-aware security headers and hide API docs in production (SEC-PROD-1)."""
+
+    _DOCS_PATHS = {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        is_prod = os.getenv("ENVIRONMENT", "development").strip().lower() == "production"
+
+        if is_prod and path in self._DOCS_PATHS:
+            res = JSONResponse(status_code=404, content={"detail": "Not Found"})
+            await res(scope, receive, send)
+            return
+
+        is_embed = path == "/embed" or path.startswith("/embed/") or path.startswith("/api/widget/embed")
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                message.setdefault("headers", [])
+                res_headers = MutableHeaders(scope=message)
+                res_headers.setdefault("X-Content-Type-Options", "nosniff")
+                res_headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+                res_headers.setdefault(
+                    "Permissions-Policy",
+                    "camera=(), geolocation=(), payment=(), usb=(), microphone=(self)",
+                )
+                if is_prod:
+                    res_headers.setdefault(
+                        "Strict-Transport-Security",
+                        "max-age=31536000; includeSubDomains",
+                    )
+                existing_csp = (res_headers.get("content-security-policy") or "").lower()
+                if not is_embed and "frame-ancestors" not in existing_csp and "default-src 'none'" not in existing_csp:
+                    res_headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception):
+    import traceback
+
+    traceback.print_exc()
+    if os.getenv("ENVIRONMENT", "development").strip().lower() == "production":
+        return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+    return JSONResponse(status_code=500, content={"detail": f"Internal server error: {exc}"})
 
 
 def get_dashboard_cors_origins() -> list[str]:
@@ -214,6 +276,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(SecurityHeadersMiddleware)
 
 app.include_router(users.router)
 app.include_router(users.users_router)

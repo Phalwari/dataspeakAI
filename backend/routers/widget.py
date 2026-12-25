@@ -35,66 +35,10 @@ import secrets
 
 router = APIRouter(prefix="/api/widget", tags=["widget"])
 
-def _is_ip_in_trusted_proxies(ip_str: str, trusted_proxies_cfg: Optional[str] = None) -> bool:
-    cfg = trusted_proxies_cfg if trusted_proxies_cfg is not None else os.getenv("TRUSTED_PROXIES", "")
-    if not cfg or not cfg.strip():
-        return False
-    try:
-        target_ip = ipaddress.ip_address(ip_str.strip())
-    except ValueError:
-        return False
-
-    for item in cfg.split(","):
-        token = item.strip()
-        if not token:
-            continue
-        try:
-            if "/" in token:
-                net = ipaddress.ip_network(token, strict=False)
-                if target_ip in net:
-                    return True
-            else:
-                trusted_ip = ipaddress.ip_address(token)
-                if target_ip == trusted_ip:
-                    return True
-        except ValueError:
-            continue
-    return False
-
-
-def extract_client_ip(request: Request, trusted_proxies_cfg: Optional[str] = None) -> str:
-    """
-    Extracts the authenticated client IP safely against X-Forwarded-For spoofing (SEC-03).
-    - If request.client is None, defaults to '127.0.0.1'.
-    - If request.client.host is NOT in TRUSTED_PROXIES (or TRUSTED_PROXIES is unset),
-      request.client.host is returned directly. X-Forwarded-For headers from untrusted clients
-      are strictly ignored to prevent rate limiter bypass.
-    - If request.client.host IS in TRUSTED_PROXIES, walks X-Forwarded-For backwards from right
-      to left, returning the right-most untrusted IP in the proxy chain.
-    """
-    direct_host = request.client.host if request.client else "127.0.0.1"
-    
-    if not _is_ip_in_trusted_proxies(direct_host, trusted_proxies_cfg):
-        return direct_host
-
-    forwarded = request.headers.get("x-forwarded-for")
-    if not forwarded:
-        return direct_host
-
-    entries = [x.strip() for x in forwarded.split(",") if x.strip()]
-    if not entries:
-        return direct_host
-
-    # Walk from right to left (closest to trusted proxy) to find the right-most untrusted entry
-    for entry in reversed(entries):
-        if not _is_ip_in_trusted_proxies(entry, trusted_proxies_cfg):
-            try:
-                ipaddress.ip_address(entry)
-                return entry
-            except ValueError:
-                continue
-
-    return entries[0]
+from services.client_ip import (
+    extract_client_ip,
+    is_ip_in_trusted_proxies as _is_ip_in_trusted_proxies,
+)
 
 
 # -------------------------------------------------------------

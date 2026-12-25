@@ -76,9 +76,12 @@ jobs:
         working-directory: .
         run: python backend/scripts/run_expansion_evals.py --tier ci-offline
 
-      - name: Security audit (advisory)
-        run: pip-audit -r requirements.txt
-        continue-on-error: true
+      - name: Run offline production security & hygiene audit ($0)
+        working-directory: .
+        run: python backend/scripts/run_prod_security_audit.py --offline
+
+      - name: Security audit (blocking for fixable CVEs)
+        run: python scripts/check_pip_audit.py --requirements requirements.txt
 
   frontend-ci:
     name: Frontend CI
@@ -108,9 +111,8 @@ jobs:
       - name: Build widget
         run: npm run build:widget
 
-      - name: Security audit (advisory)
+      - name: Security audit (blocking high/critical)
         run: npm audit --audit-level=high
-        continue-on-error: true
 
   integration-ci:
     name: Integration CI (Postgres / MySQL / Redis)
@@ -248,7 +250,8 @@ jobs:
             exit 0
           fi
 
-          HEALTH_URL="${PROD_HEALTH_URL:-https://${LIGHTSAIL_HOST}.sslip.io/health/ready}"
+          # After applying deploy/cloudflare_ufw_lockdown.sh, set PROD_HEALTH_URL to https://api.dataspeak.live/health/ready
+          HEALTH_URL="${PROD_HEALTH_URL:-https://api.dataspeak.live/health/ready}"
           echo "Checking production readiness at: $HEALTH_URL"
           for i in $(seq 1 36); do
             if RESP=$(curl --silent --show-error --fail "$HEALTH_URL" 2>/dev/null); then

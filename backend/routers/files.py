@@ -6,8 +6,8 @@ import os
 import shutil
 import math
 import tempfile
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Query, status
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Query, status
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from typing import List, Dict, Any, Optional
 import pandas as pd
@@ -48,6 +48,7 @@ def _clean_json_val(val: Any) -> Any:
 
 @router.post("/upload-dataset")
 async def upload_dataset(
+    request: Request,
     file: UploadFile = File(...),
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db)
@@ -56,7 +57,31 @@ async def upload_dataset(
     if not current_user.tenant_id:
         raise HTTPException(status_code=403, detail="Tenant context required.")
 
-    filename = file.filename or "uploaded_data.csv"
+    from services.api_rate_limiter import api_rate_limiter
+    from services.client_ip import extract_client_ip
+    from services.upload_security import (
+        MAX_DATASET_BYTES,
+        MAX_XLS_BYTES,
+        UploadSecurityError,
+        inspect_tabular_upload_safety,
+        sanitize_upload_filename,
+        stream_upload_to_tempfile,
+    )
+
+    api_rate_limiter.check_or_raise(
+        "file_upload_user",
+        f"user:{current_user.id}",
+        limit=int(os.getenv("UPLOAD_LIMIT_USER_PER_5M", "15")),
+        window_seconds=300,
+    )
+    api_rate_limiter.check_or_raise(
+        "file_upload_ip",
+        extract_client_ip(request),
+        limit=int(os.getenv("UPLOAD_LIMIT_IP_PER_5M", "30")),
+        window_seconds=300,
+    )
+
+    filename = sanitize_upload_filename(file.filename, "uploaded_data.csv")
     ext = os.path.splitext(filename)[1].lower()
 
     if ext not in [".csv", ".xlsx", ".xls"]:
@@ -64,14 +89,23 @@ async def upload_dataset(
 
     file_type = "csv" if ext == ".csv" else "excel"
     safe_filename = f"{current_user.tenant_id}_{int(os.times().elapsed * 1000)}_{filename}"
+    max_bytes = int(
+        os.getenv("MAX_XLS_BYTES", str(MAX_XLS_BYTES))
+        if ext == ".xls"
+        else os.getenv("MAX_DATASET_BYTES", str(MAX_DATASET_BYTES))
+    )
 
-    tmp_fd, tmp_path = tempfile.mkstemp(suffix=ext)
-    os.close(tmp_fd)
+    tmp_path, file_size_bytes, _ = await stream_upload_to_tempfile(
+        file,
+        max_bytes=max_bytes,
+        suffix=ext,
+    )
     try:
-        with open(tmp_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+        try:
+            inspect_tabular_upload_safety(tmp_path, ext)
+        except UploadSecurityError as sec_err:
+            raise HTTPException(status_code=sec_err.status_code, detail=str(sec_err))
 
-        file_size_bytes = os.path.getsize(tmp_path)
         file_size_str = (
             f"{file_size_bytes / (1024 * 1024):.1f} MB"
             if file_size_bytes >= 1024 * 1024
@@ -417,11 +451,26 @@ def download_dataset(
         .first()
     )
     local_path = _materialize_dataset_or_404(dataset, "Dataset not found on disk")
+    from services.upload_security import sanitize_csv_file_for_download, sanitize_upload_filename
 
+    is_csv = (dataset.file_type or "").lower() == "csv" or (dataset.name or "").lower().endswith(".csv")
+    if is_csv:
+        dl_name = sanitize_upload_filename(dataset.name, "dataset.csv")
+        return StreamingResponse(
+            sanitize_csv_file_for_download(local_path),
+            media_type="text/csv; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="{dl_name}"',
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    dl_name = sanitize_upload_filename(dataset.name, "dataset.xlsx")
     return FileResponse(
         path=local_path,
-        filename=dataset.name,
-        media_type="application/octet-stream"
+        filename=dl_name,
+        media_type="application/octet-stream",
+        headers={"X-Content-Type-Options": "nosniff"},
     )
 
 

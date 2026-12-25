@@ -55,14 +55,9 @@ def reset_public_tool_rate_limits() -> None:
 
 
 def _extract_client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "")
-    if forwarded:
-        first_hop = forwarded.split(",", 1)[0].strip()
-        if first_hop:
-            return first_hop
-    if request.client and request.client.host:
-        return request.client.host
-    return "unknown"
+    from services.client_ip import extract_client_ip
+
+    return extract_client_ip(request) or "unknown"
 
 
 def _enforce_rate_limit(client_ip: str) -> None:
