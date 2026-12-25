@@ -47,16 +47,15 @@ def content_type_for(asset_id: str) -> str:
 
 
 def store_asset(data: bytes) -> Tuple[str, str]:
-    """Validate and store an image. Returns ``(asset_id, public_path)``."""
-    if not data:
-        raise AssetRejected("The file is empty.")
-    if len(data) > MAX_ASSET_BYTES:
-        raise AssetRejected("Images must be 1 MB or smaller.")
-    ext = sniff_image_type(data)
-    if ext is None:
-        raise AssetRejected("Only PNG, JPEG, WebP or GIF images are accepted.")
-    asset_id = f"{hashlib.sha256(data).hexdigest()[:32]}.{ext}"
-    get_storage_service().put_bytes(_PREFIX + asset_id, data, content_type=_CONTENT_TYPES[ext])
+    """Validate, re-encode via Pillow, and store an image. Returns ``(asset_id, public_path)``."""
+    from services.upload_security import UploadSecurityError, verify_and_reencode_image
+
+    try:
+        clean_bytes, ext, content_type = verify_and_reencode_image(data, max_bytes=MAX_ASSET_BYTES)
+    except UploadSecurityError as exc:
+        raise AssetRejected(str(exc)) from exc
+    asset_id = f"{hashlib.sha256(clean_bytes).hexdigest()[:32]}.{ext}"
+    get_storage_service().put_bytes(_PREFIX + asset_id, clean_bytes, content_type=content_type)
     return asset_id, f"/api/widget/assets/{asset_id}"
 
 

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, BackgroundTasks, status
+from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File, Form, BackgroundTasks, status
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 from typing import Tuple, List, Optional, Dict, Any
@@ -622,6 +622,7 @@ def _load_ingestion_params(doc: models.Document) -> Tuple[int, int, str]:
 
 @router.post("/upload", response_model=schemas.DocumentResponse)
 async def upload_document(
+    request: Request,
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     chunk_size: int = Form(512),
@@ -635,11 +636,31 @@ async def upload_document(
         raise HTTPException(status_code=404, detail="User has no associated tenant")
 
     from ingestion.extractors import validate_file_magic
+    from services.api_rate_limiter import api_rate_limiter
+    from services.client_ip import extract_client_ip
     from services.storage import storage_service
+    from services.upload_security import (
+        UploadSecurityError,
+        inspect_pdf_active_content,
+        sanitize_upload_filename,
+    )
+
+    api_rate_limiter.check_or_raise(
+        "file_upload_user",
+        f"user:{current_user.id}",
+        limit=int(os.getenv("UPLOAD_LIMIT_USER_PER_5M", "15")),
+        window_seconds=300,
+    )
+    api_rate_limiter.check_or_raise(
+        "file_upload_ip",
+        extract_client_ip(request),
+        limit=int(os.getenv("UPLOAD_LIMIT_IP_PER_5M", "30")),
+        window_seconds=300,
+    )
 
     # Streaming file read with 25MB size limit check and magic signature inspection (NR-2.2-B-T02)
     file_size = 0
-    safe_filename = os.path.basename(file.filename or "uploaded_document")
+    safe_filename = sanitize_upload_filename(file.filename, "uploaded_document")
     unique_filename = f"{uuid.uuid4()}_{safe_filename}"
     file_path = f"uploads/{unique_filename}"
     sha256 = hashlib.sha256()
@@ -677,6 +698,14 @@ async def upload_document(
         if os.path.exists(file_path):
             os.remove(file_path)
         raise HTTPException(status_code=400, detail=f"Failed to read upload stream: {read_err}")
+
+    if safe_filename.lower().endswith(".pdf"):
+        try:
+            inspect_pdf_active_content(file_path)
+        except UploadSecurityError as sec_err:
+            if os.path.exists(file_path):
+                os.remove(file_path)
+            raise HTTPException(status_code=sec_err.status_code, detail=str(sec_err))
 
     content_hash = sha256.hexdigest()
     ext = os.path.splitext(safe_filename)[1].upper().replace('.', '') or "TXT"

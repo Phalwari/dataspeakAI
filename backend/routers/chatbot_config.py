@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 import models, schemas
@@ -87,12 +87,29 @@ def update_chatbot_config(
 
 @router.post("/assets", response_model=schemas.WidgetAssetUploadResponse)
 async def upload_widget_asset(
+    request: Request,
     file: UploadFile = File(...),
     current_user: models.User = Depends(require_key_manager),
 ):
     """Upload a logo or avatar image for the widget (PNG, JPEG, WebP or GIF, up to 1 MB)."""
     if not current_user.tenant_id:
         raise HTTPException(status_code=404, detail="User has no associated tenant")
+    import os
+    from services.api_rate_limiter import api_rate_limiter
+    from services.client_ip import extract_client_ip
+
+    api_rate_limiter.check_or_raise(
+        "file_upload_user",
+        f"user:{current_user.id}",
+        limit=int(os.getenv("UPLOAD_LIMIT_USER_PER_5M", "15")),
+        window_seconds=300,
+    )
+    api_rate_limiter.check_or_raise(
+        "file_upload_ip",
+        extract_client_ip(request),
+        limit=int(os.getenv("UPLOAD_LIMIT_IP_PER_5M", "30")),
+        window_seconds=300,
+    )
     data = await file.read(widget_asset_service.MAX_ASSET_BYTES + 1)
     try:
         asset_id, url = widget_asset_service.store_asset(data)

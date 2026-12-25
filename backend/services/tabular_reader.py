@@ -116,5 +116,12 @@ def read_tabular_file(
     if df is None or df.empty or len(df.columns) == 0:
         raise TabularReadError("The uploaded file is empty or has no header columns.")
 
+    from services.upload_security import UploadSecurityError, enforce_dataframe_bounds
+
+    try:
+        enforce_dataframe_bounds(df)
+    except UploadSecurityError as exc:
+        raise TabularReadError(str(exc)) from exc
+
     df.columns = [str(col).strip() for col in df.columns]
     return df

@@ -404,3 +404,271 @@ def test_prod_disables_openapi_docs_sets_route_aware_headers_and_sanitizes_500(m
     # /embed/* MUST NOT emit X-Frame-Options so customer iframe embeds keep working
     embed_resp = client.get("/embed/pk_live_nonexistent_test")
     assert "x-frame-options" not in {k.lower() for k in embed_resp.headers.keys()}
+
+
+# ---------------------------------------------------------------------------
+# Task 3: Zero-RAM Malware Disarming, Bomb/Active-Content Guards & Safe CSV/Image
+# ---------------------------------------------------------------------------
+
+
+def _make_xlsx_bytes(extra_entries: dict[str, bytes] | None = None) -> bytes:
+    import io
+    import zipfile
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "[Content_Types].xml",
+            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"></Types>',
+        )
+        zf.writestr("xl/workbook.xml", '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"/>')
+        zf.writestr(
+            "xl/sharedStrings.xml",
+            '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><si><t>hello</t></si></sst>',
+        )
+        for name, data in (extra_entries or {}).items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def test_dataset_upload_enforces_streaming_size_cap_and_rejects_xlsx_zip_macro_xxe_bombs(
+    isolated_app, isolated_db, monkeypatch
+):
+    import auth
+
+    _, user = _seed_verified_user(isolated_db, "ds_sec@example.com")
+    token = auth.create_access_token(data={"sub": user.email, "tv": user.token_version})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Streaming byte cap -> 413
+    monkeypatch.setenv("MAX_DATASET_BYTES", "128")
+    big_csv = b"a,b\n" + (b"1,2\n" * 100)
+    r_big = isolated_app.post(
+        "/api/files/upload-dataset",
+        files={"file": ("big.csv", big_csv, "text/csv")},
+        headers=headers,
+    )
+    assert r_big.status_code == 413
+    monkeypatch.delenv("MAX_DATASET_BYTES", raising=False)
+
+    # 2. XLSX zip bomb (>50:1 compression ratio on entry > 1MB uncompressed)
+    bomb_bytes = _make_xlsx_bytes({"xl/worksheets/sheet1.xml": b"0" * (2 * 1024 * 1024)})
+    r_bomb = isolated_app.post(
+        "/api/files/upload-dataset",
+        files={"file": ("bomb.xlsx", bomb_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        headers=headers,
+    )
+    assert r_bomb.status_code == 400
+    assert "ratio" in r_bomb.json()["detail"].lower() or "bomb" in r_bomb.json()["detail"].lower()
+
+    # 3. XLSX macro rejection (vbaProject.bin)
+    macro_bytes = _make_xlsx_bytes({"xl/vbaProject.bin": b"fake-vba-macro"})
+    r_macro = isolated_app.post(
+        "/api/files/upload-dataset",
+        files={"file": ("macro.xlsx", macro_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        headers=headers,
+    )
+    assert r_macro.status_code == 400
+    assert "macro" in r_macro.json()["detail"].lower()
+
+    # 4. XLSX XXE entity declaration rejection
+    xxe_bytes = _make_xlsx_bytes(
+        {"xl/workbook.xml": b'<?xml version="1.0"?><!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><workbook/>'}
+    )
+    r_xxe = isolated_app.post(
+        "/api/files/upload-dataset",
+        files={"file": ("xxe.xlsx", xxe_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        headers=headers,
+    )
+    assert r_xxe.status_code == 400
+    assert "entity" in r_xxe.json()["detail"].lower() or "doctype" in r_xxe.json()["detail"].lower()
+
+    # 5. HTML masquerading as legacy .xls
+    r_xls = isolated_app.post(
+        "/api/files/upload-dataset",
+        files={"file": ("fake.xls", b"<html><table><tr><td>1</td></tr></table></html>", "application/vnd.ms-excel")},
+        headers=headers,
+    )
+    assert r_xls.status_code == 400
+
+
+def test_large_shared_strings_xlsx_accepted_and_negative_numbers_preserved_on_csv_download(
+    isolated_app, isolated_db, tmp_path
+):
+    import auth
+    import services.upload_security as upload_security
+
+    # Large benign sharedStrings.xml (not a bomb, valid XML) must pass inspection
+    rng_text = " ".join(f"item{i}" for i in range(5000)).encode("utf-8")
+    clean_xlsx = _make_xlsx_bytes({"xl/sharedStrings.xml": b"<sst>" + rng_text + b"</sst>"})
+    xlsx_path = tmp_path / "clean.xlsx"
+    xlsx_path.write_bytes(clean_xlsx)
+    upload_security.inspect_tabular_upload_safety(str(xlsx_path), ".xlsx")
+
+    # Neutralize dangerous formula prefixes while keeping valid signed numeric/currency/pct literals
+    assert upload_security.neutralize_csv_cell("=CMD|' /C calc'!A0") == "'=CMD|' /C calc'!A0"
+    assert upload_security.neutralize_csv_cell("+SUM(A1:A2)") == "'+SUM(A1:A2)"
+    assert upload_security.neutralize_csv_cell("-2+3") == "'-2+3"
+    assert upload_security.neutralize_csv_cell("@SUM(1,2)") == "'@SUM(1,2)"
+    assert upload_security.neutralize_csv_cell("-42.5") == "-42.5"
+    assert upload_security.neutralize_csv_cell("-$1,200.00") == "-$1,200.00"
+    assert upload_security.neutralize_csv_cell("+12.5%") == "+12.5%"
+
+    # End-to-end upload -> raw analytics data unquoted -> CSV download neutralized
+    _, user = _seed_verified_user(isolated_db, "csv_safe@example.com")
+    token = auth.create_access_token(data={"sub": user.email, "tv": user.token_version})
+    headers = {"Authorization": f"Bearer {token}"}
+    csv_body = (
+        "note,amount,delta,raw_pct\n"
+        "=1+1,-42.5,-$1,200.00,+12.5%\n"
+        "\"@SUM(1,2)\",10.0,5.0,0.0%\n"
+    ).replace("-$1,200.00", "\"-$1,200.00\"").encode("utf-8")
+    up = isolated_app.post(
+        "/api/files/upload-dataset",
+        files={"file": ("ledger.csv", csv_body, "text/csv")},
+        headers=headers,
+    )
+    assert up.status_code == 200
+    ds_id = up.json()["id"]
+
+    # Download neutralizes formulas & preserves signed numeric values
+    dl = isolated_app.get(f"/api/files/datasets/{ds_id}/download", headers=headers)
+    assert dl.status_code == 200
+    assert dl.headers.get("x-content-type-options") == "nosniff"
+    text = dl.content.decode("utf-8")
+    assert "'=1+1" in text
+    assert "'@SUM(1,2)" in text
+    assert "-42.5" in text
+    assert "-$1,200.00" in text
+    assert "+12.5%" in text
+
+
+def test_dataframe_row_and_col_caps_prevent_oom(tmp_path, monkeypatch):
+    from services.tabular_reader import TabularReadError, read_tabular_file
+
+    csv_file = tmp_path / "wide.csv"
+    csv_file.write_text("c1,c2,c3,c4\n1,2,3,4\n5,6,7,8\n9,10,11,12\n", encoding="utf-8")
+
+    monkeypatch.setenv("MAX_DATASET_COLS", "3")
+    with pytest.raises(TabularReadError, match="column"):
+        read_tabular_file(str(csv_file), "csv")
+
+    monkeypatch.delenv("MAX_DATASET_COLS", raising=False)
+    monkeypatch.setenv("MAX_DATASET_ROWS", "2")
+    with pytest.raises(TabularReadError, match="row"):
+        read_tabular_file(str(csv_file), "csv")
+
+
+def test_pdf_with_javascript_or_launch_action_rejected_on_upload(isolated_app, isolated_db, monkeypatch):
+    import auth
+
+    _, user = _seed_verified_user(isolated_db, "pdf_sec@example.com")
+    token = auth.create_access_token(data={"sub": user.email, "tv": user.token_version})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    js_pdf = (
+        b"%PDF-1.4\n"
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (app.alert(1)) >> >> endobj\n"
+        b"2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj\n"
+        b"trailer << /Root 1 0 R >>\n%%EOF\n"
+    )
+    resp_js = isolated_app.post(
+        "/api/documents/upload",
+        files={"file": ("evil.pdf", js_pdf, "application/pdf")},
+        headers=headers,
+    )
+    assert resp_js.status_code == 400
+    assert "active content" in resp_js.json()["detail"].lower() or "javascript" in resp_js.json()["detail"].lower()
+
+    launch_pdf = (
+        b"%PDF-1.4\n"
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R /OpenAction << /S /Launch /F (cmd.exe) >> >> endobj\n"
+        b"2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj\n"
+        b"trailer << /Root 1 0 R >>\n%%EOF\n"
+    )
+    resp_launch = isolated_app.post(
+        "/api/documents/upload",
+        files={"file": ("launch.pdf", launch_pdf, "application/pdf")},
+        headers=headers,
+    )
+    assert resp_launch.status_code == 400
+
+
+def test_pdf_with_javascript_word_in_body_text_still_accepted(tmp_path):
+    import fitz
+    from services.upload_security import inspect_pdf_active_content
+
+    pdf_path = tmp_path / "resume.pdf"
+    doc = fitz.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), "Experience: 5 years building JavaScript and TypeScript apps.")
+    doc.save(str(pdf_path))
+    doc.close()
+
+    # Must NOT false-positive on normal prose mentioning "JavaScript"
+    inspect_pdf_active_content(str(pdf_path))
+
+
+def test_exif_rotated_jpeg_and_gif_avatar_reencode_cleanly_and_strip_polyglot_payload(isolated_app, isolated_db):
+    import io
+    from PIL import Image
+    import auth
+
+    _, user = _seed_verified_user(isolated_db, "avatar_sec@example.com")
+    token = auth.create_access_token(data={"sub": user.email, "tv": user.token_version})
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. SVG strictly rejected
+    r_svg = isolated_app.post(
+        "/api/auth/upload-avatar",
+        files={"file": ("xss.svg", b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', "image/svg+xml")},
+        headers=headers,
+    )
+    assert r_svg.status_code == 400
+
+    # 2. PNG polyglot with trailing script payload must have trailing bytes stripped
+    png_buf = io.BytesIO()
+    Image.new("RGB", (8, 8), color=(10, 20, 30)).save(png_buf, format="PNG")
+    polyglot = png_buf.getvalue() + b"<script>alert('pwned')</script>"
+    r_png = isolated_app.post(
+        "/api/auth/upload-avatar",
+        files={"file": ("poly.png", polyglot, "image/png")},
+        headers=headers,
+    )
+    assert r_png.status_code == 200
+    avatar_url = r_png.json()["avatar_url"]
+    fetched = isolated_app.get(avatar_url)
+    assert fetched.status_code == 200
+    assert b"<script>" not in fetched.content
+    assert fetched.headers.get("x-content-type-options") == "nosniff"
+    assert "sandbox" in (fetched.headers.get("content-security-policy") or "")
+    assert Image.open(io.BytesIO(fetched.content)).size == (8, 8)
+
+    # 3. EXIF-rotated JPEG (Orientation=6 -> 90 deg CW: 10x4 becomes 4x10)
+    jpg_buf = io.BytesIO()
+    im = Image.new("RGB", (10, 4), color=(200, 100, 50))
+    exif = im.getexif()
+    exif[274] = 6  # Orientation = Rotate 90 CW
+    im.save(jpg_buf, format="JPEG", exif=exif.tobytes())
+    r_jpg = isolated_app.post(
+        "/api/auth/upload-avatar",
+        files={"file": ("phone.jpg", jpg_buf.getvalue(), "image/jpeg")},
+        headers=headers,
+    )
+    assert r_jpg.status_code == 200
+    fetched_jpg = isolated_app.get(r_jpg.json()["avatar_url"])
+    assert fetched_jpg.status_code == 200
+    assert Image.open(io.BytesIO(fetched_jpg.content)).size == (4, 10)
+
+    # 4. GIF re-encodes cleanly
+    gif_buf = io.BytesIO()
+    Image.new("RGB", (6, 6), color=(0, 128, 255)).save(gif_buf, format="GIF")
+    r_gif = isolated_app.post(
+        "/api/auth/upload-avatar",
+        files={"file": ("pic.gif", gif_buf.getvalue(), "image/gif")},
+        headers=headers,
+    )
+    assert r_gif.status_code == 200
+    fetched_gif = isolated_app.get(r_gif.json()["avatar_url"])
+    assert fetched_gif.status_code == 200
+    assert fetched_gif.content[:6] in (b"GIF87a", b"GIF89a")

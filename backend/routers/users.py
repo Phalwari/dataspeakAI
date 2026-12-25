@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFile, File
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta, timezone
 from typing import cast, Any
@@ -590,14 +590,36 @@ def update_user_me(
 
 @router.post("/upload-avatar")
 async def upload_user_avatar(
+    request: Request,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user)
 ):
     """
     Upload and save user profile picture.
-    Enforces strict 5MB limit and image format validation.
+    Enforces strict 5MB streaming limit, Pillow image verification/re-encoding, and durable storage.
     """
+    from services.storage import storage_service
+    from services.upload_security import (
+        MAX_AVATAR_BYTES,
+        UploadSecurityError,
+        read_upload_bytes_bounded,
+        verify_and_reencode_image,
+    )
+
+    api_rate_limiter.check_or_raise(
+        "file_upload_user",
+        f"user:{current_user.id}",
+        limit=int(os.getenv("UPLOAD_LIMIT_USER_PER_5M", "15")),
+        window_seconds=300,
+    )
+    api_rate_limiter.check_or_raise(
+        "file_upload_ip",
+        extract_client_ip(request),
+        limit=int(os.getenv("UPLOAD_LIMIT_IP_PER_5M", "30")),
+        window_seconds=300,
+    )
+
     filename = file.filename or "avatar.png"
     ext = os.path.splitext(filename)[1].lower()
 
@@ -614,23 +636,21 @@ async def upload_user_avatar(
             detail=f"Invalid image content type '{file.content_type}'."
         )
 
-    # Read and validate size (Max 5MB = 5 * 1024 * 1024 bytes)
-    contents = await file.read()
-    if len(contents) > 5 * 1024 * 1024:
-        raise HTTPException(
-            status_code=400,
-            detail="File size exceeds maximum limit of 5MB. Please upload an image under 5MB."
-        )
-    if len(contents) == 0:
-        raise HTTPException(
-            status_code=400,
-            detail="Uploaded file is empty."
-        )
+    max_avatar = int(os.getenv("MAX_AVATAR_BYTES", str(MAX_AVATAR_BYTES)))
+    raw_bytes = await read_upload_bytes_bounded(file, max_bytes=max_avatar)
+    try:
+        clean_bytes, canon_ext, content_type = verify_and_reencode_image(raw_bytes, max_bytes=max_avatar)
+    except UploadSecurityError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
     # Clean previous uploaded custom avatar file if present
     if current_user.avatar_url and current_user.avatar_url.startswith("/api/auth/avatar/"):
         old_filename = current_user.avatar_url.replace("/api/auth/avatar/", "").strip()
         if old_filename and ".." not in old_filename and "/" not in old_filename and "\\" not in old_filename:
+            try:
+                storage_service.delete_dataset_file(f"avatars/{old_filename}")
+            except Exception as ex:
+                print(f"[AVATAR] Old avatar storage cleanup note: {ex}")
             old_path = os.path.join(AVATARS_DIR, old_filename)
             if os.path.isfile(old_path):
                 try:
@@ -638,11 +658,8 @@ async def upload_user_avatar(
                 except Exception as ex:
                     print(f"[AVATAR] Old avatar cleanup note: {ex}")
 
-    unique_filename = f"avatar_u{current_user.id}_{uuid.uuid4().hex[:10]}{ext}"
-    file_path = os.path.join(AVATARS_DIR, unique_filename)
-
-    with open(file_path, "wb") as f:
-        f.write(contents)
+    unique_filename = f"avatar_u{current_user.id}_{uuid.uuid4().hex[:10]}.{canon_ext}"
+    storage_service.put_bytes(f"avatars/{unique_filename}", clean_bytes, content_type=content_type)
 
     avatar_url = f"/api/auth/avatar/{unique_filename}"
     current_user.avatar_url = avatar_url
@@ -662,9 +679,15 @@ def remove_user_avatar(
     current_user: models.User = Depends(get_current_user)
 ):
     """Remove user custom profile picture and reset to initials."""
+    from services.storage import storage_service
+
     if current_user.avatar_url and current_user.avatar_url.startswith("/api/auth/avatar/"):
         old_filename = current_user.avatar_url.replace("/api/auth/avatar/", "").strip()
-        if old_filename and ".." not in old_filename:
+        if old_filename and ".." not in old_filename and "/" not in old_filename and "\\" not in old_filename:
+            try:
+                storage_service.delete_dataset_file(f"avatars/{old_filename}")
+            except Exception:
+                pass
             old_path = os.path.join(AVATARS_DIR, old_filename)
             if os.path.isfile(old_path):
                 try:
@@ -680,13 +703,11 @@ def remove_user_avatar(
 
 @router.get("/avatar/{filename}")
 def get_avatar_image(filename: str):
-    """Serve uploaded user avatar images."""
+    """Serve uploaded user avatar images with strict nosniff and sandbox CSP headers."""
+    from services.storage import storage_service
+
     if ".." in filename or "/" in filename or "\\" in filename:
         raise HTTPException(status_code=400, detail="Invalid avatar path")
-
-    file_path = os.path.join(AVATARS_DIR, filename)
-    if not os.path.isfile(file_path):
-        raise HTTPException(status_code=404, detail="Avatar not found")
 
     ext = os.path.splitext(filename)[1].lower()
     media_types = {
@@ -697,7 +718,22 @@ def get_avatar_image(filename: str):
         ".gif": "image/gif"
     }
     media_type = media_types.get(ext, "application/octet-stream")
-    return FileResponse(file_path, media_type=media_type, headers={"Cache-Control": "public, max-age=86400"})
+    headers = {
+        "Cache-Control": "public, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Disposition": "inline",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+    }
+
+    stored_bytes = storage_service.get_bytes(f"avatars/{filename}")
+    if stored_bytes is not None:
+        return Response(content=stored_bytes, media_type=media_type, headers=headers)
+
+    file_path = os.path.join(AVATARS_DIR, filename)
+    if not os.path.isfile(file_path):
+        raise HTTPException(status_code=404, detail="Avatar not found")
+
+    return FileResponse(file_path, media_type=media_type, headers=headers)
 
 
 
