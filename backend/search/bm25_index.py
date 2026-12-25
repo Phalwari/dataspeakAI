@@ -4,7 +4,7 @@ import math
 import os
 import pickle
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 try:
     from rank_bm25 import BM25Okapi  # type: ignore
