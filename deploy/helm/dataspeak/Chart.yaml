@@ -1,0 +1,12 @@
+apiVersion: v2
+name: dataspeak
+description: DataSpeakAI Sovereign VPC Kubernetes Helm Chart (additive deployment target alongside Lightsail Compose)
+type: application
+version: 0.1.0
+appVersion: "1.10.4"
+keywords:
+  - bi
+  - nl-to-sql
+  - rag
+  - analytics
+  - enterprise
