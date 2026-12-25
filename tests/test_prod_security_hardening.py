@@ -451,8 +451,8 @@ def test_dataset_upload_enforces_streaming_size_cap_and_rejects_xlsx_zip_macro_x
     assert r_big.status_code == 413
     monkeypatch.delenv("MAX_DATASET_BYTES", raising=False)
 
-    # 2. XLSX zip bomb (>50:1 compression ratio on entry > 1MB uncompressed)
-    bomb_bytes = _make_xlsx_bytes({"xl/worksheets/sheet1.xml": b"0" * (2 * 1024 * 1024)})
+    # 2. XLSX zip bomb (>200:1 compression ratio on XML entry > 10MB uncompressed)
+    bomb_bytes = _make_xlsx_bytes({"xl/worksheets/sheet1.xml": b"0" * (12 * 1024 * 1024)})
     r_bomb = isolated_app.post(
         "/api/files/upload-dataset",
         files={"file": ("bomb.xlsx", bomb_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
@@ -698,12 +698,15 @@ def test_deploy_caddyfile_cloudflare_ufw_and_lightsail_security_contracts():
         "trusted_proxies static",
         "Cf-Connecting-Ip",
         "max_size 30MB",
+        "read_body 120s",
         "Strict-Transport-Security",
         "@not_embed",
+        "not path /embed /embed/* /api/widget/embed/*",
         "flush_interval -1",
         "header_up X-Forwarded-For {client_ip}",
     ):
         assert token in caddy, f"Caddyfile missing required directive: {token}"
+    assert "write 120s" not in caddy, "Caddyfile must not set write 120s which cuts quiet SSE/Voice WebSockets"
 
     setup_sh = (deploy_dir / "lightsail_setup.sh").read_text(encoding="utf-8")
     assert "fail2ban" in setup_sh
@@ -867,3 +870,175 @@ def test_live_audit_mode_is_strictly_non_destructive_and_detects_misconfiguratio
 
     # HTTP (non-HTTPS) api URL fails TLS check and returns exit code 1 via CLI
     assert audit_main(["--api-url", "http://insecure.example.com"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# Final Whole-Branch Security Review Regression Tests (7 Important Findings)
+# ---------------------------------------------------------------------------
+
+
+def test_multi_mb_repetitive_shared_strings_xlsx_accepted_while_huge_bomb_rejected(tmp_path):
+    from services.upload_security import UploadSecurityError, inspect_tabular_upload_safety
+
+    # Realistic 2.6+ MB repetitive xl/sharedStrings.xml (40k CRM entries cycling 500 SKUs)
+    entries = "".join(f"<si><t>SKU-{i % 500:04d}-ENTERPRISE-ITEM</t></si>" for i in range(40_000))
+    xml_bytes = f'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{entries}</sst>'.encode("utf-8")
+    assert len(xml_bytes) > 1_500_000
+    benign_path = tmp_path / "crm_shared_strings.xlsx"
+    benign_path.write_bytes(_make_xlsx_bytes({"xl/sharedStrings.xml": xml_bytes}))
+    inspect_tabular_upload_safety(str(benign_path), ".xlsx")
+
+    # 15 MB all-zeros entry (>250:1 compression ratio) MUST still be rejected
+    bomb_path = tmp_path / "huge_bomb.xlsx"
+    bomb_path.write_bytes(_make_xlsx_bytes({"xl/worksheets/sheet1.xml": b"0" * (15 * 1024 * 1024)}))
+    with pytest.raises(UploadSecurityError, match="(?i)ratio|bomb"):
+        inspect_tabular_upload_safety(str(bomb_path), ".xlsx")
+
+
+def test_pdf_hex_escaped_javascript_blocked_and_uri_js_path_accepted(tmp_path):
+    from services.upload_security import UploadSecurityError, inspect_pdf_active_content
+
+    hex_js = tmp_path / "hex_js.pdf"
+    hex_js.write_bytes(
+        b"%PDF-1.4\n"
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R /OpenAction << /S /J#61vaScript /J#53 (app.alert(1)) >> >> endobj\n"
+        b"2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj\n"
+        b"trailer << /Root 1 0 R >>\n%%EOF\n"
+    )
+    with pytest.raises(UploadSecurityError, match="(?i)active content|javascript|js"):
+        inspect_pdf_active_content(str(hex_js))
+
+    uri_js = tmp_path / "uri_docs.pdf"
+    uri_js.write_bytes(
+        b"%PDF-1.4\n"
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R /OpenAction << /Type /Action /S /URI /URI (https://developer.mozilla.org/docs/Web/JS/Reference) >> >> endobj\n"
+        b"2 0 obj << /Type /Pages /Kids [] /Count 0 >> endobj\n"
+        b"trailer << /Root 1 0 R >>\n%%EOF\n"
+    )
+    inspect_pdf_active_content(str(uri_js))
+
+
+def test_mcp_and_voice_resolve_https_behind_trusted_docker_bridge_proxy(monkeypatch):
+    from starlette.datastructures import URL
+
+    from routers import mcp_server, voice
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("TRUSTED_PROXIES", "127.0.0.1,::1,172.16.0.0/12")
+    monkeypatch.delenv("PUBLIC_API_BASE_URL", raising=False)
+    monkeypatch.delenv("PUBLIC_API_URL", raising=False)
+
+    req = SimpleNamespace(
+        client=Address("172.18.0.1", 54321),
+        headers=Headers({"x-forwarded-proto": "https", "host": "api.dataspeak.live"}),
+        base_url=URL("http://api.dataspeak.live/"),
+        url=URL("http://api.dataspeak.live/.well-known/oauth-protected-resource"),
+    )
+    assert mcp_server.oauth_protected_resource_metadata(req)["resource"] == "https://api.dataspeak.live/api/mcp"
+    assert voice._public_base_url(req) == "https://api.dataspeak.live"
+
+
+def test_api_rate_limiter_redis_pipeline_sets_atomic_expire_nx():
+    from services.api_rate_limiter import ApiRateLimiter
+
+    calls: list[tuple] = []
+
+    class _RecordingPipe:
+        def incr(self, key):
+            calls.append(("incr", key))
+            return self
+
+        def expire(self, key, seconds, nx=False):
+            calls.append(("expire", key, seconds, nx))
+            return self
+
+        def ttl(self, key):
+            calls.append(("ttl", key))
+            return self
+
+        def execute(self):
+            return (1, True, 60)
+
+    class _RecordingRedis:
+        def pipeline(self):
+            return _RecordingPipe()
+
+        def expire(self, *args, **kwargs):
+            raise AssertionError("expire() must be called atomically inside pipeline, not as a separate round trip")
+
+    limiter = ApiRateLimiter(redis_url="")
+    limiter.redis_client = _RecordingRedis()
+
+    limiter.check_or_raise("atomic_rl", "ip1", limit=5, window_seconds=60)
+    assert ("expire", "api_rl:atomic_rl:ip1", 60, True) in calls
+
+    calls.clear()
+    limiter.record_failure("atomic_fail", "email1", window_seconds=600)
+    assert ("expire", "api_fail:atomic_fail:email1", 600, True) in calls
+
+
+def test_csv_download_neutralizes_semicolon_leading_space_tab_formulas_and_strips_filename_quotes(
+    isolated_app, isolated_db
+):
+    import auth
+    from services.upload_security import neutralize_csv_cell, sanitize_upload_filename
+
+    assert neutralize_csv_cell(" =1+1") == "' =1+1"
+    assert neutralize_csv_cell("\t-42.5") == "'\t-42.5"
+    assert neutralize_csv_cell("-42.5") == "-42.5"
+    cleaned_name = sanitize_upload_filename('bad";evil=1.csv', "d.csv")
+    assert '"' not in cleaned_name
+    assert ";" not in cleaned_name
+
+    _, user = _seed_verified_user(isolated_db, "semi_csv@example.com")
+    token = auth.create_access_token(data={"sub": user.email, "tv": user.token_version})
+    headers = {"Authorization": f"Bearer {token}"}
+    body = b"col1;col2\nsafe;=SUM(A1:A2)\nrow2; =1+1\n"
+    up = isolated_app.post(
+        "/api/files/upload-dataset",
+        files={"file": ("euro.csv", body, "text/csv")},
+        headers=headers,
+    )
+    assert up.status_code == 200
+    dl = isolated_app.get(f"/api/files/datasets/{up.json()['id']}/download", headers=headers)
+    assert dl.status_code == 200
+    text = dl.content.decode("utf-8")
+    assert ";'=SUM(A1:A2)" in text
+    assert ";' =1+1" in text
+
+
+def test_rgba_webp_animated_gif_and_decompression_bomb_pixel_cap():
+    import io
+    from PIL import Image
+    import services.upload_security as us
+
+    assert hasattr(us, "_PIL_PIXEL_LOCK")
+
+    # RGBA PNG preserves RGBA
+    png_buf = io.BytesIO()
+    Image.new("RGBA", (8, 8), color=(10, 20, 30, 128)).save(png_buf, format="PNG")
+    out_png, ext_png, _ = us.verify_and_reencode_image(png_buf.getvalue(), max_bytes=1024 * 1024)
+    assert ext_png == "png"
+    assert Image.open(io.BytesIO(out_png)).mode == "RGBA"
+
+    # RGBA WebP preserves RGBA
+    webp_buf = io.BytesIO()
+    Image.new("RGBA", (8, 8), color=(10, 20, 30, 128)).save(webp_buf, format="WEBP")
+    out_webp, ext_webp, _ = us.verify_and_reencode_image(webp_buf.getvalue(), max_bytes=1024 * 1024)
+    assert ext_webp == "webp"
+    assert Image.open(io.BytesIO(out_webp)).mode == "RGBA"
+
+    # 2-frame animated GIF flattens cleanly to single frame
+    gif_buf = io.BytesIO()
+    f1 = Image.new("RGB", (6, 6), color=(255, 0, 0))
+    f2 = Image.new("RGB", (6, 6), color=(0, 0, 255))
+    f1.save(gif_buf, format="GIF", save_all=True, append_images=[f2], duration=100, loop=0)
+    out_gif, ext_gif, _ = us.verify_and_reencode_image(gif_buf.getvalue(), max_bytes=1024 * 1024)
+    assert ext_gif == "gif"
+    assert getattr(Image.open(io.BytesIO(out_gif)), "n_frames", 1) == 1
+
+    # Decompression bomb pixel cap
+    big_buf = io.BytesIO()
+    Image.new("RGB", (20, 20), color=(0, 0, 0)).save(big_buf, format="PNG")
+    with pytest.raises(us.UploadSecurityError, match="(?i)pixel|dimension"):
+        us.verify_and_reencode_image(big_buf.getvalue(), max_bytes=1024 * 1024, max_pixels=100)

@@ -39,7 +39,7 @@ class CheckResult:
 def _make_xlsx_bomb_file(path: Path) -> None:
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("xl/workbook.xml", "<workbook/>")
-        zf.writestr("xl/worksheets/sheet1.xml", b"0" * (2 * 1024 * 1024))
+        zf.writestr("xl/worksheets/sheet1.xml", b"0" * (12 * 1024 * 1024))
 
 
 def _make_js_pdf_file(path: Path) -> None:

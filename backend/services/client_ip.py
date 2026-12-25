@@ -121,3 +121,57 @@ def extract_client_ip(request: Request, trusted_proxies_cfg: Optional[str] = Non
             return str(parsed_real)
 
     return direct_host
+
+
+_VALID_PUBLIC_HOST_RE = re.compile(r"^[A-Za-z0-9.\-:\[\]]+$")
+
+
+def resolve_public_base_url(
+    request: Request,
+    *,
+    env_vars: tuple[str, ...] = ("PUBLIC_API_BASE_URL", "PUBLIC_API_URL"),
+) -> str:
+    """Resolve external HTTPS-safe base URL behind trusted reverse proxies."""
+    from urllib.parse import urlsplit
+
+    for env_name in env_vars:
+        explicit = (os.getenv(env_name) or "").strip().rstrip("/")
+        if explicit:
+            return explicit
+
+    peer_ip = request.client.host if request and getattr(request, "client", None) else None
+    trusted_proxy = bool(peer_ip and is_ip_in_trusted_proxies(peer_ip))
+    headers = getattr(request, "headers", None)
+
+    proto_hdr = headers.get("x-forwarded-proto", "") if (headers and trusted_proxy) else ""
+    forwarded_scheme = proto_hdr.split(",")[0].strip().lower() if proto_hdr else ""
+    url_scheme = (getattr(getattr(request, "url", None), "scheme", None) or "http").lower()
+    scheme = forwarded_scheme if forwarded_scheme in {"http", "https"} else url_scheme
+    if scheme not in {"http", "https"}:
+        scheme = "http"
+
+    candidates: list[str] = []
+    if headers and trusted_proxy:
+        xfh = headers.get("x-forwarded-host", "")
+        if xfh:
+            candidates.append(xfh.split(",")[0].strip())
+    if headers:
+        host_hdr = headers.get("host", "")
+        if host_hdr:
+            candidates.append(host_hdr.split(",")[0].strip())
+    url_netloc = getattr(getattr(request, "url", None), "netloc", None)
+    if url_netloc:
+        candidates.append(str(url_netloc).strip())
+
+    host = "localhost:8000"
+    for cand in candidates:
+        if cand and _VALID_PUBLIC_HOST_RE.match(cand):
+            host = cand
+            break
+
+    parsed_hostname = (urlsplit(f"{scheme}://{host}").hostname or "").lower()
+    is_local = parsed_hostname in {"localhost", "127.0.0.1", "::1", "testserver"}
+    if os.getenv("ENVIRONMENT", "development").strip().lower() == "production" and not is_local:
+        scheme = "https"
+
+    return f"{scheme}://{host}".rstrip("/")

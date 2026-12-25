@@ -97,8 +97,9 @@ class ApiRateLimiter:
         try:
             pipe = self.redis_client.pipeline()
             pipe.incr(redis_key)
+            pipe.expire(redis_key, window_seconds, nx=True)
             pipe.ttl(redis_key)
-            count, ttl = pipe.execute()
+            count, _, ttl = pipe.execute()
             count_int = int(count)
             ttl_int = int(ttl) if ttl is not None else -1
             if ttl_int < 0:
@@ -146,8 +147,9 @@ class ApiRateLimiter:
             try:
                 pipe = self.redis_client.pipeline()
                 pipe.incr(redis_key)
+                pipe.expire(redis_key, safe_window, nx=True)
                 pipe.ttl(redis_key)
-                count, ttl = pipe.execute()
+                count, _, ttl = pipe.execute()
                 if ttl is None or int(ttl) < 0:
                     self.redis_client.expire(redis_key, safe_window)
                 return int(count)

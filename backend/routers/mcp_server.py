@@ -58,7 +58,9 @@ def _serialize_server(row: models.McpExternalServer) -> schemas.McpExternalServe
 @router.get("/.well-known/oauth-protected-resource")
 def oauth_protected_resource_metadata(request: Request) -> Dict[str, Any]:
     """RFC 9728 OAuth 2.1 protected resource metadata for external MCP hosts."""
-    base = str(request.base_url).rstrip("/")
+    from services.client_ip import resolve_public_base_url
+
+    base = resolve_public_base_url(request)
     return {
         "resource": f"{base}/api/mcp",
         "scopes_supported": list(mcp_service.MCP_SCOPES),

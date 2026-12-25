@@ -4,8 +4,7 @@
         client_ip_headers Cf-Connecting-Ip X-Forwarded-For
         timeouts {
             read_header 10s
-            read_body 30s
-            write 120s
+            read_body 120s
             idle 120s
         }
     }
@@ -27,7 +26,7 @@
     }
 
     @not_embed {
-        not path /embed/* /api/widget/embed/*
+        not path /embed /embed/* /api/widget/embed/*
     }
     header @not_embed X-Frame-Options "SAMEORIGIN"
 

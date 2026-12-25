@@ -8,6 +8,7 @@ import io
 import os
 import re
 import tempfile
+import threading
 import zipfile
 from typing import Any, Callable, Iterator, Optional, Tuple
 
@@ -23,7 +24,8 @@ MAX_WIDGET_ASSET_BYTES = 1 * 1024 * 1024
 MAX_XLSX_ENTRIES = 250
 MAX_XLSX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
 MAX_XLSX_COMPRESSION_RATIO = 50.0
-MAX_XLSX_RATIO_MIN_UNCOMPRESSED = 1 * 1024 * 1024  # 1 MB threshold before ratio triggers
+MAX_XLSX_XML_COMPRESSION_RATIO = 200.0
+MAX_XLSX_RATIO_MIN_UNCOMPRESSED = 10 * 1024 * 1024  # 10 MB threshold before ratio triggers
 
 DEFAULT_MAX_DATASET_ROWS = 200_000
 DEFAULT_MAX_DATASET_COLS = 250
@@ -32,10 +34,14 @@ MAX_IMAGE_PIXELS = 16_000_000
 _OLE2_MAGIC = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _DANGEROUS_BIN_PREFIXES = (b"MZ", b"\x7fELF", b"\xca\xfe\xba\xbe", b"#!")
 _XML_BOMB_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
-_PDF_ACTIVE_CONTENT_RE = re.compile(rb"/(?:JavaScript|JS|Launch|RichMedia|EmbeddedFiles)(?=[\s/<>\[\]()])")
+_PDF_ACTIVE_NAMES = {b"JavaScript", b"JS", b"Launch", b"RichMedia", b"EmbeddedFiles"}
+_PDF_NAME_RE = re.compile(rb"/([^\s/<>\[\]()%]+)")
+_PDF_NAME_HEX_RE = re.compile(rb"#([0-9A-Fa-f]{2})")
+_PDF_HEX_STRING_RE = re.compile(rb"(?<!<)<[0-9A-Fa-f\s]*>(?!>)")
 _SIGNED_NUMERIC_RE = re.compile(r"^[+-]?(?:\$?\d[\d,]*(?:\.\d+)?|\.\d+)%?$")
 _FORMULA_TRIGGER_CHARS = ("=", "+", "-", "@", "\t", "\r")
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
+_PIL_PIXEL_LOCK = threading.Lock()
 
 _IMAGE_FORMAT_MAP = {
     "png": ("PNG", "image/png"),
@@ -54,10 +60,11 @@ class UploadSecurityError(ValueError):
 
 
 def sanitize_upload_filename(raw_name: Optional[str], default_name: str = "upload.bin") -> str:
-    """Strip directory traversal, path separators, and control characters from an upload filename."""
+    """Strip directory traversal, path separators, quotes, semicolons, and control chars."""
     cleaned = (raw_name or "").replace("\\", "/")
     cleaned = os.path.basename(cleaned)
-    cleaned = _CONTROL_CHARS_RE.sub("", cleaned).strip().strip(".")
+    cleaned = _CONTROL_CHARS_RE.sub("", cleaned)
+    cleaned = cleaned.replace('"', "").replace(";", "").strip().strip(".")
     if not cleaned:
         return default_name
     return cleaned[:180]
@@ -192,14 +199,19 @@ def inspect_tabular_upload_safety(file_path: str, ext: str) -> None:
 
                     if uncomp > MAX_XLSX_RATIO_MIN_UNCOMPRESSED:
                         ratio = uncomp / max(1, comp)
-                        if ratio > MAX_XLSX_COMPRESSION_RATIO:
+                        max_ratio = (
+                            MAX_XLSX_XML_COMPRESSION_RATIO
+                            if lower_name.endswith((".xml", ".rels"))
+                            else MAX_XLSX_COMPRESSION_RATIO
+                        )
+                        if ratio > max_ratio:
                             raise UploadSecurityError(
                                 f"Excel archive rejected due to unsafe compression ratio ({ratio:.1f}:1 zip bomb check)."
                             )
 
                 if total_uncompressed > MAX_XLSX_RATIO_MIN_UNCOMPRESSED:
                     overall_ratio = total_uncompressed / max(1, total_compressed)
-                    if overall_ratio > MAX_XLSX_COMPRESSION_RATIO:
+                    if overall_ratio > MAX_XLSX_XML_COMPRESSION_RATIO:
                         raise UploadSecurityError(
                             f"Excel archive rejected due to unsafe overall compression ratio ({overall_ratio:.1f}:1 zip bomb check)."
                         )
@@ -250,41 +262,85 @@ def neutralize_csv_cell(value: Any) -> Any:
     """Prefix spreadsheet formula triggers with ``'`` while preserving signed numeric/currency/pct literals."""
     if not isinstance(value, str) or not value:
         return value
-    if value[0] not in _FORMULA_TRIGGER_CHARS:
-        return value
-    stripped = value.strip()
-    if stripped and _SIGNED_NUMERIC_RE.match(stripped):
-        return value
-    return "'" + value
+    if value[0] in ("\t", "\r", "\n"):
+        return "'" + value
+    lstripped = value.lstrip(" ")
+    if lstripped and lstripped[0] in _FORMULA_TRIGGER_CHARS:
+        if value == lstripped and _SIGNED_NUMERIC_RE.match(value):
+            return value
+        return "'" + value
+    return value
 
 
 def sanitize_csv_file_for_download(file_path: str) -> Iterator[bytes]:
-    """Stream a CSV file from disk with formula-injection neutralization applied to every cell."""
+    """Stream a CSV file from disk with delimiter detection and formula-injection neutralization."""
+    from services.tabular_reader import _detect_delimiter
+
     encodings = ("utf-8-sig", "utf-8", "cp1252", "latin-1")
     chosen_enc = "utf-8"
     with open(file_path, "rb") as raw_fh:
         sample_bytes = raw_fh.read(32_768)
+    sample_text = ""
     for enc in encodings:
         try:
-            sample_bytes.decode(enc)
+            sample_text = sample_bytes.decode(enc)
             chosen_enc = enc
             break
         except UnicodeDecodeError:
             continue
+    if not sample_text:
+        sample_text = sample_bytes.decode("utf-8", errors="replace")
+    delim = _detect_delimiter(sample_text)
 
     with open(file_path, "r", encoding=chosen_enc, newline="", errors="replace") as fh:
-        reader = csv.reader(fh)
+        reader = csv.reader(fh, delimiter=delim)
         for row in reader:
             buf = io.StringIO()
-            writer = csv.writer(buf, lineterminator="\r\n")
+            writer = csv.writer(buf, delimiter=delim, lineterminator="\r\n")
             writer.writerow([neutralize_csv_cell(cell) for cell in row])
             yield buf.getvalue().encode("utf-8")
+
+
+def _strip_pdf_literal_strings(data: bytes) -> bytes:
+    """Remove PDF parenthesized literal strings ``(...)`` respecting escapes and nesting."""
+    out = bytearray()
+    depth = 0
+    escaped = False
+    for b in data:
+        if depth > 0:
+            if escaped:
+                escaped = False
+            elif b == ord("\\"):
+                escaped = True
+            elif b == ord("("):
+                depth += 1
+            elif b == ord(")"):
+                depth -= 1
+            continue
+        if b == ord("("):
+            depth = 1
+            out.append(ord(" "))
+        else:
+            out.append(b)
+    return bytes(out)
+
+
+def _scan_pdf_dict_for_active_names(raw_dict_bytes: bytes) -> Optional[str]:
+    """Decode PDF Name ``#XX`` hex escapes outside literal/hex strings and flag active-content names."""
+    stripped = _PDF_HEX_STRING_RE.sub(b" ", _strip_pdf_literal_strings(raw_dict_bytes))
+    for match in _PDF_NAME_RE.finditer(stripped):
+        raw_name = match.group(1)
+        decoded = _PDF_NAME_HEX_RE.sub(lambda m: bytes([int(m.group(1), 16)]), raw_name)
+        if decoded in _PDF_ACTIVE_NAMES:
+            return "/" + decoded.decode("ascii", errors="ignore")
+    return None
 
 
 def inspect_pdf_active_content(file_path: str) -> None:
     """Reject PDFs carrying executable/active content (/JavaScript, /JS, /Launch, /RichMedia, /EmbeddedFiles).
 
-    Uses PyMuPDF xref object headers so prose text mentioning "JavaScript" is NOT falsely rejected.
+    Uses PyMuPDF xref object headers with PDF Name ``#XX`` decoding and literal-string stripping
+    so prose text and ``/URI (https://.../JS/...)`` links are NOT falsely rejected.
     """
     if not os.path.isfile(file_path):
         raise UploadSecurityError("PDF file not found.")
@@ -301,26 +357,27 @@ def inspect_pdf_active_content(file_path: str) -> None:
                     obj_str = doc.xref_object(xref, compressed=False) or ""
                 except Exception:
                     continue
-                match = _PDF_ACTIVE_CONTENT_RE.search(obj_str.encode("latin-1", errors="ignore"))
-                if match:
-                    token = match.group(0).decode("ascii", errors="ignore")
+                hit = _scan_pdf_dict_for_active_names(obj_str.encode("latin-1", errors="ignore"))
+                if hit:
                     raise UploadSecurityError(
-                        f"PDF contains disallowed active content ({token}) and cannot be uploaded."
+                        f"PDF contains disallowed active content ({hit}) and cannot be uploaded."
                     )
         finally:
             doc.close()
     except UploadSecurityError:
         raise
     except Exception:
-        # Fallback: scan raw bytes for PDF dictionary tokens
+        # Bounded streaming fallback (never loads full file into RAM)
+        overlap = b""
         with open(file_path, "rb") as fh:
-            raw = fh.read()
-        match = _PDF_ACTIVE_CONTENT_RE.search(raw)
-        if match:
-            token = match.group(0).decode("ascii", errors="ignore")
-            raise UploadSecurityError(
-                f"PDF contains disallowed active content ({token}) and cannot be uploaded."
-            )
+            while chunk := fh.read(CHUNK_SIZE_BYTES):
+                window = overlap + chunk
+                hit = _scan_pdf_dict_for_active_names(window)
+                if hit:
+                    raise UploadSecurityError(
+                        f"PDF contains disallowed active content ({hit}) and cannot be uploaded."
+                    )
+                overlap = window[-128:]
 
 
 def verify_and_reencode_image(
@@ -348,39 +405,40 @@ def verify_and_reencode_image(
 
     # Restrict strictly to raster plugins so vulnerable TIFF/MIC/etc. decoders are never invoked
     allowed_formats = ["PNG", "JPEG", "WEBP", "GIF"]
-    prev_max_pixels = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = max_pixels
-    try:
-        with Image.open(io.BytesIO(data), formats=allowed_formats) as im:
-            width, height = im.size
-            if width <= 0 or height <= 0 or (width * height) > max_pixels:
-                raise UploadSecurityError("Image dimensions exceed maximum allowed pixel limit.")
-            im.load()
+    with _PIL_PIXEL_LOCK:
+        prev_max_pixels = Image.MAX_IMAGE_PIXELS
+        Image.MAX_IMAGE_PIXELS = max_pixels
+        try:
+            with Image.open(io.BytesIO(data), formats=allowed_formats) as im:
+                width, height = im.size
+                if width <= 0 or height <= 0 or (width * height) > max_pixels:
+                    raise UploadSecurityError("Image dimensions exceed maximum allowed pixel limit.")
+                im.load()
 
-            if ext == "gif":
-                out_buf = io.BytesIO()
-                # Re-encode first frame safely to avoid pathological animated GIF n_frames loops
-                frame = im.convert("P", palette=Image.Palette.ADAPTIVE) if im.mode not in {"P", "L", "RGB"} else im.copy()
-                frame.save(out_buf, format="GIF")
-                clean_bytes = out_buf.getvalue()
-            else:
-                transposed = ImageOps.exif_transpose(im)
-                if pil_format == "JPEG" and transposed.mode not in {"RGB", "L"}:
-                    transposed = transposed.convert("RGB")
-                out_buf = io.BytesIO()
-                save_kwargs: dict[str, Any] = {}
-                if pil_format == "JPEG":
-                    save_kwargs["quality"] = 90
-                elif pil_format == "WEBP":
-                    save_kwargs["quality"] = 90
-                transposed.save(out_buf, format=pil_format, **save_kwargs)
-                clean_bytes = out_buf.getvalue()
-    except UploadSecurityError:
-        raise
-    except Exception as exc:
-        raise UploadSecurityError(f"Invalid or corrupted image file: {exc}") from exc
-    finally:
-        Image.MAX_IMAGE_PIXELS = prev_max_pixels
+                if ext == "gif":
+                    out_buf = io.BytesIO()
+                    # Re-encode first frame safely to avoid pathological animated GIF n_frames loops
+                    frame = im.convert("P", palette=Image.Palette.ADAPTIVE) if im.mode not in {"P", "L", "RGB"} else im.copy()
+                    frame.save(out_buf, format="GIF")
+                    clean_bytes = out_buf.getvalue()
+                else:
+                    transposed = ImageOps.exif_transpose(im)
+                    if pil_format == "JPEG" and transposed.mode not in {"RGB", "L"}:
+                        transposed = transposed.convert("RGB")
+                    out_buf = io.BytesIO()
+                    save_kwargs: dict[str, Any] = {}
+                    if pil_format == "JPEG":
+                        save_kwargs["quality"] = 90
+                    elif pil_format == "WEBP":
+                        save_kwargs["quality"] = 90
+                    transposed.save(out_buf, format=pil_format, **save_kwargs)
+                    clean_bytes = out_buf.getvalue()
+        except UploadSecurityError:
+            raise
+        except Exception as exc:
+            raise UploadSecurityError(f"Invalid or corrupted image file: {exc}") from exc
+        finally:
+            Image.MAX_IMAGE_PIXELS = prev_max_pixels
 
     if len(clean_bytes) > max_bytes:
         raise UploadSecurityError(

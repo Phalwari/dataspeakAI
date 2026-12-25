@@ -56,13 +56,10 @@ def _is_twilio_enabled() -> bool:
 
 
 def _public_base_url(request: Request) -> str:
-    """This server's address as Twilio sees it.
+    """This server's address as Twilio sees it (respects trusted reverse-proxy headers)."""
+    from services.client_ip import resolve_public_base_url
 
-    PUBLIC_API_BASE_URL is set when the backend sits behind a tunnel or proxy, where the
-    request's own URL (http://localhost:8000/...) is not the URL Twilio called and signed.
-    """
-    configured = (os.getenv("PUBLIC_API_BASE_URL") or "").strip().rstrip("/")
-    return configured or str(request.base_url).rstrip("/")
+    return resolve_public_base_url(request, env_vars=("PUBLIC_API_BASE_URL",))
 
 
 def _twilio_numbers(params: Dict[str, str]) -> tuple:
@@ -86,7 +83,12 @@ def _verify_twilio_signature(request: Request, form_params: Dict[str, str]) -> N
     if not sig:
         raise HTTPException(status_code=403, detail="Missing X-Twilio-Signature.")
     url = str(request.url)
-    if (os.getenv("PUBLIC_API_BASE_URL") or "").strip():
+    from services.client_ip import is_ip_in_trusted_proxies
+
+    peer_ip = request.client.host if request and getattr(request, "client", None) else None
+    if (os.getenv("PUBLIC_API_BASE_URL") or "").strip() or (
+        peer_ip and is_ip_in_trusted_proxies(peer_ip) and request.headers.get("x-forwarded-proto")
+    ):
         url = _public_base_url(request) + request.url.path + (f"?{request.url.query}" if request.url.query else "")
     s = url + "".join(f"{k}{form_params[k]}" for k in sorted(form_params.keys()))
     expected = base64.b64encode(hmac.new(auth_token.encode("utf-8"), s.encode("utf-8"), hashlib.sha1).digest()).decode("ascii")
