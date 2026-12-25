@@ -456,6 +456,8 @@ class HybridAgentOrchestrator:
         retrieved_chunks: List[Dict[str, Any]],
         seen_chunk_keys: set,
         allowed_document_ids: Optional[List[int]] = None,
+        caller_principals: Optional[set] = None,
+        current_user: Any = None,
     ) -> Tuple[str, int]:
         from routers.chat import retrieve_rag_chunks
 
@@ -467,6 +469,10 @@ class HybridAgentOrchestrator:
         }
         if allowed_document_ids is not None:
             rag_kwargs["allowed_document_ids"] = allowed_document_ids
+        if caller_principals is not None:
+            rag_kwargs["caller_principals"] = caller_principals
+        elif current_user is not None:
+            rag_kwargs["current_user"] = current_user
         chunks = retrieve_rag_chunks(**rag_kwargs) or []
         added = 0
         snippets: List[str] = []

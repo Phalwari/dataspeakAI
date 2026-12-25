@@ -112,6 +112,37 @@ def get_tenant_generation_lock(tenant_id: int, model_slug: str) -> threading.Loc
             _generation_locks[key] = threading.Lock()
         return _generation_locks[key]
 
+
+def get_faiss_sq8_threshold() -> int:
+    raw = (os.getenv("FAISS_SQ8_THRESHOLD_VECTORS", "50000") or "50000").strip()
+    try:
+        return int(raw)
+    except ValueError:
+        return 50000
+
+
+def maybe_quantize_faiss_index(index: Any, threshold: Optional[int] = None) -> Tuple[Any, str]:
+    """Auto-quantize flat FAISS indexes exceeding threshold into IndexScalarQuantizer (QT_8bit / SQ8)."""
+    import faiss
+
+    resolved_threshold = get_faiss_sq8_threshold() if threshold is None else int(threshold)
+    if isinstance(index, faiss.IndexScalarQuantizer):
+        return index, "SQ8"
+    if resolved_threshold <= 0:
+        return index, "Flat"
+    ntotal = int(getattr(index, "ntotal", 0) or 0)
+    if ntotal <= resolved_threshold:
+        return index, "Flat"
+    dim = int(getattr(index, "d", 0) or 0)
+    if dim <= 0 or not hasattr(index, "reconstruct_n"):
+        return index, "Flat"
+    vectors = index.reconstruct_n(0, ntotal)
+    sq_index = faiss.IndexScalarQuantizer(dim, faiss.ScalarQuantizer.QT_8bit)
+    sq_index.train(vectors)
+    sq_index.add(vectors)
+    return sq_index, "SQ8"
+
+
 class IndexGenerationManager:
     """
     Manages immutable index generations for FAISS and BM25 per tenant and embedding model.
@@ -310,8 +341,15 @@ class IndexGenerationManager:
                     active_path, active_exists = self.get_active_generation_path(strict=True)
                 else:
                     active_path, active_exists = self.tenant_dir, False
+                # Force full_rebuild when an active SQ8 index is encountered (SI-5.1-B-T03)
                 if active_exists and not full_rebuild:
                     vectorstore = FAISS.load_local(active_path, embeddings_model, allow_dangerous_deserialization=True)
+                    import faiss as _faiss
+
+                    if isinstance(getattr(vectorstore, "index", None), _faiss.IndexScalarQuantizer):
+                        full_rebuild = True
+                        active_exists = False
+                if active_exists and not full_rebuild:
                     # Dimension validation (T06)
                     if hasattr(vectorstore, "index") and hasattr(vectorstore.index, "d"):
                         test_vec = embeddings_model.embed_query("dimension_check")
@@ -348,6 +386,10 @@ class IndexGenerationManager:
                                 if entry.metadata.get("document_id") not in live_ids]
                     if obsolete:
                         vectorstore.delete(obsolete)
+
+                quant_mode = "Flat"
+                if hasattr(vectorstore, "index") and vectorstore.index is not None:
+                    vectorstore.index, quant_mode = maybe_quantize_faiss_index(vectorstore.index)
 
                 vectorstore.save_local(staging_gen_dir)
 
@@ -394,7 +436,8 @@ class IndexGenerationManager:
                     "provider_name": self.provider_name,
                     "model_slug": self.model_slug,
                     "published_at": time.time(),
-                    "chunk_count": len(generation_chunks)
+                    "chunk_count": len(generation_chunks),
+                    "quantization": quant_mode,
                 }
                 pointer_payload = json.dumps(pointer_data, indent=2).encode("utf-8")
 

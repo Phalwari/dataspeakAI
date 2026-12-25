@@ -1,4 +1,5 @@
 import { useState, useEffect } from "react";
+import { DocumentAclBadge } from "./components/DocumentAclBadge";
 import { API_BASE_URL } from "../../config/api";
 import { canManageKeys, canManageSources, getStoredUser } from "../../utils/permissions";
 import { Link, useOutletContext } from "react-router";
@@ -454,6 +455,7 @@ export function KnowledgeBasePage() {
                             Private
                           </Badge>
                         )}
+                        <DocumentAclBadge doc={doc} />
                       </div>
                       {doc.status === "Failed" && doc.error_message && (
                         <p className="text-xs text-red-500 font-normal mt-0.5 truncate" title={doc.error_message}>

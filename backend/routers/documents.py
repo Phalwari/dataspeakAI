@@ -1066,14 +1066,45 @@ def search_documents(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Vector dimension mismatch: query embedding has dimension {query_arr.shape[1]} but index expects {expected_dim}. Please re-index documents with the matching model."
             )
-        # Pre-fetch active completed, non-deleted document IDs for tenant to eliminate N+1 query loop (F09)
-        active_doc_ids = set(
-            d[0] for d in db.query(models.Document.id).filter(
-                models.Document.tenant_id == current_user.tenant_id,
-                models.Document.status == "Completed",
-                models.Document.is_deleted == False
-            ).all()
+        # Pre-fetch active completed, non-deleted document rows + resolve source ACLs (F09 / SI-5.1-B-T02)
+        from services.knowledge_sync.acl import (
+            chunk_authorized,
+            effective_chunk_principals,
+            resolve_caller_principals,
         )
+
+        caller_principals = resolve_caller_principals(
+            db, tenant_id=current_user.tenant_id, user=current_user
+        )
+        active_docs = db.query(models.Document).filter(
+            models.Document.tenant_id == current_user.tenant_id,
+            models.Document.status == "Completed",
+            models.Document.is_deleted == False
+        ).all()
+        active_docs_by_id = {d.id: d for d in active_docs}
+        active_doc_ids = set(active_docs_by_id.keys())
+
+        authorized_chunk_ids = set()
+        authorized_doc_ids = set()
+        if active_doc_ids:
+            chunk_rows = (
+                db.query(
+                    models.DocumentChunk.id,
+                    models.DocumentChunk.document_id,
+                    models.DocumentChunk.acl_principals_json,
+                )
+                .filter(models.DocumentChunk.document_id.in_(active_doc_ids))
+                .all()
+            )
+            for cid, did, c_acl in chunk_rows:
+                doc_obj = active_docs_by_id.get(did)
+                if doc_obj is None:
+                    continue
+                class _ChunkRef:
+                    acl_principals_json = c_acl
+                if chunk_authorized(effective_chunk_principals(_ChunkRef, doc_obj), caller_principals):
+                    authorized_chunk_ids.add(int(cid))
+                    authorized_doc_ids.add(int(did))
 
         has_filters = bool(
             query.document_ids
@@ -1082,12 +1113,46 @@ def search_documents(
         )
         base_fetch_k = max(50, (query.top_k or 5) * 10)
         index_total = int(getattr(vectorstore.index, "ntotal", 0) or 0)
-        if has_filters:
-            dense_fetch_k = min(max(index_total, base_fetch_k), 2000) if index_total > 0 else max(base_fetch_k, 200)
+        if not authorized_chunk_ids:
+            scores = np.array([[]], dtype=np.float32)
+            indices = np.array([[]], dtype=np.int64)
         else:
-            dense_fetch_k = min(index_total, base_fetch_k) if index_total > 0 else base_fetch_k
+            allowed_faiss_ids = []
+            idx_map = getattr(vectorstore, "index_to_docstore_id", None) or {}
+            for faiss_idx, docstore_id in idx_map.items():
+                try:
+                    entry = vectorstore.docstore.search(docstore_id)
+                except Exception:
+                    continue
+                meta_e = getattr(entry, "metadata", {}) or {}
+                cid_e = meta_e.get("chunk_id")
+                did_e = meta_e.get("document_id")
+                if query.document_ids and did_e not in query.document_ids:
+                    continue
+                if cid_e is not None:
+                    try:
+                        if int(cid_e) in authorized_chunk_ids:
+                            allowed_faiss_ids.append(int(faiss_idx))
+                    except (TypeError, ValueError):
+                        continue
+                elif did_e is not None and did_e in authorized_doc_ids:
+                    allowed_faiss_ids.append(int(faiss_idx))
+            if not allowed_faiss_ids:
+                scores = np.array([[]], dtype=np.float32)
+                indices = np.array([[]], dtype=np.int64)
+            else:
+                import faiss as _faiss
 
-        scores, indices = vectorstore.index.search(query_arr, dense_fetch_k)
+                dense_fetch_k = min(
+                    max(base_fetch_k, len(allowed_faiss_ids)) if has_filters else base_fetch_k,
+                    len(allowed_faiss_ids),
+                )
+                selector = _faiss.IDSelectorBatch(np.array(allowed_faiss_ids, dtype=np.int64))
+                search_params = _faiss.SearchParameters(sel=selector)
+                try:
+                    scores, indices = vectorstore.index.search(query_arr, dense_fetch_k, params=search_params)
+                except TypeError:
+                    scores, indices = vectorstore.index.search(query_arr, min(index_total or dense_fetch_k, 2000))
         for score, i in zip(scores[0], indices[0]):
             if i == -1: continue
             try:
@@ -1098,6 +1163,15 @@ def search_documents(
                 # Check for active, non-deleted parent document (NR-2.2-B-T08 / F09)
                 doc_id = meta.get("document_id")
                 if doc_id is None or doc_id not in active_doc_ids:
+                    continue
+                cid_meta = meta.get("chunk_id")
+                if cid_meta is not None:
+                    try:
+                        if int(cid_meta) not in authorized_chunk_ids:
+                            continue
+                    except (TypeError, ValueError):
+                        continue
+                elif doc_id not in authorized_doc_ids:
                     continue
 
                 # Apply metadata filters
@@ -1123,7 +1197,7 @@ def search_documents(
         # 2. Sparse BM25 Search (reuse cached BM25IndexManager when available)
         from ingestion.semantic_chunker import strip_ref_placeholders
         sparse_results = []
-        if query.search_mode != "semantic":
+        if query.search_mode != "semantic" and authorized_chunk_ids:
             bm25_manager = cached_entry.bm25_manager
             if bm25_manager is None:
                 from search.bm25_index import has_lexical_index_artifacts
@@ -1135,7 +1209,9 @@ def search_documents(
                 bm25_fetch_k = min(max(bm25_total, base_fetch_k), 2000) if bm25_total > 0 else max(base_fetch_k, 200)
             else:
                 bm25_fetch_k = min(bm25_total, base_fetch_k) if bm25_total > 0 else base_fetch_k
-            bm25_hits = bm25_manager.search(query.query, top_k=bm25_fetch_k)
+            bm25_hits = bm25_manager.search(
+                query.query, top_k=bm25_fetch_k, allowed_chunk_ids=authorized_chunk_ids
+            )
             
             if bm25_hits:
                 bm25_chunk_ids = [hit["chunk_id"] for hit in bm25_hits]

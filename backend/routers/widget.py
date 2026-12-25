@@ -1266,6 +1266,7 @@ def process_widget_chat(
                     top_k=6,
                     allowed_document_ids=allowed_doc_ids,
                     trace_builder=trace_builder,
+                    caller_principals={"widget:public"},
                 )
 
             if rag_hits:

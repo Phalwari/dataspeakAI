@@ -159,28 +159,90 @@ def retrieve_rag_chunks(
     top_k: int = 5,
     allowed_document_ids: Optional[Set[int]] = None,
     trace_builder: Any = None,
+    caller_principals: Optional[Set[str]] = None,
+    current_user: Optional[models.User] = None,
 ) -> List[Dict[str, Any]]:
     """
     Executes hybrid dense-sparse search with RRF fusion across tenant documents.
     Uses versioned index path with fallback, and protects against vector dimension mismatches.
-    Applies publication filtering and live database verification (NR-1.1-B-T06 / Defect I-13).
+    Applies publication filtering, canonical chunk-level source ACL pre-filtering via
+    faiss.IDSelectorBatch + masked bm25s (SI-5.1-B-T02), and live DB verification.
     """
     if allowed_document_ids is not None and len(allowed_document_ids) == 0:
         return []
 
-    # Pre-fetch active completed, non-deleted document IDs for tenant to eliminate N+1 query loop (F09)
-    active_doc_query = db.query(models.Document.id).filter(
+    from services.knowledge_sync.acl import (
+        chunk_authorized,
+        effective_chunk_principals,
+        resolve_caller_principals,
+    )
+
+    resolved_principals: Optional[Set[str]] = None
+    if caller_principals is not None:
+        resolved_principals = set(caller_principals)
+    elif current_user is not None:
+        resolved_principals = resolve_caller_principals(db, tenant_id=tenant_id, user=current_user)
+
+    if resolved_principals is not None and len(resolved_principals) == 0:
+        return []
+
+    # Pre-fetch active completed, non-deleted document rows for tenant to eliminate N+1 query loop (F09)
+    active_doc_query = db.query(models.Document).filter(
         models.Document.tenant_id == tenant_id,
         models.Document.status == "Completed",
         models.Document.is_deleted == False
     )
     if allowed_document_ids is not None:
         active_doc_query = active_doc_query.filter(models.Document.id.in_(allowed_document_ids))
-    active_doc_ids = set(d[0] for d in active_doc_query.all())
-    if not active_doc_ids:
+    active_docs = active_doc_query.all()
+    if not active_docs:
         return []
+    active_docs_by_id = {d.id: d for d in active_docs}
+    active_doc_ids = set(active_docs_by_id.keys())
+
+    # Pre-resolve authorized chunk IDs in SQL when ACL enforcement is active (SI-5.1-B-T02).
+    authorized_chunk_ids: Optional[Set[int]] = None
+    authorized_doc_ids: Set[int] = set(active_doc_ids)
+    if resolved_principals is not None:
+        chunk_rows = (
+            db.query(
+                models.DocumentChunk.id,
+                models.DocumentChunk.document_id,
+                models.DocumentChunk.acl_principals_json,
+            )
+            .filter(models.DocumentChunk.document_id.in_(active_doc_ids))
+            .all()
+        )
+        authorized_chunk_ids = set()
+        authorized_doc_ids = set()
+        for cid, did, c_acl in chunk_rows:
+            doc_obj = active_docs_by_id.get(did)
+            if doc_obj is None:
+                continue
+            class _ChunkRef:
+                acl_principals_json = c_acl
+            if chunk_authorized(effective_chunk_principals(_ChunkRef, doc_obj), resolved_principals):
+                authorized_chunk_ids.add(int(cid))
+                authorized_doc_ids.add(int(did))
+        if not authorized_chunk_ids:
+            return []
 
     emb_model = get_embeddings()
+
+    # Optional pluggable pgvector HNSW backend (SI-5.1-B-T02 Option A)
+    if resolved_principals is not None:
+        from search.pgvector_backend import PgVectorAclBackend, get_vector_store_backend
+
+        if get_vector_store_backend() == "pgvector":
+            q_emb = emb_model.embed_query(query)
+            return PgVectorAclBackend().search(
+                db,
+                tenant_id=tenant_id,
+                query_embedding=q_emb,
+                caller_principals=resolved_principals,
+                top_k=top_k,
+                allowed_document_ids=authorized_doc_ids,
+            )
     from services.embedding_provider import LEGACY_LOCAL_MODEL, get_active_embedding_model_name
     raw_model = getattr(emb_model, "model_name", None)
     active_model_name = (
@@ -234,12 +296,53 @@ def retrieve_rag_chunks(
 
         base_fetch_k = max(40, top_k * 8)
         index_total = int(getattr(vectorstore.index, "ntotal", 0) or 0)
-        if allowed_document_ids is not None:
-            dense_fetch_k = min(max(index_total, base_fetch_k), 2000) if index_total > 0 else max(base_fetch_k, 200)
-        else:
-            dense_fetch_k = min(index_total, base_fetch_k) if index_total > 0 else base_fetch_k
+        if authorized_chunk_ids is not None:
+            # Build FAISS IDSelectorBatch of authorized internal IDs (SI-5.1-B-T02).
+            # Eliminates top-40 post-filter ACL starvation at < 2-5% selectivity.
+            allowed_faiss_ids: List[int] = []
+            idx_map = getattr(vectorstore, "index_to_docstore_id", None) or {}
+            for faiss_idx, docstore_id in idx_map.items():
+                try:
+                    entry = vectorstore.docstore.search(docstore_id)
+                except Exception:
+                    continue
+                if not hasattr(entry, "metadata"):
+                    continue
+                meta_e = getattr(entry, "metadata", {}) or {}
+                cid_e = meta_e.get("chunk_id")
+                did_e = meta_e.get("document_id")
+                if cid_e is not None:
+                    try:
+                        if int(cid_e) in authorized_chunk_ids:
+                            allowed_faiss_ids.append(int(faiss_idx))
+                    except (TypeError, ValueError):
+                        continue
+                elif did_e is not None:
+                    try:
+                        if int(did_e) in authorized_doc_ids:
+                            allowed_faiss_ids.append(int(faiss_idx))
+                    except (TypeError, ValueError):
+                        continue
+            if not allowed_faiss_ids:
+                scores = np.array([[]], dtype=np.float32)
+                indices = np.array([[]], dtype=np.int64)
+            else:
+                import faiss as _faiss
 
-        scores, indices = vectorstore.index.search(query_vec, dense_fetch_k)
+                dense_fetch_k = min(base_fetch_k, len(allowed_faiss_ids))
+                selector = _faiss.IDSelectorBatch(np.array(allowed_faiss_ids, dtype=np.int64))
+                search_params = _faiss.SearchParameters(sel=selector)
+                try:
+                    scores, indices = vectorstore.index.search(query_vec, dense_fetch_k, params=search_params)
+                except TypeError:
+                    scores, indices = vectorstore.index.search(query_vec, min(index_total or dense_fetch_k, 2000))
+        else:
+            if allowed_document_ids is not None:
+                dense_fetch_k = min(max(index_total, base_fetch_k), 2000) if index_total > 0 else max(base_fetch_k, 200)
+            else:
+                dense_fetch_k = min(index_total, base_fetch_k) if index_total > 0 else base_fetch_k
+
+            scores, indices = vectorstore.index.search(query_vec, dense_fetch_k)
 
         dense_results = []
         for score, i in zip(scores[0], indices[0]):
@@ -260,6 +363,16 @@ def retrieve_rag_chunks(
                 doc_id = meta.get("document_id")
                 if doc_id is None or int(doc_id) not in active_doc_ids:
                     continue
+                if authorized_chunk_ids is not None:
+                    cid_val = meta.get("chunk_id")
+                    if cid_val is not None:
+                        try:
+                            if int(cid_val) not in authorized_chunk_ids:
+                                continue
+                        except (TypeError, ValueError):
+                            continue
+                    elif int(doc_id) not in authorized_doc_ids:
+                        continue
 
                 from ingestion.semantic_chunker import strip_contextual_header
                 clean_content = meta.get("raw_content") or strip_contextual_header(content_str)
@@ -285,7 +398,12 @@ def retrieve_rag_chunks(
                 bm25_fetch_k = min(max(bm25_total, base_fetch_k), 2000) if bm25_total > 0 else max(base_fetch_k, 200)
             else:
                 bm25_fetch_k = min(bm25_total, base_fetch_k) if bm25_total > 0 else base_fetch_k
-            bm25_hits = bm25_manager.search(sub_q, top_k=bm25_fetch_k)
+            if authorized_chunk_ids is not None:
+                bm25_hits = bm25_manager.search(
+                    sub_q, top_k=bm25_fetch_k, allowed_chunk_ids=authorized_chunk_ids
+                )
+            else:
+                bm25_hits = bm25_manager.search(sub_q, top_k=bm25_fetch_k)
             if bm25_hits:
                 candidate_chunk_ids = [hit["chunk_id"] for hit in bm25_hits]
                 chunk_map = {
@@ -2228,7 +2346,7 @@ def chat_endpoint(
         )
         with trace_builder.stage("retrieval_ms"):
             retrieved_chunks = retrieve_rag_chunks(
-                rag_query, tenant_id=tenant_id, db=db, top_k=5, trace_builder=trace_builder
+                rag_query, tenant_id=tenant_id, db=db, top_k=5, trace_builder=trace_builder, current_user=current_user
             )
 
         if not retrieved_chunks:
@@ -2345,7 +2463,7 @@ def chat_endpoint(
             use_llm=True,
         )
         retrieved_chunks = retrieve_rag_chunks(
-            rag_query, tenant_id=tenant_id, db=db, top_k=3, trace_builder=trace_builder
+            rag_query, tenant_id=tenant_id, db=db, top_k=3, trace_builder=trace_builder, current_user=current_user
         )
         context_text, citations = build_grounded_rag_context(retrieved_chunks, db)
 

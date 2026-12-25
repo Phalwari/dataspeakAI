@@ -282,6 +282,7 @@ class VoiceSessionOrchestrator:
                 self.db,
                 top_k=5,
                 allowed_document_ids=allowed_ids,
+                caller_principals={"widget:public"},
             )
             citations = []
             parts = []
