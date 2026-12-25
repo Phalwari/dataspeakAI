@@ -212,3 +212,62 @@ def preflight_glossary_term(
     if not result["passed"]:
         result["message"] = f"Glossary term '{term.term}': {result['message']}"
     return result
+
+
+# ---------------------------------------------------------------------------
+# SI-6.2-A-T03: Open Semantic YAML (osi_v1) Import / Export
+# ---------------------------------------------------------------------------
+
+@router.get("/semantic-yaml")
+def export_glossary_semantic_yaml(
+    connection_id: Optional[int] = Query(None),
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Export tenant GlossaryTerm and ApprovedJoin definitions as Open Semantic YAML (osi_v1)."""
+    from fastapi.responses import Response
+    from services.semantic_interchange import export_semantic_yaml
+
+    if connection_id is not None:
+        _validate_connection_scope(db, connection_id, current_user.tenant_id)
+    yaml_text, digest, term_count, join_count = export_semantic_yaml(
+        db,
+        tenant_id=current_user.tenant_id,
+        connection_id=connection_id,
+        actor_user_id=current_user.id,
+    )
+    return Response(
+        content=yaml_text,
+        media_type="text/yaml",
+        headers={
+            "X-Semantic-SHA256": digest,
+            "X-Semantic-Terms": str(term_count),
+            "X-Semantic-Joins": str(join_count),
+            "Content-Disposition": 'attachment; filename="dataspeak-semantic.yaml"',
+        },
+    )
+
+
+@router.post("/semantic-yaml", response_model=schemas.SemanticYamlImportResponse)
+def import_glossary_semantic_yaml(
+    payload: schemas.SemanticYamlImportRequest,
+    current_user: models.User = Depends(require_tenant_admin),
+    db: Session = Depends(get_db),
+):
+    """Import Open Semantic YAML (osi_v1) safely and idempotently."""
+    from services.semantic_interchange import import_semantic_yaml
+
+    if payload.connection_id is not None:
+        _validate_connection_scope(db, payload.connection_id, current_user.tenant_id)
+    try:
+        result = import_semantic_yaml(
+            db,
+            tenant_id=current_user.tenant_id,
+            yaml_content=payload.yaml_content,
+            connection_id=payload.connection_id,
+            actor_user_id=current_user.id,
+        )
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return result
