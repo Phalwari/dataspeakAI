@@ -414,6 +414,10 @@ class Document(Base):
     progress_step = Column(String(64), default="queued", nullable=True)
     last_heartbeat_at = Column(DateTime, nullable=True)
     is_deleted = Column(Boolean, default=False, nullable=False, server_default=text("false"))
+    source_connection_id = Column(Integer, nullable=True, index=True)
+    external_source_id = Column(String(512), nullable=True, index=True)
+    external_version = Column(String(255), nullable=True)
+    acl_principals_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=utc_now)
     tenant = relationship("Tenant")
     chunks = relationship("DocumentChunk", back_populates="document", cascade="all, delete-orphan")
@@ -432,6 +436,7 @@ class DocumentChunk(Base):
     reference_id = Column(String, nullable=True)
     parent_chunk_id = Column(Integer, ForeignKey("document_chunks.id", ondelete="CASCADE"), nullable=True)
     hierarchy_level = Column(Integer, default=1, nullable=False)  # 0 = parent (section/table), 1 = child (paragraph/leaf)
+    acl_principals_json = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=utc_now)
     
     document = relationship("Document", back_populates="chunks")
@@ -2021,3 +2026,35 @@ class ChannelWebhookEvent(Base):
     created_at = Column(DateTime, default=utc_now)
 
     tenant = relationship("Tenant")
+
+
+# ==========================================
+# SI-5.1-A-T01: Live Knowledge Sync & Source ACL Mirroring
+# ==========================================
+
+class KnowledgeSourceConnection(Base):
+    """Per-tenant external knowledge source connection for zero-upload RAG sync (SI-5.1-A-T01)."""
+    __tablename__ = "knowledge_source_connections"
+    __table_args__ = (
+        Index("ix_knowledge_source_connections_tenant_provider", "tenant_id", "provider"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider = Column(String(32), nullable=False)  # google_drive | sharepoint | notion | confluence | s3
+    display_name = Column(String(128), nullable=False)
+    external_workspace_id = Column(String(255), nullable=True)
+    encrypted_credentials_json = Column(Text, nullable=True)
+    config_json = Column(JSON, nullable=True)
+    delta_cursor = Column(JSON, nullable=True)
+    sync_status = Column(String(32), nullable=False, default="idle", server_default="idle")  # idle | syncing | error | paused
+    last_synced_at = Column(DateTime, nullable=True)
+    last_error = Column(Text, nullable=True)
+    documents_synced_count = Column(Integer, nullable=False, default=0, server_default="0")
+    enabled = Column(Boolean, nullable=False, default=True, server_default="1")
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    tenant = relationship("Tenant")
+    created_by = relationship("User")

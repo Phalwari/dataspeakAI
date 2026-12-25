@@ -25,7 +25,7 @@ celery_app = Celery(
     "dataspeak",
     broker=_broker_url,
     backend=_result_backend,
-    include=["ingestion.task_queue", "services.analysis_scheduler", "services.alert_service"],
+    include=["ingestion.task_queue", "services.analysis_scheduler", "services.alert_service", "services.knowledge_sync.orchestrator"],
 )
 
 _conf_updates: Dict[str, Any] = {
@@ -58,6 +58,10 @@ _conf_updates: Dict[str, Any] = {
         "cleanup-expired-analysis-runs": {
             "task": "services.analysis_scheduler.cleanup_expired_analysis_runs",
             "schedule": crontab(hour=3, minute=15),
+        },
+        "sync-due-knowledge-sources": {
+            "task": "services.knowledge_sync.orchestrator.sync_all_due_sources",
+            "schedule": float(os.getenv("BEAT_KNOWLEDGE_SYNC_POLL_SECONDS", "900")),
         },
     },
 }

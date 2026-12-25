@@ -708,6 +708,10 @@ class DocumentStatusResponse(BaseModel):
 class DocumentResponse(DocumentBase):
     id: int
     tenant_id: int
+    source_connection_id: Optional[int] = None
+    external_source_id: Optional[str] = None
+    external_version: Optional[str] = None
+    acl_principals_json: Optional[List[str]] = None
     created_at: datetime
 
     class Config:
@@ -723,6 +727,7 @@ class DocumentChunkResponse(BaseModel):
     content_type: str = "text"
     section_heading: Optional[str] = None
     reference_id: Optional[str] = None
+    acl_principals_json: Optional[List[str]] = None
     created_at: datetime
 
     class Config:
@@ -4063,3 +4068,58 @@ class ChannelUserBindingOut(BaseModel):
     is_active: bool
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
+
+
+# ==========================================
+# SI-5.1-A-T01: Live Knowledge Sync & Source ACL Schemas
+# ==========================================
+
+KnowledgeSourceProviderLiteral = Literal[
+    "google_drive",
+    "sharepoint",
+    "notion",
+    "confluence",
+    "s3",
+]
+
+
+class KnowledgeSourceCreate(BaseModel):
+    provider: KnowledgeSourceProviderLiteral
+    display_name: str = Field(..., min_length=1, max_length=128)
+    external_workspace_id: Optional[str] = Field(default=None, max_length=255)
+    credentials: Optional[Dict[str, Any]] = None
+    config_json: Optional[Dict[str, Any]] = None
+    enabled: bool = True
+
+
+class KnowledgeSourceResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    tenant_id: int
+    provider: str
+    display_name: str
+    external_workspace_id: Optional[str] = None
+    has_credentials: bool = False
+    config_json: Optional[Dict[str, Any]] = None
+    delta_cursor: Optional[Dict[str, Any]] = None
+    sync_status: str = "idle"
+    last_synced_at: Optional[datetime] = None
+    last_error: Optional[str] = None
+    documents_synced_count: int = 0
+    enabled: bool = True
+    created_by_user_id: Optional[int] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class KnowledgeSourceSyncResponse(BaseModel):
+    status: str
+    source_id: int
+    documents_upserted: int = 0
+    documents_acl_updated: int = 0
+    documents_deleted: int = 0
+    documents_skipped: int = 0
+    acl_principals_synced: int = 0
+    reason: Optional[str] = None
+    error: Optional[str] = None
