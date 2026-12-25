@@ -6,12 +6,130 @@ from typing import cast, Any
 import models, schemas, auth
 from database import get_db
 from services import audit_service, oidc_service
+from services.api_rate_limiter import api_rate_limiter
+from services.client_ip import extract_client_ip
 from google.oauth2 import id_token
 from google.auth.transport import requests
-import random
+import hashlib
+import hmac
+import secrets
 import uuid
 import os
 import resend
+
+OTP_PURPOSE_VERIFY_EMAIL = "verify_email"
+OTP_PURPOSE_RESET_PASSWORD = "reset_password"
+OTP_TTL_MINUTES = 10
+OTP_MAX_STRIKES = 5
+OTP_STRIKE_WINDOW_SECONDS = 600
+
+
+def _otp_signing_secret(secret_key: str | None = None) -> bytes:
+    if secret_key:
+        return secret_key.encode("utf-8")
+    resolved = os.getenv("SECRET_KEY") or getattr(auth, "SECRET_KEY", None) or auth.DEV_DEFAULT_SECRET_KEY
+    return str(resolved).encode("utf-8")
+
+
+def generate_secure_otp_code() -> str:
+    """Generate a cryptographically random 6-digit OTP code."""
+    return f"{secrets.randbelow(900_000) + 100_000:06d}"
+
+
+def build_otp_record_code(
+    purpose: str,
+    email: str,
+    otp_code: str,
+    secret_key: str | None = None,
+) -> str:
+    """Return a purpose-bound HMAC-SHA256 OTP digest formatted as ``v2:{purpose}:{hex}``."""
+    norm_purpose = purpose.strip().lower()
+    norm_email = email.strip().lower()
+    norm_code = otp_code.strip()
+    message = f"{norm_purpose}:{norm_email}:{norm_code}".encode("utf-8")
+    digest = hmac.new(_otp_signing_secret(secret_key), message, hashlib.sha256).hexdigest()
+    return f"v2:{norm_purpose}:{digest}"
+
+
+def verify_otp_record_code(
+    stored_value: str,
+    *,
+    purpose: str,
+    email: str,
+    candidate_code: str,
+    secret_key: str | None = None,
+) -> bool:
+    """Verify a candidate OTP against a stored ``v2:{purpose}:{hex}`` HMAC digest."""
+    norm_purpose = purpose.strip().lower()
+    prefix = f"v2:{norm_purpose}:"
+    if not stored_value or not isinstance(stored_value, str) or not stored_value.startswith(prefix):
+        return False
+    expected = build_otp_record_code(norm_purpose, email, candidate_code, secret_key=secret_key)
+    return hmac.compare_digest(stored_value, expected)
+
+
+def _issue_otp(db: Session, *, email: str, purpose: str) -> str:
+    """Delete any prior OTP for (email, purpose), persist a new hashed OTP, and return the raw code."""
+    norm_email = email.strip().lower()
+    prefix = f"v2:{purpose.strip().lower()}:"
+    prior_rows = (
+        db.query(models.PasswordResetOTP)
+        .filter(models.PasswordResetOTP.email == norm_email)
+        .all()
+    )
+    for row in prior_rows:
+        if row.otp_code and row.otp_code.startswith(prefix):
+            db.delete(row)
+
+    otp_code = generate_secure_otp_code()
+    expires_at = datetime.now(timezone.utc) + timedelta(minutes=OTP_TTL_MINUTES)
+    otp_entry = models.PasswordResetOTP(
+        email=norm_email,
+        otp_code=build_otp_record_code(purpose, norm_email, otp_code),
+        expires_at=expires_at,
+    )
+    db.add(otp_entry)
+    db.commit()
+    api_rate_limiter.clear_failures("otp_fail", f"{purpose}:{norm_email}")
+    return otp_code
+
+
+def _verify_and_get_otp_entry(
+    db: Session,
+    *,
+    email: str,
+    candidate_code: str,
+    purpose: str,
+) -> models.PasswordResetOTP | None:
+    """Find a valid unexpired purpose-scoped OTP entry; enforce 5-strike deletion."""
+    norm_email = email.strip().lower()
+    strike_key = f"{purpose}:{norm_email}"
+    prefix = f"v2:{purpose.strip().lower()}:"
+    now = datetime.now(timezone.utc)
+
+    rows = (
+        db.query(models.PasswordResetOTP)
+        .filter(models.PasswordResetOTP.email == norm_email)
+        .all()
+    )
+    active_rows = [
+        r for r in rows if r.otp_code and r.otp_code.startswith(prefix) and _as_utc(r.expires_at) > now
+    ]
+    for row in active_rows:
+        if verify_otp_record_code(row.otp_code, purpose=purpose, email=norm_email, candidate_code=candidate_code):
+            api_rate_limiter.clear_failures("otp_fail", strike_key)
+            return row
+
+    strikes = api_rate_limiter.record_failure("otp_fail", strike_key, window_seconds=OTP_STRIKE_WINDOW_SECONDS)
+    if strikes >= OTP_MAX_STRIKES:
+        for row in active_rows:
+            db.delete(row)
+        db.commit()
+    return None
+
+
+def _is_production() -> bool:
+    return os.getenv("ENVIRONMENT", "development").strip().lower() == "production"
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 users_router = APIRouter(prefix="/api/users", tags=["users"])
@@ -46,9 +164,17 @@ def _init_trial_subscription(db: Session, tenant_id: int) -> models.Subscription
 
 
 @router.post("/register", response_model=schemas.UserResponse)
-def register_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
+def register_user(user: schemas.UserCreate, request: Request, db: Session = Depends(get_db)):
+    client_ip = extract_client_ip(request)
+    api_rate_limiter.check_or_raise(
+        "auth_register",
+        client_ip,
+        limit=int(os.getenv("AUTH_REGISTER_LIMIT_PER_10M", "5")),
+        window_seconds=600,
+        detail="Too many registration attempts. Please try again later.",
+    )
     # Check if user already exists
-    user_email = user.email.lower()
+    user_email = user.email.strip().lower()
     db_user = db.query(models.User).filter(models.User.email == user_email).first()
     if db_user:
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -127,12 +253,8 @@ def register_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
         # After commit, new_user.id is populated. 
         
         # Generate and send verification OTP
-        otp_code = str(random.randint(100000, 999999))
-        expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
-        otp_entry = models.PasswordResetOTP(email=user_email, otp_code=otp_code, expires_at=expires_at)
-        db.add(otp_entry)
-        db.commit()
-        
+        otp_code = _issue_otp(db, email=user_email, purpose=OTP_PURPOSE_VERIFY_EMAIL)
+
         send_otp_email(user_email, otp_code, "Verify your email", "Your verification code is")
 
         return {
@@ -151,14 +273,32 @@ def register_user(user: schemas.UserCreate, db: Session = Depends(get_db)):
         print(f"Registration error: {str(e)}")
         if isinstance(e, HTTPException):
             raise e
-        raise HTTPException(status_code=500, detail=f"Registration failed: {str(e)}")
+        detail = "Registration failed. Please try again." if _is_production() else f"Registration failed: {str(e)}"
+        raise HTTPException(status_code=500, detail=detail)
 
 @router.post("/login", response_model=schemas.Token)
 def login_user(user: schemas.UserLogin, request: Request, db: Session = Depends(get_db)):
-    user_email = user.email.lower()
-    client_ip = request.client.host if request.client else None
+    user_email = user.email.strip().lower()
+    client_ip = extract_client_ip(request)
+    api_rate_limiter.check_or_raise(
+        "auth_login",
+        client_ip,
+        limit=int(os.getenv("AUTH_LOGIN_LIMIT_PER_MIN", "15")),
+        window_seconds=60,
+        detail="Too many login attempts. Please wait a minute and try again.",
+    )
+    fail_key = f"{client_ip}:{user_email}"
+    if api_rate_limiter.get_failures("auth_login_fail", fail_key, window_seconds=900) >= int(
+        os.getenv("AUTH_LOGIN_MAX_FAILS", "5")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed login attempts for this account. Please try again in 15 minutes.",
+            headers={"Retry-After": "900"},
+        )
     db_user = db.query(models.User).filter(models.User.email == user_email).first()
     if not db_user or not auth.verify_password(user.password, db_user.hashed_password):
+        api_rate_limiter.record_failure("auth_login_fail", fail_key, window_seconds=900)
         if db_user and db_user.tenant_id:
             audit_service.record_audit_event(
                 db=db,
@@ -177,6 +317,7 @@ def login_user(user: schemas.UserLogin, request: Request, db: Session = Depends(
             detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    api_rate_limiter.clear_failures("auth_login_fail", fail_key)
     
     if not getattr(db_user, "is_active", True):
         raise HTTPException(status_code=403, detail="User account is inactive or disabled")
@@ -228,7 +369,14 @@ import os
 
 @router.post("/github-login", response_model=schemas.Token)
 def github_login(data: schemas.GithubLoginRequest, request: Request, db: Session = Depends(get_db)):
-    client_ip = request.client.host if request.client else None
+    client_ip = extract_client_ip(request)
+    api_rate_limiter.check_or_raise(
+        "auth_login",
+        client_ip,
+        limit=int(os.getenv("AUTH_LOGIN_LIMIT_PER_MIN", "15")),
+        window_seconds=60,
+        detail="Too many login attempts. Please wait a minute and try again.",
+    )
     try:
         client_id = os.getenv("GITHUB_CLIENT_ID")
         client_secret = os.getenv("GITHUB_CLIENT_SECRET")
@@ -559,7 +707,8 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 
 def send_otp_email(email: str, otp_code: str, subject: str, message: str):
-    print(f"DEBUG: Starting send_otp_email for {email}", flush=True)
+    if not _is_production():
+        print(f"DEBUG: Starting send_otp_email for {email}", flush=True)
     # Try SMTP first (Gmail, etc.)
     smtp_user = os.getenv("EMAIL_USER")
     smtp_pass = os.getenv("EMAIL_PASS")
@@ -567,7 +716,8 @@ def send_otp_email(email: str, otp_code: str, subject: str, message: str):
     smtp_port = int(os.getenv("EMAIL_PORT", 587))
 
     if smtp_user and smtp_pass:
-        print(f"DEBUG: Attempting SMTP with user: {smtp_user}", flush=True)
+        if not _is_production():
+            print(f"DEBUG: Attempting SMTP with user: {smtp_user}", flush=True)
         try:
             msg = MIMEMultipart()
             msg['From'] = f"DataSpeakAI <{smtp_user}>"
@@ -581,12 +731,13 @@ def send_otp_email(email: str, otp_code: str, subject: str, message: str):
             html = f"<p>{message}: <strong>{otp_code}</strong>. It expires in 10 minutes.</p>"
             msg.attach(MIMEText(html, 'html'))
 
-            server = smtplib.SMTP(smtp_host, smtp_port)
+            server = smtplib.SMTP(smtp_host, smtp_port, timeout=15)
             server.starttls()
             server.login(smtp_user, smtp_pass)
             server.send_message(msg)
             server.quit()
-            print(f"SUCCESS: Email sent to {email} via SMTP", flush=True)
+            if not _is_production():
+                print(f"SUCCESS: Email sent to {email} via SMTP", flush=True)
             return
         except Exception as e:
             print(f"ERROR: SMTP Failed: {str(e)}", flush=True)
@@ -594,7 +745,8 @@ def send_otp_email(email: str, otp_code: str, subject: str, message: str):
     # Fallback to Resend if SMTP fails or isn't configured
     api_key = os.getenv("RESEND_API_KEY")
     if api_key:
-        print("DEBUG: Falling back to Resend API", flush=True)
+        if not _is_production():
+            print("DEBUG: Falling back to Resend API", flush=True)
         try:
             resend.api_key = api_key
             resend_payload: Any = {
@@ -604,82 +756,108 @@ def send_otp_email(email: str, otp_code: str, subject: str, message: str):
                 "html": f"<p>{message}: <strong>{otp_code}</strong>. It expires in 10 minutes.</p>"
             }
             resend.Emails.send(resend_payload)
-            print(f"SUCCESS: Email sent to {email} via Resend", flush=True)
+            if not _is_production():
+                print(f"SUCCESS: Email sent to {email} via Resend", flush=True)
         except Exception as e:
             print(f"ERROR: Resend Failed: {str(e)}", flush=True)
     else:
-        if os.getenv("ENVIRONMENT", "development").lower() != "production":
+        if not _is_production():
             print(f"DEV NOTE: No email provider configured! Development OTP for {email} is: {otp_code}", flush=True)
         else:
             print(f"CRITICAL: No email provider configured! Failed to deliver OTP to {email}", flush=True)
 
 
 @router.post("/forgot-password")
-def forgot_password(data: schemas.ForgotPasswordRequest, db: Session = Depends(get_db)):
-    user_email = data.email.lower()
-    print(f"DEBUG: Forgot Password request received for '{user_email}'", flush=True)
+def forgot_password(data: schemas.ForgotPasswordRequest, request: Request, db: Session = Depends(get_db)):
+    user_email = data.email.strip().lower()
+    client_ip = extract_client_ip(request)
+    api_rate_limiter.check_or_raise(
+        "auth_otp_send_ip",
+        client_ip,
+        limit=int(os.getenv("AUTH_OTP_SEND_IP_LIMIT_PER_10M", "10")),
+        window_seconds=600,
+        detail="Too many OTP requests from this IP. Please try again later.",
+    )
+    api_rate_limiter.check_or_raise(
+        "auth_otp_send_email",
+        f"{OTP_PURPOSE_RESET_PASSWORD}:{user_email}",
+        limit=int(os.getenv("AUTH_OTP_SEND_EMAIL_LIMIT_PER_10M", "3")),
+        window_seconds=600,
+        detail="Too many password reset requests for this email. Please wait before trying again.",
+    )
+    if not _is_production():
+        print(f"DEBUG: Forgot Password request received for '{user_email}'", flush=True)
     db_user = db.query(models.User).filter(models.User.email == user_email).first()
     if not db_user:
-        print(f"DEBUG: User not found in database: '{user_email}'", flush=True)
         # We don't want to reveal if a user exists or not for security
         return {"message": "If an account exists with that email, an OTP has been sent."}
-    
-    # Generate 6-digit OTP
-    otp_code = str(random.randint(100000, 999999))
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
-    
-    # Save OTP to database
+
+    # Save purpose-scoped HMAC OTP to database (replaces any prior reset OTP for this email)
     try:
-        otp_entry = models.PasswordResetOTP(
-            email=user_email,
-            otp_code=otp_code,
-            expires_at=expires_at
-        )
-        db.add(otp_entry)
-        db.commit()
+        otp_code = _issue_otp(db, email=user_email, purpose=OTP_PURPOSE_RESET_PASSWORD)
     except Exception as e:
         db.rollback()
         print(f"ERROR: Database error saving OTP: {str(e)}", flush=True)
-        raise HTTPException(status_code=500, detail="Database error generating OTP")
-    
-    # Send Email via Resend
+        raise HTTPException(status_code=500, detail="Unable to process request right now.")
+
+    # Send Email via SMTP / Resend
     send_otp_email(user_email, otp_code, "Your Password Reset OTP", "Your OTP for password reset is")
-    
+
     return {"message": "If an account exists with that email, an OTP has been sent."}
 
+
 @router.post("/verify-otp")
-def verify_otp(data: schemas.VerifyOTPRequest, db: Session = Depends(get_db)):
-    otp_entry = db.query(models.PasswordResetOTP).filter(
-        models.PasswordResetOTP.email == data.email,
-        models.PasswordResetOTP.otp_code == data.otp_code,
-        models.PasswordResetOTP.expires_at > datetime.now(timezone.utc)
-    ).first()
-    
+def verify_otp(data: schemas.VerifyOTPRequest, request: Request, db: Session = Depends(get_db)):
+    user_email = data.email.strip().lower()
+    client_ip = extract_client_ip(request)
+    api_rate_limiter.check_or_raise(
+        "auth_otp_verify",
+        client_ip,
+        limit=int(os.getenv("AUTH_OTP_VERIFY_IP_LIMIT_PER_10M", "10")),
+        window_seconds=600,
+        detail="Too many verification attempts. Please try again later.",
+    )
+    otp_entry = _verify_and_get_otp_entry(
+        db,
+        email=user_email,
+        candidate_code=data.otp_code,
+        purpose=OTP_PURPOSE_RESET_PASSWORD,
+    )
     if not otp_entry:
         raise HTTPException(status_code=400, detail="Invalid or expired OTP")
-    
+
     return {"message": "OTP verified successfully"}
+
 
 @router.post("/reset-password")
 def reset_password(data: schemas.ResetPasswordRequest, request: Request, db: Session = Depends(get_db)):
-    # Re-verify OTP for security during reset
-    otp_entry = db.query(models.PasswordResetOTP).filter(
-        models.PasswordResetOTP.email == data.email,
-        models.PasswordResetOTP.otp_code == data.otp_code,
-        models.PasswordResetOTP.expires_at > datetime.now(timezone.utc)
-    ).first()
-    
+    user_email = data.email.strip().lower()
+    client_ip = extract_client_ip(request)
+    api_rate_limiter.check_or_raise(
+        "auth_otp_verify",
+        client_ip,
+        limit=int(os.getenv("AUTH_OTP_VERIFY_IP_LIMIT_PER_10M", "10")),
+        window_seconds=600,
+        detail="Too many verification attempts. Please try again later.",
+    )
+    # Re-verify purpose-scoped HMAC OTP for security during reset
+    otp_entry = _verify_and_get_otp_entry(
+        db,
+        email=user_email,
+        candidate_code=data.otp_code,
+        purpose=OTP_PURPOSE_RESET_PASSWORD,
+    )
     if not otp_entry:
         raise HTTPException(status_code=400, detail="Invalid or expired OTP session")
-    
-    db_user = db.query(models.User).filter(models.User.email == data.email).first()
+
+    db_user = db.query(models.User).filter(models.User.email == user_email).first()
     if not db_user:
         raise HTTPException(status_code=404, detail="User not found")
-    
+
     db_user.hashed_password = auth.get_password_hash(data.new_password)
     # Bump token version to invalidate all active sessions upon password reset (Task NR-1.1-A-T05)
     db_user.token_version = getattr(db_user, "token_version", 1) + 1
-    
+
     # Clean up OTP after use
     db.delete(otp_entry)
     audit_service.record_audit_event(
@@ -690,55 +868,73 @@ def reset_password(data: schemas.ResetPasswordRequest, request: Request, db: Ses
         action="auth.password_reset",
         target_type="user",
         target_id=str(db_user.id),
-        ip_address=request.client.host if request.client else None,
+        ip_address=client_ip,
         details={"token_version": db_user.token_version},
         commit=False,
     )
     db.commit()
-    
+
     return {"message": "Password reset successfully"}
 
+
 @router.post("/verify-email")
-def verify_email(data: schemas.EmailVerificationRequest, db: Session = Depends(get_db)):
-    otp_entry = db.query(models.PasswordResetOTP).filter(
-        models.PasswordResetOTP.email == data.email,
-        models.PasswordResetOTP.otp_code == data.otp_code,
-        models.PasswordResetOTP.expires_at > datetime.now(timezone.utc)
-    ).first()
-    
+def verify_email(data: schemas.EmailVerificationRequest, request: Request, db: Session = Depends(get_db)):
+    user_email = data.email.strip().lower()
+    client_ip = extract_client_ip(request)
+    api_rate_limiter.check_or_raise(
+        "auth_otp_verify",
+        client_ip,
+        limit=int(os.getenv("AUTH_OTP_VERIFY_IP_LIMIT_PER_10M", "10")),
+        window_seconds=600,
+        detail="Too many verification attempts. Please try again later.",
+    )
+    otp_entry = _verify_and_get_otp_entry(
+        db,
+        email=user_email,
+        candidate_code=data.otp_code,
+        purpose=OTP_PURPOSE_VERIFY_EMAIL,
+    )
     if not otp_entry:
         raise HTTPException(status_code=400, detail="Invalid or expired verification code")
-    
-    db_user = db.query(models.User).filter(models.User.email == data.email).first()
+
+    db_user = db.query(models.User).filter(models.User.email == user_email).first()
     if not db_user:
         raise HTTPException(status_code=404, detail="User not found")
-    
+
     db_user.is_verified = True
     db.delete(otp_entry)
     db.commit()
-    
+
     return {"message": "Email verified successfully"}
 
+
 @router.post("/resend-verification")
-def resend_verification(data: schemas.ResendVerificationRequest, db: Session = Depends(get_db)):
-    db_user = db.query(models.User).filter(models.User.email == data.email).first()
-    if not db_user:
-        raise HTTPException(status_code=404, detail="User not found")
-    
-    if db_user.is_verified:
-        return {"message": "Email is already verified"}
-    
-    # Generate and send new verification OTP
-    otp_code = str(random.randint(100000, 999999))
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=10)
-    
-    # Clean up old OTPs for this email if any
-    db.query(models.PasswordResetOTP).filter(models.PasswordResetOTP.email == data.email).delete()
-    
-    otp_entry = models.PasswordResetOTP(email=data.email, otp_code=otp_code, expires_at=expires_at)
-    db.add(otp_entry)
-    db.commit()
-    
-    send_otp_email(data.email, otp_code, "Verify your email", "Your verification code is")
-    
-    return {"message": "Verification code resent"}
+def resend_verification(data: schemas.ResendVerificationRequest, request: Request, db: Session = Depends(get_db)):
+    user_email = data.email.strip().lower()
+    client_ip = extract_client_ip(request)
+    uniform_msg = {"message": "If an unverified account exists with that email, a verification code has been sent."}
+
+    api_rate_limiter.check_or_raise(
+        "auth_otp_send_ip",
+        client_ip,
+        limit=int(os.getenv("AUTH_OTP_SEND_IP_LIMIT_PER_10M", "10")),
+        window_seconds=600,
+        detail="Too many OTP requests from this IP. Please try again later.",
+    )
+    api_rate_limiter.check_or_raise(
+        "auth_otp_send_email",
+        f"{OTP_PURPOSE_VERIFY_EMAIL}:{user_email}",
+        limit=int(os.getenv("AUTH_OTP_SEND_EMAIL_LIMIT_PER_10M", "3")),
+        window_seconds=600,
+        detail="Too many verification email requests. Please wait before trying again.",
+    )
+
+    db_user = db.query(models.User).filter(models.User.email == user_email).first()
+    if not db_user or db_user.is_verified:
+        return uniform_msg
+
+    # Generate and send new purpose-scoped verification OTP
+    otp_code = _issue_otp(db, email=user_email, purpose=OTP_PURPOSE_VERIFY_EMAIL)
+    send_otp_email(user_email, otp_code, "Verify your email", "Your verification code is")
+
+    return uniform_msg

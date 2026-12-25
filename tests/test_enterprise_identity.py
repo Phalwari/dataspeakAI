@@ -1005,10 +1005,12 @@ def test_oidc_hs256_client_secret_and_tenant_user_audit_wiring(isolated_app, iso
     )
     assert chg_res.status_code == 200
 
+    from routers.users import OTP_PURPOSE_RESET_PASSWORD, build_otp_record_code
+
     isolated_db.add(
         models.PasswordResetOTP(
             email="admin@acme.com",
-            otp_code="654321",
+            otp_code=build_otp_record_code(OTP_PURPOSE_RESET_PASSWORD, "admin@acme.com", "654321"),
             expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
         )
     )

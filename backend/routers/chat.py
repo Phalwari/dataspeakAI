@@ -1243,6 +1243,16 @@ def chat_endpoint(
     if not current_user.tenant_id:
         raise HTTPException(status_code=404, detail="User has no associated tenant")
 
+    from services.api_rate_limiter import api_rate_limiter
+
+    api_rate_limiter.check_or_raise(
+        "dashboard_chat",
+        f"user:{current_user.id}",
+        limit=int(os.getenv("CHAT_RATE_LIMIT_PER_MIN", "120")),
+        window_seconds=60,
+        detail="Chat rate limit exceeded. Please wait a moment before sending more messages.",
+    )
+
     tenant_id: int = int(current_user.tenant_id)
     # AI Credentials: every LLM call for this request uses this organization/member's key choice.
     set_llm_scope(tenant_id, current_user.id)
