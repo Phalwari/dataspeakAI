@@ -28,6 +28,16 @@ def db_session():
         Base.metadata.drop_all(bind=engine)
 
 
+@pytest.fixture(autouse=True)
+def _reset_api_rate_limiter():
+    from services.api_rate_limiter import reset_api_rate_limiter_state
+
+    try:
+        yield
+    finally:
+        reset_api_rate_limiter_state()
+
+
 @pytest.fixture()
 def client(db_session):
     def override_get_db():

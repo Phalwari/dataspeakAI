@@ -32,7 +32,9 @@ def _clear_rate_limits() -> None:
 
 
 @pytest.fixture()
-def client() -> TestClient:
+def client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("TRUSTED_PROXIES", "testclient")
     return TestClient(app)
 
 

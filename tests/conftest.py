@@ -60,6 +60,17 @@ def setup_global_test_db():
     yield
 
 
+@pytest.fixture(autouse=True)
+def _reset_api_rate_limiter():
+    """Keep shared ApiRateLimiter state isolated across unrelated tests."""
+    from services.api_rate_limiter import reset_api_rate_limiter_state
+
+    try:
+        yield
+    finally:
+        reset_api_rate_limiter_state()
+
+
 
 @pytest.fixture(scope="function")
 def isolated_db_engine():
