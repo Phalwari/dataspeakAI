@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+
+afterEach(() => {
+  cleanup();
+});
 import { LiveSourcesPanel } from "../components/LiveSourcesPanel";
 import { DocumentAclBadge } from "../components/DocumentAclBadge";
 

@@ -75,7 +75,13 @@ export function ChatDemo({ still }: { still: boolean }) {
       return;
     }
     if (!inView) return;
-    const id = window.setInterval(() => dispatch({ type: 'tick' }), TICK_MS);
+    const id = window.setInterval(() => {
+      if (typeof window === 'undefined') {
+        clearInterval(id);
+        return;
+      }
+      dispatch({ type: 'tick' });
+    }, TICK_MS);
     return () => window.clearInterval(id);
   }, [still, inView]);
 

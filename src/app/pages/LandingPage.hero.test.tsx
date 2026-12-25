@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { LandingPage } from "./LandingPage";
+
+afterEach(() => {
+  cleanup();
+});
 
 // Stub canvas context & matchMedia for jsdom
 Object.defineProperty(window, "matchMedia", {
