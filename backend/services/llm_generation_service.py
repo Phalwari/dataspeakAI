@@ -1166,6 +1166,24 @@ class LLMGateway:
                 tenant_id, purpose, deadline, start_time, prompt_tokens_est,
                 byok=True,
             )
+        elif prov == "aws_bedrock":
+            text_out = await _call_aws_bedrock(
+                prompt=prompt,
+                api_key=api_key,
+                model=model or "anthropic.claude-3-5-sonnet-20241022-v2:0",
+                base_url=base_url,
+                temperature=temperature,
+            )
+            err = None
+        elif prov == "vllm":
+            text_out = await _call_vllm(
+                prompt=prompt,
+                api_key=api_key,
+                model=model or "default",
+                base_url=base_url or "",
+                temperature=temperature,
+            )
+            err = None
         else:
             text_out, err = await self._generate_openai_compat(
                 prov, prompt, model, temperature, api_key, None,
@@ -1995,6 +2013,174 @@ def _generate_multimodal_openai_compat(
             continue
 
     raise last_err or RuntimeError(f"All {provider_name} keys failed for multimodal vision")
+
+
+# ---------------------------------------------------------------------------
+# SI-6.2-A-T02: Pure-Python AWS SigV4 Bedrock Converse & Authenticated vLLM
+# ---------------------------------------------------------------------------
+
+def _sigv4_hmac(key: bytes, msg: str) -> bytes:
+    import hmac as _hmac
+    return _hmac.new(key, msg.encode("utf-8"), hashlib.sha256).digest()
+
+
+def build_sigv4_headers(
+    *,
+    method: str,
+    url: str,
+    body: bytes,
+    access_key_id: str,
+    secret_access_key: str,
+    region: str = "us-east-1",
+    service: str = "bedrock",
+    session_token: Optional[str] = None,
+    amz_date: Optional[str] = None,
+) -> Dict[str, str]:
+    """Compute AWS Signature Version 4 headers using Python stdlib only (no boto3)."""
+    from datetime import datetime as _dt, timezone as _tz
+    from urllib.parse import urlsplit as _urlsplit
+
+    now_dt = _dt.now(_tz.utc)
+    if not amz_date:
+        amz_date = now_dt.strftime("%Y%m%dT%H%M%SZ")
+    date_stamp = amz_date[:8]
+
+    parsed = _urlsplit(url)
+    host = parsed.netloc
+    canonical_uri = parsed.path or "/"
+    canonical_querystring = parsed.query or ""
+    payload_hash = hashlib.sha256(body).hexdigest()
+
+    headers_map: Dict[str, str] = {
+        "content-type": "application/json",
+        "host": host,
+        "x-amz-content-sha256": payload_hash,
+        "x-amz-date": amz_date,
+    }
+    if session_token:
+        headers_map["x-amz-security-token"] = session_token
+
+    signed_header_keys = sorted(headers_map.keys())
+    canonical_headers = "".join(f"{k}:{headers_map[k]}\n" for k in signed_header_keys)
+    signed_headers = ";".join(signed_header_keys)
+
+    canonical_request = "\n".join(
+        [
+            method.upper(),
+            canonical_uri,
+            canonical_querystring,
+            canonical_headers,
+            signed_headers,
+            payload_hash,
+        ]
+    )
+    credential_scope = f"{date_stamp}/{region}/{service}/aws4_request"
+    string_to_sign = "\n".join(
+        [
+            "AWS4-HMAC-SHA256",
+            amz_date,
+            credential_scope,
+            hashlib.sha256(canonical_request.encode("utf-8")).hexdigest(),
+        ]
+    )
+
+    k_date = _sigv4_hmac(f"AWS4{secret_access_key}".encode("utf-8"), date_stamp)
+    k_region = _sigv4_hmac(k_date, region)
+    k_service = _sigv4_hmac(k_region, service)
+    k_signing = _sigv4_hmac(k_service, "aws4_request")
+    signature = __import__("hmac").new(k_signing, string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
+
+    authorization = (
+        f"AWS4-HMAC-SHA256 Credential={access_key_id}/{credential_scope}, "
+        f"SignedHeaders={signed_headers}, Signature={signature}"
+    )
+    out = {
+        "Content-Type": "application/json",
+        "Host": host,
+        "X-Amz-Date": amz_date,
+        "X-Amz-Content-Sha256": payload_hash,
+        "Authorization": authorization,
+    }
+    if session_token:
+        out["X-Amz-Security-Token"] = session_token
+    return out
+
+
+async def _call_aws_bedrock(
+    *,
+    prompt: str,
+    api_key: str,
+    model: str,
+    base_url: Optional[str] = None,
+    temperature: float = 0.2,
+    timeout_seconds: float = 30.0,
+) -> str:
+    """Invoke AWS Bedrock Converse API using stdlib SigV4 signing over httpx."""
+    import re as _re
+    from services.byok_service import _parse_bedrock_credentials, _resolve_bedrock_endpoint
+
+    ak, sk, st = _parse_bedrock_credentials(api_key)
+    raw_region = (base_url or "us-east-1").strip()
+    region = raw_region if _re.match(r"^[a-z]{2}(-[a-z]+)+-\d$", raw_region) else "us-east-1"
+    endpoint = _resolve_bedrock_endpoint(base_url).rstrip("/")
+    url = f"{endpoint}/model/{model}/converse"
+    payload = {
+        "messages": [{"role": "user", "content": [{"text": prompt}]}],
+        "inferenceConfig": {"temperature": float(temperature)},
+    }
+    body = json.dumps(payload).encode("utf-8")
+    headers = build_sigv4_headers(
+        method="POST",
+        url=url,
+        body=body,
+        access_key_id=ak,
+        secret_access_key=sk,
+        region=region,
+        service="bedrock",
+        session_token=st,
+    )
+    async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+        resp = await client.post(url, content=body, headers=headers)
+        resp.raise_for_status()
+        data = resp.json()
+    content = (((data.get("output") or {}).get("message") or {}).get("content")) or []
+    texts = [str(part.get("text") or "") for part in content if isinstance(part, dict)]
+    return "".join(texts).strip()
+
+
+async def _call_vllm(
+    *,
+    prompt: str,
+    api_key: str,
+    model: str,
+    base_url: str,
+    temperature: float = 0.2,
+    timeout_seconds: float = 30.0,
+) -> str:
+    """Invoke an authenticated self-hosted vLLM OpenAI-compatible endpoint over httpx."""
+    from services.tenant_llm_config_service import validate_byok_base_url
+
+    validated = validate_byok_base_url(base_url).rstrip("/")
+    url = f"{validated}/chat/completions"
+    payload = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "temperature": float(temperature),
+        "stream": False,
+    }
+    async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+        resp = await client.post(
+            url,
+            json=payload,
+            headers={"Authorization": f"Bearer {api_key.strip()}"},
+        )
+        resp.raise_for_status()
+        data = resp.json()
+    choices = data.get("choices") or []
+    if not choices:
+        return ""
+    msg = choices[0].get("message") or {}
+    return str(msg.get("content") or "").strip()
 
 
 def generate_multimodal_vision(

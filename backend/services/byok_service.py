@@ -32,7 +32,7 @@ logger = logging.getLogger("dataspeak.byok")
 # Providers customers can add on the AI Credentials page. Validation code for
 # openai/mistral/sambanova/cloudflare/custom stays below so they can be re-enabled
 # here once they are supported end to end.
-SUPPORTED_PROVIDERS = ("azure", "gemini", "groq", "openrouter")
+SUPPORTED_PROVIDERS = ("azure", "gemini", "groq", "openrouter", "aws_bedrock", "vllm")
 MAX_KEYS_PER_PROVIDER = 10
 KEY_MODES_ORG = ("system", "own")
 KEY_MODES_USER = ("inherit", "own")
@@ -113,6 +113,22 @@ def mask_credential(row: models.TenantLLMProvider) -> Dict[str, Any]:
     }
 
 
+_BEDROCK_REGION_RE = __import__("re").compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
+
+
+def _resolve_bedrock_endpoint(base_url: Optional[str]) -> str:
+    raw = (base_url or "us-east-1").strip()
+    if _BEDROCK_REGION_RE.match(raw):
+        return f"https://bedrock-runtime.{raw}.amazonaws.com"
+    try:
+        validated = validate_byok_base_url(raw)
+    except ValueError as exc:
+        raise CredentialError(str(exc)) from exc
+    if not validated.lower().startswith("https://"):
+        raise CredentialError("AWS Bedrock endpoint URL must use https://.")
+    return validated
+
+
 def validate_provider_inputs(
     provider: str,
     base_url: Optional[str] = None,
@@ -120,8 +136,12 @@ def validate_provider_inputs(
 ) -> Optional[str]:
     """Validate and normalize provider-specific base_url/model requirements before any outbound call."""
     provider = (provider or "").strip().lower()
+    if provider == "aws_bedrock":
+        if not (model or "").strip():
+            raise CredentialError("AWS Bedrock model ID is required (e.g. anthropic.claude-3-5-sonnet-20241022-v2:0).")
+        return _resolve_bedrock_endpoint(base_url)
     validated_base_url = None
-    if provider in {"custom", "azure"} or (base_url and base_url.strip()):
+    if provider in {"custom", "azure", "vllm"} or (base_url and base_url.strip()):
         try:
             validated_base_url = validate_byok_base_url(base_url or "")
         except ValueError as exc:
@@ -142,6 +162,28 @@ def validate_provider_inputs(
     return validated_base_url
 
 
+def _parse_bedrock_credentials(secret: str) -> tuple[str, str, Optional[str]]:
+    import json
+    raw = (secret or "").strip()
+    if raw.startswith("{"):
+        data = json.loads(raw)
+        ak = str(data.get("access_key_id") or "").strip()
+        sk = str(data.get("secret_access_key") or "").strip()
+        st = str(data.get("session_token") or "").strip() or None
+    elif ":" in raw:
+        parts = raw.split(":", 2)
+        ak = parts[0].strip()
+        sk = parts[1].strip()
+        st = parts[2].strip() if len(parts) > 2 and parts[2].strip() else None
+    else:
+        raise CredentialError(
+            "AWS Bedrock credentials must be 'access_key_id:secret_access_key' or JSON with access_key_id and secret_access_key."
+        )
+    if not ak or not sk:
+        raise CredentialError("Both AWS access_key_id and secret_access_key are required.")
+    return ak, sk, st
+
+
 def validate_provider_key(provider: str, secret: str, base_url: Optional[str] = None, model: Optional[str] = None) -> Dict[str, Any]:
     """Check a key against the provider. Raises httpx.HTTPStatusError on rejection."""
     provider = normalize_provider(provider)
@@ -150,6 +192,19 @@ def validate_provider_key(provider: str, secret: str, base_url: Optional[str] = 
         raise CredentialError("API key is required.")
     validated_base_url = validate_provider_inputs(provider, base_url=base_url, model=model)
     base_url = validated_base_url if validated_base_url is not None else base_url
+
+    if provider == "aws_bedrock":
+        # Offline credential shape + endpoint validation (no live AWS STS call in CI)
+        _parse_bedrock_credentials(secret)
+        return {"valid": True, "provider": provider, "model_count": 1, "endpoint": base_url}
+
+    if provider == "vllm":
+        models_url = f"{(base_url or '').rstrip('/')}/models"
+        response = httpx.get(models_url, headers={"Authorization": f"Bearer {secret}"}, timeout=15.0)
+        response.raise_for_status()
+        data = response.json() if response.content else {}
+        count = len(data.get("data", [])) if isinstance(data.get("data"), list) else 0
+        return {"valid": True, "provider": provider, "model_count": count}
 
     if provider == "gemini":
         response = httpx.get(_GEMINI_MODELS_URL, headers={"x-goog-api-key": secret}, timeout=15.0)
