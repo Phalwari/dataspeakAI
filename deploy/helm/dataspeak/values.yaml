@@ -1,0 +1,100 @@
+replicaCount: 2
+
+image:
+  repository: ghcr.io/phalwari/dataspeak-api
+  tag: "1.10.4"
+  pullPolicy: IfNotPresent
+
+serviceAccount:
+  create: true
+  name: ""
+
+existingSecret: ""
+
+secrets:
+  secretKey: ""
+  widgetHmacSecret: ""
+  databaseUrl: ""
+  redisUrl: ""
+
+env:
+  ENVIRONMENT: "production"
+  EMBED_ANALYTICS_SDK_ENABLED: "true"
+  RLS_CLS_ENFORCEMENT_MODE: "enforce"
+  WAREHOUSE_COST_GUARD_MODE: "enforce"
+  KNOWLEDGE_SYNC_WORKERS_ENABLED: "true"
+  MCP_SERVER_ENABLED: "true"
+  GOVERNED_ACTIONS_ENABLED: "true"
+  MESSAGING_CHANNELS_ENABLED: "true"
+  EMBEDDING_RUNTIME_BACKEND: "onnx_int8"
+  LEXICAL_INDEX_BACKEND: "bm25s"
+
+api:
+  port: 8000
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1536Mi
+  readinessProbe:
+    path: /health/ready
+    initialDelaySeconds: 15
+    periodSeconds: 10
+  livenessProbe:
+    path: /health/live
+    initialDelaySeconds: 10
+    periodSeconds: 15
+
+worker:
+  replicaCount: 1
+  concurrency: 2
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+    limits:
+      cpu: "1"
+      memory: 1100Mi
+
+beat:
+  enabled: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+redis:
+  enabled: true
+  image: redis:7-alpine
+  maxmemory: 256mb
+  maxmemoryPolicy: volatile-lru
+  resources:
+    limits:
+      memory: 300Mi
+
+postgresql:
+  enabled: true
+  image: postgres:16-alpine
+  database: dataspeak
+  username: dataspeak
+  storageSize: 20Gi
+  resources:
+    limits:
+      memory: 512Mi
+
+hpa:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 8
+  targetCPUUtilizationPercentage: 70
+
+ingress:
+  enabled: false
+  className: nginx
+  host: api.dataspeak.internal
+  tlsSecretName: ""

@@ -1,0 +1,29 @@
+{{- if .Values.redis.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "dataspeak.fullname" . }}-redis
+  labels:
+    {{- include "dataspeak.labels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "dataspeak.fullname" . }}-redis
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: redis
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: redis
+        {{- include "dataspeak.labels" . | nindent 8 }}
+    spec:
+      containers:
+        - name: redis
+          image: {{ .Values.redis.image }}
+          args: ["--maxmemory", "{{ .Values.redis.maxmemory }}", "--maxmemory-policy", "{{ .Values.redis.maxmemoryPolicy }}"]
+          ports:
+            - containerPort: 6379
+          resources:
+            {{- toYaml .Values.redis.resources | nindent 12 }}
+{{- end }}

@@ -649,8 +649,11 @@ export function AICredentialsPage() {
               <Select value={form.provider} onValueChange={(v) => setForm({ ...form, provider: v as ByokProvider })}>
                 <SelectTrigger id="ai-provider"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {(config?.providers ?? ["azure", "gemini", "groq", "openrouter"]).map((p) => (
-                    <SelectItem key={p} value={p}>{providerLabel(p)}</SelectItem>
+                  {(config?.providers ?? ["azure", "gemini", "groq", "openrouter", "aws_bedrock", "vllm"]).map((p) => (
+                    <SelectItem key={p} value={p}>
+                      {providerLabel(p)}
+                      {(p === "aws_bedrock" || p === "vllm") ? " · Zero-Retention" : ""}
+                    </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -660,19 +663,40 @@ export function AICredentialsPage() {
               <Input id="ai-label" placeholder="e.g. Production key" value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="ai-key">API key</Label>
-              <Input id="ai-key" type="password" autoComplete="off" placeholder="Paste your API key" value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} />
+              <Label htmlFor="ai-key">
+                {form.provider === "aws_bedrock" ? "AWS Credentials (access_key_id:secret_access_key)" : "API key"}
+              </Label>
+              <Input
+                id="ai-key"
+                type="password"
+                autoComplete="off"
+                placeholder={form.provider === "aws_bedrock" ? "AKIA...:secret..." : "Paste your API key"}
+                value={form.apiKey}
+                onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
+              />
             </div>
-            {(form.provider === "custom" || form.provider === "cloudflare" || form.provider === "azure") && (
+            {(form.provider === "custom" || form.provider === "cloudflare" || form.provider === "azure" || form.provider === "aws_bedrock" || form.provider === "vllm") && (
               <div className="space-y-1.5">
                 <Label htmlFor="ai-base-url">
                   {form.provider === "azure"
                     ? "Azure Endpoint (required)"
-                    : `Base URL ${form.provider === "custom" ? "(required)" : "(optional)"}`}
+                    : form.provider === "aws_bedrock"
+                      ? "AWS Region or VPC Endpoint URL"
+                      : form.provider === "vllm"
+                        ? "vLLM OpenAI-Compatible Base URL (required)"
+                        : `Base URL ${form.provider === "custom" ? "(required)" : "(optional)"}`}
                 </Label>
                 <Input
                   id="ai-base-url"
-                  placeholder={form.provider === "azure" ? "https://<resource>.services.ai.azure.com/models" : "https://..."}
+                  placeholder={
+                    form.provider === "azure"
+                      ? "https://<resource>.services.ai.azure.com/models"
+                      : form.provider === "aws_bedrock"
+                        ? "us-east-1 or https://bedrock-runtime.us-east-1.amazonaws.com"
+                        : form.provider === "vllm"
+                          ? "https://vllm.internal/v1"
+                          : "https://..."
+                  }
                   value={form.baseUrl}
                   onChange={(e) => setForm({ ...form, baseUrl: e.target.value })}
                 />

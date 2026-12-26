@@ -76,6 +76,10 @@ jobs:
         working-directory: .
         run: python backend/scripts/run_expansion_evals.py --tier ci-offline
 
+      - name: Run Strategic Integrations CI offline eval gate ($0)
+        working-directory: .
+        run: python backend/scripts/run_si_evals.py --tier ci-offline
+
       - name: Run offline production security & hygiene audit ($0)
         working-directory: .
         run: python backend/scripts/run_prod_security_audit.py --offline
@@ -110,6 +114,9 @@ jobs:
 
       - name: Build widget
         run: npm run build:widget
+
+      - name: Build embed BI SDK
+        run: npm run build:embed
 
       - name: Security audit (blocking high/critical)
         run: npm audit --audit-level=high

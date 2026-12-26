@@ -1,0 +1,7 @@
+DataSpeakAI has been deployed to namespace {{ .Release.Namespace }}.
+
+1. API Service: {{ include "dataspeak.fullname" . }}-api:{{ .Values.api.port }}
+2. Readiness probe: {{ .Values.api.readinessProbe.path }}
+3. Redis policy: {{ .Values.redis.maxmemoryPolicy }}
+4. PostgreSQL bundled: {{ .Values.postgresql.enabled }}
+5. Secrets source: {{ include "dataspeak.secretName" . }}

@@ -27,10 +27,13 @@ def test_migration_037_roundtrip(tmp_path: Path, monkeypatch):
     cfg = _make_alembic_config(db_url)
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["037_live_knowledge_sync_and_chunk_acls"], f"Expected single head 037, got {heads}"
+    assert len(heads) == 1, f"Expected single linear head, got {heads}"
+    assert "037_live_knowledge_sync_and_chunk_acls" in {
+        rev.revision for rev in script.walk_revisions()
+    }, "Expected revision 037 in linear Alembic chain"
 
-    # Upgrade to head
-    command.upgrade(cfg, "head")
+    # Upgrade to 037 explicitly (chain may have later revisions such as 038)
+    command.upgrade(cfg, "037_live_knowledge_sync_and_chunk_acls")
 
     engine = create_engine(db_url)
     try:

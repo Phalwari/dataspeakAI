@@ -10,6 +10,8 @@ export type ByokProvider =
   | "mistral"
   | "sambanova"
   | "cloudflare"
+  | "aws_bedrock"
+  | "vllm"
   | "custom";
 
 interface ProviderLogoProps {
@@ -32,6 +34,8 @@ const LABELS: Record<ByokProvider, string> = {
   mistral: "Mistral",
   sambanova: "SambaNova",
   cloudflare: "Cloudflare Workers AI",
+  aws_bedrock: "AWS Bedrock (Converse / SigV4)",
+  vllm: "Self-Hosted vLLM",
   custom: "Custom (OpenAI-compatible)",
 };
 
