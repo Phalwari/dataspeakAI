@@ -4,6 +4,7 @@ import {
   Copy,
   KeyRound,
   Loader2,
+  LogOut,
   Plus,
   RefreshCw,
   Shield,
@@ -60,7 +61,8 @@ function authHeaders(): HeadersInit {
 type TeamMutationModal =
   | { kind: "change-role"; member: PlatformTeamMember; nextRole: "superadmin" | "support" }
   | { kind: "toggle-active"; member: PlatformTeamMember; nextActive: boolean }
-  | { kind: "reset-password"; member: PlatformTeamMember };
+  | { kind: "reset-password"; member: PlatformTeamMember }
+  | { kind: "revoke-sessions"; member: PlatformTeamMember };
 
 interface TempPasswordBanner {
   email: string;
@@ -95,6 +97,7 @@ export function PlatformTeamPage() {
   // Row Mutation Modal state
   const [mutation, setMutation] = useState<TeamMutationModal | null>(null);
   const [mutationReason, setMutationReason] = useState("");
+  const [mutationConfirmEmail, setMutationConfirmEmail] = useState("");
   const [mutationSubmitting, setMutationSubmitting] = useState(false);
 
   const loadTeam = useCallback(async () => {
@@ -193,7 +196,16 @@ export function PlatformTeamPage() {
     setMutationSubmitting(true);
     try {
       let res: Response;
-      if (mutation.kind === "reset-password") {
+      if (mutation.kind === "revoke-sessions") {
+        res = await fetch(`${API_BASE_URL}/api/admin/team/${mutation.member.id}/revoke-sessions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...authHeaders(),
+          },
+          body: JSON.stringify({ reason: cleanReason }),
+        });
+      } else if (mutation.kind === "reset-password") {
         res = await fetch(`${API_BASE_URL}/api/admin/team/${mutation.member.id}/reset-password`, {
           method: "POST",
           headers: {
@@ -226,7 +238,9 @@ export function PlatformTeamPage() {
         return;
       }
 
-      if (mutation.kind === "reset-password") {
+      if (mutation.kind === "revoke-sessions") {
+        toast.success(`All active sessions revoked for ${mutation.member.email}`);
+      } else if (mutation.kind === "reset-password") {
         const pw = (body as { temporary_password?: string } | null)?.temporary_password;
         if (pw) {
           setBanner({
@@ -249,6 +263,7 @@ export function PlatformTeamPage() {
 
       setMutation(null);
       setMutationReason("");
+      setMutationConfirmEmail("");
       await loadTeam();
     } catch {
       toast.error("Network error while updating team member");
@@ -423,11 +438,27 @@ export function PlatformTeamPage() {
                             </Button>
                             <Button
                               type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={!writesEnabled}
+                              onClick={() => {
+                                setMutationReason("");
+                                setMutationConfirmEmail("");
+                                setMutation({ kind: "revoke-sessions", member });
+                              }}
+                              className="gap-1"
+                            >
+                              <LogOut className="h-3.5 w-3.5" />
+                              Force logout
+                            </Button>
+                            <Button
+                              type="button"
                               variant={member.is_active ? "destructive" : "outline"}
                               size="sm"
                               disabled={!writesEnabled || (isSelf && member.is_active)}
                               onClick={() => {
                                 setMutationReason("");
+                                setMutationConfirmEmail("");
                                 setMutation({
                                   kind: "toggle-active",
                                   member,
@@ -561,6 +592,7 @@ export function PlatformTeamPage() {
           if (!open && !mutationSubmitting) {
             setMutation(null);
             setMutationReason("");
+            setMutationConfirmEmail("");
           }
         }}
       >
@@ -569,6 +601,7 @@ export function PlatformTeamPage() {
             <DialogTitle>
               {mutation?.kind === "change-role" && "Change operator role"}
               {mutation?.kind === "reset-password" && "Reset operator password"}
+              {mutation?.kind === "revoke-sessions" && "Force logout operator"}
               {mutation?.kind === "toggle-active" &&
                 (mutation.nextActive ? "Reactivate operator" : "Deactivate operator")}
             </DialogTitle>
@@ -577,6 +610,8 @@ export function PlatformTeamPage() {
                 `Update ${mutation.member.email} from ${mutation.member.platform_role} to ${mutation.nextRole}. Existing sessions will be invalidated.`}
               {mutation?.kind === "reset-password" &&
                 `Generate a new one-time temporary password for ${mutation.member.email} and invalidate all existing sessions.`}
+              {mutation?.kind === "revoke-sessions" &&
+                `Immediately invalidate every active session token for ${mutation.member.email}. They will need to sign in again.`}
               {mutation?.kind === "toggle-active" &&
                 (mutation.nextActive
                   ? `Restore platform console access for ${mutation.member.email}.`
@@ -624,6 +659,25 @@ export function PlatformTeamPage() {
             />
           </div>
 
+          {mutation &&
+            ((mutation.kind === "toggle-active" && !mutation.nextActive) ||
+              (mutation.kind === "change-role" &&
+                mutation.member.platform_role === "superadmin" &&
+                mutation.nextRole === "support")) && (
+              <div className="space-y-1.5">
+                <Label htmlFor="mutation-confirm-email">
+                  Type <span className="font-semibold text-foreground">{mutation.member.email}</span> to confirm
+                </Label>
+                <Input
+                  id="mutation-confirm-email"
+                  value={mutationConfirmEmail}
+                  autoComplete="off"
+                  placeholder={mutation.member.email}
+                  onChange={(e) => setMutationConfirmEmail(e.target.value)}
+                />
+              </div>
+            )}
+
           <DialogFooter>
             <Button
               type="button"
@@ -631,6 +685,7 @@ export function PlatformTeamPage() {
               onClick={() => {
                 setMutation(null);
                 setMutationReason("");
+                setMutationConfirmEmail("");
               }}
               disabled={mutationSubmitting}
             >
@@ -641,7 +696,16 @@ export function PlatformTeamPage() {
               variant={
                 mutation?.kind === "toggle-active" && !mutation.nextActive ? "destructive" : "default"
               }
-              disabled={mutationSubmitting || mutationReason.trim().length < MIN_REASON_LENGTH}
+              disabled={
+                mutationSubmitting ||
+                mutationReason.trim().length < MIN_REASON_LENGTH ||
+                (!!mutation &&
+                  ((mutation.kind === "toggle-active" && !mutation.nextActive) ||
+                    (mutation.kind === "change-role" &&
+                      mutation.member.platform_role === "superadmin" &&
+                      mutation.nextRole === "support")) &&
+                  mutationConfirmEmail.trim().toLowerCase() !== mutation.member.email.toLowerCase())
+              }
               onClick={handleConfirmMutation}
             >
               {mutationSubmitting ? (

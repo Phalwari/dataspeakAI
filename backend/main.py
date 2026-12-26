@@ -291,6 +291,7 @@ app.include_router(chat.router)
 # not mounted; core overview, logs, usage and admin endpoints remain available.
 app.include_router(analytics.core_router)
 app.include_router(admin.router)  # FE-1: platform superadmin console (/api/admin/*)
+app.include_router(admin.system_router)  # Global active announcements (/api/system/*)
 app.include_router(connections.router)
 app.include_router(insights.router)
 app.include_router(files.router)

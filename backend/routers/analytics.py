@@ -492,12 +492,16 @@ async def get_profile_status(
 @router.get("/admin/system-health")
 def get_system_health(
     current_user: models.User = Depends(require_platform_staff),
+    db: Session = Depends(get_db),
 ):
+    from services import platform_admin_service
+
+    live = platform_admin_service.live_system_health(db)
     return {
-        "status": "healthy",
+        **live,
         "active_db_pools": len(_engine_cache),
         "profiling_queue": profiling_queue.get_stats(),
-        "cached_dashboards_count": len(cache_service._store)
+        "cached_dashboards_count": len(cache_service._store),
     }
 
 
@@ -2256,6 +2260,7 @@ def get_admin_tenants(
     caps = platform_admin_service.capability_counts_by_tenant(db)
     subs_by_tenant = platform_admin_service.latest_subscriptions_by_tenant(db)
     period_usage = platform_admin_service.period_usage_by_tenant(db, tenant_ids)
+    voice_usage = platform_admin_service.period_voice_minutes_by_tenant(db, tenant_ids)
     limits_by_tenant = platform_admin_service.effective_limits_by_tenant(
         db, tenants, subs_by_tenant=subs_by_tenant
     )
@@ -2278,6 +2283,18 @@ def get_admin_tenants(
         limits = limits_by_tenant[t.id]
         usage = period_usage.get(t.id, {"tokens": 0, "billable_units": 0, "cost_usd": 0.0})
         period_queries = counts["period_queries"].get(t.id, 0)
+        voice_minutes = voice_usage.get(t.id, 0)
+        db_count = counts["databases"].get(t.id, 0)
+        remaining = platform_admin_service.compute_quota_remaining(
+            limits,
+            {
+                "queries": period_queries,
+                "billable_units": usage["billable_units"],
+                "tokens": usage["tokens"],
+                "voice_minutes": voice_minutes,
+            },
+            db_count,
+        )
         sub = subs_by_tenant.get(t.id)
         tenant_status = getattr(t, "status", None) or "active"
         result.append({
@@ -2286,7 +2303,14 @@ def get_admin_tenants(
             "email": contact_emails.get(t.id) or "No users",
             "plan": limits["plan"] or getattr(t, "plan", None) or "Starter",
             "queries": counts["queries"].get(t.id, 0),
-            "databases": counts["databases"].get(t.id, 0),
+            "period_queries": period_queries,
+            "monthly_query_limit": limits["monthly_query_limit"],
+            "queries_remaining": remaining["queries_remaining"],
+            "billable_units_used": int(usage["billable_units"]),
+            "billable_units_limit": int(limits["billable_units_limit"]),
+            "billable_units_remaining": remaining["billable_units_remaining"],
+            "voice_minutes_used": voice_minutes,
+            "databases": db_count,
             "users_count": counts["users"].get(t.id, 0),
             "status": tenant_status,
             "joined": t.created_at.strftime("%b %d, %Y") if t.created_at else "—",

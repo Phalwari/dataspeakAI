@@ -31,6 +31,13 @@ export interface TenantItem {
   voice_enabled?: boolean;
   connectors_count?: number;
   billing_attention_30d?: boolean;
+  period_queries?: number;
+  monthly_query_limit?: number | null;
+  queries_remaining?: number | null;
+  billable_units_used?: number;
+  billable_units_limit?: number;
+  billable_units_remaining?: number;
+  voice_minutes_used?: number;
 }
 
 export type TenantFilterKey =
@@ -103,7 +110,20 @@ export interface TenantDetail {
   created_at: string | null;
   billing_period: string;
   limits: TenantLimits;
-  period_usage: { tokens: number; billable_units: number; cost_usd: number; queries: number };
+  period_usage: {
+    tokens: number;
+    billable_units: number;
+    cost_usd: number;
+    queries: number;
+    voice_minutes?: number;
+  };
+  quota_remaining?: {
+    queries_remaining: number | null;
+    billable_units_remaining: number;
+    tokens_remaining: number;
+    databases_remaining: number | null;
+    voice_minutes_remaining: number | null;
+  };
   usage_percent: number;
   counts: {
     users: number;
@@ -113,6 +133,61 @@ export interface TenantDetail {
     enabled_widget_keys: number;
     total_queries: number;
   };
+}
+
+export interface AdminTenantUser {
+  id: number;
+  email: string;
+  full_name: string | null;
+  role: string | null;
+  is_active: boolean;
+  is_verified: boolean;
+  created_at: string | null;
+}
+
+export interface AdminTenantBilling {
+  tenant_id: number;
+  plan_tier: string;
+  plan_display_name: string;
+  subscription_status: string | null;
+  current_period_end: string | null;
+  grace_period_ends_at: string | null;
+  cancel_at_period_end: boolean;
+  checkout_mode: string | null;
+  quota_source: string;
+  billing_period: string;
+  period_cost_usd: number;
+  period_tokens: number;
+  period_billable_units: number;
+}
+
+export interface AdminTenantDiagnostics {
+  failed_connector_syncs_7d: number;
+  recent_connector_failures: {
+    sync_run_id: number;
+    installation_id: number;
+    provider: string;
+    status: string;
+    error_summary: string | null;
+    started_at: string | null;
+  }[];
+  failed_queries_7d: number;
+  open_voice_escalations: number;
+  active_databases: number;
+  total_documents: number;
+}
+
+export interface PlatformAnnouncement {
+  id: number;
+  title: string;
+  message: string;
+  severity: "info" | "warning" | "maintenance";
+  is_active: boolean;
+  starts_at: string | null;
+  ends_at: string | null;
+  created_by_user_id: number | null;
+  created_at: string | null;
+  updated_at: string | null;
 }
 
 export interface LlmKeyHealth {
@@ -150,11 +225,16 @@ export type PlatformAdminAction =
   | "tenant.quota_override"
   | "tenant.revoke_keys"
   | "tenant.rebuild_index"
+  | "tenant.user_revoke_sessions"
+  | "tenant.plan_update"
   | "team.member_created"
   | "team.role_updated"
   | "team.deactivated"
   | "team.reactivated"
-  | "team.password_reset";
+  | "team.password_reset"
+  | "team.revoke_sessions"
+  | "platform.announcement_create"
+  | "platform.announcement_update";
 
 export const ADMIN_ACTIONS: PlatformAdminAction[] = [
   "tenant.suspend",
@@ -162,11 +242,16 @@ export const ADMIN_ACTIONS: PlatformAdminAction[] = [
   "tenant.quota_override",
   "tenant.revoke_keys",
   "tenant.rebuild_index",
+  "tenant.user_revoke_sessions",
+  "tenant.plan_update",
   "team.member_created",
   "team.role_updated",
   "team.deactivated",
   "team.reactivated",
   "team.password_reset",
+  "team.revoke_sessions",
+  "platform.announcement_create",
+  "platform.announcement_update",
 ];
 
 export interface AuditLogItem {
@@ -206,11 +291,16 @@ export const ACTION_LABELS: Record<PlatformAdminAction, string> = {
   "tenant.quota_override": "Quota override",
   "tenant.revoke_keys": "Revoke all keys",
   "tenant.rebuild_index": "Rebuild index",
+  "tenant.user_revoke_sessions": "Force logout user",
+  "tenant.plan_update": "Plan / trial updated",
   "team.member_created": "Team member created",
   "team.role_updated": "Team role updated",
   "team.deactivated": "Team member deactivated",
   "team.reactivated": "Team member reactivated",
   "team.password_reset": "Team password reset",
+  "team.revoke_sessions": "Force logout staff",
+  "platform.announcement_create": "Announcement created",
+  "platform.announcement_update": "Announcement updated",
 };
 
 /** Same rule as the backend `AdminActionRequest` validator. */
@@ -271,13 +361,38 @@ export function buildAuditLogQuery(params: {
   offset: number;
   action?: string;
   targetTenantId?: number | null;
+  actorEmail?: string;
+  fromDate?: string;
+  toDate?: string;
 }): string {
   const qs = new URLSearchParams();
   qs.set("limit", String(params.limit));
   qs.set("offset", String(Math.max(0, params.offset)));
   if (params.action) qs.set("action", params.action);
   if (params.targetTenantId) qs.set("target_tenant_id", String(params.targetTenantId));
+  if (params.actorEmail?.trim()) qs.set("actor_email", params.actorEmail.trim());
+  if (params.fromDate?.trim()) qs.set("from_date", params.fromDate.trim());
+  if (params.toDate?.trim()) qs.set("to_date", params.toDate.trim());
   return `/api/admin/audit-logs?${qs.toString()}`;
+}
+
+/** Builds the authenticated audit-log export path (CSV or JSON). */
+export function buildAuditExportUrl(params: {
+  format: "csv" | "json";
+  action?: string;
+  targetTenantId?: number | null;
+  actorEmail?: string;
+  fromDate?: string;
+  toDate?: string;
+}): string {
+  const qs = new URLSearchParams();
+  qs.set("format", params.format);
+  if (params.action) qs.set("action", params.action);
+  if (params.targetTenantId) qs.set("target_tenant_id", String(params.targetTenantId));
+  if (params.actorEmail?.trim()) qs.set("actor_email", params.actorEmail.trim());
+  if (params.fromDate?.trim()) qs.set("from_date", params.fromDate.trim());
+  if (params.toDate?.trim()) qs.set("to_date", params.toDate.trim());
+  return `/api/admin/audit-logs/export?${qs.toString()}`;
 }
 
 export function formatUsd(value: number | null | undefined): string {

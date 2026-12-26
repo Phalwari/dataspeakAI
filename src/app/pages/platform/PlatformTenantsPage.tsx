@@ -299,7 +299,11 @@ export function PlatformTenantsPage() {
                     <TableCell className="tabular-nums">
                       <div className="text-sm font-medium text-foreground">{tenant.usage}%</div>
                       <div className="text-xs text-muted-foreground">
-                        {formatNumber(tenant.queries)} queries · {formatUsd(tenant.period_cost_usd)}
+                        {formatNumber(tenant.period_queries ?? tenant.queries)} queries ·{" "}
+                        {tenant.queries_remaining !== null && tenant.queries_remaining !== undefined
+                          ? `${formatNumber(tenant.queries_remaining)} left`
+                          : `${formatNumber(tenant.billable_units_remaining ?? 0)} units left`}{" "}
+                        · {formatUsd(tenant.period_cost_usd)}
                       </div>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground tabular-nums">
@@ -332,6 +336,10 @@ export function PlatformTenantsPage() {
         writesEnabled={writesEnabled}
         canRunSuperadminActions={canSuperadmin}
         onAction={(action) => setPendingAction(action)}
+        onTenantUpdated={() => {
+          void loadTenants();
+          if (selectedTenantId) void loadTenantDetail(selectedTenantId);
+        }}
       />
 
       <TenantActionDialog

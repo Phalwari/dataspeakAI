@@ -24,13 +24,28 @@ interface AdminStats {
   platform_activity?: PlatformActivityPoint[];
 }
 
+interface HealthDependency {
+  status: string;
+  latency_ms?: number | null;
+  error?: string | null;
+  total_requests?: number;
+  error_rate?: number;
+  keys_in_cooldown?: number;
+}
+
 interface SystemHealth {
   status: string;
+  checked_at?: string;
   active_db_pools: number;
   cached_dashboards_count: number;
   profiling_queue?: {
     queued?: number;
     running?: number;
+  };
+  dependencies?: {
+    database?: HealthDependency;
+    redis?: HealthDependency;
+    llm_gateway?: HealthDependency;
   };
 }
 
@@ -39,11 +54,21 @@ function authHeaders(): HeadersInit {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
+function statusBadgeVariant(status?: string): "default" | "secondary" | "destructive" | "outline" {
+  const s = (status ?? "").toLowerCase();
+  if (s === "ok" || s === "healthy") return "default";
+  if (s === "degraded") return "secondary";
+  if (s === "error" || s === "unhealthy") return "destructive";
+  return "outline";
+}
+
 export function PlatformTelemetryPage() {
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [telemetry, setTelemetry] = useState<LlmTelemetry | null>(null);
   const [loading, setLoading] = useState(true);
+  const [days, setDays] = useState<7 | 14 | 30>(14);
+  const [autoRefresh, setAutoRefresh] = useState(false);
 
   const loadTelemetry = useCallback(async () => {
     setLoading(true);
@@ -52,7 +77,7 @@ export function PlatformTelemetryPage() {
       const [statsRes, healthRes, telemetryRes] = await Promise.all([
         fetch(`${API_BASE_URL}/api/admin/stats`, { headers }),
         fetch(`${API_BASE_URL}/api/admin/system-health`, { headers }),
-        fetch(`${API_BASE_URL}/api/admin/llm-telemetry`, { headers }),
+        fetch(`${API_BASE_URL}/api/admin/llm-telemetry?days=${days}`, { headers }),
       ]);
 
       const failed: string[] = [];
@@ -81,11 +106,19 @@ export function PlatformTelemetryPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [days]);
 
   useEffect(() => {
-    loadTelemetry();
+    void loadTelemetry();
   }, [loadTelemetry]);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const id = window.setInterval(() => {
+      void loadTelemetry();
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, [autoRefresh, loadTelemetry]);
 
   const statTiles = [
     { label: "Total Tenants", value: formatNumber(stats?.total_tenants), icon: Building2 },
@@ -94,19 +127,47 @@ export function PlatformTelemetryPage() {
     { label: "Active Databases", value: formatNumber(stats?.active_databases), icon: Database },
   ];
 
+  const dbDep = health?.dependencies?.database;
+  const redisDep = health?.dependencies?.redis;
+  const llmDep = health?.dependencies?.llm_gateway;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">Telemetry</h1>
           <p className="text-sm text-muted-foreground">
-            Live LLM gateway metrics, service health, and global platform query activity.
+            Live LLM gateway metrics, dependency probes, and global platform query activity.
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={loadTelemetry} disabled={loading} className="gap-1.5">
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center rounded-md border border-border bg-background p-0.5" role="group" aria-label="Telemetry timeframe">
+            {([7, 14, 30] as const).map((d) => (
+              <Button
+                key={d}
+                type="button"
+                size="sm"
+                variant={days === d ? "default" : "ghost"}
+                className="h-7 px-2.5 text-xs tabular-nums"
+                onClick={() => setDays(d)}
+              >
+                {d}d
+              </Button>
+            ))}
+          </div>
+          <Button
+            type="button"
+            variant={autoRefresh ? "default" : "outline"}
+            size="sm"
+            onClick={() => setAutoRefresh((v) => !v)}
+          >
+            {autoRefresh ? "Auto-refresh: On" : "Auto-refresh: Off"}
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => void loadTelemetry()} disabled={loading} className="gap-1.5">
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -119,7 +180,7 @@ export function PlatformTelemetryPage() {
                   <span className="text-xs font-medium uppercase tracking-wide">{tile.label}</span>
                   <Icon className="h-4 w-4 text-primary" aria-hidden="true" />
                 </div>
-                <p className="mt-2 text-2xl font-bold text-foreground">{tile.value}</p>
+                <p className="mt-2 text-2xl font-bold tabular-nums text-foreground">{tile.value}</p>
               </CardContent>
             </Card>
           );
@@ -162,7 +223,7 @@ export function PlatformTelemetryPage() {
                           <p className="font-semibold">
                             {pt.date} ({pt.name})
                           </p>
-                          <p className="text-muted-foreground">{pt.queries} Queries</p>
+                          <p className="text-muted-foreground tabular-nums">{pt.queries} Queries</p>
                         </div>
                       );
                     }
@@ -182,46 +243,82 @@ export function PlatformTelemetryPage() {
         </Card>
 
         <Card>
-          <CardHeader>
-            <CardTitle className="text-base font-semibold">Service Health &amp; Pool Metrics</CardTitle>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+            <CardTitle className="text-base font-semibold">Service Health &amp; Dependency Probes</CardTitle>
+            {health && (
+              <Badge variant={statusBadgeVariant(health.status)} className="capitalize">
+                {health.status}
+              </Badge>
+            )}
           </CardHeader>
           <CardContent className="space-y-3">
-            <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 p-4">
-              <div className="flex items-center gap-3">
-                <Server className="h-5 w-5 text-primary" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-medium text-foreground">Database Engine Pools</p>
-                  <p className="text-xs text-muted-foreground">Live active connection pool instances</p>
+            {dbDep && (
+              <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 p-3.5">
+                <div className="flex items-center gap-3">
+                  <Database className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <div>
+                    <p className="text-sm font-medium text-foreground">Primary Database</p>
+                    <p className="text-xs tabular-nums text-muted-foreground">
+                      {dbDep.error ? dbDep.error : `SELECT 1 latency: ${dbDep.latency_ms ?? 0} ms`}
+                    </p>
+                  </div>
                 </div>
+                <Badge variant={statusBadgeVariant(dbDep.status)} className="capitalize text-xs">
+                  {dbDep.status}
+                </Badge>
               </div>
-              <Badge variant="outline" className="font-mono text-xs">
-                {health?.active_db_pools ?? 0} active
-              </Badge>
-            </div>
+            )}
 
-            <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 p-4">
-              <div className="flex items-center gap-3">
-                <Layers className="h-5 w-5 text-primary" aria-hidden="true" />
-                <div>
-                  <p className="text-sm font-medium text-foreground">Cached Dashboards</p>
-                  <p className="text-xs text-muted-foreground">In-memory Redis/TTL cache slots</p>
+            {redisDep && (
+              <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 p-3.5">
+                <div className="flex items-center gap-3">
+                  <Layers className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <div>
+                    <p className="text-sm font-medium text-foreground">Redis Cache</p>
+                    <p className="text-xs tabular-nums text-muted-foreground">
+                      {redisDep.status === "not_configured"
+                        ? "In-memory cache mode (REDIS_URL not set)"
+                        : redisDep.error
+                          ? redisDep.error
+                          : `PING latency: ${redisDep.latency_ms ?? 0} ms`}
+                    </p>
+                  </div>
                 </div>
+                <Badge variant={statusBadgeVariant(redisDep.status)} className="capitalize text-xs">
+                  {redisDep.status.replace("_", " ")}
+                </Badge>
               </div>
-              <Badge variant="outline" className="font-mono text-xs">
-                {health?.cached_dashboards_count ?? 0} cached
-              </Badge>
-            </div>
+            )}
 
-            <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 p-4">
+            {llmDep && (
+              <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 p-3.5">
+                <div className="flex items-center gap-3">
+                  <Activity className="h-4 w-4 text-primary" aria-hidden="true" />
+                  <div>
+                    <p className="text-sm font-medium text-foreground">LLM Gateway</p>
+                    <p className="text-xs tabular-nums text-muted-foreground">
+                      {formatNumber(llmDep.keys_in_cooldown ?? 0)} keys in cooldown ·{" "}
+                      {formatNumber(llmDep.total_requests ?? 0)} requests
+                    </p>
+                  </div>
+                </div>
+                <Badge variant={statusBadgeVariant(llmDep.status)} className="capitalize text-xs">
+                  {llmDep.status}
+                </Badge>
+              </div>
+            )}
+
+            <div className="flex items-center justify-between rounded-lg border border-border bg-muted/40 p-3.5">
               <div className="flex items-center gap-3">
-                <Activity className="h-5 w-5 text-primary" aria-hidden="true" />
+                <Server className="h-4 w-4 text-primary" aria-hidden="true" />
                 <div>
-                  <p className="text-sm font-medium text-foreground">Profiling Queue</p>
-                  <p className="text-xs text-muted-foreground">Background schema &amp; insights profiling tasks</p>
+                  <p className="text-sm font-medium text-foreground">Database Engine Pools &amp; Profiling</p>
+                  <p className="text-xs text-muted-foreground">Live active connection pools &amp; background tasks</p>
                 </div>
               </div>
-              <Badge variant="outline" className="font-mono text-xs">
-                {health?.profiling_queue?.running ?? 0} running · {health?.profiling_queue?.queued ?? 0} queued
+              <Badge variant="outline" className="font-mono text-xs tabular-nums">
+                {health?.active_db_pools ?? 0} pools · {health?.profiling_queue?.running ?? 0} run /{" "}
+                {health?.profiling_queue?.queued ?? 0} q
               </Badge>
             </div>
           </CardContent>

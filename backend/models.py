@@ -2108,3 +2108,22 @@ class SemanticPackageExport(Base):
 
     tenant = relationship("Tenant")
     actor = relationship("User")
+
+
+class PlatformAnnouncement(Base):
+    """Global platform announcement / maintenance banner managed by superadmins."""
+    __tablename__ = "platform_announcements"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String(160), nullable=False)
+    message = Column(Text, nullable=False)
+    severity = Column(String(24), nullable=False, default="info", server_default="info")  # info | warning | maintenance
+    is_active = Column(Boolean, nullable=False, default=True, server_default="1", index=True)
+    starts_at = Column(DateTime, nullable=True)
+    ends_at = Column(DateTime, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at = Column(DateTime, default=utc_now)
+    updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
+
+    created_by = relationship("User")
+

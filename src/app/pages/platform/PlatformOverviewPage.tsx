@@ -9,14 +9,25 @@ import {
   Gauge,
   Layers,
   Loader2,
+  Megaphone,
   RefreshCw,
   UserPlus,
 } from "lucide-react";
 import { toast } from "sonner";
 import { API_BASE_URL } from "../../config/api";
+import { usePlatformContext } from "../../components/PlatformLayout";
+import { isPlatformSuperadmin } from "../../utils/permissions";
+import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
-import { apiErrorMessage, formatNumber, type PlatformOverview } from "../admin/adminConsole";
+import { Input } from "../../components/ui/input";
+import {
+  MIN_REASON_LENGTH,
+  apiErrorMessage,
+  formatNumber,
+  type PlatformAnnouncement,
+  type PlatformOverview,
+} from "../admin/adminConsole";
 
 function authHeaders(): HeadersInit {
   const token = localStorage.getItem("token");
@@ -24,23 +35,39 @@ function authHeaders(): HeadersInit {
 }
 
 export function PlatformOverviewPage() {
+  const { platformUser } = usePlatformContext();
+  const canSuperadmin = isPlatformSuperadmin(platformUser);
+
   const [overview, setOverview] = useState<PlatformOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [announcements, setAnnouncements] = useState<PlatformAnnouncement[]>([]);
+  const [annTitle, setAnnTitle] = useState("");
+  const [annMessage, setAnnMessage] = useState("");
+  const [annSeverity, setAnnSeverity] = useState<"info" | "warning" | "maintenance">("info");
+  const [annReason, setAnnReason] = useState("");
+  const [annSubmitting, setAnnSubmitting] = useState(false);
 
   const loadOverview = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`${API_BASE_URL}/api/admin/overview`, { headers: authHeaders() });
-      const body = await res.json().catch(() => null);
-      if (!res.ok) {
+      const [overviewRes, annRes] = await Promise.all([
+        fetch(`${API_BASE_URL}/api/admin/overview`, { headers: authHeaders() }),
+        fetch(`${API_BASE_URL}/api/admin/announcements`, { headers: authHeaders() }),
+      ]);
+      const body = await overviewRes.json().catch(() => null);
+      if (!overviewRes.ok) {
         const msg = apiErrorMessage(body, "Failed to load platform overview");
         setError(msg);
         toast.error(msg);
         return;
       }
       setOverview(body as PlatformOverview);
+      if (annRes.ok) {
+        const annBody = await annRes.json().catch(() => []);
+        setAnnouncements(Array.isArray(annBody) ? (annBody as PlatformAnnouncement[]) : []);
+      }
     } catch {
       const msg = "Network error while loading platform overview";
       setError(msg);
@@ -49,6 +76,64 @@ export function PlatformOverviewPage() {
       setLoading(false);
     }
   }, []);
+
+  const handleCreateAnnouncement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!annTitle.trim() || !annMessage.trim() || annReason.trim().length < MIN_REASON_LENGTH) return;
+    setAnnSubmitting(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/admin/announcements`, {
+        method: "POST",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: annTitle.trim(),
+          message: annMessage.trim(),
+          severity: annSeverity,
+          is_active: true,
+          reason: annReason.trim(),
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        toast.error(apiErrorMessage(body, "Failed to publish announcement"));
+        return;
+      }
+      toast.success("Announcement published");
+      setAnnTitle("");
+      setAnnMessage("");
+      setAnnSeverity("info");
+      setAnnReason("");
+      setAnnouncements((prev) => [body as PlatformAnnouncement, ...prev]);
+    } catch {
+      toast.error("Network error while publishing announcement");
+    } finally {
+      setAnnSubmitting(false);
+    }
+  };
+
+  const handleToggleAnnouncement = async (item: PlatformAnnouncement) => {
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/admin/announcements/${item.id}`, {
+        method: "PATCH",
+        headers: { ...authHeaders(), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          is_active: !item.is_active,
+          reason: item.is_active ? "Deactivated from overview" : "Reactivated from overview",
+        }),
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) {
+        toast.error(apiErrorMessage(body, "Failed to update announcement"));
+        return;
+      }
+      setAnnouncements((prev) =>
+        prev.map((a) => (a.id === item.id ? (body as PlatformAnnouncement) : a))
+      );
+      toast.success(item.is_active ? "Announcement deactivated" : "Announcement activated");
+    } catch {
+      toast.error("Network error while updating announcement");
+    }
+  };
 
   useEffect(() => {
     loadOverview();
@@ -187,6 +272,105 @@ export function PlatformOverviewPage() {
           })}
         </div>
       )}
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between space-y-0">
+          <div className="flex items-center gap-2">
+            <Megaphone className="h-4 w-4 text-primary" aria-hidden="true" />
+            <CardTitle className="text-base font-semibold">Platform Announcements</CardTitle>
+          </div>
+          <span className="text-xs text-muted-foreground">
+            Shown as a top banner across tenant dashboards
+          </span>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {canSuperadmin && (
+            <form onSubmit={handleCreateAnnouncement} className="grid gap-3 rounded-lg border border-border bg-muted/20 p-3 md:grid-cols-2">
+              <Input
+                value={annTitle}
+                onChange={(e) => setAnnTitle(e.target.value)}
+                placeholder="Banner title (e.g. Scheduled maintenance)"
+                aria-label="Announcement title"
+              />
+              <select
+                value={annSeverity}
+                onChange={(e) => setAnnSeverity(e.target.value as "info" | "warning" | "maintenance")}
+                aria-label="Announcement severity"
+                className="h-9 rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <option value="info">Info (dismissible)</option>
+                <option value="warning">Warning (dismissible)</option>
+                <option value="maintenance">Maintenance (persistent)</option>
+              </select>
+              <Input
+                value={annMessage}
+                onChange={(e) => setAnnMessage(e.target.value)}
+                placeholder="Message shown to tenant users…"
+                aria-label="Announcement message"
+                className="md:col-span-2"
+              />
+              <Input
+                value={annReason}
+                onChange={(e) => setAnnReason(e.target.value)}
+                placeholder="Audit reason (min 3 chars)"
+                aria-label="Announcement reason"
+              />
+              <div className="flex justify-end">
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={
+                    annSubmitting ||
+                    !annTitle.trim() ||
+                    !annMessage.trim() ||
+                    annReason.trim().length < MIN_REASON_LENGTH
+                  }
+                >
+                  {annSubmitting ? "Publishing…" : "Publish banner"}
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {announcements.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No announcements published yet.</p>
+          ) : (
+            <div className="divide-y divide-border rounded-lg border border-border">
+              {announcements.map((item) => (
+                <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium text-foreground">{item.title}</span>
+                      <Badge
+                        variant={item.severity === "maintenance" ? "destructive" : "secondary"}
+                        className="text-xs capitalize"
+                      >
+                        {item.severity}
+                      </Badge>
+                      {!item.is_active && (
+                        <Badge variant="outline" className="text-xs">
+                          Inactive
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs text-muted-foreground">{item.message}</p>
+                  </div>
+                  {canSuperadmin && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleToggleAnnouncement(item)}
+                    >
+                      {item.is_active ? "Deactivate" : "Activate"}
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

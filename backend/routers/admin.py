@@ -11,13 +11,20 @@ Existing read routes ``GET /api/admin/stats|tenants|system-health`` remain in
 ``routers/analytics.py``; the paths below do not overlap them.
 """
 
+import csv
+import io
+import json
 import logging
 import os
 import secrets
-from datetime import datetime, timezone
-from typing import List, Optional
+import threading
+import time
+from collections import deque
+from datetime import datetime, timedelta, timezone
+from typing import Dict, List, Literal, Optional, Tuple
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -25,13 +32,40 @@ import auth
 import models
 import schemas
 from database import get_db
-from dependencies import require_platform_staff, require_platform_superadmin
+from dependencies import get_current_user, require_platform_staff, require_platform_superadmin
 from services import platform_admin_service as svc
 from services.usage_ledger_service import current_billing_period
 
 logger = logging.getLogger(__name__)
 
+_ADMIN_RATE_LOCK = threading.Lock()
+_ADMIN_RATE_BUCKETS: Dict[Tuple[int, str], deque] = {}
+_ADMIN_READ_LIMIT_PER_MIN = 240
+_ADMIN_WRITE_LIMIT_PER_MIN = 60
+
+
+def _enforce_admin_rate_limit(request: Request, current_user: models.User) -> None:
+    """Sliding-window per-operator rate limit for /api/admin/* endpoints."""
+    bucket_kind = "read" if request.method in ("GET", "HEAD", "OPTIONS") else "write"
+    limit = _ADMIN_READ_LIMIT_PER_MIN if bucket_kind == "read" else _ADMIN_WRITE_LIMIT_PER_MIN
+    now = time.monotonic()
+    cutoff = now - 60.0
+    key = (int(current_user.id), bucket_kind)
+    with _ADMIN_RATE_LOCK:
+        dq = _ADMIN_RATE_BUCKETS.setdefault(key, deque())
+        while dq and dq[0] < cutoff:
+            dq.popleft()
+        if len(dq) >= limit:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Admin rate limit exceeded. Please wait a moment and try again.",
+                headers={"Retry-After": "60"},
+            )
+        dq.append(now)
+
+
 router = APIRouter(prefix="/api/admin", tags=["Platform Admin"])
+system_router = APIRouter(prefix="/api/system", tags=["System"])
 
 WRITES_DISABLED_DETAIL = {
     "code": "SUPERADMIN_WRITES_DISABLED",
@@ -39,13 +73,21 @@ WRITES_DISABLED_DETAIL = {
 }
 
 
-def require_superadmin_writes(current_user: models.User = Depends(require_platform_superadmin)) -> models.User:
+def require_superadmin_writes(
+    request: Request,
+    current_user: models.User = Depends(require_platform_superadmin),
+) -> models.User:
+    _enforce_admin_rate_limit(request, current_user)
     if not svc.superadmin_writes_enabled():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=dict(WRITES_DISABLED_DETAIL))
     return current_user
 
 
-def require_staff_writes(current_user: models.User = Depends(require_platform_staff)) -> models.User:
+def require_staff_writes(
+    request: Request,
+    current_user: models.User = Depends(require_platform_staff),
+) -> models.User:
+    _enforce_admin_rate_limit(request, current_user)
     if not svc.superadmin_writes_enabled():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=dict(WRITES_DISABLED_DETAIL))
     return current_user
@@ -98,6 +140,7 @@ def get_admin_tenant_detail(
 
 @router.get("/llm-telemetry", response_model=schemas.LlmTelemetryResponse)
 def get_llm_telemetry(
+    days: int = Query(30, ge=7, le=30),
     current_user: models.User = Depends(require_platform_staff),
     db: Session = Depends(get_db),
 ):
@@ -106,7 +149,7 @@ def get_llm_telemetry(
     period_totals = svc.period_usage_by_tenant(db).values()
     return {
         "gateway": svc.llm_gateway_snapshot(llm_metrics.get_summary()),
-        "daily_usage": svc.daily_usage_series(db),
+        "daily_usage": svc.daily_usage_series(db, days=days),
         "period_cost_usd": round(sum(u["cost_usd"] for u in period_totals), 6),
         "period_tokens": sum(u["tokens"] for u in period_totals),
         "billing_period": current_billing_period(),
@@ -278,20 +321,51 @@ def rebuild_tenant_index(
 # FE-1.1-A-T04 — Audit log
 # ---------------------------------------------------------------------------
 
-@router.get("/audit-logs", response_model=schemas.AdminAuditLogPage)
-def list_audit_logs(
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
-    action: Optional[schemas.PlatformAdminAction] = None,
-    target_tenant_id: Optional[int] = Query(None, ge=1),
-    current_user: models.User = Depends(require_platform_staff),
-    db: Session = Depends(get_db),
+def _build_audit_query(
+    db: Session,
+    action: Optional[str] = None,
+    target_tenant_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+    from_date: Optional[datetime] = None,
+    to_date: Optional[datetime] = None,
 ):
     q = db.query(models.PlatformAuditLog)
     if action:
         q = q.filter(models.PlatformAuditLog.action == action)
     if target_tenant_id is not None:
         q = q.filter(models.PlatformAuditLog.target_tenant_id == target_tenant_id)
+    if actor_email and actor_email.strip():
+        pattern = f"%{actor_email.strip().lower()}%"
+        q = q.filter(func.lower(models.PlatformAuditLog.actor_email).like(pattern))
+    if from_date is not None:
+        dt_from = from_date.astimezone(timezone.utc).replace(tzinfo=None) if from_date.tzinfo else from_date
+        q = q.filter(models.PlatformAuditLog.created_at >= dt_from)
+    if to_date is not None:
+        dt_to = to_date.astimezone(timezone.utc).replace(tzinfo=None) if to_date.tzinfo else to_date
+        q = q.filter(models.PlatformAuditLog.created_at <= dt_to)
+    return q
+
+
+@router.get("/audit-logs", response_model=schemas.AdminAuditLogPage)
+def list_audit_logs(
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    action: Optional[schemas.PlatformAdminAction] = None,
+    target_tenant_id: Optional[int] = Query(None, ge=1),
+    actor_email: Optional[str] = Query(None, max_length=255),
+    from_date: Optional[datetime] = None,
+    to_date: Optional[datetime] = None,
+    current_user: models.User = Depends(require_platform_staff),
+    db: Session = Depends(get_db),
+):
+    q = _build_audit_query(
+        db,
+        action=action,
+        target_tenant_id=target_tenant_id,
+        actor_email=actor_email,
+        from_date=from_date,
+        to_date=to_date,
+    )
     total = q.count()
     items = (
         q.order_by(models.PlatformAuditLog.created_at.desc(), models.PlatformAuditLog.id.desc())
@@ -300,6 +374,313 @@ def list_audit_logs(
         .all()
     )
     return {"items": items, "total": total, "limit": limit, "offset": offset}
+
+
+@router.get("/audit-logs/export")
+def export_audit_logs(
+    format: Literal["csv", "json"] = Query("csv"),
+    action: Optional[schemas.PlatformAdminAction] = None,
+    target_tenant_id: Optional[int] = Query(None, ge=1),
+    actor_email: Optional[str] = Query(None, max_length=255),
+    from_date: Optional[datetime] = None,
+    to_date: Optional[datetime] = None,
+    current_user: models.User = Depends(require_platform_staff),
+    db: Session = Depends(get_db),
+):
+    q = _build_audit_query(
+        db,
+        action=action,
+        target_tenant_id=target_tenant_id,
+        actor_email=actor_email,
+        from_date=from_date,
+        to_date=to_date,
+    )
+    rows = (
+        q.order_by(models.PlatformAuditLog.created_at.desc(), models.PlatformAuditLog.id.desc())
+        .limit(5000)
+        .all()
+    )
+    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    if format == "json":
+        payload = [
+            {
+                "id": r.id,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+                "actor_user_id": r.actor_user_id,
+                "actor_email": r.actor_email,
+                "action": r.action,
+                "target_tenant_id": r.target_tenant_id,
+                "target_resource": r.target_resource,
+                "reason": r.reason,
+                "metadata_json": r.metadata_json or {},
+            }
+            for r in rows
+        ]
+        return StreamingResponse(
+            iter([json.dumps(payload, indent=2)]),
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="platform-audit-{ts}.json"'},
+        )
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["id", "created_at", "actor_user_id", "actor_email", "action", "target_tenant_id", "target_resource", "reason", "metadata_json"])
+    for r in rows:
+        writer.writerow([
+            r.id,
+            r.created_at.isoformat() if r.created_at else "",
+            r.actor_user_id or "",
+            r.actor_email or "",
+            r.action,
+            r.target_tenant_id if r.target_tenant_id is not None else "",
+            r.target_resource or "",
+            r.reason,
+            json.dumps(r.metadata_json or {}, sort_keys=True),
+        ])
+    buf.seek(0)
+    return StreamingResponse(
+        iter([buf.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="platform-audit-{ts}.csv"'},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tenant Operations: Users, Billing & Plan, Diagnostics
+# ---------------------------------------------------------------------------
+
+@router.get("/tenants/{tenant_id}/users", response_model=List[schemas.AdminTenantUserItem])
+def get_admin_tenant_users(
+    tenant_id: int,
+    current_user: models.User = Depends(require_platform_staff),
+    db: Session = Depends(get_db),
+):
+    _get_tenant_or_404(db, tenant_id)
+    return svc.tenant_users(db, tenant_id)
+
+
+@router.post(
+    "/tenants/{tenant_id}/users/{user_id}/revoke-sessions",
+    response_model=schemas.AdminSessionRevokeResult,
+)
+def revoke_tenant_user_sessions(
+    tenant_id: int,
+    user_id: int,
+    body: schemas.AdminActionRequest,
+    current_user: models.User = Depends(require_superadmin_writes),
+    db: Session = Depends(get_db),
+):
+    _get_tenant_or_404(db, tenant_id)
+    target = (
+        db.query(models.User)
+        .filter(models.User.id == user_id, models.User.tenant_id == tenant_id)
+        .first()
+    )
+    if target is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant user not found")
+
+    target.token_version = (getattr(target, "token_version", None) or 1) + 1
+    audit = svc.record_audit(
+        db,
+        current_user,
+        "tenant.user_revoke_sessions",
+        target_tenant_id=tenant_id,
+        reason=body.reason,
+        target_resource=f"user:{target.id}",
+        metadata={"email": target.email, "new_token_version": target.token_version},
+    )
+    _commit_or_500(db, "tenant.user_revoke_sessions")
+    return {
+        "user_id": target.id,
+        "tenant_id": tenant_id,
+        "token_version": int(target.token_version),
+        "audit_log_id": audit.id,
+    }
+
+
+@router.get("/tenants/{tenant_id}/billing", response_model=schemas.AdminTenantBillingResponse)
+def get_admin_tenant_billing(
+    tenant_id: int,
+    current_user: models.User = Depends(require_platform_staff),
+    db: Session = Depends(get_db),
+):
+    return svc.tenant_billing(db, _get_tenant_or_404(db, tenant_id))
+
+
+@router.patch("/tenants/{tenant_id}/plan", response_model=schemas.AdminTenantBillingResponse)
+def update_admin_tenant_plan(
+    tenant_id: int,
+    body: schemas.AdminTenantPlanUpdateRequest,
+    current_user: models.User = Depends(require_superadmin_writes),
+    db: Session = Depends(get_db),
+):
+    from services import billing_service
+
+    tenant = _get_tenant_or_404(db, tenant_id)
+    sub = billing_service.get_or_init_subscription(db, tenant.id)
+    prev_plan = getattr(tenant, "plan", None)
+    prev_tier = sub.plan_tier
+    prev_period_end = sub.current_period_end.isoformat() if sub.current_period_end else None
+
+    if body.plan_tier is not None:
+        spec = billing_service.PLAN_CATALOG[body.plan_tier]
+        tenant.plan = spec["display_name"]
+        sub.plan_tier = body.plan_tier
+        if sub.status in ("canceled", "cancelled", "past_due", "unpaid"):
+            sub.status = "active"
+
+    if body.extend_trial_days is not None:
+        now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+        base_dt = sub.current_period_end if (sub.current_period_end and sub.current_period_end > now_naive) else now_naive
+        sub.current_period_end = base_dt + timedelta(days=int(body.extend_trial_days))
+        if not sub.status or sub.status in ("canceled", "cancelled"):
+            sub.status = "trialing"
+
+    svc.record_audit(
+        db,
+        current_user,
+        "tenant.plan_update",
+        target_tenant_id=tenant.id,
+        reason=body.reason,
+        target_resource=f"tenant:{tenant.id}:plan",
+        metadata={
+            "previous_plan": prev_plan,
+            "new_plan": tenant.plan,
+            "previous_tier": prev_tier,
+            "new_tier": sub.plan_tier,
+            "previous_period_end": prev_period_end,
+            "new_period_end": sub.current_period_end.isoformat() if sub.current_period_end else None,
+            "extend_trial_days": body.extend_trial_days,
+        },
+    )
+    _commit_or_500(db, "tenant.plan_update")
+    db.refresh(tenant)
+    return svc.tenant_billing(db, tenant)
+
+
+@router.get("/tenants/{tenant_id}/diagnostics", response_model=schemas.AdminTenantDiagnosticsResponse)
+def get_admin_tenant_diagnostics(
+    tenant_id: int,
+    current_user: models.User = Depends(require_platform_staff),
+    db: Session = Depends(get_db),
+):
+    _get_tenant_or_404(db, tenant_id)
+    return svc.tenant_diagnostics(db, tenant_id)
+
+
+# ---------------------------------------------------------------------------
+# Platform Announcements & Maintenance Banners
+# ---------------------------------------------------------------------------
+
+@router.get("/announcements", response_model=List[schemas.PlatformAnnouncementResponse])
+def list_platform_announcements(
+    current_user: models.User = Depends(require_platform_staff),
+    db: Session = Depends(get_db),
+):
+    return (
+        db.query(models.PlatformAnnouncement)
+        .order_by(models.PlatformAnnouncement.created_at.desc(), models.PlatformAnnouncement.id.desc())
+        .all()
+    )
+
+
+@router.post(
+    "/announcements",
+    status_code=status.HTTP_201_CREATED,
+    response_model=schemas.PlatformAnnouncementResponse,
+)
+def create_platform_announcement(
+    body: schemas.PlatformAnnouncementCreate,
+    current_user: models.User = Depends(require_superadmin_writes),
+    db: Session = Depends(get_db),
+):
+    item = models.PlatformAnnouncement(
+        title=body.title,
+        message=body.message,
+        severity=body.severity,
+        is_active=body.is_active,
+        starts_at=body.starts_at.astimezone(timezone.utc).replace(tzinfo=None) if (body.starts_at and body.starts_at.tzinfo) else body.starts_at,
+        ends_at=body.ends_at.astimezone(timezone.utc).replace(tzinfo=None) if (body.ends_at and body.ends_at.tzinfo) else body.ends_at,
+        created_by_user_id=current_user.id,
+    )
+    db.add(item)
+    db.flush()
+    svc.record_audit(
+        db,
+        current_user,
+        "platform.announcement_create",
+        target_tenant_id=None,
+        reason=body.reason,
+        target_resource=f"announcement:{item.id}",
+        metadata={"title": item.title, "severity": item.severity, "is_active": item.is_active},
+    )
+    _commit_or_500(db, "platform.announcement_create")
+    db.refresh(item)
+    return item
+
+
+@router.patch("/announcements/{announcement_id}", response_model=schemas.PlatformAnnouncementResponse)
+def update_platform_announcement(
+    announcement_id: int,
+    body: schemas.PlatformAnnouncementUpdate,
+    current_user: models.User = Depends(require_superadmin_writes),
+    db: Session = Depends(get_db),
+):
+    item = (
+        db.query(models.PlatformAnnouncement)
+        .filter(models.PlatformAnnouncement.id == announcement_id)
+        .first()
+    )
+    if item is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Announcement not found")
+
+    if body.title is not None:
+        item.title = body.title.strip()
+    if body.message is not None:
+        item.message = body.message.strip()
+    if body.severity is not None:
+        item.severity = body.severity
+    if body.is_active is not None:
+        item.is_active = body.is_active
+    if body.starts_at is not None:
+        item.starts_at = body.starts_at.astimezone(timezone.utc).replace(tzinfo=None) if body.starts_at.tzinfo else body.starts_at
+    if body.ends_at is not None:
+        item.ends_at = body.ends_at.astimezone(timezone.utc).replace(tzinfo=None) if body.ends_at.tzinfo else body.ends_at
+
+    svc.record_audit(
+        db,
+        current_user,
+        "platform.announcement_update",
+        target_tenant_id=None,
+        reason=body.reason,
+        target_resource=f"announcement:{item.id}",
+        metadata={"title": item.title, "severity": item.severity, "is_active": item.is_active},
+    )
+    _commit_or_500(db, "platform.announcement_update")
+    db.refresh(item)
+    return item
+
+
+@system_router.get("/announcements/active", response_model=List[schemas.PlatformAnnouncementResponse])
+def get_active_platform_announcements(
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    now_naive = datetime.now(timezone.utc).replace(tzinfo=None)
+    items = (
+        db.query(models.PlatformAnnouncement)
+        .filter(models.PlatformAnnouncement.is_active.is_(True))
+        .order_by(models.PlatformAnnouncement.created_at.desc(), models.PlatformAnnouncement.id.desc())
+        .all()
+    )
+    active = []
+    for item in items:
+        if item.starts_at is not None and item.starts_at > now_naive:
+            continue
+        if item.ends_at is not None and item.ends_at < now_naive:
+            continue
+        active.append(item)
+    return active
 
 
 # ---------------------------------------------------------------------------
@@ -499,3 +880,31 @@ def reset_platform_team_member_password(
     )
     _commit_or_500(db, "team.password_reset")
     return {"temporary_password": raw_pw}
+
+
+@router.post("/team/{user_id}/revoke-sessions", response_model=schemas.AdminSessionRevokeResult)
+def revoke_platform_team_member_sessions(
+    user_id: int,
+    body: schemas.AdminActionRequest,
+    current_user: models.User = Depends(require_superadmin_writes),
+    db: Session = Depends(get_db),
+):
+    target = _get_platform_member_or_404(db, user_id)
+    target.token_version = (getattr(target, "token_version", None) or 1) + 1
+
+    audit = svc.record_audit(
+        db,
+        current_user,
+        "team.revoke_sessions",
+        target_tenant_id=None,
+        reason=body.reason,
+        target_resource=f"user:{target.id}",
+        metadata={"email": target.email, "new_token_version": target.token_version},
+    )
+    _commit_or_500(db, "team.revoke_sessions")
+    return {
+        "user_id": target.id,
+        "tenant_id": None,
+        "token_version": int(target.token_version),
+        "audit_log_id": audit.id,
+    }
