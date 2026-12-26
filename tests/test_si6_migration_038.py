@@ -27,12 +27,10 @@ def test_migration_038_roundtrip(tmp_path: Path, monkeypatch):
     cfg = _make_alembic_config(db_url)
     script = ScriptDirectory.from_config(cfg)
     heads = script.get_heads()
-    assert heads == ["038_embedded_bi_sdk_and_semantic_packages"], (
-        f"Expected single head 038, got {heads}"
-    )
+    assert len(heads) == 1, f"Expected single Alembic head, got {heads}"
 
-    # Upgrade to head
-    command.upgrade(cfg, "head")
+    # Upgrade to revision 038 explicitly
+    command.upgrade(cfg, "038_embedded_bi_sdk_and_semantic_packages")
 
     engine = create_engine(db_url)
     try:
