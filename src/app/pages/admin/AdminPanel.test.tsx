@@ -407,6 +407,8 @@ describe("AdminPanel console interactions", () => {
 
     await user.clear(reason);
     await user.type(reason, "  Abuse ticket #42 ");
+    expect(confirm).toBeDisabled(); // still requires typed tenant name confirmation
+    await user.type(within(dialog).getByLabelText(/Type.*to confirm/i), "Acme Corp");
     expect(confirm).toBeEnabled();
     await user.click(confirm);
 
@@ -474,6 +476,7 @@ describe("AdminPanel console interactions", () => {
     await user.click(screen.getByRole("button", { name: /^Suspend$/ }));
     const dialog = await screen.findByRole("dialog", { name: /Suspend tenant: Acme Corp/ });
     await user.type(within(dialog).getByLabelText(/Operator reason/), "Abuse ticket #42");
+    await user.type(within(dialog).getByLabelText(/Type.*to confirm/i), "Acme Corp");
     await user.click(within(dialog).getByRole("button", { name: /Confirm suspend tenant/ }));
 
     await waitFor(() =>

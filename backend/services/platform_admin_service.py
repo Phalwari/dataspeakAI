@@ -9,6 +9,8 @@ messages, SQL text/rows, document content, or key material.
 from __future__ import annotations
 
 import os
+import os
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -199,11 +201,70 @@ def usage_percent(limits: Dict[str, Any], period_queries: int, period_units: int
     return min(100, max(0, int(used * 100 / cap)))
 
 
+def period_voice_minutes_by_tenant(
+    db: Session,
+    tenant_ids: Optional[Iterable[int]] = None,
+    billing_period: Optional[str] = None,
+) -> Dict[int, int]:
+    """Sum voice_call billable units (minutes) per tenant for the billing period.
+
+    Matches ``usage_ledger_service.check_voice_minutes_quota`` so console figures
+    always agree with runtime enforcement.
+    """
+    period = billing_period or current_billing_period()
+    q = (
+        db.query(
+            models.UsageLedgerEntry.tenant_id,
+            func.coalesce(func.sum(models.UsageLedgerEntry.billable_units), 0),
+        )
+        .filter(
+            models.UsageLedgerEntry.billing_period == period,
+            models.UsageLedgerEntry.feature == "voice_call",
+        )
+    )
+    if tenant_ids is not None:
+        ids = list(tenant_ids)
+        if not ids:
+            return {}
+        q = q.filter(models.UsageLedgerEntry.tenant_id.in_(ids))
+    return {int(tid): int(minutes or 0) for tid, minutes in q.group_by(models.UsageLedgerEntry.tenant_id).all()}
+
+
+def compute_quota_remaining(
+    limits: Dict[str, Any],
+    period_usage: Dict[str, Any],
+    databases_count: int,
+) -> Dict[str, Optional[int]]:
+    """Compute live remaining quota figures from effective limits and current usage."""
+    query_limit = limits.get("monthly_query_limit")
+    db_limit = limits.get("max_databases")
+    voice_limit = limits.get("monthly_voice_minutes_limit")
+    billable_limit = int(limits.get("billable_units_limit") or 0)
+    token_limit = int(limits.get("token_limit") or 0)
+
+    return {
+        "queries_remaining": max(0, int(query_limit) - int(period_usage.get("queries") or 0)) if query_limit is not None else None,
+        "billable_units_remaining": max(0, billable_limit - int(period_usage.get("billable_units") or 0)),
+        "tokens_remaining": max(0, token_limit - int(period_usage.get("tokens") or 0)),
+        "databases_remaining": max(0, int(db_limit) - int(databases_count or 0)) if db_limit is not None else None,
+        "voice_minutes_remaining": max(0, int(voice_limit) - int(period_usage.get("voice_minutes") or 0)) if voice_limit is not None else None,
+    }
+
+
 def tenant_detail(db: Session, tenant: models.Tenant) -> Dict[str, Any]:
     counts = tenant_resource_counts(db)
     usage = period_usage_by_tenant(db, [tenant.id]).get(tenant.id, {"tokens": 0, "billable_units": 0, "cost_usd": 0.0})
+    voice_minutes = period_voice_minutes_by_tenant(db, [tenant.id]).get(tenant.id, 0)
     limits = effective_limits(db, tenant.id)
     period_queries = counts["period_queries"].get(tenant.id, 0)
+    databases_count = counts["databases"].get(tenant.id, 0)
+    period_usage_payload = {
+        "tokens": usage["tokens"],
+        "billable_units": usage["billable_units"],
+        "cost_usd": usage["cost_usd"],
+        "queries": period_queries,
+        "voice_minutes": voice_minutes,
+    }
     return {
         "id": tenant.id,
         "company": tenant.name,
@@ -213,16 +274,12 @@ def tenant_detail(db: Session, tenant: models.Tenant) -> Dict[str, Any]:
         "created_at": tenant.created_at,
         "billing_period": current_billing_period(),
         "limits": limits,
-        "period_usage": {
-            "tokens": usage["tokens"],
-            "billable_units": usage["billable_units"],
-            "cost_usd": usage["cost_usd"],
-            "queries": period_queries,
-        },
+        "period_usage": period_usage_payload,
+        "quota_remaining": compute_quota_remaining(limits, period_usage_payload, databases_count),
         "usage_percent": usage_percent(limits, period_queries, usage["billable_units"]),
         "counts": {
             "users": counts["users"].get(tenant.id, 0),
-            "databases": counts["databases"].get(tenant.id, 0),
+            "databases": databases_count,
             "documents": counts["documents"].get(tenant.id, 0),
             "active_api_keys": counts["active_api_keys"].get(tenant.id, 0),
             "enabled_widget_keys": counts["enabled_widget_keys"].get(tenant.id, 0),
@@ -506,3 +563,227 @@ def list_platform_team(db: Session) -> List[models.User]:
         .order_by(models.User.created_at.asc(), models.User.id.asc())
         .all()
     )
+
+
+def tenant_users(db: Session, tenant_id: int) -> List[Dict[str, Any]]:
+    """List non-sensitive user account metadata for a tenant."""
+    rows = (
+        db.query(models.User)
+        .filter(models.User.tenant_id == tenant_id)
+        .order_by(models.User.created_at.asc(), models.User.id.asc())
+        .all()
+    )
+    return [
+        {
+            "id": u.id,
+            "email": u.email,
+            "full_name": u.full_name,
+            "role": u.role,
+            "is_active": bool(u.is_active if u.is_active is not None else True),
+            "is_verified": bool(u.is_verified if u.is_verified is not None else False),
+            "created_at": u.created_at,
+        }
+        for u in rows
+    ]
+
+
+def tenant_billing(db: Session, tenant: models.Tenant) -> Dict[str, Any]:
+    """Return live subscription and current-period spend metadata for a tenant."""
+    from services import billing_service
+
+    sub = (
+        db.query(models.Subscription)
+        .filter(models.Subscription.tenant_id == tenant.id)
+        .order_by(models.Subscription.id.desc())
+        .first()
+    )
+    effective_tier = (
+        billing_service._effective_tier_for_subscription(sub)
+        if sub is not None
+        else billing_service.normalize_plan_tier(getattr(tenant, "plan", None))
+    )
+    spec = billing_service.PLAN_CATALOG[effective_tier]
+    limits = effective_limits(db, tenant.id)
+    usage = period_usage_by_tenant(db, [tenant.id]).get(tenant.id, {"tokens": 0, "billable_units": 0, "cost_usd": 0.0})
+    return {
+        "tenant_id": tenant.id,
+        "plan_tier": effective_tier,
+        "plan_display_name": spec["display_name"],
+        "subscription_status": sub.status if sub is not None else None,
+        "current_period_end": sub.current_period_end if sub is not None else None,
+        "grace_period_ends_at": sub.grace_period_ends_at if sub is not None else None,
+        "cancel_at_period_end": bool(sub.cancel_at_period_end) if sub is not None else False,
+        "checkout_mode": sub.checkout_mode if sub is not None else None,
+        "quota_source": limits["quota_source"],
+        "billing_period": current_billing_period(),
+        "period_cost_usd": usage["cost_usd"],
+        "period_tokens": usage["tokens"],
+        "period_billable_units": usage["billable_units"],
+    }
+
+
+def tenant_diagnostics(db: Session, tenant_id: int) -> Dict[str, Any]:
+    """Read-only operational diagnostics (counts & connector errors only; no chat/SQL text)."""
+    cutoff = _utc_now_naive() - timedelta(days=7)
+
+    failed_connector_syncs_7d = (
+        db.query(func.count(models.ConnectorSyncRun.id))
+        .filter(
+            models.ConnectorSyncRun.tenant_id == tenant_id,
+            models.ConnectorSyncRun.status == "failed",
+            models.ConnectorSyncRun.started_at >= cutoff,
+        )
+        .scalar()
+        or 0
+    )
+
+    recent_failure_rows = (
+        db.query(models.ConnectorSyncRun, models.ConnectorInstallation.provider)
+        .outerjoin(
+            models.ConnectorInstallation,
+            models.ConnectorInstallation.id == models.ConnectorSyncRun.installation_id,
+        )
+        .filter(
+            models.ConnectorSyncRun.tenant_id == tenant_id,
+            models.ConnectorSyncRun.status == "failed",
+        )
+        .order_by(models.ConnectorSyncRun.started_at.desc(), models.ConnectorSyncRun.id.desc())
+        .limit(10)
+        .all()
+    )
+    recent_connector_failures = [
+        {
+            "sync_run_id": run.id,
+            "installation_id": run.installation_id,
+            "provider": provider or "unknown",
+            "status": run.status,
+            "error_summary": (str(run.error_detail)[:240] if run.error_detail else None),
+            "started_at": run.started_at,
+        }
+        for run, provider in recent_failure_rows
+    ]
+
+    failed_queries_7d = (
+        db.query(func.count(models.QueryLog.id))
+        .filter(
+            models.QueryLog.tenant_id == tenant_id,
+            models.QueryLog.status != "success",
+            models.QueryLog.created_at >= cutoff,
+        )
+        .scalar()
+        or 0
+    )
+
+    open_voice_escalations = (
+        db.query(func.count(models.SupportEscalation.id))
+        .filter(
+            models.SupportEscalation.tenant_id == tenant_id,
+            models.SupportEscalation.status.in_(("open", "in_progress")),
+        )
+        .scalar()
+        or 0
+    )
+
+    active_databases = (
+        db.query(func.count(models.DatabaseConnection.id))
+        .filter(models.DatabaseConnection.tenant_id == tenant_id)
+        .scalar()
+        or 0
+    )
+
+    total_documents = (
+        db.query(func.count(models.Document.id))
+        .filter(
+            models.Document.tenant_id == tenant_id,
+            models.Document.is_deleted.is_(False),
+        )
+        .scalar()
+        or 0
+    )
+
+    return {
+        "failed_connector_syncs_7d": int(failed_connector_syncs_7d),
+        "recent_connector_failures": recent_connector_failures,
+        "failed_queries_7d": int(failed_queries_7d),
+        "open_voice_escalations": int(open_voice_escalations),
+        "active_databases": int(active_databases),
+        "total_documents": int(total_documents),
+    }
+
+
+def live_system_health(db: Session) -> Dict[str, Any]:
+    """Run real dependency probes (database, Redis if configured, LLM gateway)."""
+    from sqlalchemy import text as sa_text
+    from services.llm_metrics import llm_metrics
+
+    # Database probe
+    db_status = "ok"
+    db_latency_ms: Optional[float] = None
+    db_error: Optional[str] = None
+    t0 = time.perf_counter()
+    try:
+        db.execute(sa_text("SELECT 1"))
+        db_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    except Exception as exc:
+        db_status = "error"
+        db_latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        db_error = str(exc)[:180]
+
+    # Redis probe (real ping when REDIS_URL is configured)
+    redis_url = (os.getenv("REDIS_URL") or "").strip()
+    redis_status = "not_configured"
+    redis_latency_ms: Optional[float] = None
+    redis_error: Optional[str] = None
+    if redis_url:
+        rt0 = time.perf_counter()
+        try:
+            import redis as redis_lib
+
+            client = redis_lib.Redis.from_url(redis_url, socket_connect_timeout=1.5, socket_timeout=1.5)
+            client.ping()
+            redis_status = "ok"
+            redis_latency_ms = round((time.perf_counter() - rt0) * 1000.0, 2)
+        except Exception as exc:
+            redis_status = "error"
+            redis_latency_ms = round((time.perf_counter() - rt0) * 1000.0, 2)
+            redis_error = str(exc)[:180]
+
+    # LLM gateway probe
+    gw = llm_gateway_snapshot(llm_metrics.get_summary())
+    in_cooldown = int(gw["keys"]["in_cooldown"])
+    total_requests = int(gw["total_requests"])
+    error_rate = float(gw["error_rate"])
+    if in_cooldown > 0 or (total_requests >= 5 and error_rate >= 0.25):
+        llm_status = "degraded"
+    else:
+        llm_status = "ok"
+
+    if db_status == "error":
+        overall_status = "unhealthy"
+    elif redis_status == "error" or llm_status == "degraded":
+        overall_status = "degraded"
+    else:
+        overall_status = "healthy"
+
+    return {
+        "status": overall_status,
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "dependencies": {
+            "database": {
+                "status": db_status,
+                "latency_ms": db_latency_ms,
+                "error": db_error,
+            },
+            "redis": {
+                "status": redis_status,
+                "latency_ms": redis_latency_ms,
+                "error": redis_error,
+            },
+            "llm_gateway": {
+                "status": llm_status,
+                "total_requests": total_requests,
+                "error_rate": error_rate,
+                "keys_in_cooldown": in_cooldown,
+            },
+        },
+    }

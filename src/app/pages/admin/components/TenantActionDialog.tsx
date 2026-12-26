@@ -73,17 +73,23 @@ export function TenantActionDialog({
   onSubmit,
 }: TenantActionDialogProps) {
   const reasonId = useId();
+  const confirmId = useId();
   const [reason, setReason] = useState("");
+  const [confirmName, setConfirmName] = useState("");
   const [quota, setQuota] = useState<QuotaDraft>(toDraft(currentLimits));
 
   useEffect(() => {
     if (open) {
       setReason("");
+      setConfirmName("");
       setQuota(toDraft(currentLimits));
     }
   }, [open, action, tenant?.id, currentLimits]);
 
   if (!action || !tenant) return null;
+
+  const isDestructive = DESTRUCTIVE.includes(action);
+  const confirmMatched = !isDestructive || confirmName.trim() === tenant.company.trim();
 
   const quotaInput =
     action === "tenant.quota_override"
@@ -149,14 +155,29 @@ export function TenantActionDialog({
             </p>
           </div>
 
+          {isDestructive && (
+            <div className="grid gap-1.5">
+              <Label htmlFor={confirmId}>
+                Type <span className="font-semibold text-foreground">{tenant.company}</span> to confirm
+              </Label>
+              <Input
+                id={confirmId}
+                value={confirmName}
+                placeholder={tenant.company}
+                autoComplete="off"
+                onChange={(e) => setConfirmName(e.target.value)}
+              />
+            </div>
+          )}
+
           <DialogFooter>
             <Button type="button" variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
             <Button
               type="submit"
-              variant={DESTRUCTIVE.includes(action) ? "destructive" : "default"}
-              disabled={!request || submitting}
+              variant={isDestructive ? "destructive" : "default"}
+              disabled={!request || !confirmMatched || submitting}
             >
               {submitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Confirm {ACTION_LABELS[action].toLowerCase()}

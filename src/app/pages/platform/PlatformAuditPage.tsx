@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { RefreshCw } from "lucide-react";
+import { Download, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { API_BASE_URL } from "../../config/api";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent } from "../../components/ui/card";
+import { Input } from "../../components/ui/input";
 import {
   ACTION_LABELS,
   ADMIN_ACTIONS,
   apiErrorMessage,
+  buildAuditExportUrl,
   buildAuditLogQuery,
   type AuditLogPage,
   type TenantItem,
@@ -26,8 +28,12 @@ export function PlatformAuditPage() {
   const [tenants, setTenants] = useState<TenantItem[]>([]);
   const [auditPage, setAuditPage] = useState<AuditLogPage | null>(null);
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState<"csv" | "json" | null>(null);
   const [actionFilter, setActionFilter] = useState<string>(ALL_FILTER);
   const [tenantFilter, setTenantFilter] = useState<string>(ALL_FILTER);
+  const [actorEmail, setActorEmail] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [offset, setOffset] = useState(0);
 
   const loadTenants = useCallback(async () => {
@@ -50,6 +56,9 @@ export function PlatformAuditPage() {
         offset,
         action: actionFilter === ALL_FILTER ? undefined : actionFilter,
         targetTenantId: tenantFilter === ALL_FILTER ? null : Number(tenantFilter),
+        actorEmail: actorEmail.trim() || undefined,
+        fromDate: fromDate ? `${fromDate}T00:00:00Z` : undefined,
+        toDate: toDate ? `${toDate}T23:59:59Z` : undefined,
       });
       const res = await fetch(`${API_BASE_URL}${path}`, { headers: authHeaders() });
       const body = await res.json().catch(() => null);
@@ -63,7 +72,7 @@ export function PlatformAuditPage() {
     } finally {
       setLoading(false);
     }
-  }, [offset, actionFilter, tenantFilter]);
+  }, [offset, actionFilter, tenantFilter, actorEmail, fromDate, toDate]);
 
   useEffect(() => {
     loadTenants();
@@ -72,6 +81,40 @@ export function PlatformAuditPage() {
   useEffect(() => {
     loadAuditLogs();
   }, [loadAuditLogs]);
+
+  const handleExport = async (format: "csv" | "json") => {
+    setExporting(format);
+    try {
+      const path = buildAuditExportUrl({
+        format,
+        action: actionFilter === ALL_FILTER ? undefined : actionFilter,
+        targetTenantId: tenantFilter === ALL_FILTER ? null : Number(tenantFilter),
+        actorEmail: actorEmail.trim() || undefined,
+        fromDate: fromDate ? `${fromDate}T00:00:00Z` : undefined,
+        toDate: toDate ? `${toDate}T23:59:59Z` : undefined,
+      });
+      const res = await fetch(`${API_BASE_URL}${path}`, { headers: authHeaders() });
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        toast.error(apiErrorMessage(body, `Failed to export ${format.toUpperCase()}`));
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `platform-audit.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success(`Exported audit log as ${format.toUpperCase()}`);
+    } catch {
+      toast.error(`Network error while exporting ${format.toUpperCase()}`);
+    } finally {
+      setExporting(null);
+    }
+  };
 
   const tenantNames = useMemo(
     () => Object.fromEntries(tenants.map((t) => [t.id, t.company])),
@@ -87,14 +130,36 @@ export function PlatformAuditPage() {
             Immutable cross-tenant operator and platform team accountability trail.
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={loadAuditLogs} disabled={loading} className="gap-1.5">
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          Refresh
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleExport("csv")}
+            disabled={exporting !== null}
+            className="gap-1.5"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            {exporting === "csv" ? "Exporting…" : "Export CSV"}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void handleExport("json")}
+            disabled={exporting !== null}
+            className="gap-1.5"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            {exporting === "json" ? "Exporting…" : "Export JSON"}
+          </Button>
+          <Button variant="outline" size="sm" onClick={loadAuditLogs} disabled={loading} className="gap-1.5">
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </Button>
+        </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex flex-col gap-1">
           <label htmlFor="audit-action-filter" className="text-xs font-medium text-muted-foreground">
             Action
           </label>
@@ -116,7 +181,7 @@ export function PlatformAuditPage() {
           </select>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-col gap-1">
           <label htmlFor="audit-tenant-filter" className="text-xs font-medium text-muted-foreground">
             Tenant
           </label>
@@ -136,6 +201,54 @@ export function PlatformAuditPage() {
               </option>
             ))}
           </select>
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label htmlFor="audit-actor-filter" className="text-xs font-medium text-muted-foreground">
+            Operator email
+          </label>
+          <Input
+            id="audit-actor-filter"
+            value={actorEmail}
+            onChange={(e) => {
+              setOffset(0);
+              setActorEmail(e.target.value);
+            }}
+            placeholder="Filter by email…"
+            className="h-9 w-48"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label htmlFor="audit-from-date" className="text-xs font-medium text-muted-foreground">
+            From
+          </label>
+          <Input
+            id="audit-from-date"
+            type="date"
+            value={fromDate}
+            onChange={(e) => {
+              setOffset(0);
+              setFromDate(e.target.value);
+            }}
+            className="h-9 w-40"
+          />
+        </div>
+
+        <div className="flex flex-col gap-1">
+          <label htmlFor="audit-to-date" className="text-xs font-medium text-muted-foreground">
+            To
+          </label>
+          <Input
+            id="audit-to-date"
+            type="date"
+            value={toDate}
+            onChange={(e) => {
+              setOffset(0);
+              setToDate(e.target.value);
+            }}
+            className="h-9 w-40"
+          />
         </div>
       </div>
 

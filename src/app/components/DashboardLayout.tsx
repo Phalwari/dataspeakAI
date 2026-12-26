@@ -100,6 +100,52 @@ export function DashboardLayout() {
   const [walkthroughCompletedAt, setWalkthroughCompletedAt] = useState<string | null>(() =>
     readLocalWalkthroughCompletedAt()
   );
+  const [announcements, setAnnouncements] = useState<
+    { id: number; title: string; message: string; severity: "info" | "warning" | "maintenance" }[]
+  >([]);
+  const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState<number[]>(() => {
+    try {
+      const raw = sessionStorage.getItem("dataspeak_dismissed_announcements");
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+    if (!token) return;
+    let active = true;
+    fetch(`${API_BASE_URL}/api/system/announcements/active`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((rows) => {
+        if (active && Array.isArray(rows)) setAnnouncements(rows);
+      })
+      .catch(() => {
+        // Non-fatal: dashboard continues without announcement banner.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const visibleAnnouncements = announcements.filter(
+    (a) => a.severity === "maintenance" || !dismissedAnnouncementIds.includes(a.id)
+  );
+
+  const dismissAnnouncement = (id: number) => {
+    setDismissedAnnouncementIds((prev) => {
+      const next = prev.includes(id) ? prev : [...prev, id];
+      try {
+        sessionStorage.setItem("dataspeak_dismissed_announcements", JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const visibleNavigationGroups = useMemo(
     () => getVisibleNavigationGroups(navMode, pathname),
@@ -648,6 +694,38 @@ export function DashboardLayout() {
             </div>
           </div>
         </header>
+
+        {visibleAnnouncements.length > 0 && (
+          <div className="space-y-1 border-b border-border bg-muted/40 px-3 py-2 sm:px-6" role="status" aria-live="polite">
+            {visibleAnnouncements.map((a) => (
+              <div
+                key={a.id}
+                className={`flex items-start justify-between gap-3 rounded-md border px-3 py-2 text-xs ${
+                  a.severity === "maintenance"
+                    ? "border-destructive/40 bg-destructive/10 text-destructive"
+                    : a.severity === "warning"
+                      ? "border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300"
+                      : "border-primary/30 bg-primary/10 text-foreground"
+                }`}
+              >
+                <div className="min-w-0">
+                  <span className="font-semibold">{a.title}:</span>{" "}
+                  <span>{a.message}</span>
+                </div>
+                {a.severity !== "maintenance" && (
+                  <button
+                    type="button"
+                    onClick={() => dismissAnnouncement(a.id)}
+                    className="shrink-0 rounded p-0.5 hover:bg-background/50"
+                    aria-label={`Dismiss announcement ${a.title}`}
+                  >
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Page Content */}
         <main

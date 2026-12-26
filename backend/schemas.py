@@ -1323,6 +1323,14 @@ class AdminTenantItem(BaseModel):
     voice_enabled: bool = False
     connectors_count: int = 0
     billing_attention_30d: bool = False
+    # Live quota & remaining figures (no hardcoded values)
+    period_queries: int = 0
+    monthly_query_limit: Optional[int] = None
+    queries_remaining: Optional[int] = None
+    billable_units_used: int = 0
+    billable_units_limit: int = 0
+    billable_units_remaining: int = 0
+    voice_minutes_used: int = 0
 
 
 # ==========================================
@@ -3149,11 +3157,16 @@ PlatformAdminAction = Literal[
     "tenant.quota_override",
     "tenant.revoke_keys",
     "tenant.rebuild_index",
+    "tenant.user_revoke_sessions",
+    "tenant.plan_update",
     "team.member_created",
     "team.role_updated",
     "team.deactivated",
     "team.reactivated",
     "team.password_reset",
+    "team.revoke_sessions",
+    "platform.announcement_create",
+    "platform.announcement_update",
 ]
 
 
@@ -3184,6 +3197,15 @@ class AdminTenantPeriodUsage(BaseModel):
     billable_units: int
     cost_usd: float
     queries: int
+    voice_minutes: int = 0
+
+
+class AdminTenantQuotaRemaining(BaseModel):
+    queries_remaining: Optional[int] = None
+    billable_units_remaining: int = 0
+    tokens_remaining: int = 0
+    databases_remaining: Optional[int] = None
+    voice_minutes_remaining: Optional[int] = None
 
 
 class AdminTenantCounts(BaseModel):
@@ -3205,8 +3227,130 @@ class AdminTenantDetail(BaseModel):
     billing_period: str
     limits: AdminTenantLimits
     period_usage: AdminTenantPeriodUsage
+    quota_remaining: AdminTenantQuotaRemaining
     usage_percent: int
     counts: AdminTenantCounts
+
+
+class AdminTenantUserItem(BaseModel):
+    id: int
+    email: str
+    full_name: Optional[str] = None
+    role: Optional[str] = None
+    is_active: bool = True
+    is_verified: bool = False
+    created_at: Optional[datetime] = None
+
+
+class AdminTenantBillingResponse(BaseModel):
+    tenant_id: int
+    plan_tier: str
+    plan_display_name: str
+    subscription_status: Optional[str] = None
+    current_period_end: Optional[datetime] = None
+    grace_period_ends_at: Optional[datetime] = None
+    cancel_at_period_end: bool = False
+    checkout_mode: Optional[str] = None
+    quota_source: str
+    billing_period: str
+    period_cost_usd: float = 0.0
+    period_tokens: int = 0
+    period_billable_units: int = 0
+
+
+class AdminTenantPlanUpdateRequest(BaseModel):
+    plan_tier: Optional[Literal["starter", "pro", "enterprise"]] = None
+    extend_trial_days: Optional[int] = Field(default=None, ge=1, le=90)
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, v: str) -> str:
+        if not v or not v.strip() or len(v.strip()) < 3:
+            raise ValueError("A non-empty operator reason is required")
+        return v.strip()
+
+    @model_validator(mode="after")
+    def _require_change(self) -> "AdminTenantPlanUpdateRequest":
+        if self.plan_tier is None and self.extend_trial_days is None:
+            raise ValueError("Provide plan_tier and/or extend_trial_days")
+        return self
+
+
+class AdminConnectorFailureSummary(BaseModel):
+    sync_run_id: int
+    installation_id: int
+    provider: str
+    status: str
+    error_summary: Optional[str] = None
+    started_at: Optional[datetime] = None
+
+
+class AdminTenantDiagnosticsResponse(BaseModel):
+    failed_connector_syncs_7d: int = 0
+    recent_connector_failures: List[AdminConnectorFailureSummary] = []
+    failed_queries_7d: int = 0
+    open_voice_escalations: int = 0
+    active_databases: int = 0
+    total_documents: int = 0
+
+
+class AdminSessionRevokeResult(BaseModel):
+    user_id: int
+    tenant_id: Optional[int] = None
+    token_version: int
+    audit_log_id: int
+
+
+class PlatformAnnouncementCreate(BaseModel):
+    title: str = Field(..., min_length=2, max_length=160)
+    message: str = Field(..., min_length=3, max_length=2000)
+    severity: Literal["info", "warning", "maintenance"] = "info"
+    is_active: bool = True
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+    @field_validator("title", "message", "reason")
+    @classmethod
+    def _non_blank(cls, v: str) -> str:
+        stripped = (v or "").strip()
+        if not stripped:
+            raise ValueError("Field cannot be blank")
+        return stripped
+
+
+class PlatformAnnouncementUpdate(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    message: Optional[str] = Field(default=None, min_length=3, max_length=2000)
+    severity: Optional[Literal["info", "warning", "maintenance"]] = None
+    is_active: Optional[bool] = None
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
+    reason: str = Field(..., min_length=3, max_length=2000)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_non_blank(cls, v: str) -> str:
+        stripped = (v or "").strip()
+        if len(stripped) < 3:
+            raise ValueError("A non-empty operator reason is required")
+        return stripped
+
+
+class PlatformAnnouncementResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+    message: str
+    severity: str
+    is_active: bool
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
+    created_by_user_id: Optional[int] = None
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
 
 
 class AdminTenantStatusResult(BaseModel):

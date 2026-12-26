@@ -529,7 +529,7 @@ describe("PlatformTelemetryPage", () => {
           { status: 200 }
         );
       }
-      if (url.endsWith("/api/admin/llm-telemetry")) {
+      if (url.includes("/api/admin/llm-telemetry")) {
         return new Response(
           JSON.stringify({
             gateway: {
@@ -561,9 +561,8 @@ describe("PlatformTelemetryPage", () => {
       expect(screen.getByTestId("llm-telemetry-panel")).toBeInTheDocument();
     });
     expect(screen.getByText("Global Platform Activity Curve")).toBeInTheDocument();
-    expect(screen.getByText("Service Health & Pool Metrics")).toBeInTheDocument();
-    expect(screen.getByText("4 active")).toBeInTheDocument();
-    expect(screen.getByText("7 cached")).toBeInTheDocument();
+    expect(screen.getByText("Service Health & Dependency Probes")).toBeInTheDocument();
+    expect(screen.getByText(/4 pools/i)).toBeInTheDocument();
   });
 });
 
@@ -782,9 +781,11 @@ describe("PlatformTeamPage", () => {
       expect(screen.getByText("ResetPass!999")).toBeInTheDocument();
     });
 
-    // 4. Deactivate Sam Support (id: 10)
+    // 4. Deactivate Sam Support (id: 10) — requires typed email confirmation
     fireEvent.click(screen.getAllByRole("button", { name: /deactivate/i })[1]);
     fireEvent.change(screen.getByLabelText(/reason/i), { target: { value: "Offboarding contractor" } });
+    expect(screen.getByRole("button", { name: /confirm/i })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/type.*to confirm/i), { target: { value: "support@dataspeak.ai" } });
     fireEvent.click(screen.getByRole("button", { name: /confirm/i }));
 
     await waitFor(() => {
