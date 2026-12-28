@@ -57,6 +57,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Officially closed (`42/42` tasks across `UX-0` `8/8`, `UX-1` `8/8`, `UX-2` `9/9`, `UX-3` `9/9`, `UX-4` `8/8`; `docs/reports/ux_design_enhancement_signoff.md`).
 - **Completed:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5`)](docs/seo_organic_growth_pathway.md) — **Officially closed (`50/50` tasks across `SEO-0` `6/6`, `SEO-1` `13/13`, `SEO-2` `5/5`, `SEO-3` `10/10`, `SEO-4` `6/6`, `SEO-5` `10/10`; weighted `/seo` score `95/100`; `docs/reports/seo_organic_growth_signoff.md`).**
 - **Completed:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway (`SI-R1`–`SI-R4` / `SI-0`–`SI-6`)](docs/strategic_integrations_expansion_pathway.md) — **Officially closed (`SI-0` `6/6`, `SI-1` `19/19`, `SI-2` `15/15`, `SI-3` `11/11`, `SI-4` `10/10`, `SI-5` `9/9`, `SI-6` `11/11`; `run_si_evals.py --tier ci-offline` `110/110 ok=True`; `docs/reports/si_expansion_signoff.md`).**
+- **Active:** [Traffic, Attribution & Product-Led Growth Pathway (`GR-1`–`GR-4`)](docs/traffic_growth_plg_pathway.md) — **`GR-1` mapped & ready for implementation** ([design spec](docs/superpowers/specs/2026-12-28-phase-gr-1-design.md), [implementation plan](docs/superpowers/plans/2026-12-28-phase-gr-1-implementation-plan.md)).
 
 ### Planning session: map one whole phase
 
@@ -97,15 +98,33 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release `SI-R4` — Zero-Upload ACL RAG (`IDSelectorBatch` / `SQ8`), Embeddable BI SDK & Sovereign VPC/Helm Portability / Phase `SI-6` — **Completed & Signed Off (`11/11`)** ([docs/strategic_integrations_expansion_pathway.md](docs/strategic_integrations_expansion_pathway.md#phase-si-6) §11) |
-| Planning status | **Completed & Verified (`SI-6` `11/11`, `SI-R1`–`SI-R4` closed)** — Single linear Alembic head `038_embedded_bi_sdk_and_semantic_packages`; `run_si_evals.py --tier ci-offline` `110/110 ok=True`; `docs/reports/si_expansion_signoff.md`. |
-| Baseline revision / working directory | `trail_main_branch_pull` (base `f4d96ec`, Alembic head `038_embedded_bi_sdk_and_semantic_packages`) |
+| Selected release / phase | Phase `GR-1` — Self-Hosted First-Party Telemetry, Cross-Host Attribution & Embed Referral Loop ([docs/traffic_growth_plg_pathway.md](docs/traffic_growth_plg_pathway.md)) |
+| Planning status | **Ready for implementation** (`6` tasks mapped: `GR-1.1-A-T01`..`T03`, `GR-1.2-A-T01`..`T03`; awaiting user execution-method selection) |
+| Baseline revision / working directory | `trail_branch_main_fetch` (base `635044a`, `v1.11.2`, Alembic head `039_platform_announcements`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | None — Phase `SI-6` and Release `SI-R4` completed & archived. |
-| Last update | 2026-12-25 — Completed & archived Phase `SI-6` (`11/11` verified + `/impeccable` Operate-mode UI controls; `SI-R1`–`SI-R4` officially signed off). |
+| First ready task | `GR-1.1-A-T01` — Migration `040_marketing_attribution_and_telemetry`, ORM Models & Pydantic Schemas |
+| Last update | 2026-12-28 — Mapped Phase `GR-1` (`GR-1.1-A-T01`..`GR-1.2-A-T03`) from approved design spec. |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
+
+<!-- phase-gr-1-plan:start -->
+### Phase GR-1 — Self-Hosted First-Party Telemetry, Cross-Host Attribution & Embed Referral Loop (READY FOR IMPLEMENTATION — 0/6)
+- **Source:** [Traffic, Attribution & Product-Led Growth Pathway](docs/traffic_growth_plg_pathway.md)
+- **Design doc:** [docs/superpowers/specs/2026-12-28-phase-gr-1-design.md](docs/superpowers/specs/2026-12-28-phase-gr-1-design.md)
+- **Implementation plan:** [docs/superpowers/plans/2026-12-28-phase-gr-1-implementation-plan.md](docs/superpowers/plans/2026-12-28-phase-gr-1-implementation-plan.md)
+- **Baseline / Branch:** `635044a` (`v1.11.2`, Alembic head `039_platform_announcements`) / `trail_branch_main_fetch`
+
+#### Milestone GR-1.1 — Backend Schema, Ingress & Admin Aggregation
+- [ ] `GR-1.1-A-T01` (`Ready`, `Depends on: None`): Migration `040_marketing_attribution_and_telemetry`, `MarketingTelemetryEvent` & `Tenant.acquisition_*` ORM models, and Pydantic schemas.
+- [ ] `GR-1.1-A-T02` (`Blocked by: GR-1.1-A-T01`): `marketing_telemetry_service.py`, `POST /api/public/telemetry/event`, and non-credentialed CORS allowlist in `DecoupledCORSMiddleware`.
+- [ ] `GR-1.1-A-T03` (`Blocked by: GR-1.1-A-T02`): Signup attribution persistence (Email/OTP & GitHub OAuth, excluding `invite_token`), `GET /api/admin/acquisition-telemetry`, and `tenant_detail` acquisition fields.
+
+#### Milestone GR-1.2 — Client Handoff, Embed Referral Loop & Superadmin Console UI
+- [ ] `GR-1.2-A-T01` (`Blocked by: GR-1.1-A-T03`): `src/app/utils/attribution.ts`, `getAppHref()` cross-host passthrough, marketing pageview/tool/CTA beacons, auth hydration, and optional `VITE_CF_BEACON_TOKEN`.
+- [ ] `GR-1.2-A-T02` (`Blocked by: GR-1.1-A-T01`): Plan-gated `?utm_source=widget` / `?utm_source=embed_bi` referral links in `widget.js` and `embed.js` (write-time `403`, JWT `show_branding` claim, rebuilt bundles).
+- [ ] `GR-1.2-A-T03` (`Blocked by: GR-1.1-A-T03, GR-1.2-A-T01, GR-1.2-A-T02`): Acquisition & Traffic Funnel card in `PlatformTelemetryPage.tsx`, acquisition summary in `TenantDetailSheet.tsx`, verification, and `CHANGELOG.md` sign-off.
+<!-- phase-gr-1-plan:end -->
 
 <!-- phase-si-6-plan:start -->
 ### Phase SI-6 — Embeddable BI SDK (`§3.3`), VPC / Helm + Open Semantic Standards (`§3.5`), UI Controls & Final Sign-Off (COMPLETED & VERIFIED — 11/11)
