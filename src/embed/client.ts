@@ -10,6 +10,7 @@ export interface EmbedKpiResponse {
   kpis: EmbedKpiItem[];
   count: number;
   appearance?: Record<string, unknown> | null;
+  show_branding?: boolean;
 }
 
 export interface EmbedAskResponse {
@@ -18,6 +19,26 @@ export interface EmbedAskResponse {
   columns: string[];
   rows: Array<Record<string, unknown>>;
   sql_preview?: string;
+  show_branding?: boolean;
+}
+
+/**
+ * Decode the optional ``show_branding`` claim from an embed_bi JWT for instant,
+ * flash-free initial display. Server endpoints still enforce the plan gate.
+ */
+export function readShowBrandingClaim(sessionToken: string): boolean | null {
+  if (!sessionToken || typeof sessionToken !== 'string') return null;
+  const parts = sessionToken.split('.');
+  if (parts.length !== 3 || !parts[1]) return null;
+  try {
+    const padded = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (padded.length % 4)) % 4;
+    const decoded = atob(padded + '='.repeat(padLen));
+    const parsed = JSON.parse(decoded) as Record<string, unknown>;
+    return typeof parsed?.show_branding === 'boolean' ? parsed.show_branding : null;
+  } catch {
+    return null;
+  }
 }
 
 function buildUrl(apiBase: string, path: string): string {

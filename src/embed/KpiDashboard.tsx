@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { fetchEmbedKpis, type EmbedKpiItem } from './client';
+import { fetchEmbedKpis, readShowBrandingClaim, type EmbedKpiItem } from './client';
 
 export interface KpiDashboardProps {
   apiBase: string;
@@ -20,6 +20,11 @@ export function KpiDashboard({ apiBase, sessionToken, dashboardId, title = 'KPI 
   const [kpis, setKpis] = useState<EmbedKpiItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showBranding, setShowBranding] = useState<boolean | null>(() => readShowBrandingClaim(sessionToken));
+
+  useEffect(() => {
+    setShowBranding(readShowBrandingClaim(sessionToken));
+  }, [sessionToken]);
 
   useEffect(() => {
     if (!apiBase || !sessionToken) return;
@@ -28,7 +33,12 @@ export function KpiDashboard({ apiBase, sessionToken, dashboardId, title = 'KPI 
     setError(null);
     fetchEmbedKpis(apiBase, sessionToken, dashboardId)
       .then((data) => {
-        if (active) setKpis(data.kpis || []);
+        if (active) {
+          setKpis(data.kpis || []);
+          if (typeof data.show_branding === 'boolean') {
+            setShowBranding(data.show_branding);
+          }
+        }
       })
       .catch((err: Error) => {
         if (active) setError(err.message);
@@ -64,6 +74,18 @@ export function KpiDashboard({ apiBase, sessionToken, dashboardId, title = 'KPI 
               </p>
             </div>
           ))}
+        </div>
+      )}
+      {showBranding === true && (
+        <div className="ds-footer">
+          Powered by{' '}
+          <a
+            href="https://www.dataspeak.live/?utm_source=embed_bi&utm_medium=powered_by"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            DataSpeakAI
+          </a>
         </div>
       )}
     </div>

@@ -150,5 +150,22 @@ export function buildEmbedCss(themeMode: 'light' | 'dark' = 'light', rawAppearan
       color: ${muted};
       font-weight: 600;
     }
+    .ds-footer {
+      margin-top: 12px;
+      padding-top: 8px;
+      border-top: 1px solid ${border};
+      font-size: 11px;
+      color: ${muted};
+      text-align: right;
+    }
+    .ds-footer a {
+      color: inherit;
+      font-weight: 600;
+      text-decoration: none;
+    }
+    .ds-footer a:hover {
+      color: ${primary};
+      text-decoration: underline;
+    }
   `;
 }

@@ -4406,6 +4406,7 @@ class EmbedSessionResponse(BaseModel):
     key_id: int
     database_id: Optional[int] = None
     appearance: Optional[Dict[str, Any]] = None
+    show_branding: bool = True
 
 
 class EmbedKpiQueryRequest(BaseModel):
