@@ -156,6 +156,15 @@ def get_llm_telemetry(
     }
 
 
+@router.get("/acquisition-telemetry", response_model=schemas.AcquisitionTelemetryResponse)
+def get_acquisition_telemetry(
+    days: int = Query(14, ge=7, le=30),
+    current_user: models.User = Depends(require_platform_staff),
+    db: Session = Depends(get_db),
+):
+    return svc.get_acquisition_telemetry(db, days=days)
+
+
 # ---------------------------------------------------------------------------
 # FE-1.1-A-T03 — Audited write controls
 # ---------------------------------------------------------------------------

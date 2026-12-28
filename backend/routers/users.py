@@ -147,6 +147,58 @@ def _as_utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 
 
+def _apply_signup_attribution(
+    db: Session,
+    request: Optional[Request],
+    tenant: models.Tenant,
+    attribution: Optional[schemas.SignupAttributionIn],
+    method: str,
+) -> None:
+    """Persist first-touch acquisition metadata on a newly created tenant and log signup_completed."""
+    from services.marketing_telemetry_service import (
+        compute_visitor_day_hash,
+        normalize_telemetry_path,
+        record_marketing_event,
+        sanitize_referrer_host,
+    )
+
+    utm_source = attribution.utm_source.strip()[:120] if attribution and attribution.utm_source else None
+    utm_medium = attribution.utm_medium.strip()[:120] if attribution and attribution.utm_medium else None
+    utm_campaign = attribution.utm_campaign.strip()[:160] if attribution and attribution.utm_campaign else None
+    utm_content = attribution.utm_content.strip()[:160] if attribution and attribution.utm_content else None
+    utm_term = attribution.utm_term.strip()[:160] if attribution and attribution.utm_term else None
+    referrer_host = sanitize_referrer_host(attribution.referrer_host) if attribution else None
+    landing_path = (
+        normalize_telemetry_path(attribution.landing_path)
+        if attribution and attribution.landing_path
+        else None
+    )
+
+    tenant.acquisition_source = utm_source or None
+    tenant.acquisition_medium = utm_medium or None
+    tenant.acquisition_campaign = utm_campaign or None
+    tenant.acquisition_referrer = referrer_host
+    tenant.acquisition_landing_path = landing_path
+
+    client_ip = extract_client_ip(request) if request is not None else ""
+    user_agent = (request.headers.get("user-agent") or "") if request is not None else ""
+    record_marketing_event(
+        db,
+        event_type="signup_completed",
+        path="/signup",
+        visitor_day_hash=compute_visitor_day_hash(client_ip, user_agent),
+        utm_source=utm_source,
+        utm_medium=utm_medium,
+        utm_campaign=utm_campaign,
+        utm_content=utm_content,
+        utm_term=utm_term,
+        referrer_host=referrer_host,
+        tenant_id=tenant.id,
+        metadata={"method": method},
+        commit=False,
+    )
+
+
 def _init_trial_subscription(db: Session, tenant_id: int) -> models.Subscription:
     """Initialize a 14-day free trialing subscription for a newly created tenant."""
     subscription = models.Subscription(
@@ -216,6 +268,7 @@ def register_user(user: schemas.UserCreate, request: Request = None, db: Session
             )
             db.add(tenant_settings)
             _init_trial_subscription(db, tenant_id)
+            _apply_signup_attribution(db, request, new_tenant, user.attribution, method="email")
 
         hashed_password = auth.get_password_hash(user.password)
         new_user = models.User(
@@ -432,6 +485,7 @@ def github_login(data: schemas.GithubLoginRequest, request: Request, db: Session
             db.add(new_tenant)
             db.flush()
             _init_trial_subscription(db, new_tenant.id)
+            _apply_signup_attribution(db, request, new_tenant, data.attribution, method="github")
             
             import secrets
             dummy_password = auth.get_password_hash(secrets.token_urlsafe(32))
