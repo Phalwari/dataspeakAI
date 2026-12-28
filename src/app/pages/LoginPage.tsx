@@ -19,6 +19,7 @@ import { PasswordInput } from "../components/auth/PasswordInput";
 import { useState, useEffect } from "react";
 import { API_BASE_URL } from "../config/api";
 import { canAccessPlatformConsole, setStoredUser, type PermissionUser } from "../utils/permissions";
+import { captureFirstTouchFromWindow, getStoredFirstTouch } from "../utils/attribution";
 
 interface DiscoveredOIDCProvider {
   provider_id: number;
@@ -95,6 +96,7 @@ export function LoginPage() {
   };
 
   const handleGithubLogin = () => {
+    captureFirstTouchFromWindow();
     const clientId = "Ov23liPRgons4RlFv7FU";
     window.location.href = `https://github.com/login/oauth/authorize?client_id=${clientId}&scope=user:email`;
   };
@@ -196,13 +198,14 @@ export function LoginPage() {
     }
 
     if (code) {
+      captureFirstTouchFromWindow();
       const exchangeCode = async () => {
         setIsLoading(true);
         try {
           const response = await fetch(`${API_BASE_URL}/api/auth/github-login`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ code }),
+            body: JSON.stringify({ code, attribution: getStoredFirstTouch() }),
           });
 
           if (!response.ok) {

@@ -7,8 +7,9 @@ import { Checkbox } from "../components/ui/checkbox";
 import { AuthShell } from "../components/AuthShell";
 import { PasswordInput } from "../components/auth/PasswordInput";
 import { passwordStrength } from "../utils/passwordStrength";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { API_BASE_URL } from "../config/api";
+import { captureFirstTouchFromWindow, getStoredFirstTouch } from "../utils/attribution";
 
 export function SignupPage() {
   const navigate = useNavigate();
@@ -22,6 +23,10 @@ export function SignupPage() {
   const [password, setPassword] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
+
+  useEffect(() => {
+    captureFirstTouchFromWindow();
+  }, []);
 
   const handleGithubLogin = () => {
     const clientId = "Ov23liPRgons4RlFv7FU";
@@ -38,6 +43,7 @@ export function SignupPage() {
         email,
         password,
         full_name: fullName.trim(),
+        attribution: inviteToken ? undefined : getStoredFirstTouch(),
       };
 
       if (inviteToken) {

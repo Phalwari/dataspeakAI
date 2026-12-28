@@ -5,6 +5,7 @@ import { MarketingLayout } from "../../components/marketing/MarketingLayout";
 import { getAppHref } from "../../config/domains";
 import { SeoHead } from "../../seo/SeoHead";
 import { SAMPLE_DDL_SCHEMAS, parseDdlToErd } from "../../utils/ddlToErdParser";
+import { trackMarketingEvent } from "../../utils/attribution";
 
 const LazySqlToErdCanvas = lazy(() => import("../../components/marketing/SqlToErdCanvas"));
 
@@ -99,6 +100,7 @@ export function SqlToErdToolPage() {
                     onClick={() => {
                       setSelectedSampleId(sample.id);
                       setDdl(sample.ddl);
+                      trackMarketingEvent("tool_run", { tool: "sql_to_erd", sample: sample.id });
                     }}
                     className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                       selectedSampleId === sample.id

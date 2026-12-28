@@ -4,6 +4,12 @@ import { MotionConfig, useReducedMotion } from 'motion/react';
 import { Loader2, Menu, Pause, Play, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE_URL } from '../config/api';
+import {
+  captureFirstTouchFromWindow,
+  getStoredFirstTouch,
+  maybeInjectCloudflareBeacon,
+  trackMarketingEvent,
+} from '../utils/attribution';
 import { getAppHref, getMarketingRedirectForAppRoute } from '../config/domains';
 import { SeoHead } from '../seo/SeoHead';
 import { canAccessPlatformConsole, setStoredUser, type PermissionUser } from '../utils/permissions';
@@ -112,6 +118,12 @@ export function LandingPage() {
   const stopMotion = paused || !!reduced;
 
   useEffect(() => {
+    captureFirstTouchFromWindow();
+    maybeInjectCloudflareBeacon();
+    trackMarketingEvent('pageview');
+  }, []);
+
+  useEffect(() => {
     const code = new URLSearchParams(window.location.search).get('code');
     if (!code || exchangeStarted.current) return;
     const redirectTarget = getMarketingRedirectForAppRoute({
@@ -129,7 +141,7 @@ export function LandingPage() {
     const exchange = async () => {
       setIsLoggingIn(true);
       try {
-        const response = await fetch(`${API_BASE_URL}/api/auth/github-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+        const response = await fetch(`${API_BASE_URL}/api/auth/github-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, attribution: getStoredFirstTouch() }) });
         if (!response.ok) throw new Error('Login failed');
         const data = await response.json();
         if (!data.access_token) throw new Error('Missing token');

@@ -1,7 +1,12 @@
-import { useState, type ReactNode } from "react";
-import { Link } from "react-router";
+import { useEffect, useState, type ReactNode } from "react";
+import { Link, useLocation } from "react-router";
 import { ChevronRight, Database, Menu, X } from "lucide-react";
 import { getAppHref } from "../../config/domains";
+import {
+  captureFirstTouchFromWindow,
+  maybeInjectCloudflareBeacon,
+  trackMarketingEvent,
+} from "../../utils/attribution";
 
 export interface BreadcrumbEntry {
   name: string;
@@ -32,15 +37,20 @@ function AppAuthLink({
   children: ReactNode;
 }) {
   const href = getAppHref(to);
+  const handleClick = () => {
+    if (to === "/signup") {
+      trackMarketingEvent("cta_click", { target: "signup" });
+    }
+  };
   if (href.startsWith("http://") || href.startsWith("https://")) {
     return (
-      <a href={href} className={className}>
+      <a href={href} className={className} onClick={handleClick}>
         {children}
       </a>
     );
   }
   return (
-    <Link to={href} className={className}>
+    <Link to={href} className={className} onClick={handleClick}>
       {children}
     </Link>
   );
@@ -48,6 +58,13 @@ function AppAuthLink({
 
 export function MarketingLayout({ breadcrumbs, children }: MarketingLayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const location = useLocation();
+
+  useEffect(() => {
+    captureFirstTouchFromWindow();
+    maybeInjectCloudflareBeacon();
+    trackMarketingEvent("pageview");
+  }, [location.pathname]);
 
   return (
     <div
