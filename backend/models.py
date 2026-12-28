@@ -20,6 +20,12 @@ class Tenant(Base):
     status = Column(String(24), default="active", server_default="active", nullable=False, index=True)
     suspended_at = Column(DateTime, nullable=True)
     suspended_reason = Column(Text, nullable=True)
+    # GR-1.1-A-T01: First-touch acquisition attribution (nullable, never overwritten by invites)
+    acquisition_source = Column(String(120), nullable=True)
+    acquisition_medium = Column(String(120), nullable=True)
+    acquisition_campaign = Column(String(160), nullable=True)
+    acquisition_referrer = Column(String(255), nullable=True)
+    acquisition_landing_path = Column(String(255), nullable=True)
 
     users = relationship("User", back_populates="tenant")
     settings = relationship("TenantSettings", back_populates="tenant", uselist=False, cascade="all, delete-orphan")
@@ -2126,4 +2132,28 @@ class PlatformAnnouncement(Base):
     updated_at = Column(DateTime, default=utc_now, onupdate=utc_now)
 
     created_by = relationship("User")
+
+
+class MarketingTelemetryEvent(Base):
+    """Cookie-free append-only first-party marketing event ledger (GR-1.1-A-T01)."""
+    __tablename__ = "marketing_telemetry_events"
+    __table_args__ = (
+        Index("ix_marketing_telemetry_created_event", "created_at", "event_type"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_type = Column(String(32), nullable=False)  # pageview | tool_run | cta_click | signup_completed
+    path = Column(String(255), nullable=False)
+    utm_source = Column(String(120), nullable=True)
+    utm_medium = Column(String(120), nullable=True)
+    utm_campaign = Column(String(160), nullable=True)
+    utm_content = Column(String(160), nullable=True)
+    utm_term = Column(String(160), nullable=True)
+    referrer_host = Column(String(255), nullable=True)
+    visitor_day_hash = Column(String(64), nullable=False, index=True)
+    tenant_id = Column(Integer, ForeignKey("tenants.id", ondelete="SET NULL"), nullable=True, index=True)
+    metadata_json = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=utc_now, nullable=False)
+
+    tenant = relationship("Tenant")
 
