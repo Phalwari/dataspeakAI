@@ -144,14 +144,45 @@ export function captureFirstTouchFromWindow(): AttributionPayload | null {
   return payload;
 }
 
+function peekWindowAttribution(): AttributionPayload | null {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  const utmSource = cleanStr(params.get("utm_source"), 120);
+  const utmMedium = cleanStr(params.get("utm_medium"), 120);
+  const utmCampaign = cleanStr(params.get("utm_campaign"), 160);
+  const utmContent = cleanStr(params.get("utm_content"), 160);
+  const utmTerm = cleanStr(params.get("utm_term"), 160);
+  const forwardedRef = sanitizeReferrerHost(params.get("ds_ref"));
+  const docRef = typeof document !== "undefined" ? sanitizeReferrerHost(document.referrer) : undefined;
+  const referrerHost = forwardedRef ?? docRef;
+  const explicitLp = cleanStr(params.get("ds_lp"), 255);
+
+  const hasSignal = Boolean(
+    utmSource || utmMedium || utmCampaign || utmContent || utmTerm || referrerHost || explicitLp
+  );
+  if (!hasSignal) return null;
+
+  const payload: AttributionPayload = {};
+  if (utmSource) payload.utm_source = utmSource;
+  if (utmMedium) payload.utm_medium = utmMedium;
+  if (utmCampaign) payload.utm_campaign = utmCampaign;
+  if (utmContent) payload.utm_content = utmContent;
+  if (utmTerm) payload.utm_term = utmTerm;
+  if (referrerHost) payload.referrer_host = referrerHost;
+  payload.landing_path = normalizePath(explicitLp || window.location.pathname);
+  return payload;
+}
+
 export function appendAttributionParams(url: string): string {
+  const live = peekWindowAttribution();
   const stored = getStoredFirstTouch();
-  if (!stored) return url;
+  const effective = live?.utm_source ? live : (stored ?? live);
+  if (!effective) return url;
   try {
     const isAbsolute = /^https?:\/\//i.test(url);
     const parsed = new URL(url, isAbsolute ? undefined : "https://placeholder.local");
     for (const [field, paramName] of PARAM_MAP) {
-      const value = stored[field];
+      const value = effective[field];
       if (value && !parsed.searchParams.has(paramName)) {
         parsed.searchParams.set(paramName, value);
       }

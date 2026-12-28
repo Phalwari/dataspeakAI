@@ -128,4 +128,20 @@ describe("attribution utilities", () => {
     maybeInjectCloudflareBeacon();
     expect(document.querySelector("script[data-cf-beacon]")).toBeNull();
   });
+
+  it("includes live URL attribution on first render before captureFirstTouchFromWindow runs", () => {
+    localStorage.clear();
+    Object.defineProperty(document, "referrer", { value: "", configurable: true });
+    window.history.replaceState({}, "", "/pricing");
+
+    expect(getAppHref("/signup", "https://www.dataspeak.live", "https://app.dataspeak.live")).toBe(
+      "https://app.dataspeak.live/signup"
+    );
+
+    window.history.replaceState({}, "", "/pricing?utm_source=hackernews&utm_medium=social");
+    const firstRenderHref = getAppHref("/signup", "https://www.dataspeak.live", "https://app.dataspeak.live");
+    expect(firstRenderHref).toContain("utm_source=hackernews");
+    expect(firstRenderHref).toContain("utm_medium=social");
+    expect(firstRenderHref).toContain("ds_lp=%2Fpricing");
+  });
 });
