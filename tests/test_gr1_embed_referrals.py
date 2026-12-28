@@ -156,6 +156,40 @@ def test_pro_tier_can_hide_branding_and_jwt_reflects_gate(embed_ctx) -> None:
     claims = jwt.decode(body["session_token"], get_widget_hmac_secret(), algorithms=["HS256"])
     assert claims["show_branding"] is False
 
+    # Verify /api/embed/kpis returns show_branding=False for paid tenant too
+    with SessionLocal() as db:
+        conn = models.DatabaseConnection(
+            tenant_id=_tenant_id,
+            name="ProDB",
+            db_type="sqlite",
+            host="localhost",
+            port=0,
+            username="",
+            password="",
+            database=":memory:",
+        )
+        db.add(conn)
+        db.flush()
+        key_row = db.query(models.EmbedAnalyticsKey).first()
+        key_row.database_id = conn.id
+        db.commit()
+    sess2 = client.post(
+        "/api/embed/sessions",
+        json={"origin": "https://pro.example.com", "rls_context": {}},
+        headers={"X-Embed-Key": raw_key},
+    )
+    assert sess2.status_code == 200, sess2.text
+    pro_kpis = client.post(
+        "/api/embed/kpis",
+        json={"limit": 5},
+        headers={
+            "Authorization": f"Bearer {sess2.json()['session_token']}",
+            "Origin": "https://pro.example.com",
+        },
+    )
+    assert pro_kpis.status_code == 200, pro_kpis.text
+    assert pro_kpis.json()["show_branding"] is False
+
 
 def test_free_tier_downgraded_key_forces_show_branding_true_in_session(embed_ctx) -> None:
     client, SessionLocal = embed_ctx
@@ -186,3 +220,36 @@ def test_free_tier_downgraded_key_forces_show_branding_true_in_session(embed_ctx
     assert body["show_branding"] is True
     claims = jwt.decode(body["session_token"], get_widget_hmac_secret(), algorithms=["HS256"])
     assert claims["show_branding"] is True
+
+    with SessionLocal() as db:
+        conn = models.DatabaseConnection(
+            tenant_id=_tenant_id,
+            name="FreeDB",
+            db_type="sqlite",
+            host="localhost",
+            port=0,
+            username="",
+            password="",
+            database=":memory:",
+        )
+        db.add(conn)
+        db.flush()
+        key_row = db.query(models.EmbedAnalyticsKey).filter(models.EmbedAnalyticsKey.id == key_id).first()
+        key_row.database_id = conn.id
+        db.commit()
+    sess2 = client.post(
+        "/api/embed/sessions",
+        json={"origin": "https://down.example.com", "rls_context": {}},
+        headers={"X-Embed-Key": raw_key},
+    )
+    assert sess2.status_code == 200, sess2.text
+    free_kpis = client.post(
+        "/api/embed/kpis",
+        json={"limit": 5},
+        headers={
+            "Authorization": f"Bearer {sess2.json()['session_token']}",
+            "Origin": "https://down.example.com",
+        },
+    )
+    assert free_kpis.status_code == 200, free_kpis.text
+    assert free_kpis.json()["show_branding"] is True

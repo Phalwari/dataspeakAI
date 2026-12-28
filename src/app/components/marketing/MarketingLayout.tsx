@@ -37,14 +37,26 @@ function AppAuthLink({
   children: ReactNode;
 }) {
   const href = getAppHref(to);
-  const handleClick = () => {
+  const syncHref = (el: HTMLAnchorElement) => {
+    const fresh = getAppHref(to);
+    if (fresh.startsWith("http://") || fresh.startsWith("https://")) {
+      el.href = fresh;
+    }
+  };
+  const handleClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    syncHref(e.currentTarget);
     if (to === "/signup") {
       trackMarketingEvent("cta_click", { target: "signup" });
     }
   };
   if (href.startsWith("http://") || href.startsWith("https://")) {
     return (
-      <a href={href} className={className} onClick={handleClick}>
+      <a
+        href={href}
+        className={className}
+        onPointerDown={(e) => syncHref(e.currentTarget)}
+        onClick={handleClick}
+      >
         {children}
       </a>
     );
@@ -58,10 +70,12 @@ function AppAuthLink({
 
 export function MarketingLayout({ breadcrumbs, children }: MarketingLayoutProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [, setAttributionVersion] = useState(0);
   const location = useLocation();
 
   useEffect(() => {
     captureFirstTouchFromWindow();
+    setAttributionVersion((v) => v + 1);
     maybeInjectCloudflareBeacon();
     trackMarketingEvent("pageview");
   }, [location.pathname]);

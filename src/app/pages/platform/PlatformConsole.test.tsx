@@ -651,6 +651,44 @@ describe("PlatformTelemetryPage", () => {
     expect(screen.getByText("hackernews")).toBeInTheDocument();
     expect(screen.getByText("/tools/sql-to-erd")).toBeInTheDocument();
   });
+
+  it("reports non-404 acquisition telemetry failures via toast.error", async () => {
+    vi.mocked(toast.error).mockClear();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/auth/me")) {
+        return new Response(JSON.stringify(SUPERADMIN_ME), { status: 200 });
+      }
+      if (url.endsWith("/api/admin/stats")) {
+        return new Response(
+          JSON.stringify({ total_tenants: 1, total_users: 1, total_queries: 0, active_databases: 0, document_count: 0, platform_activity: [] }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/admin/system-health")) {
+        return new Response(JSON.stringify({ status: "healthy", active_db_pools: 0, cached_dashboards_count: 0 }), { status: 200 });
+      }
+      if (url.includes("/api/admin/llm-telemetry")) {
+        return new Response(
+          JSON.stringify({
+            gateway: { total_requests: 0, total_tokens: { total: 0, input: 0, output: 0 }, latency_ms: { p50: 0, p95: 0 }, ttft_ms: { p50: 0, p95: 0 }, error_count: 0, error_rate: 0, errors_by_status: {}, requests_by_tier: {}, requests_by_provider: {}, keys: { total_tracked: 0, active: 0, in_cooldown: 0, details: [] } },
+            daily_usage: [], period_cost_usd: 0, period_tokens: 0, billing_period: "2026-12",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/api/admin/acquisition-telemetry")) {
+        return new Response(JSON.stringify({ detail: "db error" }), { status: 500 });
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderPlatformRoutes("/platform/telemetry");
+
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("acquisition"));
+    });
+  });
 });
 
 describe("TenantDetailSheet acquisition metadata", () => {

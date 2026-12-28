@@ -101,8 +101,11 @@ export function PlatformTelemetryPage() {
       }
       if (acquisitionRes.ok) {
         setAcquisition(await acquisitionRes.json());
+      } else if (acquisitionRes.status === 404) {
+        setAcquisition(null);
       } else {
         setAcquisition(null);
+        failed.push("acquisition");
       }
 
       if (failed.length > 0) {

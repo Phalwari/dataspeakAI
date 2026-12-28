@@ -304,10 +304,22 @@ def get_acquisition_telemetry(
     start_day = today - timedelta(days=window_days - 1)
     start_dt = datetime(start_day.year, start_day.month, start_day.day)
 
+    M = models.MarketingTelemetryEvent
     events = (
-        db.query(models.MarketingTelemetryEvent)
-        .filter(models.MarketingTelemetryEvent.created_at >= start_dt)
-        .order_by(models.MarketingTelemetryEvent.created_at.desc())
+        db.query(
+            M.event_type,
+            M.path,
+            M.utm_source,
+            M.utm_medium,
+            M.utm_campaign,
+            M.referrer_host,
+            M.visitor_day_hash,
+            M.tenant_id,
+            M.created_at,
+        )
+        .filter(M.created_at >= start_dt)
+        .order_by(M.created_at.desc())
+        .limit(50_000)
         .all()
     )
 

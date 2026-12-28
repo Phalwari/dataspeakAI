@@ -1,3 +1,4 @@
+/** @jsxImportSource preact */
 import { useEffect, useState } from 'preact/hooks';
 import { fetchEmbedKpis, readShowBrandingClaim, type EmbedKpiItem } from './client';
 

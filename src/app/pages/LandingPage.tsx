@@ -90,15 +90,32 @@ function AppNavLink({
   children: React.ReactNode;
 }) {
   const href = getAppHref(to);
+  const syncHref = (el: HTMLAnchorElement) => {
+    const fresh = getAppHref(to);
+    if (/^https?:\/\//i.test(fresh)) {
+      el.href = fresh;
+    }
+  };
+  const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    syncHref(e.currentTarget);
+    if (to === '/signup') {
+      trackMarketingEvent('cta_click', { target: 'signup' });
+    }
+  };
   if (/^https?:\/\//i.test(href)) {
     return (
-      <a className={className} href={href}>
+      <a
+        className={className}
+        href={href}
+        onPointerDown={(e) => syncHref(e.currentTarget)}
+        onClick={handleClick}
+      >
         {children}
       </a>
     );
   }
   return (
-    <Link className={className} to={to}>
+    <Link className={className} to={to} onClick={handleClick}>
       {children}
     </Link>
   );
@@ -109,6 +126,7 @@ export function LandingPage() {
   const reduced = useReducedMotion();
   const [paused, setPaused] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [, setAttributionVersion] = useState(0);
   // The floating header widens and turns frosted once the page leaves the top.
   const [scrolled, setScrolled] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -118,7 +136,9 @@ export function LandingPage() {
   const stopMotion = paused || !!reduced;
 
   useEffect(() => {
+    if (new URLSearchParams(window.location.search).has('code')) return;
     captureFirstTouchFromWindow();
+    setAttributionVersion((v) => v + 1);
     maybeInjectCloudflareBeacon();
     trackMarketingEvent('pageview');
   }, []);
