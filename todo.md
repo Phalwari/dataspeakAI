@@ -98,32 +98,29 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Phase `GR-1` — Self-Hosted First-Party Telemetry, Cross-Host Attribution & Embed Referral Loop ([docs/traffic_growth_plg_pathway.md](docs/traffic_growth_plg_pathway.md)) |
-| Planning status | **Ready for implementation** (`6` tasks mapped: `GR-1.1-A-T01`..`T03`, `GR-1.2-A-T01`..`T03`; awaiting user execution-method selection) |
-| Baseline revision / working directory | `trail_branch_main_fetch` (base `635044a`, `v1.11.2`, Alembic head `039_platform_announcements`) |
+| Selected release / phase | Phase `GR-1` — Self-Hosted First-Party Telemetry, Cross-Host Attribution & Embed Referral Loop — **Completed & Verified (`6/6`)** ([docs/traffic_growth_plg_pathway.md](docs/traffic_growth_plg_pathway.md)) |
+| Planning status | **Completed & Verified (`GR-1` `6/6`)** — Single linear Alembic head `040_marketing_attribution_and_telemetry`; ready for `GR-2` (SEO & GEO Wave 2). |
+| Baseline revision / working directory | `trail_branch_main_fetch` (base `635044a`, `v1.11.2`, Alembic head `040_marketing_attribution_and_telemetry`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | `GR-1.1-A-T01` — Migration `040_marketing_attribution_and_telemetry`, ORM Models & Pydantic Schemas |
-| Last update | 2026-12-28 — Mapped Phase `GR-1` (`GR-1.1-A-T01`..`GR-1.2-A-T03`) from approved design spec. |
+| First ready task | None — Phase `GR-1` completed & verified. Next phase: `GR-2`. |
+| Last update | 2026-12-28 — Completed Phase `GR-1` (`GR-1.1-A-T01`..`GR-1.2-A-T03`). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
 
 <!-- phase-gr-1-plan:start -->
-### Phase GR-1 — Self-Hosted First-Party Telemetry, Cross-Host Attribution & Embed Referral Loop (READY FOR IMPLEMENTATION — 0/6)
+### Phase GR-1 — Self-Hosted First-Party Telemetry, Cross-Host Attribution & Embed Referral Loop (COMPLETED & VERIFIED — 6/6)
 - **Source:** [Traffic, Attribution & Product-Led Growth Pathway](docs/traffic_growth_plg_pathway.md)
 - **Design doc:** [docs/superpowers/specs/2026-12-28-phase-gr-1-design.md](docs/superpowers/specs/2026-12-28-phase-gr-1-design.md)
 - **Implementation plan:** [docs/superpowers/plans/2026-12-28-phase-gr-1-implementation-plan.md](docs/superpowers/plans/2026-12-28-phase-gr-1-implementation-plan.md)
-- **Baseline / Branch:** `635044a` (`v1.11.2`, Alembic head `039_platform_announcements`) / `trail_branch_main_fetch`
-
-#### Milestone GR-1.1 — Backend Schema, Ingress & Admin Aggregation
-- [ ] `GR-1.1-A-T01` (`Ready`, `Depends on: None`): Migration `040_marketing_attribution_and_telemetry`, `MarketingTelemetryEvent` & `Tenant.acquisition_*` ORM models, and Pydantic schemas.
-- [ ] `GR-1.1-A-T02` (`Blocked by: GR-1.1-A-T01`): `marketing_telemetry_service.py`, `POST /api/public/telemetry/event`, and non-credentialed CORS allowlist in `DecoupledCORSMiddleware`.
-- [ ] `GR-1.1-A-T03` (`Blocked by: GR-1.1-A-T02`): Signup attribution persistence (Email/OTP & GitHub OAuth, excluding `invite_token`), `GET /api/admin/acquisition-telemetry`, and `tenant_detail` acquisition fields.
-
-#### Milestone GR-1.2 — Client Handoff, Embed Referral Loop & Superadmin Console UI
-- [ ] `GR-1.2-A-T01` (`Blocked by: GR-1.1-A-T03`): `src/app/utils/attribution.ts`, `getAppHref()` cross-host passthrough, marketing pageview/tool/CTA beacons, auth hydration, and optional `VITE_CF_BEACON_TOKEN`.
-- [ ] `GR-1.2-A-T02` (`Blocked by: GR-1.1-A-T01`): Plan-gated `?utm_source=widget` / `?utm_source=embed_bi` referral links in `widget.js` and `embed.js` (write-time `403`, JWT `show_branding` claim, rebuilt bundles).
-- [ ] `GR-1.2-A-T03` (`Blocked by: GR-1.1-A-T03, GR-1.2-A-T01, GR-1.2-A-T02`): Acquisition & Traffic Funnel card in `PlatformTelemetryPage.tsx`, acquisition summary in `TenantDetailSheet.tsx`, verification, and `CHANGELOG.md` sign-off.
+- **Baseline / Branch:** `635044a` (`v1.11.2`, Alembic head `040_marketing_attribution_and_telemetry`) / `trail_branch_main_fetch`
+- **Progress summary:** `Milestone GR-1.1`: `3/3` (`T01`–`T03`); `Milestone GR-1.2`: `3/3` (`T01`–`T03`).
+- [x] `GR-1.1-A-T01` [Completed: 2026-12-28 | Antigravity | Migration `040_marketing_attribution_and_telemetry`, ORM models & Pydantic schemas]
+- [x] `GR-1.1-A-T02` [Completed: 2026-12-28 | Antigravity | `marketing_telemetry_service.py`, `POST /api/public/telemetry/event`, non-credentialed CORS]
+- [x] `GR-1.1-A-T03` [Completed: 2026-12-28 | Antigravity | Signup attribution persistence (Email/GitHub, invite-safe), `GET /api/admin/acquisition-telemetry`, `tenant_detail` fields]
+- [x] `GR-1.2-A-T01` [Completed: 2026-12-28 | Antigravity | `attribution.ts`, `getAppHref()` cross-host passthrough, marketing/tool/CTA beacons, auth hydration, optional CF beacon]
+- [x] `GR-1.2-A-T02` [Completed: 2026-12-28 | Antigravity | Plan-gated `?utm_source=widget` / `?utm_source=embed_bi` referral links, write-time `403`, JWT `show_branding` claim, rebuilt bundles]
+- [x] `GR-1.2-A-T03` [Completed: 2026-12-28 | Antigravity | Acquisition & Traffic Funnel in `PlatformTelemetryPage.tsx`, `TenantDetailSheet.tsx` acquisition section, verification & changelog]
 <!-- phase-gr-1-plan:end -->
 
 <!-- phase-si-6-plan:start -->

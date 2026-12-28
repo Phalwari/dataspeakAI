@@ -12,6 +12,8 @@ import { PlatformTelemetryPage } from "./PlatformTelemetryPage";
 import { PlatformAuditPage } from "./PlatformAuditPage";
 import { PlatformTeamPage } from "./PlatformTeamPage";
 import { PlatformAccountPage } from "./PlatformAccountPage";
+import { TenantDetailSheet } from "../admin/components/TenantDetailSheet";
+import { toast } from "sonner";
 
 vi.mock("sonner", () => ({
   toast: {
@@ -563,6 +565,170 @@ describe("PlatformTelemetryPage", () => {
     expect(screen.getByText("Global Platform Activity Curve")).toBeInTheDocument();
     expect(screen.getByText("Service Health & Dependency Probes")).toBeInTheDocument();
     expect(screen.getByText(/4 pools/i)).toBeInTheDocument();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("renders Acquisition & Traffic Funnel metrics, top sources, and top entry pages", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.endsWith("/api/auth/me")) {
+        return new Response(JSON.stringify(SUPERADMIN_ME), { status: 200 });
+      }
+      if (url.endsWith("/api/admin/stats")) {
+        return new Response(
+          JSON.stringify({
+            total_tenants: 12,
+            total_users: 48,
+            total_queries: 1200,
+            active_databases: 14,
+            document_count: 85,
+            platform_activity: [],
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.endsWith("/api/admin/system-health")) {
+        return new Response(
+          JSON.stringify({ status: "healthy", active_db_pools: 2, cached_dashboards_count: 3 }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/api/admin/llm-telemetry")) {
+        return new Response(
+          JSON.stringify({
+            gateway: {
+              total_requests: 10,
+              total_tokens: { total: 1000, input: 600, output: 400 },
+              latency_ms: { p50: 100, p95: 200 },
+              ttft_ms: { p50: 50, p95: 120 },
+              error_count: 0,
+              error_rate: 0,
+              errors_by_status: {},
+              requests_by_tier: {},
+              requests_by_provider: {},
+              keys: { total_tracked: 1, active: 1, in_cooldown: 0, details: [] },
+            },
+            daily_usage: [],
+            period_cost_usd: 0,
+            period_tokens: 1000,
+            billing_period: "2026-12",
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes("/api/admin/acquisition-telemetry")) {
+        return new Response(
+          JSON.stringify({
+            days: 14,
+            totals: {
+              unique_visitors: 120,
+              pageviews: 340,
+              tool_runs: 45,
+              cta_clicks: 18,
+              signups: 6,
+              visitor_to_signup_rate_pct: 5.0,
+            },
+            daily_series: [],
+            top_sources: [{ source: "hackernews", visitors: 80, pageviews: 210, signups: 4 }],
+            top_paths: [{ path: "/tools/sql-to-erd", visitors: 60, pageviews: 150 }],
+            recent_signups: [],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response("Not found", { status: 404 });
+    });
+
+    renderPlatformRoutes("/platform/telemetry");
+
+    await waitFor(() => {
+      expect(screen.getByText("Acquisition & Traffic Funnel")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Unique Visitors")).toBeInTheDocument();
+    expect(screen.getByText("Tool Runs")).toBeInTheDocument();
+    expect(screen.getByText("Workspace Signups")).toBeInTheDocument();
+    expect(screen.getByText("5.0%")).toBeInTheDocument();
+    expect(screen.getByText("hackernews")).toBeInTheDocument();
+    expect(screen.getByText("/tools/sql-to-erd")).toBeInTheDocument();
+  });
+});
+
+describe("TenantDetailSheet acquisition metadata", () => {
+  afterEach(() => {
+    cleanup();
+  });
+
+  const baseDetail = {
+    id: 7,
+    company: "Acme BI",
+    status: "active" as const,
+    suspended_at: null,
+    suspended_reason: null,
+    created_at: "2026-12-28T00:00:00Z",
+    billing_period: "2026-12",
+    limits: {
+      plan: "free",
+      token_limit: 100000,
+      billable_units_limit: 100,
+      monthly_query_limit: 500,
+      monthly_voice_minutes_limit: 10,
+      max_databases: 3,
+      quota_source: "plan",
+    },
+    period_usage: { tokens: 0, billable_units: 0, cost_usd: 0, queries: 0, voice_minutes: 0 },
+    usage_percent: 0,
+    counts: {
+      users: 1,
+      databases: 0,
+      documents: 0,
+      active_api_keys: 0,
+      enabled_widget_keys: 0,
+      total_queries: 0,
+    },
+  };
+
+  it("renders attribution fields when present and falls back to Direct / Unattributed", () => {
+    const { rerender } = render(
+      <TenantDetailSheet
+        open={true}
+        onOpenChange={() => {}}
+        detail={{
+          ...baseDetail,
+          acquisition_source: "widget",
+          acquisition_medium: "powered_by",
+          acquisition_campaign: "free_footer",
+          acquisition_referrer: "customer.example.com",
+          acquisition_landing_path: "/pricing",
+        }}
+        loading={false}
+        writesEnabled={true}
+        onAction={() => {}}
+      />
+    );
+
+    expect(screen.getByText("Acquisition")).toBeInTheDocument();
+    expect(screen.getByText("widget")).toBeInTheDocument();
+    expect(screen.getByText("customer.example.com")).toBeInTheDocument();
+    expect(screen.getByText("/pricing")).toBeInTheDocument();
+
+    rerender(
+      <TenantDetailSheet
+        open={true}
+        onOpenChange={() => {}}
+        detail={{
+          ...baseDetail,
+          acquisition_source: null,
+          acquisition_medium: null,
+          acquisition_campaign: null,
+          acquisition_referrer: null,
+          acquisition_landing_path: null,
+        }}
+        loading={false}
+        writesEnabled={true}
+        onAction={() => {}}
+      />
+    );
+    expect(screen.getByText("Direct / Unattributed")).toBeInTheDocument();
   });
 });
 

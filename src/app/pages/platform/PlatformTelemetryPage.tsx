@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Building2, Database, Layers, Loader2, RefreshCw, Server, Users } from "lucide-react";
+import { Activity, Building2, Database, Layers, Loader2, MousePointerClick, RefreshCw, Server, UserPlus, Users, Wrench } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { toast } from "sonner";
 import { API_BASE_URL } from "../../config/api";
 import { Badge } from "../../components/ui/badge";
 import { Button } from "../../components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "../../components/ui/card";
-import { apiErrorMessage, formatNumber, type LlmTelemetry } from "../admin/adminConsole";
+import { apiErrorMessage, formatNumber, type AcquisitionTelemetry, type LlmTelemetry } from "../admin/adminConsole";
 import { LlmTelemetryPanel } from "../admin/components/LlmTelemetryPanel";
 
 interface PlatformActivityPoint {
@@ -66,6 +66,7 @@ export function PlatformTelemetryPage() {
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [health, setHealth] = useState<SystemHealth | null>(null);
   const [telemetry, setTelemetry] = useState<LlmTelemetry | null>(null);
+  const [acquisition, setAcquisition] = useState<AcquisitionTelemetry | null>(null);
   const [loading, setLoading] = useState(true);
   const [days, setDays] = useState<7 | 14 | 30>(14);
   const [autoRefresh, setAutoRefresh] = useState(false);
@@ -74,10 +75,11 @@ export function PlatformTelemetryPage() {
     setLoading(true);
     try {
       const headers = authHeaders();
-      const [statsRes, healthRes, telemetryRes] = await Promise.all([
+      const [statsRes, healthRes, telemetryRes, acquisitionRes] = await Promise.all([
         fetch(`${API_BASE_URL}/api/admin/stats`, { headers }),
         fetch(`${API_BASE_URL}/api/admin/system-health`, { headers }),
         fetch(`${API_BASE_URL}/api/admin/llm-telemetry?days=${days}`, { headers }),
+        fetch(`${API_BASE_URL}/api/admin/acquisition-telemetry?days=${days}`, { headers }),
       ]);
 
       const failed: string[] = [];
@@ -96,6 +98,11 @@ export function PlatformTelemetryPage() {
       } else {
         const body = await telemetryRes.json().catch(() => null);
         failed.push(apiErrorMessage(body, "LLM gateway"));
+      }
+      if (acquisitionRes.ok) {
+        setAcquisition(await acquisitionRes.json());
+      } else {
+        setAcquisition(null);
       }
 
       if (failed.length > 0) {
@@ -186,6 +193,110 @@ export function PlatformTelemetryPage() {
           );
         })}
       </div>
+
+      {acquisition && (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+            <CardTitle className="text-base font-semibold">Acquisition &amp; Traffic Funnel</CardTitle>
+            <Badge variant="outline" className="text-xs tabular-nums">
+              {acquisition.totals.visitor_to_signup_rate_pct.toFixed(1)}%
+            </Badge>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                { label: "Unique Visitors", value: formatNumber(acquisition.totals.unique_visitors), icon: Users },
+                { label: "Pageviews", value: formatNumber(acquisition.totals.pageviews), icon: MousePointerClick },
+                { label: "Tool Runs", value: formatNumber(acquisition.totals.tool_runs), icon: Wrench },
+                { label: "Workspace Signups", value: formatNumber(acquisition.totals.signups), icon: UserPlus },
+              ].map((kpi) => {
+                const KpiIcon = kpi.icon;
+                return (
+                  <div key={kpi.label} className="rounded-lg border border-border bg-muted/40 p-4">
+                    <div className="flex items-center justify-between text-muted-foreground">
+                      <span className="text-xs font-medium uppercase tracking-wide">{kpi.label}</span>
+                      <KpiIcon className="h-4 w-4 text-primary" aria-hidden="true" />
+                    </div>
+                    <p className="mt-2 text-2xl font-bold tabular-nums text-foreground">{kpi.value}</p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-2">
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-border bg-muted/40 text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">Top Sources</th>
+                      <th className="px-3 py-2 text-right font-medium">Visitors</th>
+                      <th className="px-3 py-2 text-right font-medium">Views</th>
+                      <th className="px-3 py-2 text-right font-medium">Signups</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {acquisition.top_sources.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="px-3 py-4 text-center text-muted-foreground">
+                          No acquisition events recorded yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      acquisition.top_sources.map((row) => (
+                        <tr key={row.source}>
+                          <td className="px-3 py-2 font-mono text-foreground">{row.source}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-foreground">
+                            {formatNumber(row.visitors)}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
+                            {formatNumber(row.pageviews)}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums font-semibold text-foreground">
+                            {formatNumber(row.signups)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-border">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-border bg-muted/40 text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-2 font-medium">Top Entry Pages</th>
+                      <th className="px-3 py-2 text-right font-medium">Visitors</th>
+                      <th className="px-3 py-2 text-right font-medium">Views</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {acquisition.top_paths.length === 0 ? (
+                      <tr>
+                        <td colSpan={3} className="px-3 py-4 text-center text-muted-foreground">
+                          No pageviews recorded yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      acquisition.top_paths.map((row) => (
+                        <tr key={row.path}>
+                          <td className="px-3 py-2 font-mono text-foreground">{row.path}</td>
+                          <td className="px-3 py-2 text-right tabular-nums text-foreground">
+                            {formatNumber(row.visitors)}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
+                            {formatNumber(row.pageviews)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {telemetry ? (
         <LlmTelemetryPanel telemetry={telemetry} />
