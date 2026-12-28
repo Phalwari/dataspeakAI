@@ -24,7 +24,7 @@ from routers import (
     users, tenants, databases, api_keys, chatbot_config, documents,
     query, chat, analytics, connections, insights, files, file_insights,
     widget, erd, glossary, evidence, analyses, feedback, evaluations, alerts, joins, monitoring,
-    enterprise_identity, usage, billing, admin, knowledge_gaps, ai_credentials, connectors, voice, public_tools, mcp_server, governance_policies, actions, channels, knowledge_sync, embed_analytics,
+    enterprise_identity, usage, billing, admin, knowledge_gaps, ai_credentials, connectors, voice, public_tools, public_telemetry, mcp_server, governance_policies, actions, channels, knowledge_sync, embed_analytics,
 )
 from dotenv import load_dotenv
 
@@ -207,6 +207,7 @@ class DecoupledCORSMiddleware(CORSMiddleware):
             return
 
         path = scope.get("path", "")
+        is_public_telemetry = path == "/api/public/telemetry/event"
         is_widget_endpoint = (
             path.startswith("/api/widget")
             or path.startswith("/api/voice/widget")
@@ -218,6 +219,51 @@ class DecoupledCORSMiddleware(CORSMiddleware):
         headers = Headers(scope=scope)
         origin = headers.get("origin")
         method = scope.get("method")
+
+        if is_public_telemetry:
+            normalized_origin = (origin or "").strip().rstrip("/").lower()
+            allowed_telemetry = {
+                (os.getenv("VITE_MARKETING_URL") or "https://www.dataspeak.live").strip().rstrip("/").lower(),
+                "https://dataspeak.live",
+                "https://www.dataspeak.live",
+                (os.getenv("VITE_APP_URL") or "https://app.dataspeak.live").strip().rstrip("/").lower(),
+            }
+            origin_ok = bool(
+                normalized_origin
+                and (self.is_allowed_origin(origin) or normalized_origin in allowed_telemetry)
+            )
+            if origin is not None and method == "OPTIONS" and "access-control-request-method" in headers:
+                if not origin_ok:
+                    res = PlainTextResponse("Origin not allowed", status_code=403)
+                    await res(scope, receive, send)
+                    return
+                requested_headers = headers.get("access-control-request-headers", "content-type")
+                preflight_headers = {
+                    "Access-Control-Allow-Origin": origin,
+                    "Access-Control-Allow-Methods": "POST, OPTIONS",
+                    "Access-Control-Allow-Headers": requested_headers or "content-type",
+                    "Access-Control-Max-Age": str(self.max_age_val),
+                    "Vary": "Origin",
+                }
+                res = PlainTextResponse("OK", status_code=200, headers=preflight_headers)
+                await res(scope, receive, send)
+                return
+
+            async def telemetry_send_wrapper(message: Message) -> None:
+                if message["type"] == "http.response.start":
+                    message.setdefault("headers", [])
+                    res_headers = MutableHeaders(scope=message)
+                    if origin_ok and origin:
+                        res_headers["Access-Control-Allow-Origin"] = origin
+                        existing_vary = res_headers.getlist("Vary")
+                        if "Origin" not in existing_vary:
+                            res_headers["Vary"] = ", ".join([*existing_vary, "Origin"]) if existing_vary else "Origin"
+                    if "access-control-allow-credentials" in res_headers:
+                        del res_headers["access-control-allow-credentials"]
+                await send(message)
+
+            await self.app(scope, receive, telemetry_send_wrapper)
+            return
 
         if not is_widget_endpoint:
             # Delegate strictly to standard CORSMiddleware with dashboard allowlist & credentials
@@ -314,6 +360,7 @@ app.include_router(ai_credentials.router)  # AI Credentials: key-source choice &
 app.include_router(connectors.router)  # FE-3: pluggable connectors & Shopify
 app.include_router(voice.router)  # FE-4: dual-channel AI voice support & escalations
 app.include_router(public_tools.router)  # SEO-4: stateless public micro-tool endpoints
+app.include_router(public_telemetry.router)  # GR-1.1: cookie-free first-party marketing telemetry
 app.include_router(mcp_server.router)  # SI-1.1: OAuth MCP server & external server management
 app.include_router(governance_policies.router)  # SI-2.2: RLS/CLS policies & PHI pack toggles
 app.include_router(actions.router)  # SI-3.1: Governed Action Engine & HITL approvals
