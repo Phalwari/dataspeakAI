@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status, UploadFi
 from fastapi.responses import FileResponse, Response
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta, timezone
-from typing import cast, Any
+from typing import Any, Optional, cast
 import models, schemas, auth
 from database import get_db
 from services import audit_service, oidc_service
