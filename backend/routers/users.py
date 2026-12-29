@@ -268,7 +268,7 @@ def register_user(user: schemas.UserCreate, request: Request = None, db: Session
             )
             db.add(tenant_settings)
             _init_trial_subscription(db, tenant_id)
-            _apply_signup_attribution(db, request, new_tenant, user.attribution, method="email")
+            _apply_signup_attribution(db, request, new_tenant, getattr(user, "attribution", None), method="email")
 
         hashed_password = auth.get_password_hash(user.password)
         new_user = models.User(
@@ -485,7 +485,7 @@ def github_login(data: schemas.GithubLoginRequest, request: Request, db: Session
             db.add(new_tenant)
             db.flush()
             _init_trial_subscription(db, new_tenant.id)
-            _apply_signup_attribution(db, request, new_tenant, data.attribution, method="github")
+            _apply_signup_attribution(db, request, new_tenant, getattr(data, "attribution", None), method="github")
             
             import secrets
             dummy_password = auth.get_password_hash(secrets.token_urlsafe(32))
