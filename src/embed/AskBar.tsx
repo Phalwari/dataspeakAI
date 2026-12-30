@@ -1,5 +1,6 @@
-import { useState } from 'preact/hooks';
-import { askEmbedQuestion, type EmbedAskResponse } from './client';
+/** @jsxImportSource preact */
+import { useEffect, useState } from 'preact/hooks';
+import { askEmbedQuestion, readShowBrandingClaim, type EmbedAskResponse } from './client';
 
 export interface AskBarProps {
   apiBase: string;
@@ -16,6 +17,11 @@ export function AskBar({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<EmbedAskResponse | null>(null);
+  const [showBranding, setShowBranding] = useState<boolean | null>(() => readShowBrandingClaim(sessionToken));
+
+  useEffect(() => {
+    setShowBranding(readShowBrandingClaim(sessionToken));
+  }, [sessionToken]);
 
   const onSubmit = async (e: { preventDefault: () => void }) => {
     e.preventDefault();
@@ -26,6 +32,9 @@ export function AskBar({
     try {
       const data = await askEmbedQuestion(apiBase, sessionToken, q);
       setResult(data);
+      if (typeof data.show_branding === 'boolean') {
+        setShowBranding(data.show_branding);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Query failed');
     } finally {
@@ -79,6 +88,18 @@ export function AskBar({
               </table>
             </div>
           )}
+        </div>
+      )}
+      {showBranding === true && (
+        <div className="ds-footer">
+          Powered by{' '}
+          <a
+            href="https://www.dataspeak.live/?utm_source=embed_bi&utm_medium=powered_by"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            DataSpeakAI
+          </a>
         </div>
       )}
     </div>

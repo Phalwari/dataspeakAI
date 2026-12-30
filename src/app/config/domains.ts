@@ -6,6 +6,8 @@
  * resolve to single-origin behavior so localhost continues working unchanged.
  */
 
+import { appendAttributionParams } from "../utils/attribution";
+
 export interface DomainLocationLike {
   hostname: string;
   origin: string;
@@ -89,7 +91,12 @@ export function getAppHref(
   if (origin && normalizeBaseUrl(origin).toLowerCase() === normalizedApp.toLowerCase()) {
     return normalizedPath;
   }
-  return `${normalizedApp}${normalizedPath}`;
+  const fullUrl = `${normalizedApp}${normalizedPath}`;
+  const pathOnly = normalizedPath.split("?", 1)[0].split("#", 1)[0];
+  if (pathOnly === "/signup" || pathOnly === "/login") {
+    return appendAttributionParams(fullUrl);
+  }
+  return fullUrl;
 }
 
 function isAppPathname(pathname: string): boolean {

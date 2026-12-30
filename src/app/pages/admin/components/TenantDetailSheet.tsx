@@ -310,6 +310,27 @@ export function TenantDetailSheet({
                   </dl>
                 </section>
 
+                <section>
+                  <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Acquisition
+                  </h3>
+                  {detail.acquisition_source ||
+                  detail.acquisition_medium ||
+                  detail.acquisition_campaign ||
+                  detail.acquisition_referrer ||
+                  detail.acquisition_landing_path ? (
+                    <dl className="divide-y divide-border">
+                      <Row label="Source" value={detail.acquisition_source ?? "—"} />
+                      <Row label="Medium" value={detail.acquisition_medium ?? "—"} />
+                      <Row label="Campaign" value={detail.acquisition_campaign ?? "—"} />
+                      <Row label="Referrer" value={detail.acquisition_referrer ?? "—"} />
+                      <Row label="Landing path" value={detail.acquisition_landing_path ?? "—"} />
+                    </dl>
+                  ) : (
+                    <p className="py-2 text-xs text-muted-foreground">Direct / Unattributed</p>
+                  )}
+                </section>
+
                 {writesEnabled ? (
                   <section className="grid gap-2 sm:grid-cols-2">
                     {canRunSuperadminActions && (

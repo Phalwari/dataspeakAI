@@ -285,6 +285,171 @@ def tenant_detail(db: Session, tenant: models.Tenant) -> Dict[str, Any]:
             "enabled_widget_keys": counts["enabled_widget_keys"].get(tenant.id, 0),
             "total_queries": counts["queries"].get(tenant.id, 0),
         },
+        "acquisition_source": getattr(tenant, "acquisition_source", None),
+        "acquisition_medium": getattr(tenant, "acquisition_medium", None),
+        "acquisition_campaign": getattr(tenant, "acquisition_campaign", None),
+        "acquisition_referrer": getattr(tenant, "acquisition_referrer", None),
+        "acquisition_landing_path": getattr(tenant, "acquisition_landing_path", None),
+    }
+
+
+def get_acquisition_telemetry(
+    db: Session,
+    days: int = 14,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    """Aggregate first-party marketing telemetry and tenant signups for the last ``days`` UTC days."""
+    window_days = max(1, min(90, int(days)))
+    today = (now or _utc_now_naive()).date()
+    start_day = today - timedelta(days=window_days - 1)
+    start_dt = datetime(start_day.year, start_day.month, start_day.day)
+
+    M = models.MarketingTelemetryEvent
+    events = (
+        db.query(
+            M.event_type,
+            M.path,
+            M.utm_source,
+            M.utm_medium,
+            M.utm_campaign,
+            M.referrer_host,
+            M.visitor_day_hash,
+            M.tenant_id,
+            M.created_at,
+        )
+        .filter(M.created_at >= start_dt)
+        .order_by(M.created_at.desc())
+        .limit(50_000)
+        .all()
+    )
+
+    unique_visitors_set: set[str] = set()
+    pageviews = 0
+    tool_runs = 0
+    cta_clicks = 0
+    signups = 0
+
+    daily_map: Dict[str, Dict[str, Any]] = {}
+    for offset in range(window_days):
+        day_str = (start_day + timedelta(days=offset)).isoformat()
+        daily_map[day_str] = {"visitors": set(), "pageviews": 0, "signups": 0}
+
+    source_map: Dict[str, Dict[str, Any]] = {}
+    path_map: Dict[str, Dict[str, Any]] = {}
+    signup_events: List[models.MarketingTelemetryEvent] = []
+
+    for ev in events:
+        ev_type = (ev.event_type or "").strip()
+        vhash = ev.visitor_day_hash or ""
+        if ev.created_at is not None:
+            day_str = ev.created_at.date().isoformat()
+        else:
+            day_str = today.isoformat()
+        bucket = daily_map.setdefault(day_str, {"visitors": set(), "pageviews": 0, "signups": 0})
+
+        if vhash:
+            unique_visitors_set.add(vhash)
+            bucket["visitors"].add(vhash)
+
+        source_key = (ev.utm_source or "").strip().lower() or (ev.referrer_host or "").strip().lower() or "direct"
+        src = source_map.setdefault(source_key, {"visitors": set(), "pageviews": 0, "signups": 0})
+        if vhash:
+            src["visitors"].add(vhash)
+
+        if ev_type == "pageview":
+            pageviews += 1
+            bucket["pageviews"] += 1
+            src["pageviews"] += 1
+            p_entry = path_map.setdefault(ev.path or "/", {"visitors": set(), "pageviews": 0})
+            p_entry["pageviews"] += 1
+            if vhash:
+                p_entry["visitors"].add(vhash)
+        elif ev_type == "tool_run":
+            tool_runs += 1
+        elif ev_type == "cta_click":
+            cta_clicks += 1
+        elif ev_type == "signup_completed":
+            signups += 1
+            bucket["signups"] += 1
+            src["signups"] += 1
+            signup_events.append(ev)
+
+    unique_visitors = len(unique_visitors_set)
+    conversion_rate = round((signups / unique_visitors) * 100.0, 1) if unique_visitors > 0 else 0.0
+
+    daily_series = [
+        {
+            "date": day_key,
+            "unique_visitors": len(data["visitors"]),
+            "pageviews": data["pageviews"],
+            "signups": data["signups"],
+        }
+        for day_key, data in sorted(daily_map.items())
+    ]
+
+    top_sources = sorted(
+        [
+            {
+                "source": source_key,
+                "visitors": len(data["visitors"]),
+                "pageviews": data["pageviews"],
+                "signups": data["signups"],
+            }
+            for source_key, data in source_map.items()
+        ],
+        key=lambda row: (-row["signups"], -row["visitors"], -row["pageviews"], row["source"]),
+    )[:10]
+
+    top_paths = sorted(
+        [
+            {
+                "path": path_key,
+                "visitors": len(data["visitors"]),
+                "pageviews": data["pageviews"],
+            }
+            for path_key, data in path_map.items()
+        ],
+        key=lambda row: (-row["visitors"], -row["pageviews"], row["path"]),
+    )[:10]
+
+    tenant_ids = [ev.tenant_id for ev in signup_events if ev.tenant_id is not None]
+    tenants_by_id: Dict[int, models.Tenant] = {}
+    if tenant_ids:
+        for t in db.query(models.Tenant).filter(models.Tenant.id.in_(tenant_ids)).all():
+            tenants_by_id[t.id] = t
+
+    recent_signups: List[Dict[str, Any]] = []
+    for ev in signup_events[:10]:
+        if ev.tenant_id is None:
+            continue
+        tenant = tenants_by_id.get(ev.tenant_id)
+        recent_signups.append(
+            {
+                "tenant_id": ev.tenant_id,
+                "tenant_name": tenant.name if tenant else f"Tenant #{ev.tenant_id}",
+                "created_at": ev.created_at,
+                "source": (tenant.acquisition_source if tenant else ev.utm_source),
+                "medium": (tenant.acquisition_medium if tenant else ev.utm_medium),
+                "campaign": (tenant.acquisition_campaign if tenant else ev.utm_campaign),
+                "referrer": (tenant.acquisition_referrer if tenant else ev.referrer_host),
+                "landing_path": (tenant.acquisition_landing_path if tenant else None),
+            }
+        )
+
+    return {
+        "days": window_days,
+        "totals": {
+            "unique_visitors": unique_visitors,
+            "pageviews": pageviews,
+            "tool_runs": tool_runs,
+            "cta_clicks": cta_clicks,
+            "signups": signups,
+            "visitor_to_signup_rate_pct": conversion_rate,
+        },
+        "daily_series": daily_series,
+        "top_sources": top_sources,
+        "top_paths": top_paths,
+        "recent_signups": recent_signups,
     }
 
 

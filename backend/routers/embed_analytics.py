@@ -35,6 +35,7 @@ import schemas
 from database import get_db
 from dependencies import assert_tenant_active, require_key_manager
 from services import audit_service, pii_service
+from services.widget_appearance_service import BRANDING_REMOVAL_ERROR, can_remove_branding
 from services.rls_cls_service import (
     ClsPolicyViolation,
     RlsPolicyViolation,
@@ -171,11 +172,39 @@ def _validate_required_rls_context(required_claims: List[str], rls_context: Dict
             )
 
 
+def _requested_show_branding(appearance_json: Any) -> Optional[bool]:
+    """Read branding.show_branding (canonical WidgetAppearance) with flat show_branding fallback."""
+    if not isinstance(appearance_json, dict):
+        return None
+    branding = appearance_json.get("branding")
+    if isinstance(branding, dict) and isinstance(branding.get("show_branding"), bool):
+        return branding["show_branding"]
+    if isinstance(appearance_json.get("show_branding"), bool):
+        return appearance_json["show_branding"]
+    return None
+
+
+def effective_show_branding(db: Session, tenant_id: int, appearance_json: Any) -> bool:
+    """Return False only when the key requests hiding branding AND the tenant is on a paid plan."""
+    if _requested_show_branding(appearance_json) is False and can_remove_branding(db, tenant_id):
+        return False
+    return True
+
+
+def _assert_embed_branding_allowed(db: Session, tenant_id: int, appearance_json: Any) -> None:
+    if _requested_show_branding(appearance_json) is False and not can_remove_branding(db, tenant_id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=BRANDING_REMOVAL_ERROR,
+        )
+
+
 def _create_embed_session_token(
     *,
     key: models.EmbedAnalyticsKey,
     origin: str,
     rls_context: Dict[str, Any],
+    show_branding: bool = True,
 ) -> str:
     now = datetime.now(timezone.utc)
     payload = {
@@ -187,6 +216,7 @@ def _create_embed_session_token(
         "required_rls_claims": list(key.required_rls_claims_json or []),
         "origin": origin,
         "rls_context": rls_context,
+        "show_branding": bool(show_branding),
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(seconds=EMBED_SESSION_TTL_SECONDS)).timestamp()),
     }
@@ -410,6 +440,8 @@ def create_embed_key(
         if not conn:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Database connection not found.")
 
+    _assert_embed_branding_allowed(db, current_user.tenant_id, payload.appearance)
+
     raw_key = f"{EMBED_KEY_PREFIX}{secrets.token_hex(16)}"
     row = models.EmbedAnalyticsKey(
         tenant_id=current_user.tenant_id,
@@ -489,6 +521,7 @@ def update_embed_key(
     if payload.required_rls_claims is not None:
         row.required_rls_claims_json = [c.strip() for c in payload.required_rls_claims if c and c.strip()]
     if payload.appearance is not None:
+        _assert_embed_branding_allowed(db, current_user.tenant_id, payload.appearance)
         row.appearance_json = payload.appearance
     if payload.enabled is not None:
         row.enabled = payload.enabled
@@ -582,10 +615,12 @@ def create_embed_session(
     _enforce_rate_limit(key)
     _validate_required_rls_context(list(key.required_rls_claims_json or []), payload.rls_context)
 
+    show_branding = effective_show_branding(db, key.tenant_id, key.appearance_json)
     token = _create_embed_session_token(
         key=key,
         origin=origin or "",
         rls_context=dict(payload.rls_context or {}),
+        show_branding=show_branding,
     )
     key.last_used_at = datetime.now(timezone.utc)
     db.commit()
@@ -597,6 +632,7 @@ def create_embed_session(
         key_id=key.id,
         database_id=key.database_id,
         appearance=key.appearance_json,
+        show_branding=show_branding,
     )
 
 
@@ -709,7 +745,12 @@ def query_embed_kpis(
                 }
             )
 
-    return {"kpis": kpis, "count": len(kpis), "appearance": key.appearance_json}
+    return {
+        "kpis": kpis,
+        "count": len(kpis),
+        "appearance": key.appearance_json,
+        "show_branding": effective_show_branding(db, tenant_id, key.appearance_json),
+    }
 
 
 @router.post("/ask")
@@ -718,7 +759,7 @@ def ask_embed_question(
     request: Request,
     db: Session = Depends(get_db),
 ):
-    claims, _key = _verify_embed_bearer(request, db)
+    claims, key = _verify_embed_bearer(request, db)
     tenant_id = int(claims["tenant_id"])
     database_id = claims.get("database_id")
     rls_context = dict(claims.get("rls_context") or {})
@@ -775,4 +816,5 @@ def ask_embed_question(
         "columns": columns,
         "rows": rows,
         "sql_preview": executed_sql,
+        "show_branding": effective_show_branding(db, tenant_id, key.appearance_json),
     }

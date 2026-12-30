@@ -84,10 +84,33 @@ class UserProfileUpdate(BaseModel):
     phone: Optional[str] = None
     avatar_url: Optional[str] = None
 
+class SignupAttributionIn(BaseModel):
+    utm_source: Optional[str] = Field(default=None, max_length=120)
+    utm_medium: Optional[str] = Field(default=None, max_length=120)
+    utm_campaign: Optional[str] = Field(default=None, max_length=160)
+    utm_content: Optional[str] = Field(default=None, max_length=160)
+    utm_term: Optional[str] = Field(default=None, max_length=160)
+    referrer_host: Optional[str] = Field(default=None, max_length=255)
+    landing_path: Optional[str] = Field(default=None, max_length=255)
+
+
+class PublicTelemetryEventIn(BaseModel):
+    event_type: Literal["pageview", "tool_run", "cta_click"]
+    path: str = Field(..., min_length=1, max_length=512)
+    utm_source: Optional[str] = Field(default=None, max_length=120)
+    utm_medium: Optional[str] = Field(default=None, max_length=120)
+    utm_campaign: Optional[str] = Field(default=None, max_length=160)
+    utm_content: Optional[str] = Field(default=None, max_length=160)
+    utm_term: Optional[str] = Field(default=None, max_length=160)
+    referrer: Optional[str] = Field(default=None, max_length=1024)
+    metadata: Optional[Dict[str, Union[str, int, float, bool]]] = None
+
+
 class UserCreate(UserBase):
     password: str
     company_name: Optional[str] = None
     invite_token: Optional[str] = None
+    attribution: Optional[SignupAttributionIn] = None
 
 
 from auth import CANONICAL_PLATFORM_ROLES, CANONICAL_TENANT_ROLES
@@ -750,6 +773,7 @@ class SearchSynthesisResponse(BaseModel):
 
 class GithubLoginRequest(BaseModel):
     code: str
+    attribution: Optional[SignupAttributionIn] = None
 
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
@@ -3230,6 +3254,60 @@ class AdminTenantDetail(BaseModel):
     quota_remaining: AdminTenantQuotaRemaining
     usage_percent: int
     counts: AdminTenantCounts
+    acquisition_source: Optional[str] = None
+    acquisition_medium: Optional[str] = None
+    acquisition_campaign: Optional[str] = None
+    acquisition_referrer: Optional[str] = None
+    acquisition_landing_path: Optional[str] = None
+
+
+class AcquisitionTelemetryTotals(BaseModel):
+    unique_visitors: int
+    pageviews: int
+    tool_runs: int
+    cta_clicks: int
+    signups: int
+    visitor_to_signup_rate_pct: float
+
+
+class AcquisitionDailyPoint(BaseModel):
+    date: str
+    unique_visitors: int
+    pageviews: int
+    signups: int
+
+
+class AcquisitionSourceRow(BaseModel):
+    source: str
+    visitors: int
+    pageviews: int
+    signups: int
+
+
+class AcquisitionPathRow(BaseModel):
+    path: str
+    visitors: int
+    pageviews: int
+
+
+class AcquisitionRecentSignup(BaseModel):
+    tenant_id: int
+    tenant_name: str
+    created_at: Optional[datetime] = None
+    source: Optional[str] = None
+    medium: Optional[str] = None
+    campaign: Optional[str] = None
+    referrer: Optional[str] = None
+    landing_path: Optional[str] = None
+
+
+class AcquisitionTelemetryResponse(BaseModel):
+    days: int
+    totals: AcquisitionTelemetryTotals
+    daily_series: List[AcquisitionDailyPoint]
+    top_sources: List[AcquisitionSourceRow]
+    top_paths: List[AcquisitionPathRow]
+    recent_signups: List[AcquisitionRecentSignup]
 
 
 class AdminTenantUserItem(BaseModel):
@@ -4328,6 +4406,7 @@ class EmbedSessionResponse(BaseModel):
     key_id: int
     database_id: Optional[int] = None
     appearance: Optional[Dict[str, Any]] = None
+    show_branding: bool = True
 
 
 class EmbedKpiQueryRequest(BaseModel):

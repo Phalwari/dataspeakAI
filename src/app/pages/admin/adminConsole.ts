@@ -133,6 +133,60 @@ export interface TenantDetail {
     enabled_widget_keys: number;
     total_queries: number;
   };
+  acquisition_source?: string | null;
+  acquisition_medium?: string | null;
+  acquisition_campaign?: string | null;
+  acquisition_referrer?: string | null;
+  acquisition_landing_path?: string | null;
+}
+
+export interface AcquisitionTelemetryTotals {
+  unique_visitors: number;
+  pageviews: number;
+  tool_runs: number;
+  cta_clicks: number;
+  signups: number;
+  visitor_to_signup_rate_pct: number;
+}
+
+export interface AcquisitionDailyPoint {
+  date: string;
+  unique_visitors: number;
+  pageviews: number;
+  signups: number;
+}
+
+export interface AcquisitionSourceRow {
+  source: string;
+  visitors: number;
+  pageviews: number;
+  signups: number;
+}
+
+export interface AcquisitionPathRow {
+  path: string;
+  visitors: number;
+  pageviews: number;
+}
+
+export interface AcquisitionRecentSignup {
+  tenant_id: number;
+  tenant_name: string;
+  created_at: string | null;
+  source: string | null;
+  medium: string | null;
+  campaign: string | null;
+  referrer: string | null;
+  landing_path: string | null;
+}
+
+export interface AcquisitionTelemetry {
+  days: number;
+  totals: AcquisitionTelemetryTotals;
+  daily_series: AcquisitionDailyPoint[];
+  top_sources: AcquisitionSourceRow[];
+  top_paths: AcquisitionPathRow[];
+  recent_signups: AcquisitionRecentSignup[];
 }
 
 export interface AdminTenantUser {

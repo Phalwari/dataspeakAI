@@ -57,6 +57,7 @@ The default planning sequence is **NR-0 → NR-1 → NR-2 → NR-3 → NR-4 → 
 - **Completed:** [UI/UX Design Audit & 3D Architectural Enhancement Pathway (`UX1`–`UX3` / `UX-0`–`UX-4`)](docs/ui_ux_design_enhancement_pathway.md) — Officially closed (`42/42` tasks across `UX-0` `8/8`, `UX-1` `8/8`, `UX-2` `9/9`, `UX-3` `9/9`, `UX-4` `8/8`; `docs/reports/ux_design_enhancement_signoff.md`).
 - **Completed:** [SEO Ranking, GEO & Organic Traffic Implementation Pathway (`SEO-R1`–`SEO-R3` / `SEO-0`–`SEO-5`)](docs/seo_organic_growth_pathway.md) — **Officially closed (`50/50` tasks across `SEO-0` `6/6`, `SEO-1` `13/13`, `SEO-2` `5/5`, `SEO-3` `10/10`, `SEO-4` `6/6`, `SEO-5` `10/10`; weighted `/seo` score `95/100`; `docs/reports/seo_organic_growth_signoff.md`).**
 - **Completed:** [Strategic Integrations, Enterprise Interoperability & Valuation Expansion Pathway (`SI-R1`–`SI-R4` / `SI-0`–`SI-6`)](docs/strategic_integrations_expansion_pathway.md) — **Officially closed (`SI-0` `6/6`, `SI-1` `19/19`, `SI-2` `15/15`, `SI-3` `11/11`, `SI-4` `10/10`, `SI-5` `9/9`, `SI-6` `11/11`; `run_si_evals.py --tier ci-offline` `110/110 ok=True`; `docs/reports/si_expansion_signoff.md`).**
+- **Active:** [Traffic, Attribution & Product-Led Growth Pathway (`GR-1`–`GR-4`)](docs/traffic_growth_plg_pathway.md) — **`GR-1` mapped & ready for implementation** ([design spec](docs/superpowers/specs/2026-12-28-phase-gr-1-design.md), [implementation plan](docs/superpowers/plans/2026-12-28-phase-gr-1-implementation-plan.md)).
 
 ### Planning session: map one whole phase
 
@@ -97,15 +98,30 @@ Readiness is derived from dependencies and current evidence, not just the writte
 
 | Field | Current value |
 |---|---|
-| Selected release / phase | Release `SI-R4` — Zero-Upload ACL RAG (`IDSelectorBatch` / `SQ8`), Embeddable BI SDK & Sovereign VPC/Helm Portability / Phase `SI-6` — **Completed & Signed Off (`11/11`)** ([docs/strategic_integrations_expansion_pathway.md](docs/strategic_integrations_expansion_pathway.md#phase-si-6) §11) |
-| Planning status | **Completed & Verified (`SI-6` `11/11`, `SI-R1`–`SI-R4` closed)** — Single linear Alembic head `038_embedded_bi_sdk_and_semantic_packages`; `run_si_evals.py --tier ci-offline` `110/110 ok=True`; `docs/reports/si_expansion_signoff.md`. |
-| Baseline revision / working directory | `trail_main_branch_pull` (base `f4d96ec`, Alembic head `038_embedded_bi_sdk_and_semantic_packages`) |
+| Selected release / phase | Phase `GR-1` — Self-Hosted First-Party Telemetry, Cross-Host Attribution & Embed Referral Loop — **Completed & Verified (`6/6`)** ([docs/traffic_growth_plg_pathway.md](docs/traffic_growth_plg_pathway.md)) |
+| Planning status | **Completed & Verified (`GR-1` `6/6`)** — Single linear Alembic head `040_marketing_attribution_and_telemetry`; ready for `GR-2` (SEO & GEO Wave 2). |
+| Baseline revision / working directory | `trail_branch_main_fetch` (base `635044a`, `v1.11.2`, Alembic head `040_marketing_attribution_and_telemetry`) |
 | Planner / implementation owner / reviewer | Antigravity AI Engineer |
 | Repository delivery target | `main` |
-| First ready task | None — Phase `SI-6` and Release `SI-R4` completed & archived. |
-| Last update | 2026-12-25 — Completed & archived Phase `SI-6` (`11/11` verified + `/impeccable` Operate-mode UI controls; `SI-R1`–`SI-R4` officially signed off). |
+| First ready task | None — Phase `GR-1` completed & verified. Next phase: `GR-2`. |
+| Last update | 2026-12-28 — Completed Phase `GR-1` (`GR-1.1-A-T01`..`GR-1.2-A-T03`). |
 
 Insert the selected phase's actual milestone, sprint, and task blocks here, before the template below. Keep any brought-forward prerequisites in a clearly labeled group. When changing phases, retain previous phase summaries and unresolved work; completed task records stay in the existing archive. The template below is illustrative and must never be treated as executable work.
+
+<!-- phase-gr-1-plan:start -->
+### Phase GR-1 — Self-Hosted First-Party Telemetry, Cross-Host Attribution & Embed Referral Loop (COMPLETED & VERIFIED — 6/6)
+- **Source:** [Traffic, Attribution & Product-Led Growth Pathway](docs/traffic_growth_plg_pathway.md)
+- **Design doc:** [docs/superpowers/specs/2026-12-28-phase-gr-1-design.md](docs/superpowers/specs/2026-12-28-phase-gr-1-design.md)
+- **Implementation plan:** [docs/superpowers/plans/2026-12-28-phase-gr-1-implementation-plan.md](docs/superpowers/plans/2026-12-28-phase-gr-1-implementation-plan.md)
+- **Baseline / Branch:** `635044a` (`v1.11.2`, Alembic head `040_marketing_attribution_and_telemetry`) / `trail_branch_main_fetch`
+- **Progress summary:** `Milestone GR-1.1`: `3/3` (`T01`–`T03`); `Milestone GR-1.2`: `3/3` (`T01`–`T03`).
+- [x] `GR-1.1-A-T01` [Completed: 2026-12-28 | Antigravity | Migration `040_marketing_attribution_and_telemetry`, ORM models & Pydantic schemas]
+- [x] `GR-1.1-A-T02` [Completed: 2026-12-28 | Antigravity | `marketing_telemetry_service.py`, `POST /api/public/telemetry/event`, non-credentialed CORS]
+- [x] `GR-1.1-A-T03` [Completed: 2026-12-28 | Antigravity | Signup attribution persistence (Email/GitHub, invite-safe), `GET /api/admin/acquisition-telemetry`, `tenant_detail` fields]
+- [x] `GR-1.2-A-T01` [Completed: 2026-12-28 | Antigravity | `attribution.ts`, `getAppHref()` cross-host passthrough, marketing/tool/CTA beacons, auth hydration, optional CF beacon]
+- [x] `GR-1.2-A-T02` [Completed: 2026-12-28 | Antigravity | Plan-gated `?utm_source=widget` / `?utm_source=embed_bi` referral links, write-time `403`, JWT `show_branding` claim, rebuilt bundles]
+- [x] `GR-1.2-A-T03` [Completed: 2026-12-28 | Antigravity | Acquisition & Traffic Funnel in `PlatformTelemetryPage.tsx`, `TenantDetailSheet.tsx` acquisition section, verification & changelog]
+<!-- phase-gr-1-plan:end -->
 
 <!-- phase-si-6-plan:start -->
 ### Phase SI-6 — Embeddable BI SDK (`§3.3`), VPC / Helm + Open Semantic Standards (`§3.5`), UI Controls & Final Sign-Off (COMPLETED & VERIFIED — 11/11)

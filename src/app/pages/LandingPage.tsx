@@ -4,6 +4,12 @@ import { MotionConfig, useReducedMotion } from 'motion/react';
 import { Loader2, Menu, Pause, Play, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_BASE_URL } from '../config/api';
+import {
+  captureFirstTouchFromWindow,
+  getStoredFirstTouch,
+  maybeInjectCloudflareBeacon,
+  trackMarketingEvent,
+} from '../utils/attribution';
 import { getAppHref, getMarketingRedirectForAppRoute } from '../config/domains';
 import { SeoHead } from '../seo/SeoHead';
 import { canAccessPlatformConsole, setStoredUser, type PermissionUser } from '../utils/permissions';
@@ -84,15 +90,32 @@ function AppNavLink({
   children: React.ReactNode;
 }) {
   const href = getAppHref(to);
+  const syncHref = (el: HTMLAnchorElement) => {
+    const fresh = getAppHref(to);
+    if (/^https?:\/\//i.test(fresh)) {
+      el.href = fresh;
+    }
+  };
+  const handleClick = (e: MouseEvent<HTMLAnchorElement>) => {
+    syncHref(e.currentTarget);
+    if (to === '/signup') {
+      trackMarketingEvent('cta_click', { target: 'signup' });
+    }
+  };
   if (/^https?:\/\//i.test(href)) {
     return (
-      <a className={className} href={href}>
+      <a
+        className={className}
+        href={href}
+        onPointerDown={(e) => syncHref(e.currentTarget)}
+        onClick={handleClick}
+      >
         {children}
       </a>
     );
   }
   return (
-    <Link className={className} to={to}>
+    <Link className={className} to={to} onClick={handleClick}>
       {children}
     </Link>
   );
@@ -103,6 +126,7 @@ export function LandingPage() {
   const reduced = useReducedMotion();
   const [paused, setPaused] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [, setAttributionVersion] = useState(0);
   // The floating header widens and turns frosted once the page leaves the top.
   const [scrolled, setScrolled] = useState(false);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
@@ -110,6 +134,14 @@ export function LandingPage() {
   const pointer = useRef(createPointerState());
   const rootRef = useRef<HTMLDivElement>(null);
   const stopMotion = paused || !!reduced;
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).has('code')) return;
+    captureFirstTouchFromWindow();
+    setAttributionVersion((v) => v + 1);
+    maybeInjectCloudflareBeacon();
+    trackMarketingEvent('pageview');
+  }, []);
 
   useEffect(() => {
     const code = new URLSearchParams(window.location.search).get('code');
@@ -129,7 +161,7 @@ export function LandingPage() {
     const exchange = async () => {
       setIsLoggingIn(true);
       try {
-        const response = await fetch(`${API_BASE_URL}/api/auth/github-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
+        const response = await fetch(`${API_BASE_URL}/api/auth/github-login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code, attribution: getStoredFirstTouch() }) });
         if (!response.ok) throw new Error('Login failed');
         const data = await response.json();
         if (!data.access_token) throw new Error('Missing token');

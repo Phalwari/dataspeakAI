@@ -14,6 +14,7 @@ import { MarketingLayout } from "../../components/marketing/MarketingLayout";
 import { API_BASE_URL } from "../../config/api";
 import { getAppHref } from "../../config/domains";
 import { SeoHead } from "../../seo/SeoHead";
+import { trackMarketingEvent } from "../../utils/attribution";
 
 type SqlDialect = "postgres" | "mysql" | "sqlite";
 
@@ -175,6 +176,7 @@ export function SqlSafetyCheckerPage() {
 
       const data = (await response.json()) as SqlSafetyResult;
       setResult(data);
+      trackMarketingEvent("tool_run", { tool: "sql_safety_checker", dialect: nextDialect });
     } catch {
       const matchedPreset = SQL_PRESETS.find((preset) => preset.sql.trim() === trimmed);
       if (matchedPreset) {
